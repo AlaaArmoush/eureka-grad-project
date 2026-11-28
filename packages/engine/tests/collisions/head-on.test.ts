@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SceneDefinition } from "@eureka/contracts";
 import { createEngine, validateScene } from "../../src/index.js";
 import { expectNear, unwrap } from "../test-support.js";
+import { withStickyBody } from "./scene-fixtures.js";
 const strikerMassKilograms = 2;
 const receiverMassKilograms = 1;
 // Create fresh scene data for each test run
@@ -604,10 +605,10 @@ describe("head-on collisions across masses, speeds, and restitution", () => {
 describe("head-on sticky collisions", () => {
   // Catch a missing weld, a change in either body's ID, or loss counted twice.
   it("joins both circles once and keeps them moving together", () => {
+    // Only the striker is sticky, so this also checks the either-body rule.
     const scene: SceneDefinition = {
-      ...makeHeadOnScene(0, { receiverXMeters: 3.04 }),
+      ...withStickyBody(makeHeadOnScene(0, { receiverXMeters: 3.04 }), "striker"),
       id: "head-on-sticky-circles",
-      weldOnImpactPairs: [{ bodyAId: "receiver", bodyBId: "striker" }],
     };
 
     const expectedVelocityX = 8 / 3;

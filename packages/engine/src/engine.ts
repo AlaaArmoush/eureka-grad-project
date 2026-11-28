@@ -534,10 +534,6 @@ class EngineInstance implements Engine {
       return disposedFailure;
     }
 
-    const bodyIds = new Set(this.#world.bodies.map((body) => body.id));
-    // A pair whose body was removed during the run no longer applies.
-    const weldOnImpactPairs = this.#scene.weldOnImpactPairs?.filter((pair) => bodyIds.has(pair.bodyAId) && bodyIds.has(pair.bodyBId));
-
     return {
       ok: true,
       value: {
@@ -548,7 +544,6 @@ class EngineInstance implements Engine {
         numericalProfile: structuredClone(this.#scene.numericalProfile),
         environment: copyEnvironment(this.#world.environment),
         bodies: this.#world.bodies.map(describeBody),
-        ...(weldOnImpactPairs === undefined ? {} : { weldOnImpactPairs: structuredClone(weldOnImpactPairs) }),
         triggers: this.#world.targets.map(copyTarget)
       }
     };

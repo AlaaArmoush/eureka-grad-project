@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import type { SceneDefinition } from "@eureka/contracts";
 import { createEngine, validateScene } from "../../src/index.js";
 import { expectNear, unwrap } from "../test-support.js";
+import { withStickyBody } from "./scene-fixtures.js";
 
 const strikerMassKilograms = 2;
 const receiverMassKilograms = 1;
@@ -163,10 +164,10 @@ describe("frictionless glancing circle impacts", () => {
 describe("off-centre sticky collisions", () => {
   // Catch a weld that discards rotation, changes body IDs, or counts the loss twice.
   it("rotates a welded pair around its moving centre of mass", () => {
+    // Only the receiver is sticky: the either-body rule from the other side.
     const scene: SceneDefinition = {
-      ...makeGlancingScene(0),
+      ...withStickyBody(makeGlancingScene(0), "receiver"),
       id: "glancing-sticky-circles",
-      weldOnImpactPairs: [{ bodyAId: "receiver", bodyBId: "striker" }],
     };
 
     const expectedSpin = 32 / 25;
@@ -287,7 +288,6 @@ describe("zero-restitution glancing collisions without sticky mode", () => {
     const scene: SceneDefinition = {
       ...makeGlancingScene(0),
       id: "glancing-circles-without-weld",
-      weldOnImpactPairs: [],
     };
     const engine = unwrap(createEngine(unwrap(validateScene(scene))));
 

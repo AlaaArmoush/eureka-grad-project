@@ -15,6 +15,14 @@ type CollisionSnapshotFields = Pick<
   | "sinusoidalForceWorkJoules"
 >;
 
+// Make one body sticky; a contact welds when either body is sticky.
+export function withStickyBody(scene: SceneDefinition, bodyId: string): SceneDefinition {
+  return {
+    ...scene,
+    bodies: scene.bodies.map((body) => body.id === bodyId ? { ...body, material: { ...body.material, sticky: true } } : body),
+  };
+}
+
 // Return fresh input data for the required sliding-box accuracy fixture.
 export function makeSlidingBoxScene(withForce = true): SceneDefinition {
   return {

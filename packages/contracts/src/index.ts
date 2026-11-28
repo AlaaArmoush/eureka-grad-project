@@ -21,11 +21,9 @@ export interface Material {
 
   // Resistance during sliding
   readonly kineticFrictionCoefficient?: number;
-}
-// If the bodies stay together after collision
-export interface WeldOnImpactPair {
-  readonly bodyAId: string;
-  readonly bodyBId: string;
+
+  // A contact welds if either body is sticky; missing means false.
+  readonly sticky?: boolean;
 }
 export interface CircleShape {
   readonly kind: "circle";
@@ -114,8 +112,6 @@ export interface SceneDefinition {
     readonly linearDragKilogramsPerSecond: number;
   };
   readonly bodies: readonly Body[];
-  // nothing means no pairs are configured to weld on impact
-  readonly weldOnImpactPairs?: readonly WeldOnImpactPair[];
   readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
   readonly triggers: readonly TargetTrigger[];
 }
