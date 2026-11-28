@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  Box,
   Circle,
   RectangleHorizontal,
   Search,
@@ -8,10 +9,12 @@ import {
 } from "lucide-react";
 import { useStore } from "zustand";
 import {
+  DEFAULT_MOVING_BOX_PROPERTIES,
   DEFAULT_PLATFORM_PROPERTIES,
   DEFAULT_PROJECTILE_PROPERTIES,
   DEFAULT_RAMP_PROPERTIES,
   DEFAULT_TARGET_PROPERTIES,
+  FRICTIONLESS,
 } from "./authoring.js";
 import { labStore } from "./store.js";
 import { NumberField } from "./NumberField.js";
@@ -30,6 +33,8 @@ export function ObjectLibrary() {
   const [projectileFormError, setProjectileFormError] = useState<string | null>(
     null,
   );
+  const [boxMenuOpen, setBoxMenuOpen] = useState(false);
+  const [boxFormError, setBoxFormError] = useState<string | null>(null);
   const [platformMenuOpen, setPlatformMenuOpen] = useState(false);
   const [platformFormError, setPlatformFormError] = useState<string | null>(
     null,
@@ -84,7 +89,7 @@ export function ObjectLibrary() {
           }
         }}
       >
-        <li hidden={!matchesFilter("Projectile moving ball mass velocity", "bodies")}>
+        <li hidden={!matchesFilter("Ball projectile moving mass velocity collision", "bodies")}>
           <button
             className="object-tool-button"
             type="button"
@@ -97,12 +102,13 @@ export function ObjectLibrary() {
               setPlatformMenuOpen(false);
               setRampMenuOpen(false);
               setTargetMenuOpen(false);
+              setBoxMenuOpen(false);
               setProjectileMenuOpen((open) => !open);
             }}
           >
             <Circle size={16} />
-            <strong>Projectile</strong>
-            <span>A moving ball with mass and initial velocity.</span>
+            <strong>Ball</strong>
+            <span>A ball with mass and initial velocity.</span>
           </button>
 
           {projectileMenuOpen && (
@@ -151,7 +157,7 @@ export function ObjectLibrary() {
 
                 if (mass <= 0 || radius <= 0 || speed < 0) {
                   setProjectileFormError(
-                    "Mass, radius and speed must be positive",
+                    "Mass and radius must be more than 0, and speed can't be negative.",
                   );
                   return;
                 }
@@ -172,6 +178,8 @@ export function ObjectLibrary() {
                     launchSpeedMetersPerSecond: speed,
                     launchAngleDegrees: angle,
                     restitution,
+                    sticky: false,
+                    ...FRICTIONLESS,
                   },
                 });
 
@@ -181,8 +189,8 @@ export function ObjectLibrary() {
             >
               <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
               <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
-              <NumberField label="Launch speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
-              <NumberField label="Launch angle (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
+              <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
+              <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
               <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
 
               {projectileFormError !== null && (
@@ -200,7 +208,101 @@ export function ObjectLibrary() {
                   Cancel
                 </button>
 
-                <button type="submit">Place projectile</button>
+                <button type="submit">Place ball</button>
+              </div>
+            </form>
+          )}
+        </li>
+        <li hidden={!matchesFilter("Moving box block mass velocity collision", "bodies")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-expanded={boxMenuOpen}
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "box"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              setBoxMenuOpen((open) => !open);
+            }}
+          >
+            <Box size={16} />
+            <strong>Box</strong>
+            <span>A moving box with mass and initial velocity.</span>
+          </button>
+
+          {boxMenuOpen && (
+            <form
+              className="placement-submenu"
+              onSubmit={(event) => {
+                event.preventDefault();
+
+                const form = new FormData(event.currentTarget);
+                const texts = ["mass", "width", "height", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+
+                if (texts.some((text) => text === "")) {
+                  setBoxFormError("Every field is required.");
+                  return;
+                }
+
+                if (texts.some((text) => !Number.isFinite(Number(text)))) {
+                  setBoxFormError("Every value must be a number.");
+                  return;
+                }
+
+                const [mass = 0, width = 0, height = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
+
+                if (mass <= 0 || width <= 0 || height <= 0 || speed < 0) {
+                  setBoxFormError("Mass, width and height must be more than 0, and speed can't be negative.");
+                  return;
+                }
+
+                if (restitution < 0 || restitution > 1) {
+                  setBoxFormError("Restitution must be between 0 and 1.");
+                  return;
+                }
+
+                labStore.getState().setActiveTool({
+                  kind: "place",
+                  entityKind: "box",
+                  boxProperties: {
+                    massKilograms: mass,
+                    widthMeters: width,
+                    heightMeters: height,
+                    launchSpeedMetersPerSecond: speed,
+                    launchAngleDegrees: angle,
+                    restitution,
+                    sticky: false,
+                    ...FRICTIONLESS,
+                  },
+                });
+
+                setBoxFormError(null);
+                setBoxMenuOpen(false);
+              }}
+            >
+              <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
+              <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
+              <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+              <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
+              <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
+              <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
+
+              {boxFormError !== null && <p role="alert">{boxFormError}</p>}
+
+              <div className="placement-submenu__actions">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setBoxFormError(null);
+                    setBoxMenuOpen(false);
+                  }}
+                >
+                  Cancel
+                </button>
+
+                <button type="submit">Place box</button>
               </div>
             </form>
           )}
@@ -218,6 +320,7 @@ export function ObjectLibrary() {
               setProjectileMenuOpen(false);
               setRampMenuOpen(false);
               setTargetMenuOpen(false);
+              setBoxMenuOpen(false);
               setPlatformMenuOpen((open) => !open);
             }}
           >
@@ -324,6 +427,7 @@ export function ObjectLibrary() {
               setProjectileMenuOpen(false);
               setPlatformMenuOpen(false);
               setTargetMenuOpen(false);
+              setBoxMenuOpen(false);
               setRampMenuOpen((open) => !open);
             }}
           >
@@ -392,6 +496,7 @@ export function ObjectLibrary() {
                     heightMeters: height,
                     angleDegrees: angle,
                     restitution,
+                    ...FRICTIONLESS,
                   },
                 });
 
@@ -435,6 +540,7 @@ export function ObjectLibrary() {
               setProjectileMenuOpen(false);
               setPlatformMenuOpen(false);
               setRampMenuOpen(false);
+              setBoxMenuOpen(false);
               setTargetMenuOpen((open) => !open);
             }}
           >

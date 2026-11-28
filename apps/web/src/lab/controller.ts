@@ -23,10 +23,12 @@ import {
   placeEntityInScene,
   type PlacementRequest,
   type SceneDraftChange,
+  type MovingBoxPlacementProperties,
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
   type TargetPlacementProperties,
   updateProjectileInScene,
+  updateMovingBoxInScene,
   updateStaticBodyInScene,
   updateTargetInScene,
   moveEntityInScene,
@@ -119,6 +121,7 @@ export interface LabController {
     // Mid-run only: also relaunch the ball from where it is with the new launch velocity.
     options?: { readonly relaunch?: boolean },
   ): EngineResult<SceneDraftChange>;
+  updateMovingBoxProperties(boxId: string, properties: MovingBoxPlacementProperties, options?: { readonly relaunch?: boolean }): EngineResult<SceneDraftChange>;
   updateStaticBodyProperties(
     bodyId: string,
     properties: RampPlacementProperties,
@@ -950,12 +953,32 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return missingEntity("projectileId", projectileId);
       }
 
-      if (selectedBody.kind !== "dynamic") {
+      if (selectedBody.kind !== "dynamic" || selectedBody.shape.kind !== "circle") {
         return wrongKind("projectileId", projectileId, "These settings only apply to a ball.");
       }
 
       return { ok: true, value: updateProjectileInScene(base, projectileId, properties) };
     }, options.relaunch === true ? projectileId : undefined);
+  }
+
+  function updateMovingBoxProperties(
+    boxId: string,
+    properties: MovingBoxPlacementProperties,
+    options: { readonly relaunch?: boolean } = {},
+  ): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const selectedBody = base.bodies.find((body) => body.id === boxId);
+
+      if (selectedBody === undefined) {
+        return missingEntity("boxId", boxId);
+      }
+
+      if (selectedBody.kind !== "dynamic" || selectedBody.shape.kind !== "box") {
+        return wrongKind("boxId", boxId, "These settings only apply to a moving box.");
+      }
+
+      return { ok: true, value: updateMovingBoxInScene(base, boxId, properties) };
+    }, options.relaunch === true ? boxId : undefined);
   }
 
   function updateStaticBodyProperties(bodyId: string, properties: RampPlacementProperties): EngineResult<SceneDraftChange> {
@@ -1030,6 +1053,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateEnvironment,
       placeEntity,
       updateProjectileProperties,
+      updateMovingBoxProperties,
       updateStaticBodyProperties,
       updateTargetProperties,
       moveEntityWhilePaused,

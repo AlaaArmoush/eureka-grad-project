@@ -1,12 +1,14 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
-import type { Body, DynamicCircleBody, SceneDefinition, Snapshot, TargetTrigger } from "@eureka/contracts";
+import type { SceneDefinition, Snapshot } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
+import type { FrictionProperties } from "./authoring.js";
+import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
-import { describeProblem, LAB_NOT_READY, objectKindLabel } from "./lab-messages.js";
+import { describeProblem, LAB_NOT_READY, objectKindLabel, objectName } from "./lab-messages.js";
 
 // Remember launch text alongside the physical values accepted for this projectile.
 interface AcceptedLaunchInput {
@@ -31,8 +33,34 @@ function formatDerivedInput(value: number): string {
   return String(Number(value.toPrecision(15)));
 }
 
-function isDynamicCircleBody(entity: Body | TargetTrigger | undefined): entity is DynamicCircleBody {
-  return entity?.kind === "dynamic" && entity.shape.kind === "circle";
+type FrictionReading =
+  | { readonly ok: true; readonly friction: FrictionProperties }
+  | { readonly ok: false; readonly message: string };
+
+function readFrictionFields(read: (name: string) => string): FrictionReading {
+  const staticText = read("edit-friction-static");
+  const kineticText = read("edit-friction-kinetic");
+
+  if (staticText === "" || kineticText === "") {
+    return { ok: false, message: "Every field is required." };
+  }
+
+  const staticCoefficient = Number(staticText);
+  const kineticCoefficient = Number(kineticText);
+
+  if (!Number.isFinite(staticCoefficient) || !Number.isFinite(kineticCoefficient)) {
+    return { ok: false, message: "Every value must be a number." };
+  }
+
+  if (staticCoefficient < 0 || kineticCoefficient < 0) {
+    return { ok: false, message: "Friction can't be negative." };
+  }
+
+  if (kineticCoefficient > staticCoefficient) {
+    return { ok: false, message: "Kinetic friction can't be more than static friction." };
+  }
+
+  return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
 }
 
 export function PropertiesPanel(props: {
@@ -66,22 +94,22 @@ export function PropertiesPanel(props: {
     ? undefined
     : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
 
-  const selectedProjectile = isDynamicCircleBody(selectedDefinition) ? selectedDefinition : undefined;
+  const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
 
-  const selectedProjectileSpeed =
-    selectedProjectile === undefined
+  const selectedMovingSpeed =
+    selectedMoving === undefined
       ? 0
       : Math.hypot(
-        selectedProjectile.velocity.linearMetersPerSecond.x,
-        selectedProjectile.velocity.linearMetersPerSecond.y,
+        selectedMoving.velocity.linearMetersPerSecond.x,
+        selectedMoving.velocity.linearMetersPerSecond.y,
       );
 
-  const selectedProjectileAngleDegrees =
-    selectedProjectile === undefined || selectedProjectileSpeed === 0
+  const selectedMovingAngleDegrees =
+    selectedMoving === undefined || selectedMovingSpeed === 0
       ? 0
       : (Math.atan2(
-        selectedProjectile.velocity.linearMetersPerSecond.y,
-        selectedProjectile.velocity.linearMetersPerSecond.x,
+        selectedMoving.velocity.linearMetersPerSecond.y,
+        selectedMoving.velocity.linearMetersPerSecond.x,
       ) *
         180) /
       Math.PI;
@@ -98,10 +126,11 @@ export function PropertiesPanel(props: {
     selectedDefinition?.kind === "target" ? selectedDefinition : undefined;
 
   const errorScope = JSON.stringify([editableScene.id, editableScene.revision, selectedEntityId]);
-  const [projectileEditError, setProjectileEditError] = usePropertyError(errorScope);
+  const [movingEditError, setMovingEditError] = usePropertyError(errorScope);
   const [staticBodyEditError, setStaticBodyEditError] = usePropertyError(errorScope);
   const [targetEditError, setTargetEditError] = usePropertyError(errorScope);
   const [positionEditError, setPositionEditError] = usePropertyError(errorScope);
+  const joinedGroup = displayedSnapshot.weldClusters?.find((cluster) => selectedEntityId !== null && cluster.bodyIds.includes(selectedEntityId));
   const panelRef = useRef<HTMLElement>(null);
 
 
@@ -110,13 +139,13 @@ export function PropertiesPanel(props: {
     ReadonlyMap<string, AcceptedLaunchInput>
   >(() => new Map());
 
-  let launchSpeedInput = formatDerivedInput(selectedProjectileSpeed);
-  let launchAngleInput = formatDerivedInput(selectedProjectileAngleDegrees);
+  let launchSpeedInput = formatDerivedInput(selectedMovingSpeed);
+  let launchAngleInput = formatDerivedInput(selectedMovingAngleDegrees);
 
   // Reuse the text only while it still describes this scene's accepted velocity.
-  if (selectedProjectile !== undefined) {
-    const acceptedInput = acceptedLaunchInputs.get(selectedProjectile.id);
-    const velocity = selectedProjectile.velocity.linearMetersPerSecond;
+  if (selectedMoving !== undefined) {
+    const acceptedInput = acceptedLaunchInputs.get(selectedMoving.id);
+    const velocity = selectedMoving.velocity.linearMetersPerSecond;
 
     if (
       acceptedInput !== undefined &&
@@ -199,7 +228,7 @@ export function PropertiesPanel(props: {
         <h2>
           {selectedDefinition === undefined
             ? selectedEntityId === null ? "No object selected" : "Object no longer exists"
-            : selectedDefinition.kind === "dynamic" ? "Projectile"
+            : selectedDefinition.kind === "dynamic" ? selectedDefinition.shape.kind === "box" ? "Box" : "Ball"
               : selectedDefinition.kind === "target" ? "Target zone"
                 : selectedDefinition.id.toLowerCase().includes("ground") ? "Ground"
                   : selectedDefinition.id.toLowerCase().includes("ramp") ? "Inclined plane"
@@ -210,7 +239,7 @@ export function PropertiesPanel(props: {
             ? selectedEntityId === null
               ? "Select an object on the page or open the scene outline."
               : "This object is absent from the scene. Select another object."
-            : objectKindLabel(selectedDefinition.kind)}
+            : objectKindLabel(selectedDefinition)}
         </p>
       </header>
       {selectedPose !== undefined && selectedDefinition !== undefined && (
@@ -245,10 +274,10 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {selectedProjectile !== undefined && (
+      {selectedMoving !== undefined && (
         <form
           className="property-editor-inline"
-          key={`${selectedProjectile.id}-${editableScene.revision}`}
+          key={`${selectedMoving.id}-${editableScene.revision}`}
           onSubmit={(event) => {
             event.preventDefault();
 
@@ -258,54 +287,50 @@ export function PropertiesPanel(props: {
             const read = (name: string) => String(form.get(name) ?? "").trim();
 
             const rejectEdit = (message: string) => {
-              setProjectileEditError(message);
+              setMovingEditError(message);
 
               formElement.reset();
             };
 
-            const massText = read("edit-mass");
-            const radiusText = read("edit-radius");
-            const speedText = read("edit-speed");
-            const angleText = read("edit-angle");
-            const restitutionText = read("edit-restitution");
+            const sizeNames = selectedMoving.shape.kind === "box" ? ["edit-width", "edit-height"] : ["edit-radius"];
+            const texts = ["edit-mass", ...sizeNames, "edit-speed", "edit-angle", "edit-restitution"].map(read);
 
-            if (
-              massText === "" ||
-              radiusText === "" ||
-              speedText === "" ||
-              angleText === "" ||
-              restitutionText === ""
-            ) {
+            if (texts.some((text) => text === "")) {
               rejectEdit("Every field is required.");
               return;
             }
 
-            const mass = Number(massText);
-            const radius = Number(radiusText);
-            const speed = Number(speedText);
-            const angle = Number(angleText);
-            const restitution = Number(restitutionText);
-
-            if (
-              !Number.isFinite(mass) ||
-              !Number.isFinite(radius) ||
-              !Number.isFinite(speed) ||
-              !Number.isFinite(angle) ||
-              !Number.isFinite(restitution)
-            ) {
+            if (texts.some((text) => !Number.isFinite(Number(text)))) {
               rejectEdit("Every value must be a number.");
               return;
             }
 
-            if (mass <= 0 || radius <= 0 || speed < 0) {
+            const mass = Number(read("edit-mass"));
+            const sizes = sizeNames.map((name) => Number(read(name)));
+            const speedText = read("edit-speed");
+            const angleText = read("edit-angle");
+            const speed = Number(speedText);
+            const angle = Number(angleText);
+            const restitution = Number(read("edit-restitution"));
+
+            if (mass <= 0 || sizes.some((size) => size <= 0) || speed < 0) {
               rejectEdit(
-                "Mass and radius must be more than 0, and speed can't be negative.",
+                selectedMoving.shape.kind === "box"
+                  ? "Mass, width and height must be more than 0, and speed can't be negative."
+                  : "Mass and radius must be more than 0, and speed can't be negative.",
               );
               return;
             }
 
             if (restitution < 0 || restitution > 1) {
               rejectEdit("Restitution must be between 0 and 1.");
+              return;
+            }
+
+            const frictionReading = readFrictionFields(read);
+
+            if (!frictionReading.ok) {
+              rejectEdit(frictionReading.message);
               return;
             }
 
@@ -316,18 +341,20 @@ export function PropertiesPanel(props: {
               return;
             }
 
-            const editResult = controller.updateProjectileProperties(
-              selectedProjectile.id,
-              {
-                massKilograms: mass,
-                radiusMeters: radius,
-                launchSpeedMetersPerSecond: speed,
-                launchAngleDegrees: angle,
-                restitution,
-              },
-              // Mid-run, a ball is relaunched from where it is only when its launch values were changed.
-              { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput },
-            );
+            const common = {
+              massKilograms: mass,
+              launchSpeedMetersPerSecond: speed,
+              launchAngleDegrees: angle,
+              restitution,
+              sticky: form.get("edit-sticky") === "on",
+              ...frictionReading.friction,
+            };
+            // Mid-run, a body is relaunched from where it is only when its launch values were changed.
+            const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput };
+            const [first = 0, second = 0] = sizes;
+            const editResult = selectedMoving.shape.kind === "box"
+              ? controller.updateMovingBoxProperties(selectedMoving.id, { ...common, widthMeters: first, heightMeters: second }, options)
+              : controller.updateProjectileProperties(selectedMoving.id, { ...common, radiusMeters: first }, options);
 
             if (!editResult.ok) {
               rejectEdit(
@@ -340,7 +367,7 @@ export function PropertiesPanel(props: {
             const acceptedScene = editResult.value.scene;
 
             for (const body of acceptedScene.bodies) {
-              if (body.id === selectedProjectile.id && body.kind === "dynamic") {
+              if (body.id === selectedMoving.id && body.kind === "dynamic") {
                 setAcceptedLaunchInputs((previousInputs) => {
                   const nextInputs = new Map(previousInputs);
 
@@ -359,17 +386,35 @@ export function PropertiesPanel(props: {
               }
             }
 
-            setProjectileEditError(null);
+            setMovingEditError(null);
           }}
         >
-          <NumberField label="Mass (kg)" name="edit-mass" defaultValue={selectedProjectile.massKilograms} rule="positive" />
-          <NumberField label="Radius (m)" name="edit-radius" defaultValue={selectedProjectile.shape.radiusMeters} rule="positive" />
-          <NumberField label="Launch speed (m/s)" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
-          <NumberField label="Launch angle (°)" name="edit-angle" defaultValue={launchAngleInput} />
-          <NumberField label="Restitution (0–1)" name="edit-restitution" defaultValue={selectedProjectile.material.restitution} rule="unitInterval" />
+          {selectedMoving.shape.kind === "box" ? (
+            <div className="property-row-3">
+              <NumberField label="Mass (kg)" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
+              <NumberField label="Width (m)" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
+              <NumberField label="Height (m)" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
+            </div>
+          ) : (
+            <>
+              <NumberField label="Mass (kg)" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
+              <NumberField label="Radius (m)" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+            </>
+          )}
+          <NumberField label="Speed (m/s)" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
+          <NumberField label="Direction (°)" name="edit-angle" defaultValue={launchAngleInput} />
+          <div className="property-row-3">
+            <NumberField label="Restitution" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
+            <NumberField label="Static μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
+            <NumberField label="Kinetic μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+          </div>
+          <label className="property-check">
+            <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} />
+            Sticky: joins whatever it hits
+          </label>
 
-          {projectileEditError !== null && (
-            <p role="alert">{projectileEditError}</p>
+          {movingEditError !== null && (
+            <p role="alert">{movingEditError}</p>
           )}
 
           <div className="property-editor-inline__actions">
@@ -377,7 +422,7 @@ export function PropertiesPanel(props: {
               type="button"
               onClick={(event) => {
                 event.currentTarget.form?.reset();
-                setProjectileEditError(null);
+                setMovingEditError(null);
               }}
             >
               Cancel
@@ -388,6 +433,20 @@ export function PropertiesPanel(props: {
         </form>
       )
       }
+      {joinedGroup !== undefined && (
+        <section className="joined-group" aria-label="Joined group">
+          <h3>Joined group</h3>
+          <ul>
+            {joinedGroup.bodyIds.map((bodyId) => (
+              <li key={bodyId}>
+                <button type="button" aria-pressed={bodyId === selectedEntityId} onClick={() => labStore.getState().selectEntity(bodyId)}>
+                  {objectName(bodyId)}
+                </button>
+              </li>
+            ))}
+          </ul>
+        </section>
+      )}
       {
         selectedStaticBody !== undefined && (
           <form
@@ -446,6 +505,13 @@ export function PropertiesPanel(props: {
                 return;
               }
 
+              const frictionReading = readFrictionFields(read);
+
+              if (!frictionReading.ok) {
+                rejectEdit(frictionReading.message);
+                return;
+              }
+
               const controller = controllerRef.current;
 
               if (controller === null) {
@@ -460,6 +526,7 @@ export function PropertiesPanel(props: {
                   heightMeters: height,
                   angleDegrees: angle,
                   restitution,
+                  ...frictionReading.friction,
                 },
               );
 
@@ -473,10 +540,16 @@ export function PropertiesPanel(props: {
               setStaticBodyEditError(null);
             }}
           >
-            <NumberField label="Width (m)" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
-            <NumberField label="Height (m)" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
-            <NumberField label="Surface angle (°)" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
-            <NumberField label="Restitution (0–1)" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
+            <div className="property-row-3">
+              <NumberField label="Width (m)" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
+              <NumberField label="Height (m)" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
+              <NumberField label="Angle (°)" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
+            </div>
+            <div className="property-row-3">
+              <NumberField label="Restitution" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
+              <NumberField label="Static μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
+              <NumberField label="Kinetic μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+            </div>
 
             {staticBodyEditError !== null && (
               <p role="alert">{staticBodyEditError}</p>

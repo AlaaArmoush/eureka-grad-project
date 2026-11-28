@@ -267,6 +267,15 @@ function paintSurface(g: Graphics, width: number, height: number, ramp: boolean,
   }
 }
 
+// A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
+function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment): void {
+  g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x7b6550, alpha: .06 });
+  g.rect(-width / 2, -height / 2, width, height).fill(pigment.fill);
+  g.rect(-width / 2, -height / 2, width, height * .3).fill({ color: pigment.light, alpha: .45 });
+  g.rect(-width / 2, height / 5, width, height * .3).fill({ color: pigment.shade, alpha: .2 });
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
+}
+
 export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT): void {
   g.clear();
   const shape = entity.shape;
@@ -278,6 +287,7 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPer
   }
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
-  if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
+  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment);
+  else if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
   else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible);
 }

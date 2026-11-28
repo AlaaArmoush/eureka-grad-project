@@ -1,6 +1,8 @@
 // Supplies the physical types used to construct editable scene objects.
 import type {
   Body,
+  DynamicBody,
+  DynamicBoxBody,
   DynamicCircleBody,
   SceneDefinition,
   StaticBody,
@@ -26,6 +28,7 @@ export function updateEnvironmentInScene(scene: SceneDefinition, environment: Sc
 // Each kind carries only its own properties.
 export type PlacementDefinition =
   | { readonly entityKind: "projectile"; readonly projectileProperties: ProjectilePlacementProperties }
+  | { readonly entityKind: "box"; readonly boxProperties: MovingBoxPlacementProperties }
   | { readonly entityKind: "platform"; readonly platformProperties: PlatformPlacementProperties }
   | { readonly entityKind: "ramp"; readonly rampProperties: RampPlacementProperties }
   | { readonly entityKind: "target"; readonly targetProperties: TargetPlacementProperties };
@@ -68,8 +71,45 @@ export interface SceneDraftChange {
   readonly scene: SceneDefinition;
   readonly entityId: string;
 }
+
+export interface FrictionProperties {
+  readonly staticFrictionCoefficient: number;
+  readonly kineticFrictionCoefficient: number;
+}
+
+// A missing coefficient means 0 in the contract.
+export const FRICTIONLESS: FrictionProperties = { staticFrictionCoefficient: 0, kineticFrictionCoefficient: 0 };
+
+// What every moving body's form edits besides its size.
+export interface MovingBodyProperties extends FrictionProperties {
+  readonly massKilograms: number;
+  readonly launchSpeedMetersPerSecond: number;
+  readonly launchAngleDegrees: number;
+  readonly restitution: number;
+  readonly sticky: boolean;
+}
+
+function movingBodyMaterial(properties: MovingBodyProperties): DynamicBody["material"] {
+  return {
+    restitution: properties.restitution,
+    staticFrictionCoefficient: properties.staticFrictionCoefficient,
+    kineticFrictionCoefficient: properties.kineticFrictionCoefficient,
+    sticky: properties.sticky,
+  };
+}
+
+// Launch speed and direction (degrees from +x) as a velocity; moving objects start without spin.
+function launchVelocity(speedMetersPerSecond: number, angleDegrees: number): DynamicBody["velocity"] {
+  const angleRadians = (angleDegrees * Math.PI) / 180;
+
+  return {
+    linearMetersPerSecond: { x: speedMetersPerSecond * Math.cos(angleRadians), y: speedMetersPerSecond * Math.sin(angleRadians) },
+    angularRadiansPerSecond: 0,
+  };
+}
+
 //RAMPS
-export interface RampPlacementProperties {
+export interface RampPlacementProperties extends FrictionProperties {
   readonly widthMeters: number;
   readonly heightMeters: number;
   readonly angleDegrees: number;
@@ -81,7 +121,9 @@ export const DEFAULT_RAMP_PROPERTIES: RampPlacementProperties = {
   heightMeters: 0.5,
   angleDegrees: 30,
   restitution: 0,
+  ...FRICTIONLESS,
 };
+
 function createRamp(
   id: string,
   positionMeters: Vector2,
@@ -99,6 +141,8 @@ function createRamp(
     },
     material: {
       restitution: properties.restitution,
+      staticFrictionCoefficient: properties.staticFrictionCoefficient,
+      kineticFrictionCoefficient: properties.kineticFrictionCoefficient,
     },
     pose: {
       positionMeters: { ...positionMeters },
@@ -130,6 +174,8 @@ export function updateStaticBodyInScene(
       material: {
         ...body.material,
         restitution: properties.restitution,
+        staticFrictionCoefficient: properties.staticFrictionCoefficient,
+        kineticFrictionCoefficient: properties.kineticFrictionCoefficient,
       },
       pose: {
         ...body.pose,
@@ -148,12 +194,8 @@ export function updateStaticBodyInScene(
   };
 }
 // Dynamic Ball
-export interface ProjectilePlacementProperties {
-  readonly massKilograms: number;
+export interface ProjectilePlacementProperties extends MovingBodyProperties {
   readonly radiusMeters: number;
-  readonly launchSpeedMetersPerSecond: number;
-  readonly launchAngleDegrees: number;
-  readonly restitution: number;
 }
 
 export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
@@ -162,14 +204,14 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   launchSpeedMetersPerSecond: 20,
   launchAngleDegrees: 30,
   restitution: 0,
+  sticky: false,
+  ...FRICTIONLESS,
 };
 function createProjectile(
   id: string,
   positionMeters: Vector2,
   properties: ProjectilePlacementProperties,
 ): DynamicCircleBody {
-  const launchAngleRadians = (properties.launchAngleDegrees * Math.PI) / 180;
-
   return {
     id,
     kind: "dynamic",
@@ -178,20 +220,12 @@ function createProjectile(
       radiusMeters: properties.radiusMeters,
     },
     massKilograms: properties.massKilograms,
-    material: {
-      restitution: properties.restitution,
-    },
+    material: movingBodyMaterial(properties),
     pose: {
       positionMeters: { ...positionMeters },
       angleRadians: 0,
     },
-    velocity: {
-      linearMetersPerSecond: {
-        x: properties.launchSpeedMetersPerSecond * Math.cos(launchAngleRadians),
-        y: properties.launchSpeedMetersPerSecond * Math.sin(launchAngleRadians),
-      },
-      angularRadiansPerSecond: 0,
-    },
+    velocity: launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees),
   };
 }
 
@@ -200,18 +234,10 @@ export function updateProjectileInScene(
   projectileId: string,
   properties: ProjectilePlacementProperties,
 ): SceneDraftChange {
-  const angleRadians = (properties.launchAngleDegrees * Math.PI) / 180;
-
-  const velocityX =
-    properties.launchSpeedMetersPerSecond * Math.cos(angleRadians);
-
-  const velocityY =
-    properties.launchSpeedMetersPerSecond * Math.sin(angleRadians);
-
+  const { linearMetersPerSecond } = launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees);
   const staticSurfaces = scene.bodies.filter((body): body is StaticBody => body.kind === "static");
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
-    // The projectile form edits moving circles, not moving boxes.
     if (body.id !== projectileId || body.kind !== "dynamic" || body.shape.kind !== "circle") {
       return body;
     }
@@ -242,17 +268,8 @@ export function updateProjectileInScene(
         radiusMeters: properties.radiusMeters,
       },
       massKilograms: properties.massKilograms,
-      material: {
-        ...body.material,
-        restitution: properties.restitution,
-      },
-      velocity: {
-        ...body.velocity,
-        linearMetersPerSecond: {
-          x: velocityX,
-          y: velocityY,
-        },
-      },
+      material: movingBodyMaterial(properties),
+      velocity: { ...body.velocity, linearMetersPerSecond },
     };
   });
 
@@ -263,6 +280,76 @@ export function updateProjectileInScene(
       bodies: updatedBodies,
     },
     entityId: projectileId,
+  };
+}
+// Moving box
+export interface MovingBoxPlacementProperties extends MovingBodyProperties {
+  readonly widthMeters: number;
+  readonly heightMeters: number;
+}
+
+export const DEFAULT_MOVING_BOX_PROPERTIES: MovingBoxPlacementProperties = {
+  massKilograms: 1,
+  widthMeters: 1,
+  heightMeters: 1,
+  launchSpeedMetersPerSecond: 0,
+  launchAngleDegrees: 0,
+  restitution: 0,
+  sticky: false,
+  ...FRICTIONLESS,
+};
+function createMovingBox(
+  id: string,
+  positionMeters: Vector2,
+  properties: MovingBoxPlacementProperties,
+): DynamicBoxBody {
+  return {
+    id,
+    kind: "dynamic",
+    shape: { kind: "box", widthMeters: properties.widthMeters, heightMeters: properties.heightMeters },
+    massKilograms: properties.massKilograms,
+    material: movingBodyMaterial(properties),
+    pose: {
+      positionMeters: { ...positionMeters },
+      angleRadians: 0,
+    },
+    velocity: launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees),
+  };
+}
+
+export function updateMovingBoxInScene(
+  scene: SceneDefinition,
+  boxId: string,
+  properties: MovingBoxPlacementProperties,
+): SceneDraftChange {
+  const { linearMetersPerSecond } = launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees);
+
+  const updatedBodies = scene.bodies.map<Body>((body) => {
+    if (body.id !== boxId || body.kind !== "dynamic" || body.shape.kind !== "box") {
+      return body;
+    }
+
+    // Keep the bottom face where it is, so a box on a surface grows upward instead of into it.
+    const heightChange = properties.heightMeters - body.shape.heightMeters;
+    const angle = body.pose.angleRadians;
+    const positionMeters = {
+      x: body.pose.positionMeters.x - Math.sin(angle) * heightChange / 2,
+      y: body.pose.positionMeters.y + Math.cos(angle) * heightChange / 2,
+    };
+
+    return {
+      ...body,
+      pose: { ...body.pose, positionMeters },
+      shape: { kind: "box", widthMeters: properties.widthMeters, heightMeters: properties.heightMeters },
+      massKilograms: properties.massKilograms,
+      material: movingBodyMaterial(properties),
+      velocity: { ...body.velocity, linearMetersPerSecond },
+    };
+  });
+
+  return {
+    scene: { ...scene, revision: scene.revision + 1, bodies: updatedBodies },
+    entityId: boxId,
   };
 }
 // Platform
@@ -334,6 +421,9 @@ export function placeEntityInScene(scene: SceneDefinition, request: PlacementReq
   switch (request.entityKind) {
     case "projectile":
       bodies = [...scene.bodies, createProjectile(id, request.positionMeters, request.projectileProperties)];
+      break;
+    case "box":
+      bodies = [...scene.bodies, createMovingBox(id, request.positionMeters, request.boxProperties)];
       break;
     case "platform":
       bodies = [...scene.bodies, createPlatform(id, request.positionMeters, request.platformProperties)];
