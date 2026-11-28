@@ -174,6 +174,8 @@ export function App() {
   const outlineToggleRef = useRef<HTMLButtonElement>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  // Where the editor sat before expanding, so it can grow from that spot.
+  const expandFromRef = useRef<DOMRect | null>(null);
   const labHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousPageRef = useRef<WorkspacePage>(activePage);
   const [viewportExpanded, setViewportExpanded] = useState(false);
@@ -224,6 +226,7 @@ export function App() {
       if (document.fullscreenElement === viewport) {
         await document.exitFullscreen();
       } else {
+        expandFromRef.current = viewport.getBoundingClientRect();
         await viewport.requestFullscreen();
       }
     } catch {
@@ -233,8 +236,20 @@ export function App() {
 
   useEffect(() => {
     function handleFullscreenChange(): void {
-      setViewportExpanded(viewportRef.current !== null && document.fullscreenElement === viewportRef.current);
+      const viewport = viewportRef.current;
+      const expanded = viewport !== null && document.fullscreenElement === viewport;
+      setViewportExpanded(expanded);
       setViewportError(null);
+
+      const from = expandFromRef.current;
+      expandFromRef.current = null;
+
+      // Reveal the full-size editor outward from where it sat; exiting needs no animation.
+      if (expanded && from !== null && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const to = viewport.getBoundingClientRect();
+        const inset = [from.top - to.top, to.right - from.right, to.bottom - from.bottom, from.left - to.left].map((side) => `${Math.max(0, side)}px`).join(" ");
+        viewport.animate([{ clipPath: `inset(${inset} round 12px)` }, { clipPath: "inset(0 round 0)" }], { duration: 320, easing: "cubic-bezier(.2, .7, .2, 1)" });
+      }
     }
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
@@ -878,7 +893,7 @@ export function App() {
               </section>
               <section className="measurement-dock" aria-label="Measurement dock">
                 <button className="measurement-toggle" type="button" aria-expanded={measurementsOpen} aria-controls="measurement-content" onClick={() => setMeasurementsOpen((open) => !open)}><Activity size={15} /><span>Measurements & events</span><ChevronDown size={14} /></button>
-                <div id="measurement-content" className="measurement-content" hidden={!measurementsOpen}><ObservationNotebook key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} /></div>
+                <div id="measurement-content" className="measurement-content" inert={!measurementsOpen}><ObservationNotebook key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} /></div>
               </section>
             </div>
             <div id="inspector-dock" className="inspector-dock" hidden={!inspectorOpen}>

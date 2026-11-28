@@ -284,9 +284,8 @@ export function mountLabRenderer(
   const notebook = createNotebookGrid();
   let paperTexture: Texture | undefined;
   let paper: TilingSprite | undefined;
-  const resizeObserver = new ResizeObserver(() => {
-    if (initialized && !disposed) requestRender();
-  });
+  // Draw before paint so a resized canvas is never shown blank.
+  const resizeObserver = new ResizeObserver(() => drawFrame());
 
   function getViewport(): ViewportTransform {
     const editorState = labStore.getState();
@@ -704,13 +703,13 @@ export function mountLabRenderer(
       backgroundHeight = height;
     }
 
-    const editorState = labStore.getState();
+    let editorState = labStore.getState();
 
     // A loaded demonstration waits for the actual visible canvas dimensions.
     if (editorState.pendingCameraView !== null) {
       const camera = fitCameraView(editorState.pendingCameraView, width, height);
       editorState.setCamera(camera.centerWorldMeters, camera.pixelsPerMeter);
-      return;
+      editorState = labStore.getState();
     }
 
     // Fit the first scene, a newly loaded scene, or a still-fitted view whose canvas changed size.
@@ -722,7 +721,7 @@ export function mountLabRenderer(
     if (!editorState.cameraInitialized || fitPending || (resized && stillFitted)) {
       fitPending = false;
       fitScene();
-      return;
+      editorState = labStore.getState();
     }
 
     // Apply editor choices without changing the physical snapshot.
@@ -1437,6 +1436,7 @@ export function mountLabRenderer(
       }
     });
     updateSnapshot(currentSnapshot);
+    drawFrame();
   };
 
   void initialize().catch((error: unknown) => {
