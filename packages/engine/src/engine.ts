@@ -1,10 +1,40 @@
-import type { Command, CommandPayload, NumericalProfile, ProjectileReadout, SceneDefinition, Snapshot, SnapshotBody, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import type {
+  Command,
+  CommandPayload,
+  NumericalProfile,
+  ProjectileReadout,
+  SceneDefinition,
+  Snapshot,
+  SnapshotBody,
+  SnapshotEvent,
+  TargetTrigger,
+  WeldOnImpactPair,
+} from "@eureka/contracts";
 
-import { cloneBodies, createMutableBody, describeBody, type MutableBodyState } from "./body-state.js";
-import { failure, type EngineFailure, type EngineResult, type EngineStatus } from "./diagnostics.js";
-import { collectInsideTargetPairs, refreshTargetMembership, simulateTick, type StepSettings } from "./stepping.js";
+import {
+  cloneBodies,
+  createMutableBody,
+  describeBody,
+  type MutableBodyState,
+} from "./body-state.js";
+import {
+  failure,
+  type EngineFailure,
+  type EngineResult,
+  type EngineStatus,
+} from "./diagnostics.js";
+import {
+  collectInsideTargetPairs,
+  refreshTargetMembership,
+  simulateTick,
+  type StepSettings,
+} from "./stepping.js";
 import type { ForceInteraction } from "./mechanics.js";
-import { validateBodyPlacements, validateCommand, validateScene } from "./validation.js";
+import {
+  validateBodyPlacements,
+  validateCommand,
+  validateScene,
+} from "./validation.js";
 
 export interface CommandAcceptance {
   readonly sequence: number;
@@ -36,6 +66,7 @@ type Environment = SceneDefinition["environment"];
 interface WorldState {
   bodies: MutableBodyState[];
   targets: TargetTrigger[];
+  weldOnImpactPairs: WeldOnImpactPair[];
   environment: Environment;
   interactions: Map<string, ForceInteraction>;
   insideTargetPairs: Set<string>;
@@ -49,8 +80,11 @@ interface AppliedChanges {
 
 // Build a finite public snapshot without exposing internal body or flight records.
 function makeSnapshot(
-  bodies: readonly MutableBodyState[], events: readonly SnapshotEvent[],
-  tick: number, fixedTimeStepSeconds: number, userInteractionWorkJoules: number
+  bodies: readonly MutableBodyState[],
+  events: readonly SnapshotEvent[],
+  tick: number,
+  fixedTimeStepSeconds: number,
+  userInteractionWorkJoules: number,
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -59,13 +93,18 @@ function makeSnapshot(
   // Reject an unrepresentable public time before accepting the proposed tick.
   if (!Number.isFinite(simulationTimeSeconds)) {
     return failure(
-      "NONFINITE_STATE", "simulationTimeSeconds",
-      `Tick ${tick} would expose a nonfinite simulation time.`
+      "NONFINITE_STATE",
+      "simulationTimeSeconds",
+      `Tick ${tick} would expose a nonfinite simulation time.`,
     );
   }
 
   if (!Number.isFinite(userInteractionWorkJoules)) {
-    return failure("NONFINITE_STATE", "userInteractionWorkJoules", `Tick ${tick} would expose nonfinite interaction work.`);
+    return failure(
+      "NONFINITE_STATE",
+      "userInteractionWorkJoules",
+      `Tick ${tick} would expose nonfinite interaction work.`,
+    );
   }
 
   for (const body of bodies) {
@@ -74,14 +113,18 @@ function makeSnapshot(
 
     // Contact response and all other updates must leave public body values finite.
     if (
-      !Number.isFinite(position.x) || !Number.isFinite(position.y) ||
+      !Number.isFinite(position.x) ||
+      !Number.isFinite(position.y) ||
       !Number.isFinite(body.pose.angleRadians) ||
-      !Number.isFinite(velocity.x) || !Number.isFinite(velocity.y) ||
+      !Number.isFinite(velocity.x) ||
+      !Number.isFinite(velocity.y) ||
       !Number.isFinite(body.velocity.angularRadiansPerSecond)
     ) {
       return failure(
-        "NONFINITE_STATE", "bodies",
-        `Tick ${tick} would expose nonfinite state for body "${body.id}".`, body.id
+        "NONFINITE_STATE",
+        "bodies",
+        `Tick ${tick} would expose nonfinite state for body "${body.id}".`,
+        body.id,
       );
     }
 
@@ -89,12 +132,12 @@ function makeSnapshot(
       id: body.id,
       pose: {
         positionMeters: { ...position },
-        angleRadians: body.pose.angleRadians
+        angleRadians: body.pose.angleRadians,
       },
       velocity: {
         linearMetersPerSecond: { ...velocity },
-        angularRadiansPerSecond: body.velocity.angularRadiansPerSecond
-      }
+        angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
+      },
     });
 
     if (body.kind === "static") {
@@ -108,14 +151,21 @@ function makeSnapshot(
       flightEndTimeSeconds = body.flight.firstContactTimeSeconds;
     }
 
-    const flightTimeSeconds = flightEndTimeSeconds - body.flight.launchTick * fixedTimeStepSeconds;
-    const horizontalDisplacementMeters = position.x - body.flight.launchPositionXMeters;
+    const flightTimeSeconds =
+      flightEndTimeSeconds - body.flight.launchTick * fixedTimeStepSeconds;
+    const horizontalDisplacementMeters =
+      position.x - body.flight.launchPositionXMeters;
 
     // Finite positions can still produce an overflowing displacement.
-    if (!Number.isFinite(flightTimeSeconds) || !Number.isFinite(horizontalDisplacementMeters)) {
+    if (
+      !Number.isFinite(flightTimeSeconds) ||
+      !Number.isFinite(horizontalDisplacementMeters)
+    ) {
       return failure(
-        "NONFINITE_STATE", "projectileReadouts",
-        `Tick ${tick} would expose a nonfinite readout for body "${body.id}".`, body.id
+        "NONFINITE_STATE",
+        "projectileReadouts",
+        `Tick ${tick} would expose a nonfinite readout for body "${body.id}".`,
+        body.id,
       );
     }
 
@@ -123,28 +173,30 @@ function makeSnapshot(
       bodyId: body.id,
       flightTimeSeconds,
       horizontalDisplacementMeters,
-      heightMeters: position.y
+      heightMeters: position.y,
     });
   }
 
   // Publish entity collections in stable ID order.
   snapshotBodies.sort((left, right) => left.id.localeCompare(right.id));
-  projectileReadouts.sort((left, right) => left.bodyId.localeCompare(right.bodyId));
+  projectileReadouts.sort((left, right) =>
+    left.bodyId.localeCompare(right.bodyId),
+  );
 
   return {
     ok: true,
     value: {
       contractVersion: 1,
       engineVersion: "0.0.0",
-      engineBuild: "projectile-interactions-v1",
+      engineBuild: "collision-state-v1",
       tick,
       simulationTimeSeconds,
       bodies: snapshotBodies,
       projectileReadouts,
       userInteractionWorkJoules,
       events: structuredClone(events),
-      diagnostics: []
-    }
+      diagnostics: [],
+    },
   };
 }
 
@@ -153,48 +205,72 @@ function copyTarget(target: TargetTrigger): TargetTrigger {
     id: target.id,
     kind: target.kind,
     shape: { ...target.shape },
-    pose: { positionMeters: { ...target.pose.positionMeters }, angleRadians: target.pose.angleRadians }
+    pose: {
+      positionMeters: { ...target.pose.positionMeters },
+      angleRadians: target.pose.angleRadians,
+    },
   };
 }
 
 function copyEnvironment(environment: Environment): Environment {
   return {
-    gravityMetersPerSecondSquared: { ...environment.gravityMetersPerSecondSquared },
-    linearDragKilogramsPerSecond: environment.linearDragKilogramsPerSecond
+    gravityMetersPerSecondSquared: {
+      ...environment.gravityMetersPerSecondSquared,
+    },
+    linearDragKilogramsPerSecond: environment.linearDragKilogramsPerSecond,
   };
 }
 
 function createWorld(scene: SceneDefinition): WorldState {
   const bodies = scene.bodies.map((body) => createMutableBody(body));
   const targets = scene.triggers.map(copyTarget);
+  const pairs =
+    scene.weldOnImpactPairs?.map((pair) => {
+      return { ...pair };
+    }) ?? [];
 
   return {
     bodies,
     targets,
+    weldOnImpactPairs: pairs,
     environment: copyEnvironment(scene.environment),
     interactions: new Map(),
-    insideTargetPairs: collectInsideTargetPairs(bodies, targets)
+    insideTargetPairs: collectInsideTargetPairs(bodies, targets),
   };
 }
 
 function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
-  return left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
+  return (
+    left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
     left.substeps === right.substeps &&
-    left.restitutionSpeedThresholdMetersPerSecond === right.restitutionSpeedThresholdMetersPerSecond &&
+    left.restitutionSpeedThresholdMetersPerSecond ===
+      right.restitutionSpeedThresholdMetersPerSecond &&
     left.scales.lengthMeters === right.scales.lengthMeters &&
     left.scales.massKilograms === right.scales.massKilograms &&
-    left.scales.timeSeconds === right.scales.timeSeconds;
+    left.scales.timeSeconds === right.scales.timeSeconds
+  );
 }
 
 // Inputs this engine build does not simulate yet.
-function findUnsupportedFeature(scene: SceneDefinition): EngineFailure | undefined {
+function findUnsupportedFeature(
+  scene: SceneDefinition,
+): EngineFailure | undefined {
   if ((scene.sinusoidalForces?.length ?? 0) > 0) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", "sinusoidalForces", "This engine build does not yet evaluate scheduled sinusoidal forces.");
+    return failure(
+      "UNSUPPORTED_SCENE_FEATURE",
+      "sinusoidalForces",
+      "This engine build does not yet evaluate scheduled sinusoidal forces.",
+    );
   }
 
   for (const [bodyIndex, body] of scene.bodies.entries()) {
     if (body.kind === "dynamic" && body.shape.kind !== "circle") {
-      return failure("UNSUPPORTED_SCENE_FEATURE", `bodies[${bodyIndex}].shape`, "This engine build supports moving circles only.", body.id);
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        `bodies[${bodyIndex}].shape`,
+        "This engine build supports moving circles only.",
+        body.id,
+      );
     }
   }
 
@@ -218,11 +294,18 @@ function referencedEntityId(payload: CommandPayload): string | undefined {
 }
 
 function hasEntity(world: WorldState, id: string): boolean {
-  return world.bodies.some((body) => body.id === id) || world.targets.some((target) => target.id === id);
+  return (
+    world.bodies.some((body) => body.id === id) ||
+    world.targets.some((target) => target.id === id)
+  );
 }
 
 // Check a command's references against a world without changing it.
-function findReferenceFailure(payload: CommandPayload, world: WorldState, defaultForceUsable: boolean): EngineFailure | undefined {
+function findReferenceFailure(
+  payload: CommandPayload,
+  world: WorldState,
+  defaultForceUsable: boolean,
+): EngineFailure | undefined {
   switch (payload.kind) {
     case "endForceInteraction":
     case "setEnvironment":
@@ -230,22 +313,43 @@ function findReferenceFailure(payload: CommandPayload, world: WorldState, defaul
 
     case "addEntity":
       if (hasEntity(world, payload.entity.id)) {
-        return failure("DUPLICATE_ENTITY_ID", "payload.entity.id", `Entity ID "${payload.entity.id}" already exists.`, payload.entity.id);
+        return failure(
+          "DUPLICATE_ENTITY_ID",
+          "payload.entity.id",
+          `Entity ID "${payload.entity.id}" already exists.`,
+          payload.entity.id,
+        );
       }
 
-      return payload.entity.kind === "dynamic" && payload.entity.shape.kind !== "circle"
-        ? failure("UNSUPPORTED_SCENE_FEATURE", "payload.entity.shape", "This engine build supports moving circles only.", payload.entity.id)
+      return payload.entity.kind === "dynamic" &&
+        payload.entity.shape.kind !== "circle"
+        ? failure(
+            "UNSUPPORTED_SCENE_FEATURE",
+            "payload.entity.shape",
+            "This engine build supports moving circles only.",
+            payload.entity.id,
+          )
         : undefined;
 
     case "removeEntity":
       return hasEntity(world, payload.entityId)
         ? undefined
-        : failure("UNKNOWN_ENTITY_ID", "payload.entityId", `Entity "${payload.entityId}" does not exist.`, payload.entityId);
+        : failure(
+            "UNKNOWN_ENTITY_ID",
+            "payload.entityId",
+            `Entity "${payload.entityId}" does not exist.`,
+            payload.entityId,
+          );
 
     case "editTarget":
       return world.targets.some((target) => target.id === payload.targetId)
         ? undefined
-        : failure("UNKNOWN_ENTITY_ID", "payload.targetId", `Target "${payload.targetId}" does not exist.`, payload.targetId);
+        : failure(
+            "UNKNOWN_ENTITY_ID",
+            "payload.targetId",
+            `Target "${payload.targetId}" does not exist.`,
+            payload.targetId,
+          );
 
     default:
       break;
@@ -255,36 +359,73 @@ function findReferenceFailure(payload: CommandPayload, world: WorldState, defaul
   const targetBody = world.bodies.find((body) => body.id === bodyId);
 
   if (targetBody === undefined) {
-    return failure("UNKNOWN_ENTITY_ID", "payload.bodyId", `Body "${bodyId}" does not exist.`, bodyId);
+    return failure(
+      "UNKNOWN_ENTITY_ID",
+      "payload.bodyId",
+      `Body "${bodyId}" does not exist.`,
+      bodyId,
+    );
   }
 
   if (
     targetBody.kind === "static" &&
-    (payload.kind === "launchBody" || payload.kind === "setForceInteraction" ||
-      (payload.kind === "editBody" && (payload.changes.massKilograms !== undefined || payload.changes.velocity !== undefined)))
+    (payload.kind === "launchBody" ||
+      payload.kind === "setForceInteraction" ||
+      (payload.kind === "editBody" &&
+        (payload.changes.massKilograms !== undefined ||
+          payload.changes.velocity !== undefined)))
   ) {
-    return failure("INVALID_BODY_KIND", "payload.bodyId", "This command requires a dynamic body.", targetBody.id);
+    return failure(
+      "INVALID_BODY_KIND",
+      "payload.bodyId",
+      "This command requires a dynamic body.",
+      targetBody.id,
+    );
   }
 
-  if (payload.kind === "editBody" && payload.changes.shape !== undefined && payload.changes.shape.kind !== targetBody.shape.kind) {
-    return failure("INVALID_BODY_KIND", "payload.changes.shape", "The shape must match the body's kind.", targetBody.id);
+  if (
+    payload.kind === "editBody" &&
+    payload.changes.shape !== undefined &&
+    payload.changes.shape.kind !== targetBody.shape.kind
+  ) {
+    return failure(
+      "INVALID_BODY_KIND",
+      "payload.changes.shape",
+      "The shape must match the body's kind.",
+      targetBody.id,
+    );
   }
 
-  if (payload.kind === "setForceInteraction" && payload.maximumForceNewtons === undefined && !defaultForceUsable) {
-    return failure("OUT_OF_RANGE", "payload.maximumForceNewtons", "The scene-scale default is not positive and finite; supply an explicit force limit.", bodyId);
+  if (
+    payload.kind === "setForceInteraction" &&
+    payload.maximumForceNewtons === undefined &&
+    !defaultForceUsable
+  ) {
+    return failure(
+      "OUT_OF_RANGE",
+      "payload.maximumForceNewtons",
+      "The scene-scale default is not positive and finite; supply an explicit force limit.",
+      bodyId,
+    );
   }
 
   return undefined;
 }
 
-function applyBodyCommand(command: Command, world: WorldState, changes: AppliedChanges): void {
+function applyBodyCommand(
+  command: Command,
+  world: WorldState,
+  changes: AppliedChanges,
+): void {
   const payload = command.payload;
 
   if (payload.kind !== "editBody" && payload.kind !== "launchBody") {
     return;
   }
 
-  const body = world.bodies.find((candidate) => candidate.id === payload.bodyId);
+  const body = world.bodies.find(
+    (candidate) => candidate.id === payload.bodyId,
+  );
 
   if (body === undefined) {
     return;
@@ -294,14 +435,14 @@ function applyBodyCommand(command: Command, world: WorldState, changes: AppliedC
     body.pose.positionMeters = { ...payload.positionMeters };
     body.velocity = {
       linearMetersPerSecond: { ...payload.velocity.linearMetersPerSecond },
-      angularRadiansPerSecond: payload.velocity.angularRadiansPerSecond
+      angularRadiansPerSecond: payload.velocity.angularRadiansPerSecond,
     };
     // An explicit launch starts a new measurement interval.
     if (body.kind === "dynamic") {
       body.flight = {
         launchTick: command.targetTick,
         launchPositionXMeters: payload.positionMeters.x,
-        firstContactTimeSeconds: undefined
+        firstContactTimeSeconds: undefined,
       };
     }
     changes.placed.add(body.id);
@@ -319,27 +460,29 @@ function applyBodyCommand(command: Command, world: WorldState, changes: AppliedC
   if (payload.changes.pose !== undefined) {
     body.pose = {
       positionMeters: { ...payload.changes.pose.positionMeters },
-      angleRadians: payload.changes.pose.angleRadians
+      angleRadians: payload.changes.pose.angleRadians,
     };
     changes.placed.add(body.id);
   }
 
   if (payload.changes.velocity !== undefined) {
     body.velocity = {
-      linearMetersPerSecond: { ...payload.changes.velocity.linearMetersPerSecond },
-      angularRadiansPerSecond: payload.changes.velocity.angularRadiansPerSecond
+      linearMetersPerSecond: {
+        ...payload.changes.velocity.linearMetersPerSecond,
+      },
+      angularRadiansPerSecond: payload.changes.velocity.angularRadiansPerSecond,
     };
   }
 
   const shape = payload.changes.shape;
 
   if (shape !== undefined) {
-    if (body.kind === "dynamic" && shape.kind === "circle") {
+    if (body.kind === "dynamic") {
       body.shape = { ...shape };
-    } else if (body.kind === "static" && shape.kind === "box") {
+    } else if (shape.kind === "box") {
+      //static
       body.shape = { ...shape };
     }
-
     changes.placed.add(body.id);
     changes.membership.add(body.id);
   }
@@ -363,13 +506,17 @@ class EngineInstance implements Engine {
   constructor(scene: SceneDefinition) {
     this.#scene = structuredClone(scene);
     const scales = scene.numericalProfile.scales;
-    let defaultMaximumForce = 100 * scales.massKilograms * scales.lengthMeters / scales.timeSeconds ** 2;
+    let defaultMaximumForce =
+      (100 * scales.massKilograms * scales.lengthMeters) /
+      scales.timeSeconds ** 2;
 
     // Recover a representable default when only an intermediate product overflowed.
     if (!Number.isFinite(defaultMaximumForce) || defaultMaximumForce <= 0) {
       defaultMaximumForce = Math.exp(
-        Math.log(100) + Math.log(scales.massKilograms) + Math.log(scales.lengthMeters) -
-        2 * Math.log(scales.timeSeconds)
+        Math.log(100) +
+          Math.log(scales.massKilograms) +
+          Math.log(scales.lengthMeters) -
+          2 * Math.log(scales.timeSeconds),
       );
     }
 
@@ -402,22 +549,37 @@ class EngineInstance implements Engine {
     }
 
     if (this.#acceptedCommandIds.has(command.id)) {
-      return failure("DUPLICATE_COMMAND_ID", "id", "Command ID has already been accepted.");
+      return failure(
+        "DUPLICATE_COMMAND_ID",
+        "id",
+        "Command ID has already been accepted.",
+      );
     }
 
     if (command.targetTick < this.#tick) {
-      return failure("PAST_TARGET_TICK", "targetTick", "Command target tick is earlier than the current tick.");
+      return failure(
+        "PAST_TARGET_TICK",
+        "targetTick",
+        "Command target tick is earlier than the current tick.",
+      );
     }
 
     // A command for the current boundary is tried on a copy with the commands already due there.
     if (command.targetTick === this.#tick) {
-      const projection = this.#applyCommands(this.#copyWorld(), [...this.#dueCommands(), command]);
+      const projection = this.#applyCommands(this.#copyWorld(), [
+        ...this.#dueCommands(),
+        command,
+      ]);
 
       if (!projection.ok) {
         return projection;
       }
     } else {
-      const referenceFailure = findReferenceFailure(command.payload, this.#world, this.#defaultForceUsable());
+      const referenceFailure = findReferenceFailure(
+        command.payload,
+        this.#world,
+        this.#defaultForceUsable(),
+      );
 
       if (referenceFailure !== undefined) {
         return referenceFailure;
@@ -426,10 +588,14 @@ class EngineInstance implements Engine {
 
     const queued = {
       command: structuredClone(command),
-      sequence: this.#nextSequence
+      sequence: this.#nextSequence,
     };
     this.#pendingCommands.push(queued);
-    this.#pendingCommands.sort((left, right) => left.command.targetTick - right.command.targetTick || left.sequence - right.sequence);
+    this.#pendingCommands.sort(
+      (left, right) =>
+        left.command.targetTick - right.command.targetTick ||
+        left.sequence - right.sequence,
+    );
     this.#acceptedCommandIds.add(command.id);
     this.#nextSequence += 1;
 
@@ -445,7 +611,11 @@ class EngineInstance implements Engine {
     }
 
     if (!Number.isSafeInteger(tickCount) || tickCount < 0) {
-      return failure("INVALID_ADVANCE_COUNT", "tickCount", "Tick count must be a nonnegative safe integer.");
+      return failure(
+        "INVALID_ADVANCE_COUNT",
+        "tickCount",
+        "Tick count must be a nonnegative safe integer.",
+      );
     }
 
     for (let stepIndex = 0; stepIndex < tickCount; stepIndex += 1) {
@@ -456,7 +626,14 @@ class EngineInstance implements Engine {
         return applied;
       }
 
-      const step = simulateTick(draft.bodies, draft.insideTargetPairs, this.#tick, this.#stepSettings(draft), draft.interactions, this.#userInteractionWorkJoules);
+      const step = simulateTick(
+        draft.bodies,
+        draft.insideTargetPairs,
+        this.#tick,
+        this.#stepSettings(draft),
+        draft.interactions,
+        this.#userInteractionWorkJoules,
+      );
 
       if (!step.ok) {
         return step;
@@ -464,8 +641,11 @@ class EngineInstance implements Engine {
 
       // Validate the observations before committing the proposed physical state.
       const nextSnapshot = makeSnapshot(
-        draft.bodies, step.value.events, this.#tick + 1, this.#scene.numericalProfile.fixedTimeStepSeconds,
-        step.value.userInteractionWorkJoules
+        draft.bodies,
+        step.value.events,
+        this.#tick + 1,
+        this.#scene.numericalProfile.fixedTimeStepSeconds,
+        step.value.userInteractionWorkJoules,
       );
 
       if (!nextSnapshot.ok) {
@@ -483,7 +663,10 @@ class EngineInstance implements Engine {
       // Later commands for a removed entity have nothing left to act on.
       this.#pendingCommands = this.#pendingCommands.filter((queued) => {
         const referencedId = referencedEntityId(queued.command.payload);
-        return queued.command.targetTick !== this.#tick && (referencedId === undefined || !removedIds.has(referencedId));
+        return (
+          queued.command.targetTick !== this.#tick &&
+          (referencedId === undefined || !removedIds.has(referencedId))
+        );
       });
       this.#tick += 1;
       this.#borrowedSnapshot = nextSnapshot.value;
@@ -502,8 +685,11 @@ class EngineInstance implements Engine {
 
     if (this.#borrowedSnapshot === undefined) {
       const snapshot = makeSnapshot(
-        this.#world.bodies, this.#currentEvents, this.#tick, this.#scene.numericalProfile.fixedTimeStepSeconds,
-        this.#userInteractionWorkJoules
+        this.#world.bodies,
+        this.#currentEvents,
+        this.#tick,
+        this.#scene.numericalProfile.fixedTimeStepSeconds,
+        this.#userInteractionWorkJoules,
       );
 
       if (!snapshot.ok) {
@@ -534,9 +720,10 @@ class EngineInstance implements Engine {
       return disposedFailure;
     }
 
-    const bodyIds = new Set(this.#world.bodies.map((body) => body.id));
-    // A pair whose body was removed during the run no longer applies.
-    const weldOnImpactPairs = this.#scene.weldOnImpactPairs?.filter((pair) => bodyIds.has(pair.bodyAId) && bodyIds.has(pair.bodyBId));
+    const weldOnImpactPairs =
+      this.#scene.weldOnImpactPairs === undefined
+        ? undefined
+        : this.#world.weldOnImpactPairs;
 
     return {
       ok: true,
@@ -548,9 +735,11 @@ class EngineInstance implements Engine {
         numericalProfile: structuredClone(this.#scene.numericalProfile),
         environment: copyEnvironment(this.#world.environment),
         bodies: this.#world.bodies.map(describeBody),
-        ...(weldOnImpactPairs === undefined ? {} : { weldOnImpactPairs: structuredClone(weldOnImpactPairs) }),
-        triggers: this.#world.targets.map(copyTarget)
-      }
+        ...(weldOnImpactPairs === undefined
+          ? {}
+          : { weldOnImpactPairs: structuredClone(weldOnImpactPairs) }),
+        triggers: this.#world.targets.map(copyTarget),
+      },
     };
   }
 
@@ -562,7 +751,11 @@ class EngineInstance implements Engine {
     }
 
     if (this.#tick !== 0 || this.#pendingCommands.length > 0) {
-      return failure("RUN_IN_PROGRESS", "tick", "The starting scene can change only at tick 0 with no queued commands; reset first.");
+      return failure(
+        "RUN_IN_PROGRESS",
+        "tick",
+        "The starting scene can change only at tick 0 with no queued commands; reset first.",
+      );
     }
 
     const validation = validateScene(scene);
@@ -578,15 +771,27 @@ class EngineInstance implements Engine {
     }
 
     if (scene.id !== this.#scene.id) {
-      return failure("SOURCE_CHANGED", "id", "A different scene needs a new engine.");
+      return failure(
+        "SOURCE_CHANGED",
+        "id",
+        "A different scene needs a new engine.",
+      );
     }
 
     if (scene.seed !== this.#scene.seed) {
-      return failure("SOURCE_CHANGED", "seed", "A different seed needs a new engine.");
+      return failure(
+        "SOURCE_CHANGED",
+        "seed",
+        "A different seed needs a new engine.",
+      );
     }
 
     if (!sameProfile(scene.numericalProfile, this.#scene.numericalProfile)) {
-      return failure("SOURCE_CHANGED", "numericalProfile", "A different numerical profile needs a new engine.");
+      return failure(
+        "SOURCE_CHANGED",
+        "numericalProfile",
+        "A different numerical profile needs a new engine.",
+      );
     }
 
     this.#scene = structuredClone(scene);
@@ -639,36 +844,57 @@ class EngineInstance implements Engine {
       bodies: cloneBodies(this.#world.bodies),
       // Targets and the environment are replaced, never changed in place, so sharing them is safe.
       targets: [...this.#world.targets],
+      weldOnImpactPairs: [...this.#world.weldOnImpactPairs],
       environment: this.#world.environment,
       interactions: new Map(this.#world.interactions),
-      insideTargetPairs: new Set(this.#world.insideTargetPairs)
+      insideTargetPairs: new Set(this.#world.insideTargetPairs),
     };
   }
 
   #dueCommands(): Command[] {
-    return this.#pendingCommands.filter((queued) => queued.command.targetTick === this.#tick).map((queued) => queued.command);
+    return this.#pendingCommands
+      .filter((queued) => queued.command.targetTick === this.#tick)
+      .map((queued) => queued.command);
   }
 
   #defaultForceUsable(): boolean {
-    return Number.isFinite(this.#defaultMaximumForceNewtons) && this.#defaultMaximumForceNewtons > 0;
+    return (
+      Number.isFinite(this.#defaultMaximumForceNewtons) &&
+      this.#defaultMaximumForceNewtons > 0
+    );
   }
 
   #stepSettings(world: WorldState): StepSettings {
     return {
       fixedTimeStepSeconds: this.#scene.numericalProfile.fixedTimeStepSeconds,
       substepCount: this.#scene.numericalProfile.substeps,
-      gravityMetersPerSecondSquared: world.environment.gravityMetersPerSecondSquared,
-      linearDragKilogramsPerSecond: world.environment.linearDragKilogramsPerSecond,
-      targets: [...world.targets].sort((left, right) => left.id.localeCompare(right.id))
+      gravityMetersPerSecondSquared:
+        world.environment.gravityMetersPerSecondSquared,
+      linearDragKilogramsPerSecond:
+        world.environment.linearDragKilogramsPerSecond,
+      targets: [...world.targets].sort((left, right) =>
+        left.id.localeCompare(right.id),
+      ),
     };
   }
 
   // Apply commands in order to a draft world; returns the removed IDs, or the first failure.
-  #applyCommands(world: WorldState, commands: readonly Command[]): EngineResult<ReadonlySet<string>> {
-    const changes: AppliedChanges = { placed: new Set(), membership: new Set(), removed: new Set() };
+  #applyCommands(
+    world: WorldState,
+    commands: readonly Command[],
+  ): EngineResult<ReadonlySet<string>> {
+    const changes: AppliedChanges = {
+      placed: new Set(),
+      membership: new Set(),
+      removed: new Set(),
+    };
 
     for (const command of commands) {
-      const referenceFailure = findReferenceFailure(command.payload, world, this.#defaultForceUsable());
+      const referenceFailure = findReferenceFailure(
+        command.payload,
+        world,
+        this.#defaultForceUsable(),
+      );
 
       if (referenceFailure !== undefined) {
         return referenceFailure;
@@ -678,7 +904,10 @@ class EngineInstance implements Engine {
     }
 
     if (changes.placed.size > 0) {
-      const placementFailure = validateBodyPlacements(world.bodies, changes.placed);
+      const placementFailure = validateBodyPlacements(
+        world.bodies.map(describeBody), //reads public scene bodies
+        changes.placed,
+      );
 
       if (placementFailure !== undefined) {
         return placementFailure;
@@ -686,20 +915,30 @@ class EngineInstance implements Engine {
     }
 
     if (changes.membership.size > 0) {
-      refreshTargetMembership(world.insideTargetPairs, world.bodies, world.targets, changes.membership);
+      refreshTargetMembership(
+        world.insideTargetPairs,
+        world.bodies,
+        world.targets,
+        changes.membership,
+      );
     }
 
     return { ok: true, value: changes.removed };
   }
 
-  #applyCommand(command: Command, world: WorldState, changes: AppliedChanges): void {
+  #applyCommand(
+    command: Command,
+    world: WorldState,
+    changes: AppliedChanges,
+  ): void {
     const payload = command.payload;
 
     switch (payload.kind) {
       case "setForceInteraction":
         world.interactions.set(payload.interactionId, {
           ...payload,
-          maximumForceNewtons: payload.maximumForceNewtons ?? this.#defaultMaximumForceNewtons
+          maximumForceNewtons:
+            payload.maximumForceNewtons ?? this.#defaultMaximumForceNewtons,
         });
         return;
 
@@ -729,6 +968,9 @@ class EngineInstance implements Engine {
         const id = payload.entityId;
         world.bodies = world.bodies.filter((body) => body.id !== id);
         world.targets = world.targets.filter((target) => target.id !== id);
+        world.weldOnImpactPairs = world.weldOnImpactPairs.filter(
+          (pair) => !(pair.bodyAId === id || pair.bodyBId === id),
+        );
 
         for (const [interactionId, interaction] of world.interactions) {
           if (interaction.bodyId === id) {
@@ -742,7 +984,9 @@ class EngineInstance implements Engine {
       }
 
       case "editTarget": {
-        const index = world.targets.findIndex((target) => target.id === payload.targetId);
+        const index = world.targets.findIndex(
+          (target) => target.id === payload.targetId,
+        );
         const current = world.targets[index];
 
         if (current === undefined) {
@@ -752,7 +996,7 @@ class EngineInstance implements Engine {
         world.targets[index] = copyTarget({
           ...current,
           pose: payload.changes.pose ?? current.pose,
-          shape: payload.changes.shape ?? current.shape
+          shape: payload.changes.shape ?? current.shape,
         });
         changes.membership.add(current.id);
         return;
@@ -781,5 +1025,10 @@ export function createEngine(scene: SceneDefinition): EngineResult<Engine> {
     return validation;
   }
 
-  return findUnsupportedFeature(scene) ?? { ok: true, value: new EngineInstance(scene) };
+  return (
+    findUnsupportedFeature(scene) ?? {
+      ok: true,
+      value: new EngineInstance(scene),
+    }
+  );
 }
