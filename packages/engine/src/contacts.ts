@@ -1,5 +1,12 @@
 // Calculate contact between a circular projectile and static ground, walls, or ramps.
-import type { Body, StaticBody, Vector2, TargetTrigger } from "@eureka/contracts";
+import type {
+  Body,
+  StaticBody,
+  Vector2,
+  TargetTrigger,
+  BoxShape,
+  Pose,
+} from "@eureka/contracts";
 
 const CONTACT_TOLERANCE_METERS = 1e-10;
 
@@ -14,14 +21,55 @@ export interface SurfaceContactGeometry {
   readonly pointMeters: Vector2;
   readonly normal: Vector2;
 }
+export interface BoxState {
+  readonly pose: Pose;
+  readonly shape: BoxShape;
+}
 export interface InitialSurfaceOverlap {
   readonly bodyIndex: number;
   readonly bodyId: string;
   readonly surfaceBodyId: string;
 }
+// Find the gap, contact point, and A-to-B normal between two circles.
+export function circleCircleContactGeometry(
+  a: MovingCircleState,
+  b: MovingCircleState,
+): SurfaceContactGeometry {
+  const offsetX = b.positionMeters.x - a.positionMeters.x;
+  const offsetY = b.positionMeters.y - a.positionMeters.y;
+  const centreDistance = Math.hypot(offsetX, offsetY);
 
-// Find the gap, closest contact point, and direction pointing away from the static body.
-export function surfaceContactGeometry(circle: MovingCircleState, surface: StaticBody): SurfaceContactGeometry {
+  // Unit normal from A to B.
+  let normalX: number;
+  let normalY: number;
+  if (centreDistance === 0) {
+    normalX = 1;
+    normalY = 0;
+  } else {
+    normalX = offsetX / centreDistance;
+    normalY = offsetY / centreDistance;
+  }
+
+  // Gap between the two edges.
+  const clearanceMeters = centreDistance - a.radiusMeters - b.radiusMeters;
+
+  // Contact point: start at A's centre and walk along the normal.
+  const walkMeters = a.radiusMeters + clearanceMeters / 2;
+
+  return {
+    clearanceMeters,
+    pointMeters: {
+      x: a.positionMeters.x + normalX * walkMeters,
+      y: a.positionMeters.y + normalY * walkMeters,
+    },
+    normal: { x: normalX, y: normalY },
+  };
+}
+// Find the gap, closest contact point, and direction pointing from any box (static or moving) toward the circle.
+export function surfaceContactGeometry(
+  circle: MovingCircleState,
+  surface: BoxState,
+): SurfaceContactGeometry {
   const cosine = Math.cos(surface.pose.angleRadians);
   const sine = Math.sin(surface.pose.angleRadians);
   const offsetX = circle.positionMeters.x - surface.pose.positionMeters.x;
@@ -71,18 +119,27 @@ export function surfaceContactGeometry(circle: MovingCircleState, surface: Stati
   return {
     clearanceMeters: signedCentreDistance - circle.radiusMeters,
     pointMeters: {
-      x: surface.pose.positionMeters.x + cosine * pointLocalX - sine * pointLocalY,
-      y: surface.pose.positionMeters.y + sine * pointLocalX + cosine * pointLocalY
+      x:
+        surface.pose.positionMeters.x +
+        cosine * pointLocalX -
+        sine * pointLocalY,
+      y:
+        surface.pose.positionMeters.y +
+        sine * pointLocalX +
+        cosine * pointLocalY,
     },
     normal: {
       x: cosine * normalLocalX - sine * normalLocalY,
-      y: sine * normalLocalX + cosine * normalLocalY
-    }
+      y: sine * normalLocalX + cosine * normalLocalY,
+    },
   };
 }
 
 // Find the first projectile whose starting position overlaps a static body; with changedIds, only pairs involving a changed body.
-export function findInitialSurfaceOverlap(bodies: readonly Body[], changedIds?: ReadonlySet<string>): InitialSurfaceOverlap | undefined {
+export function findInitialSurfaceOverlap(
+  bodies: readonly Body[],
+  changedIds?: ReadonlySet<string>,
+): InitialSurfaceOverlap | undefined {
   const surfaces = bodies
     .filter((body): body is StaticBody => body.kind === "static")
     .sort((left, right) => left.id.localeCompare(right.id));
@@ -97,11 +154,15 @@ export function findInitialSurfaceOverlap(bodies: readonly Body[], changedIds?: 
     const circle: MovingCircleState = {
       id: body.id,
       radiusMeters: body.shape.radiusMeters,
-      positionMeters: body.pose.positionMeters
+      positionMeters: body.pose.positionMeters,
     };
 
     for (const surface of surfaces) {
-      if (changedIds !== undefined && !changedIds.has(body.id) && !changedIds.has(surface.id)) {
+      if (
+        changedIds !== undefined &&
+        !changedIds.has(body.id) &&
+        !changedIds.has(surface.id)
+      ) {
         continue;
       }
 
@@ -111,7 +172,7 @@ export function findInitialSurfaceOverlap(bodies: readonly Body[], changedIds?: 
         return {
           bodyIndex,
           bodyId: body.id,
-          surfaceBodyId: surface.id
+          surfaceBodyId: surface.id,
         };
       }
     }
@@ -143,7 +204,7 @@ const SWEEP_BISECTION_ITERATIONS = 48;
 function findFirstTouchTime(
   durationSeconds: number,
   maximumSpeedMetersPerSecond: number,
-  clearanceAtTime: (timeSeconds: number) => number
+  clearanceAtTime: (timeSeconds: number) => number,
 ): number | undefined {
   let lowerTimeSeconds = 0;
   let lowerClearanceMeters = clearanceAtTime(0);
@@ -165,11 +226,11 @@ function findFirstTouchTime(
     const safeAdvanceSeconds = Math.max(
       (lowerClearanceMeters - CONTACT_TOLERANCE_METERS) /
         maximumSpeedMetersPerSecond,
-      SWEEP_TIME_TOLERANCE_SECONDS
+      SWEEP_TIME_TOLERANCE_SECONDS,
     );
     const upperTimeSeconds = Math.min(
       durationSeconds,
-      lowerTimeSeconds + safeAdvanceSeconds
+      lowerTimeSeconds + safeAdvanceSeconds,
     );
     const upperClearanceMeters = clearanceAtTime(upperTimeSeconds);
 
@@ -212,18 +273,25 @@ function findFirstTouchTime(
 }
 
 // Positive clearance means separated; zero is exact tangency.
-function targetClearanceMeters(circle: MovingCircleState, target: TargetTrigger, positionMeters: Vector2): number {
+function targetClearanceMeters(
+  circle: MovingCircleState,
+  target: TargetTrigger,
+  positionMeters: Vector2,
+): number {
   return (
     Math.hypot(
       positionMeters.x - target.pose.positionMeters.x,
-      positionMeters.y - target.pose.positionMeters.y
+      positionMeters.y - target.pose.positionMeters.y,
     ) -
     (circle.radiusMeters + target.shape.radiusMeters)
   );
 }
 
 // Tracks whether a pair is already overlapping so entry fires only once.
-export function isCircleInsideTarget(circle: MovingCircleState, target: TargetTrigger): boolean {
+export function isCircleInsideTarget(
+  circle: MovingCircleState,
+  target: TargetTrigger,
+): boolean {
   return (
     targetClearanceMeters(circle, target, circle.positionMeters) <=
     CONTACT_TOLERANCE_METERS
@@ -236,26 +304,22 @@ export function findTargetEntryCandidate(
   target: TargetTrigger,
   durationSeconds: number,
   positionAtTime: (timeSeconds: number) => Vector2,
-  maximumSpeedMetersPerSecond: number
+  maximumSpeedMetersPerSecond: number,
 ): TargetEntryCandidate | undefined {
   const timeOffsetSeconds = findFirstTouchTime(
     durationSeconds,
     maximumSpeedMetersPerSecond,
     (timeSeconds) =>
-      targetClearanceMeters(
-        circle,
-        target,
-        positionAtTime(timeSeconds)
-      )
+      targetClearanceMeters(circle, target, positionAtTime(timeSeconds)),
   );
 
   return timeOffsetSeconds === undefined
     ? undefined
     : {
-      timeOffsetSeconds,
-      bodyId: circle.id,
-      targetId: target.id
-    };
+        timeOffsetSeconds,
+        bodyId: circle.id,
+        targetId: target.id,
+      };
 }
 
 // Find the first contact with a finite rotated static body.
@@ -264,7 +328,7 @@ export function findStaticContactCandidate(
   surface: StaticBody,
   durationSeconds: number,
   positionAtTime: (timeSeconds: number) => Vector2,
-  maximumSpeedMetersPerSecond: number
+  maximumSpeedMetersPerSecond: number,
 ): StaticContactCandidate | undefined {
   const timeOffsetSeconds = findFirstTouchTime(
     durationSeconds,
@@ -273,10 +337,10 @@ export function findStaticContactCandidate(
       surfaceContactGeometry(
         {
           ...circle,
-          positionMeters: positionAtTime(timeSeconds)
+          positionMeters: positionAtTime(timeSeconds),
         },
-        surface
-      ).clearanceMeters
+        surface,
+      ).clearanceMeters,
   );
 
   if (timeOffsetSeconds === undefined) {
@@ -286,9 +350,9 @@ export function findStaticContactCandidate(
   const geometry = surfaceContactGeometry(
     {
       ...circle,
-      positionMeters: positionAtTime(timeOffsetSeconds)
+      positionMeters: positionAtTime(timeOffsetSeconds),
     },
-    surface
+    surface,
   );
 
   return {
@@ -296,7 +360,7 @@ export function findStaticContactCandidate(
     bodyId: circle.id,
     surfaceBodyId: surface.id,
     pointMeters: geometry.pointMeters,
-    normal: geometry.normal
+    normal: geometry.normal,
   };
 }
 
@@ -305,25 +369,183 @@ export function resolveStaticContactVelocity(
   velocityMetersPerSecond: Vector2,
   normal: Vector2,
   projectileRestitution: number,
-  surfaceRestitution: number
+  surfaceRestitution: number,
 ): Vector2 {
   const normalSpeed =
-    velocityMetersPerSecond.x * normal.x +
-    velocityMetersPerSecond.y * normal.y;
+    velocityMetersPerSecond.x * normal.x + velocityMetersPerSecond.y * normal.y;
 
   if (normalSpeed >= 0) {
     return { ...velocityMetersPerSecond };
   }
 
-  const restitution = Math.min(
-    projectileRestitution,
-    surfaceRestitution
-  );
+  const restitution = Math.min(projectileRestitution, surfaceRestitution);
   const normalSpeedChange = -(1 + restitution) * normalSpeed;
 
   return {
     x: velocityMetersPerSecond.x + normalSpeedChange * normal.x,
-    y: velocityMetersPerSecond.y + normalSpeedChange * normal.y
+    y: velocityMetersPerSecond.y + normalSpeedChange * normal.y,
   };
 }
+// Return a box's four world-space corners, counter-clockwise from bottom-left.
+function boxCorners(box: BoxState): Vector2[] {
+  const cosine = Math.cos(box.pose.angleRadians);
+  const sine = Math.sin(box.pose.angleRadians);
+  const halfWidth = box.shape.widthMeters / 2;
+  const halfHeight = box.shape.heightMeters / 2;
+  const centre = box.pose.positionMeters;
 
+  const localCorners = [
+    { x: -halfWidth, y: -halfHeight },
+    { x: halfWidth, y: -halfHeight },
+    { x: halfWidth, y: halfHeight },
+    { x: -halfWidth, y: halfHeight },
+  ];
+
+  // Rotate each corner by the box angle, then move it to the box centre.
+  return localCorners.map((corner) => ({
+    x: centre.x + cosine * corner.x - sine * corner.y,
+    y: centre.y + sine * corner.x + cosine * corner.y,
+  }));
+}
+
+// A box's two edge normals: its rotated "right" and "up" directions (already unit length).
+function boxAxes(box: BoxState): Vector2[] {
+  const cosine = Math.cos(box.pose.angleRadians);
+  const sine = Math.sin(box.pose.angleRadians);
+  return [
+    { x: cosine, y: sine },
+    { x: -sine, y: cosine },
+  ];
+}
+
+// The shadow of a box on one axis: the smallest and largest corner positions along it.
+function projectBox(
+  corners: Vector2[],
+  axis: Vector2,
+): { min: number; max: number } {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const corner of corners) {
+    const value = axis.x * corner.x + axis.y * corner.y;
+    min = Math.min(min, value);
+    max = Math.max(max, value);
+  }
+  return { min, max };
+}
+
+// Positive: the two shadows overlap by that much. Negative: there is a gap.
+function intervalOverlap(
+  a: { min: number; max: number },
+  b: { min: number; max: number },
+): number {
+  return Math.min(a.max, b.max) - Math.max(a.min, b.min);
+}
+
+// Result of the box/box test: contact direction (A to B), overlap depth, and which box owns that face.
+export interface BoxBoxOverlap {
+  readonly normal: Vector2;
+  readonly depthMeters: number;
+  readonly referenceIsA: boolean;
+}
+
+// Separating axis test for two boxes; undefined means they are not touching.
+export function findBoxBoxOverlap(
+  a: BoxState,
+  b: BoxState,
+): BoxBoxOverlap | undefined {
+  const cornersA = boxCorners(a);
+  const cornersB = boxCorners(b);
+
+  // A's two axes first, then B's, in a fixed order so ties pick the same axis every run.
+  const allAxes = [...boxAxes(a), ...boxAxes(b)];
+
+  let bestOverlap = Infinity;
+  let bestAxis: Vector2 = { x: 1, y: 0 };
+  let bestAxisIndex = 0;
+
+  for (let axisIndex = 0; axisIndex < allAxes.length; axisIndex += 1) {
+    const axis = allAxes[axisIndex]!;
+    const overlap = intervalOverlap(
+      projectBox(cornersA, axis),
+      projectBox(cornersB, axis),
+    );
+
+    // A gap on any axis means the boxes are apart; the tolerance keeps exactly-touching boxes in contact.
+    if (overlap < -CONTACT_TOLERANCE_METERS) {
+      return undefined;
+    }
+
+    // The smallest overlap is the side where they really touch; "<" keeps the earlier axis on a tie.
+    if (overlap < bestOverlap) {
+      bestOverlap = overlap;
+      bestAxis = axis;
+      bestAxisIndex = axisIndex;
+    }
+  }
+
+  // Flip the axis if needed so the normal points from A's centre toward B's centre.
+  const towardBX = b.pose.positionMeters.x - a.pose.positionMeters.x;
+  const towardBY = b.pose.positionMeters.y - a.pose.positionMeters.y;
+  let normal = bestAxis;
+  if (bestAxis.x * towardBX + bestAxis.y * towardBY < 0) {
+    normal = { x: -bestAxis.x, y: -bestAxis.y };
+  }
+
+  // Axes 0 and 1 came from A; axes 2 and 3 came from B.
+  return { normal, depthMeters: bestOverlap, referenceIsA: bestAxisIndex < 2 };
+}
+
+// Where two boxes touch: one point (corner on a face) or two (flat side on flat side).
+export interface BoxBoxContact {
+  readonly normal: Vector2; // A to B, from findBoxBoxOverlap
+  readonly depthMeters: number; // how much they overlap
+  readonly points: Vector2[];
+}
+
+// Find the corners of each box that touch the other box; undefined means not touching.
+export function boxBoxContact(
+  a: BoxState,
+  b: BoxState,
+): BoxBoxContact | undefined {
+  // even if they are touching using SAT
+  const overlap = findBoxBoxOverlap(a, b);
+  if (overlap === undefined) {
+    return undefined;
+  }
+
+  const points: Vector2[] = [];
+
+  // Add a corner if it touches the other box and is not already in the list.
+  const addTouchingCorners = (cornerBox: BoxState, otherBox: BoxState) => {
+    for (const corner of boxCorners(cornerBox)) {
+      // A corner is a circle with radius 0.
+      const clearance = surfaceContactGeometry(
+        { id: "", radiusMeters: 0, positionMeters: corner },
+        otherBox,
+      ).clearanceMeters;
+
+      // Floating above the other box: not a contact point.
+      if (clearance > CONTACT_TOLERANCE_METERS) {
+        continue;
+      }
+      // Same spot as a point we already have like if two equal boxes are stacked
+      const alreadyHave = points.some(
+        (point) =>
+          Math.hypot(point.x - corner.x, point.y - corner.y) <=
+          CONTACT_TOLERANCE_METERS,
+      );
+      if (!alreadyHave) {
+        points.push(corner);
+      }
+    }
+  };
+
+  // Both directions, A first so the order is the same every run.
+  addTouchingCorners(a, b);
+  addTouchingCorners(b, a);
+
+  if (points.length === 0) {
+    return undefined;
+  }
+  return { normal: overlap.normal, depthMeters: overlap.depthMeters, points };
+}
