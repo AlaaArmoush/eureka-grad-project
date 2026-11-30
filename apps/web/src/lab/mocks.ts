@@ -3,6 +3,7 @@
 // how they appear on screen without running the physics engine.
 
 import type { Diagnostic, SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { RecordedCollision } from "./collision-readings.js";
 
 export interface LabMock {
   readonly scene: SceneDefinition;
@@ -160,9 +161,9 @@ function createFlightSnapshot(tick: number): Snapshot {
       INITIAL_HEIGHT_METERS +
       INITIAL_VELOCITY_METERS_PER_SECOND.y * simulationTimeSeconds +
       0.5 *
-        GRAVITY_METERS_PER_SECOND_SQUARED.y *
-        simulationTimeSeconds *
-        simulationTimeSeconds,
+      GRAVITY_METERS_PER_SECOND_SQUARED.y *
+      simulationTimeSeconds *
+      simulationTimeSeconds,
   };
 
   const projectileVelocityMetersPerSecond = {
@@ -183,23 +184,23 @@ function createFlightSnapshot(tick: number): Snapshot {
       pose:
         body.id === "projectile"
           ? {
-              positionMeters: projectilePositionMeters,
-              angleRadians: 0,
-            }
+            positionMeters: projectilePositionMeters,
+            angleRadians: 0,
+          }
           : {
-              positionMeters: { ...body.pose.positionMeters },
-              angleRadians: body.pose.angleRadians,
-            },
+            positionMeters: { ...body.pose.positionMeters },
+            angleRadians: body.pose.angleRadians,
+          },
       velocity:
         body.id === "projectile"
           ? {
-              linearMetersPerSecond: projectileVelocityMetersPerSecond,
-              angularRadiansPerSecond: 0,
-            }
+            linearMetersPerSecond: projectileVelocityMetersPerSecond,
+            angularRadiansPerSecond: 0,
+          }
           : {
-              linearMetersPerSecond: { x: 0, y: 0 },
-              angularRadiansPerSecond: 0,
-            },
+            linearMetersPerSecond: { x: 0, y: 0 },
+            angularRadiansPerSecond: 0,
+          },
     })),
     projectileReadouts: [
       {
@@ -233,3 +234,45 @@ export const PROJECTILE_LAB_MOCK = {
   trailSnapshots: projectileTrailSnapshots,
   invalidInputDiagnostic,
 } as const satisfies LabMock;
+
+const halfBounceMaterial = { restitution: 0.5 } as const;
+
+export const HEAD_ON_COLLISION_MOCK = {
+  bodies: [
+    {
+      id: "receiver",
+      kind: "dynamic",
+      shape: { kind: "circle", radiusMeters: 0.5 },
+      massKilograms: 1,
+      material: halfBounceMaterial,
+      pose: { positionMeters: { x: 3, y: 0 }, angleRadians: 0 },
+      velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
+    },
+    {
+      id: "striker",
+      kind: "dynamic",
+      shape: { kind: "circle", radiusMeters: 0.5 },
+      massKilograms: 2,
+      material: halfBounceMaterial,
+      pose: { positionMeters: { x: 2, y: 0 }, angleRadians: 0 },
+      velocity: { linearMetersPerSecond: { x: 4, y: 0 }, angularRadiansPerSecond: 0 },
+    },
+  ],
+  contact: {
+    id: "head-on-half-bounce",
+    tick: 30,
+    timeSeconds: 0.5,
+    bodyAId: "receiver",
+    bodyBId: "striker",
+    // The balls touch halfway between their centres; the normal points from the receiver to the striker.
+    pointMeters: { x: 2.5, y: 0 },
+    normal: { x: -1, y: 0 },
+    normalImpulseNewtonSeconds: 4,
+    tangentImpulseNewtonSeconds: 0,
+    bodyAVelocityBefore: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
+    bodyBVelocityBefore: { linearMetersPerSecond: { x: 4, y: 0 }, angularRadiansPerSecond: 0 },
+    bodyAVelocityAfter: { linearMetersPerSecond: { x: 4, y: 0 }, angularRadiansPerSecond: 0 },
+    bodyBVelocityAfter: { linearMetersPerSecond: { x: 2, y: 0 }, angularRadiansPerSecond: 0 },
+  },
+  losses: { restitutionLossJoules: 4, frictionLossJoules: 0, weldLossJoules: 0 },
+} as const satisfies RecordedCollision;
