@@ -66,7 +66,6 @@
   --series-b: #b3611a;
   --font-sans: "Eureka Plex Sans", sans-serif;
   --font-mono: "Eureka Plex Mono", monospace;
-  --canvas-height: 380px;
   --ease-out: cubic-bezier(.2, .7, .2, 1);
   --on-accent: #fff;
   font-family: var(--font-sans);
@@ -136,24 +135,28 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .workspace-breadcrumb strong { color: var(--text); font-weight: 500; }
 .crumb-link { padding: 2px 4px; margin: 0 -4px; border: 0; border-radius: 4px; background: transparent; color: var(--text-3); font: inherit; cursor: pointer; }
 .crumb-link:hover { background: var(--bg-3); color: var(--text); }
-.lab-shell { padding: 0 18px; }
+.lab-shell { padding: 0 18px 28px; }
 .count-badge { display: inline-block; padding: 3px 6px; border: 1px solid var(--line-2); border-radius: 4px; color: var(--text-3); background: var(--bg-0); font-size: 11px; white-space: nowrap; }
 .count-badge { font-family: var(--font-mono); }
 .tool-btn { display: inline-flex; justify-content: center; align-items: center; gap: 6px; min-width: 29px; min-height: 29px; padding: 5px 7px; border: 1px solid transparent; border-radius: 4px; background: transparent; color: var(--text-3); font-size: 12px; }
 .tool-btn:hover { background: var(--bg-3); color: var(--text); }
 .tool-btn[aria-pressed="true"] { color: var(--accent); border-color: var(--accent-line); background: var(--accent-dim); }
 .topbar-actions { display: flex; align-items: center; gap: 8px; margin-left: auto; }
-/* Closed docks ease their column to 0 so the canvas glides. */
-.lab-layout { --scene-width: 196px; --inspector-width: 270px; --scene-column: 0px; --inspector-column: calc(var(--inspector-width) + 12px); position: relative; display: grid; grid-template-columns: var(--scene-column) minmax(0, 1fr) var(--inspector-column); align-items: start; gap: 0; transition: grid-template-columns 280ms var(--ease-out); }
+/* The canvas is about a screen tall, less the top bar, the playback bar and a peek of the measurements; the page scrolls for the rest. */
+.lab-layout { --scene-width: 196px; --inspector-width: 270px; --scene-column: 0px; --inspector-column: calc(var(--inspector-width) + 12px); --canvas-height: clamp(380px, calc(100dvh - 290px), 1000px); }
+/* Scene, canvas column and inspector in one row; closed docks ease their column to 0 so the canvas glides. */
+.lab-top { position: relative; display: grid; grid-template-columns: var(--scene-column) minmax(0, 1fr) var(--inspector-column); align-items: stretch; transition: grid-template-columns 280ms var(--ease-out); }
 .lab-layout.scene-open { --scene-column: calc(var(--scene-width) + 12px); }
 .lab-layout.inspector-closed { --inspector-column: 0px; }
 .scene-dock { grid-column: 1; grid-row: 1; justify-self: start; width: var(--scene-width); }
 .inspector-dock { grid-column: 3; grid-row: 1; justify-self: end; width: var(--inspector-width); }
-.workbench-column { grid-column: 2; grid-row: 1; position: relative; z-index: 1; display: grid; gap: 0; min-width: 0; container: workbench / inline-size; }
+/* The playback bar and the canvas; this column alone sets the row's height. */
+.workbench-column { grid-column: 2; grid-row: 1; position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; container: workbench / inline-size; }
 .panel-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 41px; padding: 8px 12px; border-bottom: 1px solid var(--line); background: var(--bg-2); }
 .panel-heading h2 { display: flex; align-items: center; gap: 8px; margin: 0; font-size: 12px; font-weight: 500; color: var(--text-2); }
 .panel-heading > span { font-size: 11px; color: var(--text-3); overflow-wrap: anywhere; }
-.scene-dock { display: flex; flex-direction: column; min-width: 0; height: var(--scene-dock-height, calc(var(--canvas-height) + 166px)); border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+/* contain: size stops a dock's contents from growing the row: both docks match the canvas column's height and scroll inside. */
+.scene-dock { display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
 .scene-dock-tabs { display: grid; grid-template-columns: 1fr 1fr 22px; gap: 4px; padding: 9px; border-bottom: 1px solid var(--line); background: var(--bg-0); border-radius: 8px 8px 0 0; }
 .scene-dock-tabs button { display: flex; align-items: center; justify-content: center; gap: 6px; padding: 7px 4px; border: 1px solid transparent; border-radius: 4px; color: var(--text-3); background: transparent; font-size: 12px; }
 .scene-dock-tabs button[aria-pressed="true"] { border-color: var(--line); color: var(--accent); background: var(--bg-2); }
@@ -201,15 +204,14 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .tools > li:nth-child(3) .object-tool-button > svg { color: #a28335; }
 .tools > li:nth-child(4) .object-tool-button > svg { color: #527e66; }
 .placement-submenu { position: absolute; left: calc(100% + 12px); bottom: 12px; z-index: 8; width: 255px; max-height: min(570px, 75dvh); overflow-y: auto; display: grid; gap: 11px; margin: 0; padding: 17px; color: var(--text); background: var(--bg-2); border: 1px solid var(--line-2); border-radius: 8px; box-shadow: 0 12px 40px #0005; }
-.canvas { min-width: 0; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 7px 7px; background: var(--bg-2); overflow: clip; }
+.canvas { display: flex; flex: none; height: var(--canvas-height); min-width: 0; border: 1px solid var(--line); border-top: 0; border-radius: 0 0 7px 7px; background: var(--bg-2); overflow: clip; }
 .viewport-actions { display: flex; align-items: center; gap: 6px; }
 .playback-bar .viewport-actions { gap: 2px; }
 .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
 @container workbench (max-width: 900px) { .playback-bar .viewport-actions .tool-label { display: none; } }
 .playback-bar .viewport-actions .tool-btn { border-color: transparent; background: transparent; }
 .playback-bar .viewport-actions .tool-btn:hover:enabled { background: var(--bg-3); }
-.canvas-workbench { display: block; }
-.canvas-page { position: relative; min-width: 0; background: #fff3d7; color-scheme: light; container-type: inline-size; }
+.canvas-page { position: relative; flex: 1; min-width: 0; min-height: 0; background: #fff3d7; color-scheme: light; container-type: inline-size; }
 .canvas-heading { position: absolute; z-index: 2; top: 16px; left: 20px; right: 16px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; pointer-events: none; }
 .canvas-tools { max-width: 100%; pointer-events: auto; }
 .canvas-tool-group { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
@@ -222,7 +224,8 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .zoom-form { display: flex; align-items: center; color: var(--text-2); font: 11px var(--font-mono); }
 .zoom-form input { width: 43px; min-width: 0; padding: 5px 2px; border: 0; border-radius: 3px; background: transparent; color: inherit; font: inherit; text-align: right; }
 .zoom-error { max-width: 240px; margin: 4px 0 0; padding: 7px; border: 1px solid #bb9484; border-radius: 4px; color: #8e362b; background: #f5ece0; font-size: 11px; }
-[data-pixi-host] { width: 100%; height: var(--canvas-height); overflow: hidden; }
+/* Pixi fills the page box exactly; its resize observer redraws at every new size. */
+[data-pixi-host] { position: absolute; inset: 0; overflow: hidden; }
 [data-pixi-host] canvas { display: block; touch-action: none; }
 .canvas-empty { position: absolute; inset: 0; z-index: 2; display: grid; place-content: center; justify-items: center; gap: 10px; pointer-events: none; }
 .canvas-empty p { margin: 0; padding: 8px 14px; border: 1px solid var(--line-2); border-radius: 6px; background: var(--bg-1); color: var(--text-2); font-size: 12px; box-shadow: 0 4px 14px rgb(0 0 0 / 0.12); }
@@ -236,11 +239,10 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 @keyframes notice-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .canvas-notice button { flex: none; display: inline-flex; padding: 2px; border: 0; border-radius: 3px; background: transparent; color: var(--text-3); cursor: pointer; }
 .canvas-notice button:hover { color: var(--text); background: var(--bg-3); }
-.lab-layout:fullscreen { --canvas-height: max(340px, calc(100dvh - 170px)); width: 100%; height: 100%; padding: 12px; overflow-y: auto; background: var(--bg-1); }
+/* Expanded, the canvas fills the screen and the measurements are one scroll below it. */
+.lab-layout:fullscreen { --canvas-height: max(340px, calc(100dvh - 90px)); width: 100%; height: 100%; padding: 12px; overflow-y: auto; background: var(--bg-1); }
 .lab-layout::backdrop { background: var(--bg-1); }
-.lab-layout:fullscreen .scene-dock { height: calc(100dvh - 24px); }
-.lab-layout:fullscreen .inspector-dock { max-height: calc(100dvh - 24px); overflow-y: auto; }
-.playback-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 16px; min-height: 50px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px 7px 0 0; background: var(--bg-2); color: var(--text-3); font-size: 12px; }
+.playback-bar { display: flex; flex: none; align-items: center; flex-wrap: wrap; gap: 10px 16px; min-height: 50px; padding: 9px 10px; border: 1px solid var(--line); border-radius: 7px 7px 0 0; background: var(--bg-2); color: var(--text-3); font-size: 12px; }
 .transport-controls { display: flex; align-items: center; gap: 5px; }
 .playback-action { display: flex; }
 .playback-bar button, .playback-bar select { display: inline-flex; align-items: center; justify-content: center; gap: 7px; min-height: 30px; padding: 5px 8px; border: 1px solid var(--line); border-radius: 4px; color: var(--text-2); background: var(--bg-2); font-size: 12px; }
@@ -259,8 +261,9 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .transport-readouts > span { display: flex; align-items: baseline; gap: 8px; }
 .transport-readouts b { color: var(--text); font: 12px var(--font-mono); font-variant-numeric: tabular-nums; }
 .transport-readouts small { color: var(--text-3); font: inherit; }
-.inspector-dock { min-width: 0; }
-.scene-inspector { min-width: 0; overflow: hidden; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
+/* The inspector card fills the dock's height and scrolls its own contents. */
+.inspector-dock { display: flex; flex-direction: column; min-width: 0; min-height: 0; contain: size; }
+.scene-inspector { flex: 1 1 auto; min-width: 0; min-height: 0; overflow-x: hidden; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; background: var(--bg-2); }
 .scene-inspector > .panel-heading { min-height: 47px; }
 .inspector-tabs { display: grid; grid-template-columns: 1fr 1fr; gap: 4px; padding: 9px; border-bottom: 1px solid var(--line); background: var(--bg-0); }
 .inspector-tabs button { display: flex; align-items: center; justify-content: center; gap: 7px; padding: 8px 4px; border: 1px solid transparent; border-radius: 4px; color: var(--text-3); background: transparent; font-size: 12px; }
@@ -332,53 +335,80 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .gravity-direction { grid-column: 1 / -1; }
 .gravity-direction summary { color: var(--text-2); font-size: 12px; cursor: pointer; }
 .gravity-direction label { margin-top: 9px; }
-.measurement-dock { margin-top: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; overflow: hidden; background: var(--bg-2); container-type: inline-size; display: grid; grid-template-rows: auto 1fr; transition: grid-template-rows 280ms var(--ease-out), background-color 220ms, border-color 220ms; }
-.measurement-toggle { display: flex; align-items: center; gap: 8px; width: 100%; padding: 12px; border: 0; color: var(--text-2); background: var(--bg-2); text-align: left; font-size: 12px; font-weight: 500; }
-.measurement-toggle:hover { background: var(--bg-3); }
-.measurement-toggle > svg:first-child { color: var(--accent); }
-.measurement-toggle > svg:last-child { margin-left: auto; transition: transform 140ms; }
-.measurement-toggle[aria-expanded="false"] > svg:last-child { transform: rotate(-90deg); }
-.measurement-dock:has(> .measurement-toggle[aria-expanded="false"]) { grid-template-rows: auto 0fr; }
-.measurement-content { min-height: 0; overflow: hidden; transition: opacity 200ms var(--ease-out), visibility 0s; }
-.measurement-content[inert] { opacity: 0; visibility: hidden; transition: opacity 200ms var(--ease-out), visibility 0s 280ms; }
-.measurement-content { border-top: 1px solid var(--line); }
-.observation-notebook .panel-heading { min-height: 33px; padding: 9px 12px 0; border: 0; background: transparent; }
-.observation-notebook .panel-heading h2 { font-size: 11px; color: var(--text-3); }
-.observation-notebook .panel-heading > span { font-size: 11px; }
-.notebook-values { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px 0; margin: 0; padding: 16px 0; }
+/* Measurements: full width under the lab, one tab per measuring tool and one tool open at a time. It grows with its contents and the page scrolls. */
+.measurement-drawer { margin-top: 12px; min-width: 0; border: 1px solid var(--line); border-radius: 7px; background: var(--bg-2); container-type: inline-size; }
+.drawer-strip { display: flex; align-items: stretch; gap: 8px; height: 40px; padding: 0 4px 0 6px; }
+.measurement-drawer.is-open .drawer-strip { border-bottom: 1px solid var(--line); }
+.drawer-tabs { display: flex; align-items: stretch; gap: 2px; min-width: 0; overflow-x: auto; scrollbar-width: none; }
+.drawer-tabs button { position: relative; display: inline-flex; align-items: center; gap: 7px; padding: 0 12px; border: 0; background: transparent; color: var(--text-3); font-size: 12.5px; white-space: nowrap; }
+.drawer-tabs button:hover { color: var(--text); }
+.drawer-tabs button:focus-visible { outline-offset: -3px; }
+.measurement-drawer.is-open .drawer-tabs button[aria-selected="true"] { color: var(--accent); }
+.measurement-drawer.is-open .drawer-tabs button[aria-selected="true"]::after { content: ""; position: absolute; right: 8px; bottom: 0; left: 8px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); }
+.drawer-tabs .count-badge { padding: 1px 5px; font-size: 10.5px; }
+.drawer-tabs .is-alert, .drawer-tabs .is-alert .count-badge { border-color: var(--red); color: var(--red); }
+.drawer-toggle { align-self: center; margin-left: auto; }
+/* A floor height keeps switching between short and long tools from jumping the page. */
+.drawer-body { min-height: 140px; }
+.instrument-empty { margin: 0; padding: 14px 12px; color: var(--text-3); font-size: 12px; }
+
+/* Readouts: the selected object's six values; cqi sizes the numbers to the drawer's width. */
+.notebook-caption { margin: 0; padding: 10px 12px 0; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; }
+.notebook-values { display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 14px 0; margin: 0; padding: 12px 0; }
 .notebook-values > div { min-width: 0; padding: 0 12px; border-right: 1px solid var(--line); }
 .notebook-values > div:last-child { border: 0; }
-.notebook-values dt { margin-bottom: 10px; color: var(--text-3); font-size: 12px; }
-.notebook-values dd { margin: 0 0 6px; color: var(--text); font: 400 clamp(12px, 1.05vw, 18px)/1.3 var(--font-mono); overflow-wrap: anywhere; }
+.notebook-values dt { margin-bottom: 8px; color: var(--text-3); font-size: 12px; }
+.notebook-values dd { margin: 0 0 5px; color: var(--text); font: 400 clamp(14px, 1.6cqi, 20px)/1.3 var(--font-mono); overflow-wrap: anywhere; }
 .notebook-values small { margin-left: 4px; color: var(--text-3); font-size: 10.5px; white-space: nowrap; }
 .notebook-values div > span { color: var(--text-3); font: 10.5px var(--font-mono); }
-.event-notebook { border-top: 1px solid var(--line); }
-.event-notebook summary { padding: 11px 12px; color: var(--text-2); cursor: pointer; font-size: 12px; }
-.event-notebook .count-badge { margin-left: 6px; padding: 1px 5px; font-size: 10.5px; }
-.event-list { margin: 0; padding: 0 12px; list-style: none; }
-.event-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 0; border-top: 1px solid var(--line); font-size: 11px; }
-.event-list strong { display: block; font-weight: 500; }
-.event-list span { display: block; margin-top: 6px; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; }
-.event-list time { color: var(--text-2); white-space: nowrap; font: 11px var(--font-mono); }
-.panel-empty { padding: 0 12px 10px; color: var(--text-3); font-size: 11px; }
-.lab-diagnostics { padding: 12px; border-top: 1px solid var(--line); color: var(--red); font-size: 11px; }
-.lab-diagnostics h2 { margin: 0; font-size: 12px; }
 
-/* Give the taller desktop canvas room without pushing measurement values below the fold. */
-@media (min-width: 901px) {
-  .scene-inspector { min-height: var(--scene-dock-height, calc(var(--canvas-height) + 166px)); }
-  .lab-layout:fullscreen .scene-inspector { min-height: calc(100dvh - 24px); }
+/* Events: the run's reported events for the selection. */
+.event-log { padding: 0 12px 4px; }
+.event-log .instrument-empty { padding-inline: 0; }
+.event-list { margin: 0; padding: 0; list-style: none; }
+.event-list li { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 11px 0; border-top: 1px solid var(--line); font-size: 11px; }
+.event-list li:first-child { border-top: 0; }
+.event-list strong { display: block; font-weight: 500; }
+.event-list span { display: block; margin-top: 5px; color: var(--text-3); font-size: 11px; overflow-wrap: anywhere; }
+.event-list time { color: var(--text-2); white-space: nowrap; font: 11px var(--font-mono); }
+
+/* Collisions: the impact list beside the chosen impact's before/after table. */
+.collisions-panel { display: grid; grid-template-columns: minmax(170px, 230px) minmax(0, 1fr); align-items: start; }
+.impact-list { display: grid; align-content: start; align-self: stretch; gap: 4px; margin: 0; padding: 8px; border-right: 1px solid var(--line); list-style: none; }
+.impact-list button { display: grid; gap: 4px; width: 100%; padding: 8px 9px; border: 1px solid transparent; border-radius: 7px; background: transparent; color: var(--text); text-align: left; font-size: 12px; }
+.impact-list button:hover { background: var(--bg-3); }
+.impact-list button[aria-pressed="true"] { border-color: var(--accent-line); background: var(--accent-wash); color: var(--accent); }
+.impact-list strong { font-weight: 500; overflow-wrap: anywhere; }
+.impact-list span { color: var(--text-3); font: 11px var(--font-mono); }
+.collision-inspector { min-width: 0; padding: 11px 12px; font-size: 11px; }
+.collision-inspector h3 { margin: 0 0 6px; color: var(--text-2); font-size: 12px; font-weight: 500; }
+.collision-inspector p { margin: 0 0 8px; color: var(--text-3); overflow-wrap: anywhere; }
+.collision-scroll { margin-bottom: 8px; overflow-x: auto; }
+.collision-table { width: 100%; border-collapse: collapse; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
+.collision-table th, .collision-table td { padding: 5px 8px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }
+.collision-table thead th { color: var(--text-2); font: 500 11px var(--font-sans); }
+.collision-table th[scope="row"] { color: var(--text-2); font: 11px var(--font-sans); text-align: left; }
+.collision-table small { color: var(--text-3); font-size: 10px; }
+
+/* Notes: the engine's problems with the displayed tick. */
+.lab-diagnostics { display: grid; gap: 8px; margin: 0; padding: 12px 12px 12px 30px; color: var(--red); font-size: 12px; line-height: 1.5; }
+
+@container (max-width: 760px) {
+  .notebook-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+  .notebook-values > div:nth-child(3n) { border: 0; }
 }
+@container (max-width: 640px) {
+  .collisions-panel { grid-template-columns: minmax(0, 1fr); }
+  .impact-list { display: flex; overflow-x: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  .impact-list button { width: max-content; }
+}
+@container (max-width: 360px) {
+  .notebook-values small { display: block; margin: 5px 0 0; }
+}
+
 @media (min-width: 701px) {
   .workspace-topbar { height: 45px; }
   .playback-bar { min-height: 42px; padding: 5px 10px; }
-  .measurement-dock { margin-top: 8px; }
-  .measurement-toggle { padding: 9px 12px; }
-  .measurement-dock .observation-notebook .panel-heading { min-height: 29px; padding-top: 5px; }
-  .measurement-dock .notebook-values { padding: 8px 0; }
-  .measurement-dock .notebook-values dt { margin-bottom: 6px; }
-  .measurement-dock .notebook-values dd { margin-bottom: 4px; }
-  .measurement-dock .event-notebook summary { padding: 9px 12px; }
 }
 
 @container (max-width: 600px) {
@@ -387,34 +417,21 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
   .canvas-tool-group { gap: 1px; }
   .toolbar-divider { display: none; }
 }
-@container (max-width: 700px) {
-  .measurement-dock .notebook-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .measurement-dock .notebook-values > div:nth-child(3n) { border: 0; }
-  .measurement-dock .notebook-values dd { font-size: 16px; }
-}
-@container (max-width: 350px) {
-  .measurement-dock .notebook-values dd { font-size: 14px; }
-  .measurement-dock .notebook-values small { display: block; margin: 5px 0 0; }
-}
-
 @media (min-width: 1800px) {
   .lab-layout { --scene-width: 220px; --inspector-width: 300px; }
-  .lab-shell { padding: 0 24px; }
-  .notebook-values dd { font-size: 20px; }
+  .lab-shell { padding: 0 24px 32px; }
 }
 @media (max-width: 1250px) {
   .lab-layout { --scene-width: 175px; --inspector-width: 240px; }
-  .lab-shell { padding: 0 12px; }
+  .lab-shell { padding: 0 12px 24px; }
   .canvas-heading { left: 14px; right: 12px; }
   .playback-bar { gap: 9px; }
   .transport-readouts { gap: 10px; }
-  .notebook-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .notebook-values > div:nth-child(3n) { border: 0; }
-  .notebook-values dd { font-size: 16px; }
 }
+/* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
 @media (max-width: 1100px) {
   .lab-layout.scene-open { --scene-column: 0px; }
-  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; left: 0; width: 220px; box-shadow: 8px 12px 35px #0005; }
+  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: 220px; box-shadow: 8px 12px 35px #0005; }
 }
 @media (max-width: 900px) {
   .eureka-app.navigation-open { grid-template-columns: 60px minmax(0, 1fr); }
@@ -423,17 +440,14 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
   .navigation-backdrop { position: fixed; inset: 0; z-index: 20; display: block; border: 0; background: #23363466; animation: fade-in 220ms var(--ease-out); }
   .navigation-open .site-rail { animation: slide-in-left 240ms var(--ease-out); }
   .lab-layout, .lab-layout.scene-open { --scene-column: 0px; --inspector-column: 0px; }
-  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; width: min(300px, 100%); max-height: min(680px, calc(100dvh - 24px)); overflow-y: auto; border-radius: 8px; box-shadow: -8px 12px 35px #23363433; }
+  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(300px, 100%); border-radius: 8px; box-shadow: -8px 12px 35px #23363433; }
   .scene-inspector { max-width: 100%; }
   .properties { max-width: none; }
-  .notebook-values { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-  .notebook-values > div:nth-child(3n) { border-right: 1px solid var(--line); }
-  .notebook-values > div:last-child { border: 0; }
-  .notebook-values dd { font-size: 15px; }
 }
 @media (max-width: 700px) {
-  :root { --canvas-height: max(430px, 57dvh); }
   .eureka-app, .eureka-app.navigation-open { grid-template-columns: 48px minmax(0, 1fr); }
+  .lab-shell { padding-bottom: 20px; }
+  .lab-layout { --canvas-height: max(430px, 57dvh); }
   .site-rail nav { padding: 16px 5px; gap: 12px; }
   .rail-link { min-height: 35px; }
   .workspace-topbar { padding: 0 14px; gap: 16px; }
@@ -442,16 +456,13 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
   .viewport-actions .tool-label { display: none; }
   .viewport-actions { gap: 2px; }
   .viewport-actions .tool-btn { padding: 5px; }
-  .scene-dock { position: absolute; z-index: 7; top: 0; left: 0; width: min(240px, 100%); height: 560px; box-shadow: 8px 12px 35px #0005; }
+  .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(240px, 100%); box-shadow: 8px 12px 35px #0005; }
   .scene-dock .placement-submenu { position: fixed; top: 90px; bottom: auto; left: 70px; width: min(280px, calc(100vw - 88px)); max-height: calc(100dvh - 120px); }
   .lab-layout:fullscreen .scene-dock .placement-submenu { left: 12px; width: min(280px, calc(100vw - 24px)); }
   .canvas-heading { top: 12px; left: 12px; }
   .playback-bar { padding: 8px; }
   .transport-readouts { width: 100%; margin-left: 0; justify-content: space-between; }
   .playback-status { margin-left: auto; }
-  .notebook-values { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .notebook-values > div:nth-child(3n) { border: 0; }
-  .notebook-values dd { font-size: 14px; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; scroll-behavior: auto !important; }
@@ -660,13 +671,13 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 
 /* Softer panels to match the controls: 12 px corners everywhere, larger squircles where supported.
    The Run bar and the canvas form one frame, so only its outer corners round; the tab strip follows the scene panel's top. */
-.scene-dock, .scene-inspector, .measurement-dock, .placement-submenu, .canvas-toolbar { border-radius: 12px; }
+.scene-dock, .scene-inspector, .measurement-drawer, .placement-submenu, .canvas-toolbar { border-radius: 12px; }
 .scene-dock-tabs { border-radius: 11px 11px 0 0; }
 .playback-bar { border-radius: 12px 12px 0 0; }
 .canvas { border-radius: 0 0 12px 12px; }
 .canvas-notice, .canvas-empty p { border-radius: 9px; }
 @supports (corner-shape: squircle) {
-  .scene-dock, .scene-inspector, .measurement-dock, .placement-submenu, .canvas-toolbar { border-radius: 18px; corner-shape: squircle; }
+  .scene-dock, .scene-inspector, .measurement-drawer, .placement-submenu, .canvas-toolbar { border-radius: 18px; corner-shape: squircle; }
   .scene-dock-tabs { border-radius: 17px 17px 0 0; corner-shape: squircle; }
   .playback-bar { border-radius: 18px 18px 0 0; corner-shape: squircle; }
   .canvas { border-radius: 0 0 18px 18px; corner-shape: squircle; }
