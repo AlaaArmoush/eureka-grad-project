@@ -856,6 +856,51 @@ function advanceBodySegment(
 
   return undefined;
 }
+
+// Boxes are only checked at the end of each substep, so stop a box that could move far enough to skip through something thin.
+function checkBoxMotionLimit(
+  cards: readonly PlannedBody[],
+  bodies: readonly MutableBodyState[],
+  substepSeconds: number,
+  tick: number,
+): EngineFailure | undefined {
+  // Find the thinnest thing in the scene: the short side of a box or the width of a ball.
+  let thinnestMeters = Infinity;
+  for (const body of bodies) {
+    if (body.shape.kind === "circle") {
+      thinnestMeters = Math.min(thinnestMeters, 2 * body.shape.radiusMeters);
+    } else {
+      thinnestMeters = Math.min(thinnestMeters, body.shape.widthMeters, body.shape.heightMeters);
+    }
+  }
+
+  // A box may move at most half of that between two checks, so any overlap is still seen.
+  const limitMeters = thinnestMeters / 2;
+
+  for (const card of cards) {
+    const shape = card.body.shape;
+    if (shape.kind !== "box") {
+      continue;
+    }
+
+    // The corner moves fastest: the box's own speed plus spin times the distance to the corner.
+    const cornerDistance = Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    const spin = Math.abs(card.body.velocity.angularRadiansPerSecond);
+    const travelMeters = (card.plan.maximumSpeedMetersPerSecond + spin * cornerDistance) * substepSeconds;
+
+    if (travelMeters > limitMeters) {
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        "",
+        `Advancing tick ${tick + 1}: box "${card.body.id}" moves too far in one substep to check its contacts safely.`,
+        card.body.id,
+      );
+    }
+  }
+
+  return undefined;
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
@@ -891,6 +936,12 @@ function advanceWorldSubstep(
       plan: plan.value,
       eventAdvanceCount: 0,
     });
+  }
+
+  // Stop before moving anything if a box is too fast to check safely.
+  const motionFailure = checkBoxMotionLimit(cards, bodies, internalTimeStepSeconds, tick);
+  if (motionFailure !== undefined) {
+    return motionFailure;
   }
 
   while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
