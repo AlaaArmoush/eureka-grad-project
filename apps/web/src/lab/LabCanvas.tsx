@@ -5,6 +5,7 @@ import type { SceneDefinition, Snapshot, SnapshotEvent } from "@eureka/contracts
 import { createEngine, type EngineStatus } from "@eureka/engine";
 // Supplies typed placement and movement requests from Pixi to React.
 import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
+import type { RecordedCollision } from "./collision-readings.js";
 // Creates and types the lab lifetime coordinator.
 import { createLabController, type LabController, type LabSceneView, type PlaybackBrowser, type PlaybackState } from "./controller.js";
 // Owns the mounted renderer.
@@ -41,6 +42,7 @@ interface LabCanvasProps {
   source: SceneDefinition;
   setDisplayedSnapshot(snapshot: Snapshot): void;
   setRunEvents(events: readonly SnapshotEvent[]): void;
+  setRunCollisions(collisions: readonly RecordedCollision[]): void;
   setActiveController(controller: LabController | null): void;
   onSceneView(view: LabSceneView): void;
   onPlaybackChange(state: PlaybackState): void;
@@ -164,6 +166,7 @@ export function LabCanvas(props: LabCanvasProps) {
         renderer.updateRunEvents(events);
         latest.current.setRunEvents(events);
       },
+      consumeRunCollisions: (collisions) => latest.current.setRunCollisions(collisions),
       releaseView: renderer.dispose,
       playbackBrowser: createPlaybackBrowser((context, result) => latest.current.onOperationResult(context, result)),
       onPlaybackChange: (state) => latest.current.onPlaybackChange(state),

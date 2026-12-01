@@ -18,6 +18,8 @@ import {
   type EngineStatus,
 } from "@eureka/engine";
 
+import type { RecordedCollision } from "./collision-readings.js";
+
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
@@ -43,7 +45,6 @@ export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 // Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
 export const RUN_EVENT_LIMIT = 100;
 
-// Contact reports for the same ball and surface less than this far apart count as one contact.
 const CONTINUING_CONTACT_GAP_SECONDS = 0.1;
 
 // The pull is a spring scaled by mass (k = m·ω², c = 2·m·ω), so every ball settles in about half a second.
@@ -145,13 +146,11 @@ export interface LabControllerOptions {
   readonly engine: Engine;
   readonly initialScene: SceneDefinition;
   readonly consumeSnapshot: SnapshotConsumer;
-  // Receive owned snapshots for retained HTML measurements.
   readonly consumeReadout?: SnapshotConsumer | undefined;
   readonly consumeTick?: SnapshotConsumer | undefined;
-  // Receives the scene view before the snapshot that matches it.
   readonly consumeScene?: ((view: LabSceneView, snapshot: Snapshot) => void) | undefined;
-  // Receives this run's events whenever the list changes.
   readonly consumeRunEvents?: ((events: readonly SnapshotEvent[]) => void) | undefined;
+  readonly consumeRunCollisions?: ((collisions: readonly RecordedCollision[]) => void) | undefined;
   readonly releaseView: () => void;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
@@ -241,7 +240,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
-    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, releaseView,
+    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, releaseView,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -326,6 +325,36 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     runEvents.push(...structuredClone(newEvents.slice(0, room)));
     publishRunEvents();
+  }
+
+  let runCollisions: RecordedCollision[] = [];
+  let lastImpactTimes = new Map<string, number>();
+
+  function publishRunCollisions(): void {
+    consumeRunCollisions?.(runCollisions.slice());
+  }
+
+  // Objects resting together keep being reported; list only the first report of each impact.
+  function recordRunCollisions(snapshot: Snapshot): void {
+    let recorded = false;
+
+    for (const contact of snapshot.contacts ?? []) {
+      const pairKey = [contact.bodyAId, contact.bodyBId].sort().join(":");
+      const previousTime = lastImpactTimes.get(pairKey);
+      lastImpactTimes.set(pairKey, contact.timeSeconds);
+
+      if (runCollisions.length >= RUN_EVENT_LIMIT || (previousTime !== undefined && contact.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_SECONDS)) {
+        continue;
+      }
+
+      // Copied with the bodies at this tick, so later edits never change a recorded impact.
+      runCollisions.push(structuredClone({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses }));
+      recorded = true;
+    }
+
+    if (recorded) {
+      publishRunCollisions();
+    }
   }
 
   function activeStatus(): EngineStatus {
@@ -519,6 +548,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     recordRunEvents(snapshotResult.value);
+    recordRunCollisions(snapshotResult.value);
     consumeSnapshot(snapshotResult.value);
     consumeTick?.(snapshotResult.value);
     return { ok: true };
@@ -668,6 +698,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
     runEvents = [];
     lastContactTimes = new Map();
     publishRunEvents();
+    runCollisions = [];
+    lastImpactTimes = new Map();
+    publishRunCollisions();
 
     droppedWallTimeSeconds = 0;
     unableToMaintainRealTimeSpeed = false;
@@ -1030,6 +1063,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Prime retained measurements before making the controller available to the toolbar.
   publishReadout(true);
   publishRunEvents();
+  publishRunCollisions();
   reportPlaybackChange();
 
   return {

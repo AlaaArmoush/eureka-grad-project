@@ -56,12 +56,14 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ snapshot, selectedEntityId, runEvents, collisions = [] }: {
+export function MeasurementDrawer({ snapshot, selectedEntityId, runEvents, collisions = [], onInspectImpact }: {
   snapshot: Snapshot;
   selectedEntityId: string | null;
   runEvents: readonly SnapshotEvent[];
   // The run's recorded impacts; the Collisions tab appears with the first one.
   collisions?: readonly RecordedCollision[] | undefined;
+  // Choosing an impact pauses the lab (D55).
+  onInspectImpact?: (() => void) | undefined;
 }) {
   const [preferences, setPreferences] = useState(loadPreferences);
   const open = preferences.open;
@@ -76,7 +78,7 @@ export function MeasurementDrawer({ snapshot, selectedEntityId, runEvents, colli
   // The tab appears with the run's first impact; its badge, like Events, counts only the selection's.
   if (collisions.length > 0) {
     const impacts = impactsInvolving(collisions, selectedEntityId);
-    instruments.push({ id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} /> });
+    instruments.push({ id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> });
   }
 
   if (snapshot.diagnostics.length > 0) {

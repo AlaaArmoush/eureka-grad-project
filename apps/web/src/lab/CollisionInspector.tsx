@@ -89,9 +89,10 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
 }
 
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export function CollisionsPanel({ impacts, selectedEntityId }: {
+export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
   impacts: readonly RecordedCollision[];
   selectedEntityId: string | null;
+  onChoose?: (() => void) | undefined;
 }) {
   const [chosenId, setChosenId] = useState<string | null>(null);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
@@ -106,7 +107,7 @@ export function CollisionsPanel({ impacts, selectedEntityId }: {
       <ul className="impact-list" aria-label="Impacts in this run">
         {impacts.map(({ contact }) => (
           <li key={contact.id}>
-            <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => setChosenId(contact.id)}>
+            <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
               <strong>{objectName(contact.bodyAId)} ↔ {objectName(contact.bodyBId)}</strong>
               <span>{contact.timeSeconds.toFixed(3)} s · tick {contact.tick}</span>
             </button>

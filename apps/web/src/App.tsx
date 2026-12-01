@@ -40,6 +40,7 @@ import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
 import { SceneOutline } from "./lab/SceneOutline.js";
 import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
+import type { RecordedCollision } from "./lab/collision-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -261,6 +262,7 @@ export function App() {
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
   // The current run's events; changes only when an event arrives or Reset clears them.
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
+  const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [labError, setLabError] = useState<string | null>(null);
 
   // Any mounted controller can run its scene on the real engine.
@@ -779,7 +781,7 @@ export function App() {
                     <LabCanvas
                       source={labSource}
                       onSceneView={handleSceneView}
-                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents}
+                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions}
                       onPlaybackChange={setPlaybackState}
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
@@ -821,7 +823,7 @@ export function App() {
               </div>
             </div>
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
-            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} />
+            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
       </div>
