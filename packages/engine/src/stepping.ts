@@ -123,7 +123,7 @@ export function refreshTargetMembership(
   }
 
   for (const body of bodies) {
-    if (body.kind !== "dynamic") {
+    if (body.kind !== "dynamic" || body.shape.kind !== "circle") {
       continue;
     }
 
@@ -236,6 +236,7 @@ function recordTargetEntries(
   earliestContact: SelectedStaticContact | undefined,
   context: TickContext,
 ): void {
+  if (body.shape.kind !== "circle") return;
   const circle = movingCircleState(body);
   const {
     segmentDurationSeconds,
@@ -423,6 +424,7 @@ function maintainHandledSupports(
   staticSurfaces: readonly MutableStaticBody[],
   handledSurfaceIds: ReadonlySet<string>,
 ): void {
+  if (body.shape.kind !== "circle") return;
   for (const surface of staticSurfaces) {
     if (!handledSurfaceIds.has(surface.id)) {
       continue;
@@ -456,6 +458,7 @@ function updateTargetMembership(
   targets: readonly TargetTrigger[],
   nextInsideTargetPairs: Set<string>,
 ): void {
+  if (body.shape.kind !== "circle") return;
   const updatedCircle = movingCircleState(body);
 
   for (const target of targets) {
@@ -653,6 +656,7 @@ function findSurfaceEvent(
   staticSurfaces: readonly MutableStaticBody[],
   remainingTimeSeconds: number,
 ): SurfaceEvent | undefined {
+  if (item.body.shape.kind !== "circle") return undefined;
   const contact = findEarliestContact(
     item.body,
     staticSurfaces,
@@ -685,6 +689,8 @@ function findCirclePairEvent(
   handledPairs: ReadonlySet<string>,
   remainingTimeSeconds: number,
 ): CirclePairEvent | undefined {
+  if (first.body.shape.kind !== "circle" || second.body.shape.kind !== "circle")
+    return undefined;
   // Already handled this pair earlier in this substep.
   if (handledPairs.has(bodyPairKey(first.body.id, second.body.id))) {
     return undefined;

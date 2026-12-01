@@ -266,16 +266,6 @@ function findUnsupportedFeature(
     );
   }
 
-  for (const [bodyIndex, body] of scene.bodies.entries()) {
-    if (body.kind === "dynamic" && body.shape.kind !== "circle") {
-      return failure(
-        "UNSUPPORTED_SCENE_FEATURE",
-        `bodies[${bodyIndex}].shape`,
-        "This engine build supports moving circles only.",
-        body.id,
-      );
-    }
-  }
 
   return undefined;
 }
