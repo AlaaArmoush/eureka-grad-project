@@ -1,6 +1,11 @@
 // Coordinate one draft tick without owning the engine's queue or committed state.
-import type { SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
-
+import type {
+  ContactObservation,
+  SnapshotEvent,
+  TargetTrigger,
+  Velocity,
+  Vector2,
+} from "@eureka/contracts";
 import type {
   MutableBodyState,
   MutableDynamicBody,
@@ -38,6 +43,7 @@ export interface StepSettings {
 interface TickObservations {
   readonly insideTargetPairs: Set<string>;
   readonly events: SnapshotEvent[];
+  readonly contacts: ContactObservation[];
   readonly userInteractionWorkJoules: number;
 }
 
@@ -48,6 +54,7 @@ interface TickContext {
   readonly staticSurfaces: readonly MutableStaticBody[];
   readonly nextInsideTargetPairs: Set<string>;
   readonly tickEvents: SnapshotEvent[];
+  readonly tickContacts: ContactObservation[];
   readonly interactions: readonly ForceInteraction[];
   userInteractionWorkJoules: number;
 }
@@ -286,7 +293,29 @@ function recordTargetEntries(
     nextInsideTargetPairs.add(pairKey);
   }
 }
+// A wall never moves, so its velocity in a contact record is always zero.
+const STILL_VELOCITY: Velocity = {
+  linearMetersPerSecond: { x: 0, y: 0 },
+  angularRadiansPerSecond: 0,
+};
 
+// A copy of a moving body's velocity right now (a copy, so later changes don't alter the record).
+function copyVelocity(body: MutableDynamicBody): Velocity {
+  return {
+    linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
+    angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
+  };
+}
+
+// One readable, unique ID per contact record in a tick.
+function contactId(
+  tickNumber: number,
+  index: number,
+  bodyAId: string,
+  bodyBId: string,
+): string {
+  return `contact:${tickNumber}:${index}:${bodyAId}:${bodyBId}`;
+}
 // Apply the existing contact response and append its event to the draft.
 function applyStaticContact(
   body: MutableDynamicBody,
@@ -297,6 +326,7 @@ function applyStaticContact(
   const { tick, tickEvents } = context;
 
   const { candidate, surface } = earliestContact;
+  const ballBefore = copyVelocity(body);
 
   // Preserve the first impact time until another explicit launch occurs.
   const contactTimeSeconds =
@@ -336,6 +366,51 @@ function applyStaticContact(
   );
   body.velocity.linearMetersPerSecond.x = resolvedVelocity.x;
   body.velocity.linearMetersPerSecond.y = resolvedVelocity.y;
+
+  // Push the wall gave the ball along the wall-to-ball normal: J = m × (v_after − v_before) · n.
+  const ballAfter = copyVelocity(body);
+  const wallToBall = candidate.normal;
+  const changeX =
+    ballAfter.linearMetersPerSecond.x - ballBefore.linearMetersPerSecond.x;
+  const changeY =
+    ballAfter.linearMetersPerSecond.y - ballBefore.linearMetersPerSecond.y;
+  const normalImpulse =
+    body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
+
+  // A is the name that sorts first; the normal must point from A to B.
+  const ballIsA = body.id.localeCompare(candidate.surfaceBodyId) < 0;
+  let bodyAId = candidate.surfaceBodyId;
+  let bodyBId = body.id;
+  let normal = { x: wallToBall.x, y: wallToBall.y };
+  let aBefore = STILL_VELOCITY;
+  let bBefore = ballBefore;
+  let aAfter = STILL_VELOCITY;
+  let bAfter = ballAfter;
+  if (ballIsA) {
+    bodyAId = body.id;
+    bodyBId = candidate.surfaceBodyId;
+    normal = { x: -wallToBall.x, y: -wallToBall.y };
+    aBefore = ballBefore;
+    bBefore = STILL_VELOCITY;
+    aAfter = ballAfter;
+    bAfter = STILL_VELOCITY;
+  }
+
+  context.tickContacts.push({
+    id: contactId(tick + 1, context.tickContacts.length, bodyAId, bodyBId),
+    tick: tick + 1,
+    timeSeconds: contactTimeSeconds,
+    bodyAId,
+    bodyBId,
+    pointMeters: { ...candidate.pointMeters },
+    normal,
+    normalImpulseNewtonSeconds: normalImpulse,
+    tangentImpulseNewtonSeconds: 0, // Topic 1 walls are frictionless
+    bodyAVelocityBefore: aBefore,
+    bodyBVelocityBefore: bBefore,
+    bodyAVelocityAfter: aAfter,
+    bodyBVelocityAfter: bAfter,
+  });
 }
 
 // Keep previously handled supports from accumulating penetration.
@@ -878,6 +953,27 @@ function advanceWorldSubstep(
     //  Two balls touched: remember the pair so we don't find the same touch again (Task 10 adds the bounce).
     if (event !== undefined && event.kind === "circlePair") {
       handledPairs.add(bodyPairKey(event.bodyAId, event.bodyBId));
+      // Record the touch. No bounce yet (Task 10), so the push is 0 and before equals after.
+      context.tickContacts.push({
+        id: contactId(
+          tick + 1,
+          context.tickContacts.length,
+          event.bodyAId,
+          event.bodyBId,
+        ),
+        tick: tick + 1,
+        timeSeconds: segmentStartTimeSeconds + segmentDurationSeconds,
+        bodyAId: event.bodyAId,
+        bodyBId: event.bodyBId,
+        pointMeters: { ...event.candidate.pointMeters },
+        normal: { ...event.candidate.normal },
+        normalImpulseNewtonSeconds: 0,
+        tangentImpulseNewtonSeconds: 0,
+        bodyAVelocityBefore: copyVelocity(event.bodyA),
+        bodyBVelocityBefore: copyVelocity(event.bodyB),
+        bodyAVelocityAfter: copyVelocity(event.bodyA),
+        bodyBVelocityAfter: copyVelocity(event.bodyB),
+      });
       for (const card of cards) {
         if (card.body === event.bodyA || card.body === event.bodyB) {
           card.eventAdvanceCount += 1;
@@ -982,6 +1078,7 @@ export function simulateTick(
     staticSurfaces,
     nextInsideTargetPairs: new Set(insideTargetPairs),
     tickEvents: [],
+    tickContacts: [],
     interactions: orderedInteractions,
     userInteractionWorkJoules,
   };
@@ -1005,6 +1102,7 @@ export function simulateTick(
     value: {
       insideTargetPairs: context.nextInsideTargetPairs,
       events: context.tickEvents,
+      contacts: context.tickContacts,
       userInteractionWorkJoules: context.userInteractionWorkJoules,
     },
   };

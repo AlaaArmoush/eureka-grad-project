@@ -9,6 +9,7 @@ import type {
   SnapshotEvent,
   TargetTrigger,
   WeldOnImpactPair,
+  ContactObservation,
 } from "@eureka/contracts";
 
 import {
@@ -82,6 +83,7 @@ interface AppliedChanges {
 function makeSnapshot(
   bodies: readonly MutableBodyState[],
   events: readonly SnapshotEvent[],
+  contacts: readonly ContactObservation[],
   tick: number,
   fixedTimeStepSeconds: number,
   userInteractionWorkJoules: number,
@@ -195,6 +197,7 @@ function makeSnapshot(
       projectileReadouts,
       userInteractionWorkJoules,
       events: structuredClone(events),
+      contacts: structuredClone(contacts),
       diagnostics: [],
     },
   };
@@ -496,6 +499,7 @@ class EngineInstance implements Engine {
   #world: WorldState;
   #userInteractionWorkJoules = 0;
   #currentEvents: SnapshotEvent[] = [];
+  #currentContacts: ContactObservation[] = [];
   #tick = 0;
   #nextSequence = 0;
   #disposed = false;
@@ -643,6 +647,7 @@ class EngineInstance implements Engine {
       const nextSnapshot = makeSnapshot(
         draft.bodies,
         step.value.events,
+        step.value.contacts,
         this.#tick + 1,
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         step.value.userInteractionWorkJoules,
@@ -656,6 +661,7 @@ class EngineInstance implements Engine {
       draft.insideTargetPairs = step.value.insideTargetPairs;
       this.#world = draft;
       this.#currentEvents = step.value.events;
+      this.#currentContacts = step.value.contacts;
       this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
 
       const removedIds = applied.value;
@@ -687,6 +693,7 @@ class EngineInstance implements Engine {
       const snapshot = makeSnapshot(
         this.#world.bodies,
         this.#currentEvents,
+        this.#currentContacts,
         this.#tick,
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         this.#userInteractionWorkJoules,
@@ -823,6 +830,7 @@ class EngineInstance implements Engine {
     this.#world.insideTargetPairs.clear();
     this.#acceptedCommandIds.clear();
     this.#currentEvents = [];
+    this.#currentContacts = [];
     this.#borrowedSnapshot = undefined;
 
     return { ok: true };
@@ -831,6 +839,7 @@ class EngineInstance implements Engine {
   #restart(): void {
     this.#world = createWorld(this.#scene);
     this.#currentEvents = [];
+    this.#currentContacts = [];
     this.#tick = 0;
     this.#nextSequence = 0;
     this.#pendingCommands = [];
