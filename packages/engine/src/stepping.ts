@@ -12,6 +12,9 @@ import type {
   MutableStaticBody,
 } from "./body-state.js";
 import {
+  boxBoxContact,
+  CONTACT_TOLERANCE_METERS,
+  type BoxState,
   findCircleContactCandidate,
   findStaticContactCandidate,
   type CircleContactCandidate,
@@ -901,6 +904,95 @@ function checkBoxMotionLimit(
   return undefined;
 }
 
+// The velocity to write in a record: moving bodies copy theirs, walls are still.
+function recordedVelocity(body: MutableBodyState): Velocity {
+  return body.kind === "dynamic" ? copyVelocity(body) : STILL_VELOCITY;
+}
+
+// Write one touch with no push yet; the bounce comes in the next task. A must be the name that sorts first.
+function recordTouch(
+  context: TickContext,
+  timeSeconds: number,
+  bodyA: MutableBodyState,
+  bodyB: MutableBodyState,
+  pointMeters: Vector2,
+  normal: Vector2,
+): void {
+  context.tickContacts.push({
+    id: contactId(context.tick + 1, context.tickContacts.length, bodyA.id, bodyB.id),
+    tick: context.tick + 1,
+    timeSeconds,
+    bodyAId: bodyA.id,
+    bodyBId: bodyB.id,
+    pointMeters: { ...pointMeters },
+    normal: { ...normal },
+    normalImpulseNewtonSeconds: 0,
+    tangentImpulseNewtonSeconds: 0,
+    bodyAVelocityBefore: recordedVelocity(bodyA),
+    bodyBVelocityBefore: recordedVelocity(bodyB),
+    bodyAVelocityAfter: recordedVelocity(bodyA),
+    bodyBVelocityAfter: recordedVelocity(bodyB),
+  });
+}
+
+// Boxes are not swept, so at the end of a substep record every touch that has a moving box in it.
+function recordBoxTouches(
+  bodies: readonly MutableBodyState[],
+  timeSeconds: number,
+  context: TickContext,
+): void {
+  // Sort by name so in every pair the first body is A.
+  const sorted = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+
+  for (let i = 0; i < sorted.length; i += 1) {
+    for (let j = i + 1; j < sorted.length; j += 1) {
+      const first = sorted[i];
+      const second = sorted[j];
+      if (first === undefined || second === undefined) {
+        continue;
+      }
+
+      // Only pairs with a moving box; ball pairs and ball-wall pairs were already swept.
+      const firstIsMovingBox = first.kind === "dynamic" && first.shape.kind === "box";
+      const secondIsMovingBox = second.kind === "dynamic" && second.shape.kind === "box";
+      if (!firstIsMovingBox && !secondIsMovingBox) {
+        continue;
+      }
+
+      // Two boxes (a wall is a box too): up to two touching points.
+      if (first.shape.kind === "box" && second.shape.kind === "box") {
+        const firstBox: BoxState = { pose: first.pose, shape: first.shape };
+        const secondBox: BoxState = { pose: second.pose, shape: second.shape };
+        const contact = boxBoxContact(firstBox, secondBox);
+        if (contact !== undefined) {
+          for (const point of contact.points) {
+            recordTouch(context, timeSeconds, first, second, point, contact.normal);
+          }
+        }
+        continue;
+      }
+
+      // A ball and a box: one touching point.
+      const ball = first.shape.kind === "circle" ? first : second;
+      const box = ball === first ? second : first;
+      if (ball.kind !== "dynamic" || box.shape.kind !== "box") {
+        continue;
+      }
+      const geometry = surfaceContactGeometry(movingCircleState(ball), { pose: box.pose, shape: box.shape });
+      if (geometry.clearanceMeters > CONTACT_TOLERANCE_METERS) {
+        continue;
+      }
+
+      // The geometry normal points from the box to the ball; flip it when the ball is A.
+      let normal = geometry.normal;
+      if (ball === first) {
+        normal = { x: -normal.x, y: -normal.y };
+      }
+      recordTouch(context, timeSeconds, first, second, geometry.pointMeters, normal);
+    }
+  }
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
@@ -1066,6 +1158,10 @@ function advanceWorldSubstep(
       card.plan = plan.value;
     }
   }
+
+  // Boxes are not swept, so look for their touches once the substep is done.
+  const substepEndSeconds = tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds;
+  recordBoxTouches(bodies, substepEndSeconds, context);
 
   return undefined;
 }

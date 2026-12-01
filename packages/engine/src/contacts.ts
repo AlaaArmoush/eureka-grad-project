@@ -8,7 +8,7 @@ import type {
   Pose,
 } from "@eureka/contracts";
 
-const CONTACT_TOLERANCE_METERS = 1e-10;
+export const CONTACT_TOLERANCE_METERS = 1e-10;
 
 export interface MovingCircleState {
   readonly id: string;
@@ -135,7 +135,7 @@ export function surfaceContactGeometry(
   };
 }
 
-// Find the first projectile whose starting position overlaps a static body; with changedIds, only pairs involving a changed body.
+// Find the first moving ball or box whose starting position overlaps a static body; with changedIds, only pairs involving a changed body.
 export function findInitialSurfaceOverlap(
   bodies: readonly Body[],
   changedIds?: ReadonlySet<string>,
@@ -147,15 +147,9 @@ export function findInitialSurfaceOverlap(
   for (let bodyIndex = 0; bodyIndex < bodies.length; bodyIndex += 1) {
     const body = bodies[bodyIndex];
 
-    if (body?.kind !== "dynamic" || body.shape.kind !== "circle") {
+    if (body?.kind !== "dynamic") {
       continue;
     }
-
-    const circle: MovingCircleState = {
-      id: body.id,
-      radiusMeters: body.shape.radiusMeters,
-      positionMeters: body.pose.positionMeters,
-    };
 
     for (const surface of surfaces) {
       if (
@@ -166,9 +160,22 @@ export function findInitialSurfaceOverlap(
         continue;
       }
 
-      const geometry = surfaceContactGeometry(circle, surface);
+      // Balls use the ball-and-box check; boxes use the box-and-box check.
+      let overlapping: boolean;
+      if (body.shape.kind === "circle") {
+        const circle: MovingCircleState = {
+          id: body.id,
+          radiusMeters: body.shape.radiusMeters,
+          positionMeters: body.pose.positionMeters,
+        };
+        overlapping = surfaceContactGeometry(circle, surface).clearanceMeters < -CONTACT_TOLERANCE_METERS;
+      } else {
+        // Just touching is fine; only a real overlap is rejected.
+        const overlap = findBoxBoxOverlap({ pose: body.pose, shape: body.shape }, surface);
+        overlapping = overlap !== undefined && overlap.depthMeters > CONTACT_TOLERANCE_METERS;
+      }
 
-      if (geometry.clearanceMeters < -CONTACT_TOLERANCE_METERS) {
+      if (overlapping) {
         return {
           bodyIndex,
           bodyId: body.id,
