@@ -7,7 +7,9 @@ import type {
   MutableStaticBody,
 } from "./body-state.js";
 import {
+  findCircleContactCandidate,
   findStaticContactCandidate,
+  type CircleContactCandidate,
   findTargetEntryCandidate,
   isCircleInsideTarget,
   resolveStaticContactVelocity,
@@ -388,22 +390,18 @@ function updateTargetMembership(
   }
 }
 
-// Advance one projectile through a substep, stopping at unresolved or nonfinite motion.
-function advanceBodySubstep(
-  body: MutableDynamicBody,
-  substepIndex: number,
-  context: TickContext,
-): EngineFailure | undefined {
-  const { tick, settings, internalTimeStepSeconds, staticSurfaces } = context;
-  const {
-    fixedTimeStepSeconds,
-    gravityMetersPerSecondSquared: gravityAcceleration,
-  } = settings;
+// The user forces that push one body during this substep, collected once.
+interface BodyForces {
+  readonly interactions: ForceInteraction[];
+  readonly maximumInteractionAcceleration: number;
+  readonly interactionDampingRate: number;
+}
 
-  let remainingTimeSeconds = internalTimeStepSeconds;
-  let substepElapsedSeconds = 0;
-  let eventAdvanceCount = 0;
-  const handledSurfaceIds = new Set<string>();
+// Pick out the force interactions acting on this body and the largest acceleration they can cause.
+function collectBodyForces(
+  body: MutableDynamicBody,
+  context: TickContext,
+): BodyForces {
   const interactions: ForceInteraction[] = [];
   let maximumInteractionAcceleration = 0;
   let interactionDampingRate = 0;
@@ -411,6 +409,7 @@ function advanceBodySubstep(
   for (const interaction of context.interactions) {
     if (interaction.bodyId === body.id) {
       interactions.push(interaction);
+      // a = F / m
       maximumInteractionAcceleration +=
         interaction.maximumForceNewtons / body.massKilograms;
       interactionDampingRate +=
@@ -418,182 +417,496 @@ function advanceBodySubstep(
     }
   }
 
-  while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
-    const velocity = body.velocity.linearMetersPerSecond;
-    const initialSpeed = Math.hypot(velocity.x, velocity.y);
-    let maximumSpeedMetersPerSecond =
-      initialSpeed +
-      (Math.hypot(gravityAcceleration.x, gravityAcceleration.y) +
-        maximumInteractionAcceleration) *
-        remainingTimeSeconds;
+  return {
+    interactions,
+    maximumInteractionAcceleration,
+    interactionDampingRate,
+  };
+}
 
-    // The sweep also bounds the interaction damping's dependence on the exact
-    // environmental half-drag flow used by the position-at-time calculation.
-    if (
-      interactions.length > 0 &&
-      settings.linearDragKilogramsPerSecond > 0 &&
-      initialSpeed > 0 &&
-      interactionDampingRate > 0
-    ) {
-      const dragRate =
-        settings.linearDragKilogramsPerSecond / body.massKilograms;
-      maximumSpeedMetersPerSecond +=
-        0.25 *
-        remainingTimeSeconds ** 2 *
-        dragRate *
-        initialSpeed *
-        interactionDampingRate;
+// How one body would move over the remaining time if nothing hit it.
+interface BodyMotionPlan {
+  //WHERE it ends up (and its speed there) at the END of the remaining time
+  readonly fullMotion: ReturnType<typeof integrateSmoothMotion>;
+  readonly positionAtTime: (timeSeconds: number) => Vector2;
+  readonly maximumSpeedMetersPerSecond: number;
+}
+
+// Build the free-flight path and speed limit that the contact sweeps need.
+function planBodyMotion(
+  body: MutableDynamicBody,
+  forces: BodyForces,
+  remainingTimeSeconds: number,
+  context: TickContext,
+): EngineResult<BodyMotionPlan> {
+  const { tick, settings } = context;
+  const gravity = settings.gravityMetersPerSecondSquared;
+  const velocity = body.velocity.linearMetersPerSecond;
+  const initialSpeed = Math.hypot(velocity.x, velocity.y);
+
+  // Speed now plus the most that gravity and user forces can add over the remaining time
+  //  v_max = v_now + a_max × t
+  let maximumSpeedMetersPerSecond =
+    initialSpeed +
+    (Math.hypot(gravity.x, gravity.y) + forces.maximumInteractionAcceleration) *
+      remainingTimeSeconds;
+
+  if (
+    forces.interactions.length > 0 &&
+    settings.linearDragKilogramsPerSecond > 0 &&
+    initialSpeed > 0 &&
+    forces.interactionDampingRate > 0
+  ) {
+    const dragRate = settings.linearDragKilogramsPerSecond / body.massKilograms;
+    maximumSpeedMetersPerSecond +=
+      0.25 *
+      remainingTimeSeconds ** 2 *
+      dragRate *
+      initialSpeed *
+      forces.interactionDampingRate;
+  }
+
+  const fullMotion = smoothMotion(
+    body,
+    remainingTimeSeconds,
+    settings,
+    forces.interactions,
+  );
+
+  // Reject a bad force before passing its trajectory to swept geometry.
+  if (
+    !isFiniteMotion(fullMotion) ||
+    !Number.isFinite(maximumSpeedMetersPerSecond)
+  ) {
+    return failure(
+      "NONFINITE_STATE",
+      "",
+      `Advancing tick ${tick + 1} produced a nonfinite force or motion.`,
+      body.id,
+    );
+  }
+
+  return {
+    ok: true,
+    value: {
+      fullMotion,
+      maximumSpeedMetersPerSecond,
+      positionAtTime: (timeSeconds: number) =>
+        smoothMotion(body, timeSeconds, settings, forces.interactions)
+          .positionMeters,
+    },
+  };
+}
+// per moving body for the whole substep: the body, its forces, its current plan, and its hits so far.
+interface PlannedBody {
+  readonly body: MutableDynamicBody;
+  readonly forces: BodyForces;
+  readonly handledSurfaceIds: Set<string>;
+  plan: BodyMotionPlan; // updated after every hit
+  eventAdvanceCount: number; // hits so far this substep
+}
+
+// A ball hits a wall or floor.
+interface SurfaceEvent {
+  readonly kind: "surface";
+  readonly timeOffsetSeconds: number; // when (from the start of what's left of the substep)
+  readonly bodyAId: string; // first name alphabetically
+  readonly bodyBId: string; // second name alphabetically
+  readonly body: MutableDynamicBody; // the ball
+  readonly contact: SelectedStaticContact; // the wall and the hit details
+}
+
+// Two balls touch.
+interface CirclePairEvent {
+  readonly kind: "circlePair";
+  readonly timeOffsetSeconds: number;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly bodyA: MutableDynamicBody;
+  readonly bodyB: MutableDynamicBody;
+  readonly candidate: CircleContactCandidate; // when/where/which way
+}
+
+type WorldEvent = SurfaceEvent | CirclePairEvent;
+
+// Return the two names in alphabetical order, so A is always the one that sorts first
+function orderedPair(firstId: string, secondId: string): string[] {
+  if (
+    firstId.localeCompare(secondId) <= 0
+  ) // negative means firstId before secondId
+  {
+    return [firstId, secondId];
+  } else {
+    return [secondId, firstId];
+  }
+}
+
+function bodyPairKey(firstId: string, secondId: string): string {
+  return JSON.stringify(orderedPair(firstId, secondId));
+}
+
+// Should `candidate` replace `current` as the earliest event so far
+function isEarlierEvent(
+  candidate: WorldEvent,
+  current: WorldEvent | undefined,
+): boolean {
+  // Nothing chosen yet: take the candidate.
+  if (current === undefined) {
+    return true;
+  }
+
+  // Clearly different times: the smaller time wins.
+  const timeGap = candidate.timeOffsetSeconds - current.timeOffsetSeconds;
+  if (Math.abs(timeGap) > EVENT_TIME_TOLERANCE_SECONDS) {
+    return timeGap < 0;
+  }
+
+  // Same moment: the pair whose names sort first wins (same answer every run).
+  const compareA = candidate.bodyAId.localeCompare(current.bodyAId);
+  if (compareA !== 0) {
+    return compareA < 0;
+  }
+  return candidate.bodyBId.localeCompare(current.bodyBId) < 0;
+}
+//  search which wall this ball hits first, and package it as a SurfaceEvent.
+function findSurfaceEvent(
+  item: PlannedBody,
+  staticSurfaces: readonly MutableStaticBody[],
+  remainingTimeSeconds: number,
+): SurfaceEvent | undefined {
+  const contact = findEarliestContact(
+    item.body,
+    staticSurfaces,
+    item.handledSurfaceIds,
+    remainingTimeSeconds,
+    item.plan.positionAtTime,
+    item.plan.maximumSpeedMetersPerSecond,
+  );
+
+  if (contact === undefined) {
+    return undefined;
+  }
+
+  const pair = orderedPair(item.body.id, contact.surface.id);
+
+  return {
+    kind: "surface",
+    timeOffsetSeconds: contact.candidate.timeOffsetSeconds,
+    bodyAId: pair[0]!,
+    bodyBId: pair[1]!,
+    body: item.body,
+    contact: contact,
+  };
+}
+
+// when these two balls touch, and package it as a CirclePairEvent.
+function findCirclePairEvent(
+  first: PlannedBody,
+  second: PlannedBody,
+  handledPairs: ReadonlySet<string>,
+  remainingTimeSeconds: number,
+): CirclePairEvent | undefined {
+  // Already handled this pair earlier in this substep.
+  if (handledPairs.has(bodyPairKey(first.body.id, second.body.id))) {
+    return undefined;
+  }
+
+  //  When do they touch?
+  const candidate = findCircleContactCandidate(
+    movingCircleState(first.body),
+    movingCircleState(second.body),
+    remainingTimeSeconds,
+    first.plan.positionAtTime,
+    second.plan.positionAtTime,
+    first.plan.maximumSpeedMetersPerSecond,
+    second.plan.maximumSpeedMetersPerSecond,
+  );
+  if (candidate === undefined) {
+    return undefined;
+  }
+
+  // 3. Touching right now but flying apart: not a new hit.
+  const velocityA = first.body.velocity.linearMetersPerSecond;
+  const velocityB = second.body.velocity.linearMetersPerSecond;
+  const separatingSpeed =
+    (velocityB.x - velocityA.x) * candidate.normal.x +
+    (velocityB.y - velocityA.y) * candidate.normal.y;
+  const touchingNow =
+    candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS;
+  if (touchingNow && separatingSpeed > 0) {
+    return undefined;
+  }
+
+  return {
+    kind: "circlePair",
+    timeOffsetSeconds: candidate.timeOffsetSeconds,
+    bodyAId: first.body.id,
+    bodyBId: second.body.id,
+    bodyA: first.body,
+    bodyB: second.body,
+    candidate: candidate,
+  };
+}
+
+function findEarliestWorldEvent(
+  planned: readonly PlannedBody[],
+  staticSurfaces: readonly MutableStaticBody[],
+  handledPairs: ReadonlySet<string>,
+  remainingTimeSeconds: number,
+): WorldEvent | undefined {
+  let earliest: WorldEvent | undefined = undefined;
+
+  // every ball against the walls.
+  for (const item of planned) {
+    const event = findSurfaceEvent(item, staticSurfaces, remainingTimeSeconds);
+    if (event !== undefined && isEarlierEvent(event, earliest)) {
+      earliest = event;
     }
+  }
 
-    const fullMotion = smoothMotion(
+  // every pair of balls, once each.
+  for (let i = 0; i < planned.length; i += 1) {
+    for (let j = i + 1; j < planned.length; j += 1) {
+      const first = planned[i];
+      const second = planned[j];
+      if (first === undefined || second === undefined) {
+        continue;
+      }
+
+      const event = findCirclePairEvent(
+        first,
+        second,
+        handledPairs,
+        remainingTimeSeconds,
+      );
+      if (event !== undefined && isEarlierEvent(event, earliest)) {
+        earliest = event;
+      }
+    }
+  }
+
+  return earliest;
+}
+
+// Move one body forward by one segment (subset time between events) of the world loop, and apply its wall hit if it has one.
+function advanceBodySegment(
+  mover: PlannedBody,
+  segment: MotionSegment,
+  remainingTimeSeconds: number,
+  staticContact: SelectedStaticContact | undefined,
+  context: TickContext,
+): EngineFailure | undefined {
+  const body = mover.body;
+  const interactions = mover.forces.interactions;
+  const { tick, settings, staticSurfaces } = context;
+
+  //  Record targets the body enters during this segment.
+  recordTargetEntries(body, segment, staticContact, context);
+
+  // End of the segment: reuse the full path if the segment is all the time left, otherwise recompute.
+  let nextMotion = mover.plan.fullMotion;
+  if (segment.segmentDurationSeconds !== remainingTimeSeconds) {
+    nextMotion = smoothMotion(
       body,
-      remainingTimeSeconds,
+      segment.segmentDurationSeconds,
       settings,
       interactions,
     );
+  }
 
-    // Reject a bad force before passing its trajectory to swept geometry.
-    if (
-      !isFiniteMotion(fullMotion) ||
-      !Number.isFinite(maximumSpeedMetersPerSecond)
-    ) {
-      return failure(
-        "NONFINITE_STATE",
-        "",
-        `Advancing tick ${tick + 1} produced a nonfinite force or motion.`,
-        body.id,
-      );
-    }
-
-    const positionAtTime = (timeSeconds: number) =>
-      smoothMotion(body, timeSeconds, settings, interactions).positionMeters;
-
-    const earliestContact = findEarliestContact(
-      body,
-      staticSurfaces,
-      handledSurfaceIds,
-      remainingTimeSeconds,
-      positionAtTime,
-      maximumSpeedMetersPerSecond,
+  // Any failure discards this outer tick and all proposed events.
+  const nextTimeSeconds = (tick + 1) * settings.fixedTimeStepSeconds;
+  if (!isFiniteMotion(nextMotion) || !Number.isFinite(nextTimeSeconds)) {
+    return failure(
+      "NONFINITE_STATE",
+      "",
+      `Advancing tick ${tick + 1} produced a nonfinite value.`,
+      body.id,
     );
+  }
 
-    if (
-      earliestContact !== undefined &&
-      eventAdvanceCount >= MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP
-    ) {
-      return failure(
-        "UNRESOLVED_EVENT_LIMIT",
-        "",
-        `Advancing tick ${tick + 1} exceeded ` +
-          `${MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP} event advances ` +
-          `for body "${body.id}".`,
-        body.id,
-      );
-    }
+  //  Move the body: new position, velocity and angle (θ_new = θ_old + ω · Δt).
+  const previousX = body.pose.positionMeters.x;
+  const previousY = body.pose.positionMeters.y;
+  body.pose.positionMeters.x = nextMotion.positionMeters.x;
+  body.pose.positionMeters.y = nextMotion.positionMeters.y;
+  body.velocity.linearMetersPerSecond.x = nextMotion.velocityMetersPerSecond.x;
+  body.velocity.linearMetersPerSecond.y = nextMotion.velocityMetersPerSecond.y;
+  body.pose.angleRadians +=
+    body.velocity.angularRadiansPerSecond * segment.segmentDurationSeconds;
 
-    let segmentDurationSeconds = remainingTimeSeconds;
-
-    if (earliestContact !== undefined) {
-      segmentDurationSeconds = earliestContact.candidate.timeOffsetSeconds;
-    }
-    const segmentStartTimeSeconds =
-      tick * fixedTimeStepSeconds +
-      substepIndex * internalTimeStepSeconds +
-      substepElapsedSeconds;
-
-    recordTargetEntries(
+  //  This body's wall hit (Topic 1 bounce), or keep it from sinking into walls it already rests on.
+  if (staticContact !== undefined) {
+    applyStaticContact(
       body,
-      {
-        segmentDurationSeconds,
-        segmentStartTimeSeconds,
-        positionAtTime,
-        maximumSpeedMetersPerSecond,
-      },
-      earliestContact,
+      staticContact,
+      segment.segmentStartTimeSeconds,
       context,
     );
+    mover.handledSurfaceIds.add(staticContact.surface.id);
+    mover.eventAdvanceCount += 1;
+  } else {
+    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds);
+  }
 
-    let nextMotion = fullMotion;
+  //  Work done by the user's drag force over the accepted movement (gravity and drag are not user work).
+  if (interactions.length > 0) {
+    const force = nextMotion.interactionForceNewtons;
+    context.userInteractionWorkJoules +=
+      force.x * (body.pose.positionMeters.x - previousX) +
+      force.y * (body.pose.positionMeters.y - previousY);
 
-    if (segmentDurationSeconds !== remainingTimeSeconds) {
-      nextMotion = smoothMotion(
-        body,
-        segmentDurationSeconds,
-        settings,
-        interactions,
-      );
-    }
-
-    const nextTimeSeconds = (tick + 1) * fixedTimeStepSeconds;
-
-    // Any failure discards this outer tick and all proposed events.
-    if (!isFiniteMotion(nextMotion) || !Number.isFinite(nextTimeSeconds)) {
-      // Identify the affected body while rejecting the entire proposed tick.
+    if (!Number.isFinite(context.userInteractionWorkJoules)) {
       return failure(
         "NONFINITE_STATE",
-        "",
-        `Advancing tick ${tick + 1} produced a nonfinite value.`,
+        "userInteractionWorkJoules",
+        `Advancing tick ${tick + 1} produced nonfinite interaction work.`,
         body.id,
       );
     }
+  }
 
-    const previousX = body.pose.positionMeters.x;
-    const previousY = body.pose.positionMeters.y;
-    body.pose.positionMeters.x = nextMotion.positionMeters.x;
-    body.pose.positionMeters.y = nextMotion.positionMeters.y;
-    body.velocity.linearMetersPerSecond.x =
-      nextMotion.velocityMetersPerSecond.x;
-    body.velocity.linearMetersPerSecond.y =
-      nextMotion.velocityMetersPerSecond.y;
-    //θ_new = θ_old + ω · Δt
-    body.pose.angleRadians +=
-      body.velocity.angularRadiansPerSecond * segmentDurationSeconds;
+  //  Remember which targets the body is inside now.
+  updateTargetMembership(body, settings.targets, context.nextInsideTargetPairs);
 
-    if (earliestContact !== undefined) {
-      applyStaticContact(
-        body,
-        earliestContact,
-        segmentStartTimeSeconds,
-        context,
-      );
-      handledSurfaceIds.add(earliestContact.surface.id);
-      eventAdvanceCount += 1;
-    } else {
-      maintainHandledSupports(body, staticSurfaces, handledSurfaceIds);
+  return undefined;
+}
+// Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
+function advanceWorldSubstep(
+  bodies: readonly MutableBodyState[],
+  substepIndex: number,
+  context: TickContext,
+): EngineFailure | undefined {
+  const { tick, settings, internalTimeStepSeconds, staticSurfaces } = context;
+  let remainingTimeSeconds = internalTimeStepSeconds;
+  let substepElapsedSeconds = 0;
+  const handledPairs = new Set<string>();
+
+  // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
+  const movingBodies: MutableDynamicBody[] = [];
+  for (const body of bodies) {
+    if (body.kind === "dynamic") {
+      movingBodies.push(body);
     }
+  }
+  movingBodies.sort((left, right) => left.id.localeCompare(right.id));
 
-    // Use the accepted physical displacement, excluding support corrections and
-    // unused sweep previews. Environmental drag and gravity are not user work.
-    if (interactions.length > 0) {
-      const force = nextMotion.interactionForceNewtons;
-      context.userInteractionWorkJoules +=
-        force.x * (body.pose.positionMeters.x - previousX) +
-        force.y * (body.pose.positionMeters.y - previousY);
+  //  Make one card per moving body, with its first plan.
+  const cards: PlannedBody[] = [];
+  for (const body of movingBodies) {
+    const forces = collectBodyForces(body, context);
+    const plan = planBodyMotion(body, forces, remainingTimeSeconds, context);
+    if (!plan.ok) {
+      return plan;
+    }
+    cards.push({
+      body,
+      forces,
+      handledSurfaceIds: new Set<string>(),
+      plan: plan.value,
+      eventAdvanceCount: 0,
+    });
+  }
 
-      if (!Number.isFinite(context.userInteractionWorkJoules)) {
-        return failure(
-          "NONFINITE_STATE",
-          "userInteractionWorkJoules",
-          `Advancing tick ${tick + 1} produced nonfinite interaction work.`,
-          body.id,
-        );
+  while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
+    //  What happens first in the whole world?
+    const event = findEarliestWorldEvent(
+      cards,
+      staticSurfaces,
+      handledPairs,
+      remainingTimeSeconds,
+    );
+
+    // Safety cap: a body already in 8 hits this substep must not take another one.
+    if (event !== undefined) {
+      for (const card of cards) {
+        const inThisEvent =
+          card.body.id === event.bodyAId || card.body.id === event.bodyBId;
+        if (
+          inThisEvent &&
+          card.eventAdvanceCount >= MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP
+        ) {
+          return failure(
+            "UNRESOLVED_EVENT_LIMIT",
+            "",
+            `Advancing tick ${tick + 1} exceeded ${MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP} event advances for body "${card.body.id}".`,
+            card.body.id,
+          );
+        }
       }
     }
 
-    updateTargetMembership(
-      body,
-      settings.targets,
-      context.nextInsideTargetPairs,
-    );
+    //  How long this segment is: up to the hit, or all the time left if nothing happens.
+    let segmentDurationSeconds = remainingTimeSeconds;
+    if (event !== undefined) {
+      segmentDurationSeconds = event.timeOffsetSeconds;
+    }
+    const segmentStartTimeSeconds =
+      tick * settings.fixedTimeStepSeconds +
+      substepIndex * internalTimeStepSeconds +
+      substepElapsedSeconds;
 
+    //  Move EVERY body by the same segment; only the body in a wall hit gets that hit.
+    for (const card of cards) {
+      let staticContact: SelectedStaticContact | undefined = undefined;
+      if (
+        event !== undefined &&
+        event.kind === "surface" &&
+        event.body === card.body
+      ) {
+        staticContact = event.contact;
+      }
+
+      const segment: MotionSegment = {
+        segmentDurationSeconds,
+        segmentStartTimeSeconds,
+        positionAtTime: card.plan.positionAtTime,
+        maximumSpeedMetersPerSecond: card.plan.maximumSpeedMetersPerSecond,
+      };
+      const moveFailure = advanceBodySegment(
+        card,
+        segment,
+        remainingTimeSeconds,
+        staticContact,
+        context,
+      );
+      if (moveFailure !== undefined) {
+        return moveFailure;
+      }
+    }
+
+    //  Two balls touched: remember the pair so we don't find the same touch again (Task 10 adds the bounce).
+    if (event !== undefined && event.kind === "circlePair") {
+      handledPairs.add(bodyPairKey(event.bodyAId, event.bodyBId));
+      for (const card of cards) {
+        if (card.body === event.bodyA || card.body === event.bodyB) {
+          card.eventAdvanceCount += 1;
+        }
+      }
+    }
+
+    //  Use up the time of this segment; stop if nothing happened.
     substepElapsedSeconds += segmentDurationSeconds;
     remainingTimeSeconds = Math.max(
       0,
       remainingTimeSeconds - segmentDurationSeconds,
     );
-
-    if (earliestContact === undefined) {
+    if (event === undefined) {
       break;
+    }
+
+    //  Bodies moved and maybe bounced, so update every card's plan for the time that's left.
+    for (const card of cards) {
+      const plan = planBodyMotion(
+        card.body,
+        card.forces,
+        remainingTimeSeconds,
+        context,
+      );
+      if (!plan.ok) {
+        return plan;
+      }
+      card.plan = plan.value;
     }
   }
 
@@ -678,16 +991,10 @@ export function simulateTick(
     substepIndex < settings.substepCount;
     substepIndex += 1
   ) {
-    for (const body of bodies) {
-      if (body.kind === "static") {
-        continue;
-      }
-
-      const bodyFailure = advanceBodySubstep(body, substepIndex, context);
-
-      if (bodyFailure !== undefined) {
-        return bodyFailure;
-      }
+    // Move the whole world together through this substep.
+    const substepFailure = advanceWorldSubstep(bodies, substepIndex, context);
+    if (substepFailure !== undefined) {
+      return substepFailure;
     }
   }
 

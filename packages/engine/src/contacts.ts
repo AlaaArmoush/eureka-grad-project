@@ -549,3 +549,54 @@ export function boxBoxContact(
   }
   return { normal: overlap.normal, depthMeters: overlap.depthMeters, points };
 }
+// A predicted touch between two moving circles inside the current substep.
+export interface CircleContactCandidate {
+  readonly timeOffsetSeconds: number; // time from the start of this substep until they touch
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly pointMeters: Vector2;
+  readonly normal: Vector2; // A to B
+}
+
+// Find the first time two moving circles touch during this substep, so fast balls cannot pass through each other.
+export function findCircleContactCandidate(
+  a: MovingCircleState,
+  b: MovingCircleState,
+  durationSeconds: number,
+  positionAtTimeA: (timeSeconds: number) => Vector2,
+  positionAtTimeB: (timeSeconds: number) => Vector2,
+  maximumSpeedA: number,
+  maximumSpeedB: number,
+): CircleContactCandidate | undefined {
+  // The gap between the two balls at any time t in the substep.
+  const clearanceAtTime = (timeSeconds: number) =>
+    circleCircleContactGeometry(
+      { ...a, positionMeters: positionAtTimeA(timeSeconds) },
+      { ...b, positionMeters: positionAtTimeB(timeSeconds) },
+    ).clearanceMeters;
+
+  // Worst case they fly straight at each other, so the gap can shrink at both speeds together.
+  const timeOffsetSeconds = findFirstTouchTime(
+    durationSeconds,
+    maximumSpeedA + maximumSpeedB,
+    clearanceAtTime,
+  );
+
+  if (timeOffsetSeconds === undefined) {
+    return undefined;
+  }
+
+  // Where and which way they touch, at that exact time.
+  const geometry = circleCircleContactGeometry(
+    { ...a, positionMeters: positionAtTimeA(timeOffsetSeconds) },
+    { ...b, positionMeters: positionAtTimeB(timeOffsetSeconds) },
+  );
+
+  return {
+    timeOffsetSeconds,
+    bodyAId: a.id,
+    bodyBId: b.id,
+    pointMeters: geometry.pointMeters,
+    normal: geometry.normal,
+  };
+}
