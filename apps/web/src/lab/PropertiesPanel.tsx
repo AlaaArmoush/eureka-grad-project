@@ -1,5 +1,5 @@
 // Owns property-form errors and types the existing controller reference.
-import { Fragment, useRef, useState, type RefObject } from "react";
+import { Fragment, useRef, useState, type CSSProperties, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
 import type { SceneDefinition, Snapshot } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
@@ -7,6 +7,7 @@ import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
 import type { FrictionProperties } from "./authoring.js";
 import { labStore } from "./store.js";
+import { swatchColor } from "./materials.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectKindLabel, objectName } from "./lab-messages.js";
 
@@ -57,7 +58,7 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
   }
 
   if (kineticCoefficient > staticCoefficient) {
-    return { ok: false, message: "Kinetic friction can't be more than static friction." };
+    return { ok: false, message: "Sliding friction can't be more than static friction." };
   }
 
   return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
@@ -132,6 +133,8 @@ export function PropertiesPanel(props: {
   const [positionEditError, setPositionEditError] = usePropertyError(errorScope);
   const joinedGroup = displayedSnapshot.weldClusters?.find((cluster) => selectedEntityId !== null && cluster.bodyIds.includes(selectedEntityId));
   const panelRef = useRef<HTMLElement>(null);
+  // The field to focus once an accepted edit has replaced the form, when the edit came from leaving a field.
+  const refocusNameRef = useRef<string | null>(null);
 
 
   // Keep accepted launch text across renders and selection changes.
@@ -156,6 +159,19 @@ export function PropertiesPanel(props: {
       launchSpeedInput = acceptedInput.speedText;
       launchAngleInput = acceptedInput.angleText;
     }
+  }
+
+  // A changed field applies when focus leaves it; focus then stays wherever the learner moved it.
+  function commitOnBlur(event: FocusEvent<HTMLFormElement>): void {
+    const input = event.target;
+
+    if (!(input instanceof HTMLInputElement) || input.type === "checkbox" || input.value === input.defaultValue) {
+      return;
+    }
+
+    const next = event.relatedTarget;
+    refocusNameRef.current = next instanceof HTMLInputElement && event.currentTarget.contains(next) ? next.name : null;
+    event.currentTarget.requestSubmit();
   }
 
   function commitPosition(axis: "x" | "y", form: HTMLFormElement): void {
@@ -210,11 +226,10 @@ export function PropertiesPanel(props: {
         }
 
         const active = document.activeElement;
-        const name = active instanceof HTMLInputElement && form.contains(active)
-          ? active.name
-          : form.querySelector<HTMLInputElement>("input[name]")?.name;
+        const name = refocusNameRef.current ?? (active instanceof HTMLInputElement && form.contains(active) ? active.name : null);
+        refocusNameRef.current = null;
 
-        if (name === undefined || name === "") {
+        if (name === null || name === "") {
           return;
         }
 
@@ -226,22 +241,28 @@ export function PropertiesPanel(props: {
     >
       <header className="property-identity">
         <h2>
+          {selectedDefinition !== undefined && (
+            <span
+              className={`object-swatch is-${selectedDefinition.kind}`}
+              style={{ "--swatch": swatchColor(selectedDefinition, editableScene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === selectedDefinition.id)) } as CSSProperties}
+              aria-hidden="true"
+            />
+          )}
           {selectedDefinition === undefined
             ? selectedEntityId === null ? "No object selected" : "Object no longer exists"
-            : selectedDefinition.kind === "dynamic" ? selectedDefinition.shape.kind === "box" ? "Box" : "Ball"
-              : selectedDefinition.kind === "target" ? "Target zone"
-                : selectedDefinition.id.toLowerCase().includes("ground") ? "Ground"
-                  : selectedDefinition.id.toLowerCase().includes("ramp") ? "Inclined plane"
-                    : "Platform"}
+            : objectName(selectedDefinition.id)}
         </h2>
         <p>
           {selectedDefinition === undefined
             ? selectedEntityId === null
               ? "Select an object on the page or open the scene outline."
               : "This object is absent from the scene. Select another object."
-            : objectKindLabel(selectedDefinition)}
+            : selectedDefinition.kind === "static"
+              ? `${selectedDefinition.id.toLowerCase().includes("ground") ? "Ground" : selectedDefinition.id.toLowerCase().includes("ramp") ? "Inclined plane" : "Platform"} · solid surface`
+              : objectKindLabel(selectedDefinition)}
         </p>
       </header>
+      {selectedPose !== undefined && selectedDefinition !== undefined && <h3 className="property-group-title">Position</h3>}
       {selectedPose !== undefined && selectedDefinition !== undefined && (
         <dl className="property-position">
           {(["x", "y"] as const).map((axis) => (
@@ -274,10 +295,12 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
+      {props.playing === true && selectedDefinition !== undefined && <p className="property-note">Pause the run to change these values.</p>}
       {selectedMoving !== undefined && (
         <form
           className="property-editor-inline"
           key={`${selectedMoving.id}-${editableScene.revision}`}
+          onBlur={commitOnBlur}
           onSubmit={(event) => {
             event.preventDefault();
 
@@ -323,7 +346,7 @@ export function PropertiesPanel(props: {
             }
 
             if (restitution < 0 || restitution > 1) {
-              rejectEdit("Restitution must be between 0 and 1.");
+              rejectEdit("Bounciness must be between 0 and 1.");
               return;
             }
 
@@ -389,47 +412,38 @@ export function PropertiesPanel(props: {
             setMovingEditError(null);
           }}
         >
-          {selectedMoving.shape.kind === "box" ? (
-            <div className="property-row-3">
-              <NumberField label="Mass (kg)" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
-              <NumberField label="Width (m)" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
-              <NumberField label="Height (m)" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
-            </div>
-          ) : (
-            <>
-              <NumberField label="Mass (kg)" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
-              <NumberField label="Radius (m)" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
-            </>
-          )}
-          <NumberField label="Speed (m/s)" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
-          <NumberField label="Direction (°)" name="edit-angle" defaultValue={launchAngleInput} />
-          <div className="property-row-3">
-            <NumberField label="Restitution" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
-            <NumberField label="Static μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
-            <NumberField label="Kinetic μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
-          </div>
-          <label className="property-check">
-            <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} />
-            Sticky: joins whatever it hits
-          </label>
+          <fieldset className="property-group" disabled={props.playing === true}>
+            <legend>Size and mass</legend>
+            <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
+            {selectedMoving.shape.kind === "box" ? (
+              <>
+                <NumberField label="Width" unit="m" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
+                <NumberField label="Height" unit="m" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
+              </>
+            ) : (
+              <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+            )}
+          </fieldset>
+          <fieldset className="property-group" disabled={props.playing === true}>
+            <legend>Launch</legend>
+            <NumberField label="Speed" unit="m/s" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
+            <NumberField label="Direction" unit="°" name="edit-angle" defaultValue={launchAngleInput} />
+          </fieldset>
+          <fieldset className="property-group" disabled={props.playing === true}>
+            <legend>Surface</legend>
+            <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
+            <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
+            <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+            <label className="property-check">
+              <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+              Sticky: joins whatever it hits
+            </label>
+          </fieldset>
 
           {movingEditError !== null && (
             <p role="alert">{movingEditError}</p>
           )}
 
-          <div className="property-editor-inline__actions">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.currentTarget.form?.reset();
-                setMovingEditError(null);
-              }}
-            >
-              Cancel
-            </button>
-
-            <button type="submit">Apply changes</button>
-          </div>
         </form>
       )
       }
@@ -452,6 +466,7 @@ export function PropertiesPanel(props: {
           <form
             className="property-editor-inline"
             key={`${selectedStaticBody.id}-${editableScene.revision}`}
+            onBlur={commitOnBlur}
             onSubmit={(event) => {
               event.preventDefault();
 
@@ -501,7 +516,7 @@ export function PropertiesPanel(props: {
               }
 
               if (restitution < 0 || restitution > 1) {
-                rejectEdit("Restitution must be between 0 and 1.");
+                rejectEdit("Bounciness must be between 0 and 1.");
                 return;
               }
 
@@ -540,34 +555,23 @@ export function PropertiesPanel(props: {
               setStaticBodyEditError(null);
             }}
           >
-            <div className="property-row-3">
-              <NumberField label="Width (m)" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
-              <NumberField label="Height (m)" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
-              <NumberField label="Angle (°)" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
-            </div>
-            <div className="property-row-3">
-              <NumberField label="Restitution" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
-              <NumberField label="Static μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
-              <NumberField label="Kinetic μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
-            </div>
+            <fieldset className="property-group" disabled={props.playing === true}>
+              <legend>Shape</legend>
+              <NumberField label="Width" unit="m" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
+              <NumberField label="Height" unit="m" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
+              <NumberField label="Angle" unit="°" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
+            </fieldset>
+            <fieldset className="property-group" disabled={props.playing === true}>
+              <legend>Surface</legend>
+              <NumberField label="Bounciness e (0–1)" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
+              <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
+              <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+            </fieldset>
 
             {staticBodyEditError !== null && (
               <p role="alert">{staticBodyEditError}</p>
             )}
 
-            <div className="property-editor-inline__actions">
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.currentTarget.form?.reset();
-                  setStaticBodyEditError(null);
-                }}
-              >
-                Cancel
-              </button>
-
-              <button type="submit">Apply changes</button>
-            </div>
           </form>
         )
       }
@@ -576,6 +580,7 @@ export function PropertiesPanel(props: {
           <form
             className="property-editor-inline"
             key={`${selectedTarget.id}-${editableScene.revision}`}
+            onBlur={commitOnBlur}
             onSubmit={(event) => {
               event.preventDefault();
 
@@ -633,26 +638,16 @@ export function PropertiesPanel(props: {
               setTargetEditError(null);
             }}
           >
-            <NumberField label="Radius (m)" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
+            <fieldset className="property-group" disabled={props.playing === true}>
+              <legend>Size</legend>
+              <NumberField label="Radius" unit="m" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
+            </fieldset>
 
             {targetEditError !== null && <p role="alert">{targetEditError}</p>}
 
-            <div className="property-editor-inline__actions">
-              <button
-                type="button"
-                onClick={(event) => {
-                  event.currentTarget.form?.reset();
-                  setTargetEditError(null);
-                }}
-              >
-                Cancel
-              </button>
-
-              <button type="submit">Apply changes</button>
-            </div>
           </form>
         )
       }
-    </section >
+    </section>
   );
 }

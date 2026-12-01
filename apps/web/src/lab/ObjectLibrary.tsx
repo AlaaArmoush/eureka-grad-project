@@ -164,7 +164,7 @@ export function ObjectLibrary() {
 
                 if (restitution < 0 || restitution > 1) {
                   setProjectileFormError(
-                    "Restitution must be between 0 and 1.",
+                    "Bounciness must be between 0 and 1.",
                   );
                   return;
                 }
@@ -191,7 +191,7 @@ export function ObjectLibrary() {
               <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
-              <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
+              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
 
               {projectileFormError !== null && (
                 <p role="alert">{projectileFormError}</p>
@@ -259,7 +259,7 @@ export function ObjectLibrary() {
                 }
 
                 if (restitution < 0 || restitution > 1) {
-                  setBoxFormError("Restitution must be between 0 and 1.");
+                  setBoxFormError("Bounciness must be between 0 and 1.");
                   return;
                 }
 
@@ -287,7 +287,7 @@ export function ObjectLibrary() {
               <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
-              <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
+              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
 
               {boxFormError !== null && <p role="alert">{boxFormError}</p>}
 
@@ -373,7 +373,7 @@ export function ObjectLibrary() {
                 }
 
                 if (restitution < 0 || restitution > 1) {
-                  setPlatformFormError("Restitution must be between 0 and 1.");
+                  setPlatformFormError("Bounciness must be between 0 and 1.");
                   return;
                 }
 
@@ -393,7 +393,7 @@ export function ObjectLibrary() {
             >
               <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
               <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
-              <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
+              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
 
               {platformFormError !== null && (
                 <p role="alert">{platformFormError}</p>
@@ -484,7 +484,7 @@ export function ObjectLibrary() {
                 }
 
                 if (restitution < 0 || restitution > 1) {
-                  setRampFormError("Restitution must be between 0 and 1.");
+                  setRampFormError("Bounciness must be between 0 and 1.");
                   return;
                 }
 
@@ -507,7 +507,7 @@ export function ObjectLibrary() {
               <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
               <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
               <NumberField label="Surface angle (°)" name="angle" defaultValue={DEFAULT_RAMP_PROPERTIES.angleDegrees} />
-              <NumberField label="Restitution (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
+              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
 
               {rampFormError !== null && <p role="alert">{rampFormError}</p>}
 

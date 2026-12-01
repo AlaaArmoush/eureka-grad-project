@@ -13,6 +13,8 @@ export function NumberField(props: {
   rule?: "finite" | "positive" | "nonnegative" | "unitInterval";
   autoFocus?: boolean;
   compact?: boolean;
+  // Shown inside the box; screen readers hear it as part of the label.
+  unit?: string;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
@@ -98,61 +100,68 @@ export function NumberField(props: {
     return () => form.removeEventListener("reset", clearError);
   }, []);
 
+  const input = (
+    <input
+      ref={inputRef}
+      type="text"
+      inputMode="decimal"
+      name={props.name}
+      defaultValue={props.defaultValue}
+      autoFocus={props.autoFocus ?? false}
+      required
+      aria-invalid={error !== null}
+      aria-describedby={describedBy === "" ? undefined : describedBy}
+      onKeyDown={(event) => {
+        // Escape undoes an unsaved change; on an unchanged field it is left for the panel or menu around it.
+        if (event.key === "Escape" && (props.compact || event.currentTarget.value !== event.currentTarget.defaultValue)) {
+          event.preventDefault();
+          event.stopPropagation();
+          event.currentTarget.value = event.currentTarget.defaultValue;
+          event.currentTarget.setCustomValidity("");
+          setError(null);
+        }
+      }}
+      onChange={(event) => {
+        event.currentTarget.setCustomValidity(describeError(event.currentTarget.value) ?? "");
+        setError(null);
+
+        // The learner has found the setting, so the guide is done.
+        if (guide !== null) {
+          endGuide();
+        }
+      }}
+      onInvalid={(event) => {
+        event.preventDefault();
+
+        const input = event.currentTarget;
+        const firstInvalid = input.form?.querySelector<HTMLInputElement>("input:invalid") ?? input;
+        const message = describeError(input.value) ?? "Enter a valid number.";
+
+        setError(`Invalid value: ${message} Last accepted value restored.`);
+
+        // Let browser validation finish before restoring the rejected field.
+        queueMicrotask(() => {
+          if (!input.isConnected) {
+            return;
+          }
+
+          input.value = input.defaultValue;
+          input.setCustomValidity("");
+
+          if (firstInvalid.isConnected) {
+            firstInvalid.focus();
+          }
+        });
+      }}
+    />
+  );
+
   return (
     <label className={props.compact ? "number-field-inline" : undefined}>
-      <span className={props.compact ? "visually-hidden" : undefined}>{props.label}</span>
-      <input
-        ref={inputRef}
-        type="text"
-        inputMode="decimal"
-        name={props.name}
-        defaultValue={props.defaultValue}
-        autoFocus={props.autoFocus ?? false}
-        required
-        aria-invalid={error !== null}
-        aria-describedby={describedBy === "" ? undefined : describedBy}
-        onKeyDown={(event) => {
-          if (props.compact && event.key === "Escape") {
-            event.preventDefault();
-            event.stopPropagation();
-            event.currentTarget.value = event.currentTarget.defaultValue;
-            event.currentTarget.setCustomValidity("");
-            setError(null);
-          }
-        }}
-        onChange={(event) => {
-          event.currentTarget.setCustomValidity(describeError(event.currentTarget.value) ?? "");
-          setError(null);
-
-          // The learner has found the setting, so the guide is done.
-          if (guide !== null) {
-            endGuide();
-          }
-        }}
-        onInvalid={(event) => {
-          event.preventDefault();
-
-          const input = event.currentTarget;
-          const firstInvalid = input.form?.querySelector<HTMLInputElement>("input:invalid") ?? input;
-          const message = describeError(input.value) ?? "Enter a valid number.";
-
-          setError(`Invalid value: ${message} Last accepted value restored.`);
-
-          // Let browser validation finish before restoring the rejected field.
-          queueMicrotask(() => {
-            if (!input.isConnected) {
-              return;
-            }
-
-            input.value = input.defaultValue;
-            input.setCustomValidity("");
-
-            if (firstInvalid.isConnected) {
-              firstInvalid.focus();
-            }
-          });
-        }}
-      />
+      <span className={props.compact ? "visually-hidden" : undefined}>{props.label}{props.unit !== undefined && <span className="visually-hidden"> ({props.unit})</span>}</span>
+      {props.unit === undefined ? input : (
+        <span className="number-field-box" style={{ "--unit-chars": props.unit.length } as CSSProperties}>{input}<span className="number-field-unit" aria-hidden="true">{props.unit}</span></span>
+      )}
       {error !== null && <span id={errorId} role="alert">{error}</span>}
       {/* Rendered at the page level so no panel edge can cut it off. */}
       {guide !== null && guidePosition !== null && createPortal(

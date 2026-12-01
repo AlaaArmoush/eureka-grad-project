@@ -92,7 +92,7 @@ const FIELD_NAMES: readonly (readonly [string, string])[] = [
   ["radiusMeters", "Radius"],
   ["widthMeters", "Width"],
   ["heightMeters", "Height"],
-  ["restitution", "Restitution"],
+  ["restitution", "Bounciness"],
   ["FrictionCoefficient", "Friction"],
   ["angleRadians", "Angle"],
   ["positionMeters", "Position"],

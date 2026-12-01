@@ -137,11 +137,11 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
             }}
             onReset={() => setEnvironmentError(null)}
           >
-            <NumberField label="Gravity (m/s²)" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
-            <NumberField label="Linear drag b (kg/s)" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
+            <NumberField label="Gravity" unit="m/s²" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
+            <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
             <details className="gravity-direction">
               <summary>Gravity direction</summary>
-              <NumberField label="Gravity direction (° counterclockwise from right)" name="environment-direction" defaultValue={gravityDirectionDegrees} />
+              <NumberField label="Direction" unit="°" name="environment-direction" defaultValue={gravityDirectionDegrees} />
             </details>
             {environmentError?.scope === environmentScope && (
               <p role="alert">{environmentError.message}</p>
