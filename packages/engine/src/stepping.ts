@@ -187,10 +187,6 @@ function findEarliestContact(
   let earliestContact: SelectedStaticContact | undefined;
 
   for (const surface of staticSurfaces) {
-    if (handledSurfaceIds.has(surface.id)) {
-      continue;
-    }
-
     const candidate = findStaticContactCandidate(
       circle,
       surface,
@@ -198,6 +194,14 @@ function findEarliestContact(
       positionAtTime,
       maximumSpeedMetersPerSecond,
     );
+    // A wall already hit this substep and still touching now is a resting support, not a new hit.
+    if (
+      candidate !== undefined &&
+      candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
+      handledSurfaceIds.has(surface.id)
+    ) {
+      continue;
+    }
 
     if (
       candidate !== undefined &&
