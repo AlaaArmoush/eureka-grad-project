@@ -402,6 +402,11 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .collision-inspector { min-width: 0; padding: 11px 12px; font-size: 11px; }
 .collision-inspector h3 { margin: 0 0 6px; color: var(--text-2); font-size: 12px; font-weight: 500; }
 .collision-inspector p { margin: 0 0 8px; color: var(--text-3); overflow-wrap: anywhere; }
+.impulse-graph { max-width: 360px; margin: 0 0 8px; color: var(--text-3); }
+.impulse-graph svg { display: block; width: 100%; height: auto; }
+.impulse-axis { stroke: var(--line-2); }
+.impulse-bar { fill: var(--accent-wash); stroke: var(--accent); }
+.impulse-graph text { fill: var(--text-2); font: 10px var(--font-mono); }
 .collision-scroll { margin-bottom: 8px; overflow-x: auto; }
 .collision-table { width: 100%; border-collapse: collapse; font: 11px var(--font-mono); font-variant-numeric: tabular-nums; }
 .collision-table th, .collision-table td { padding: 5px 8px; border-top: 1px solid var(--line); text-align: right; white-space: nowrap; }

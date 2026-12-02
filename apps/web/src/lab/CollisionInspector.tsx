@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState } from "react";
+import type { ContactObservation } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionQuantities, type MotionReading, type PairTotals, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
@@ -38,6 +39,29 @@ const ROWS: readonly Row[] = [
   { label: "Total KE", unit: "J", cell: (body, motion) => quantityText(body, motion, (q) => q.translationalEnergyJoules + q.rotationalEnergyJoules), pair: (t) => [t.kineticEnergyBeforeJoules, t.kineticEnergyAfterJoules] },
 ];
 
+// Normal force averaged over the tick that delivered the impulse, so the bar's area is the impulse. Never an instantaneous peak.
+function ImpulseGraph({ contact, stepSeconds, nameB }: { contact: ContactObservation; stepSeconds: number; nameB: string }) {
+  const impulse = contact.normalImpulseNewtonSeconds;
+  const force = impulse / stepSeconds;
+  const start = (contact.tick - 1) * stepSeconds;
+
+  return (
+    <figure className="impulse-graph">
+      <svg viewBox="0 0 300 92" role="img" aria-label={`Average normal force on ${nameB}: ${formatValue(force)} N for ${formatValue(stepSeconds)} s`}>
+        <line className="impulse-axis" x1={20} x2={290} y1={70} y2={70} />
+        {Number.isFinite(force) && force > 0 && <rect className="impulse-bar" x={110} y={14} width={90} height={56} />}
+        <text x={155} y={46} textAnchor="middle">{formatValue(impulse)} N·s</text>
+        <text x={20} y={12}>{formatValue(force)} N</text>
+        <text x={110} y={86} textAnchor="middle">{formatValue(start)} s</text>
+        <text x={200} y={86} textAnchor="middle">{formatValue(start + stepSeconds)} s</text>
+      </svg>
+      <figcaption>
+        Average force on {nameB} over one tick: normal {formatValue(force)} N × {formatValue(stepSeconds)} s = {formatValue(impulse)} N·s (the bar&apos;s area) · along the surface {formatValue(contact.tangentImpulseNewtonSeconds / stepSeconds)} N
+      </figcaption>
+    </figure>
+  );
+}
+
 export function CollisionInspector({ collision }: { collision: RecordedCollision }) {
   const { contact, losses } = collision;
   const reading = readCollision(contact, collision.bodies);
@@ -53,6 +77,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
       <p>
         Point ({formatValue(contact.pointMeters.x)}, {formatValue(contact.pointMeters.y)}) m · Normal from {nameA} toward {nameB} ({formatValue(contact.normal.x)}, {formatValue(contact.normal.y)}) · Impulse on {nameB}: {formatValue(contact.normalImpulseNewtonSeconds)} N·s along the normal, {formatValue(contact.tangentImpulseNewtonSeconds)} N·s along the surface
       </p>
+      <ImpulseGraph contact={contact} stepSeconds={collision.stepSeconds} nameB={nameB} />
       {staticBody !== undefined && <p>{objectName(staticBody.bodyId)} is fixed in place: it takes the momentum, so there is no pair total to compare.</p>}
       <div className="collision-scroll">
         <table className="collision-table">

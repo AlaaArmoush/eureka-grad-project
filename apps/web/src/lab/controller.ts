@@ -348,7 +348,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       // Copied with the bodies at this tick, so later edits never change a recorded impact.
-      runCollisions.push(structuredClone({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses }));
+      runCollisions.push(structuredClone({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds }));
       recorded = true;
     }
 

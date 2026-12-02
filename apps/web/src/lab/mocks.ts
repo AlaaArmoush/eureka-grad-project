@@ -275,6 +275,7 @@ export const HEAD_ON_COLLISION_MOCK = {
     bodyBVelocityAfter: { linearMetersPerSecond: { x: 2, y: 0 }, angularRadiansPerSecond: 0 },
   },
   losses: { restitutionLossJoules: 4, frictionLossJoules: 0, weldLossJoules: 0 },
+  stepSeconds: FIXED_TIME_STEP_SECONDS,
 } as const satisfies RecordedCollision;
 
 const bounce = { parameter: "bounce", scale: 1, offset: 0 } as const;

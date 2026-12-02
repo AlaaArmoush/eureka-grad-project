@@ -97,6 +97,8 @@ export interface RecordedCollision {
   readonly contact: ContactObservation;
   readonly bodies: readonly Body[];
   readonly losses: CollisionEnergyLosses | undefined;
+  // The tick length the impulse was delivered over.
+  readonly stepSeconds: number;
 }
 
 // The impacts one body took part in; every impact when no body is given.
