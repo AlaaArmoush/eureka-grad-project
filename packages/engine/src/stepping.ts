@@ -24,13 +24,20 @@ import {
   surfaceContactGeometry,
   type MovingCircleState,
   type StaticContactCandidate,
+  cross,
+  normalImpulseMagnitude,
+  type ImpulseBody,
 } from "./contacts.js";
 import {
   failure,
   type EngineFailure,
   type EngineResult,
 } from "./diagnostics.js";
-import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
+import {
+  integrateSmoothMotion,
+  momentOfInertia,
+  type ForceInteraction,
+} from "./mechanics.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
@@ -873,7 +880,11 @@ function checkBoxMotionLimit(
     if (body.shape.kind === "circle") {
       thinnestMeters = Math.min(thinnestMeters, 2 * body.shape.radiusMeters);
     } else {
-      thinnestMeters = Math.min(thinnestMeters, body.shape.widthMeters, body.shape.heightMeters);
+      thinnestMeters = Math.min(
+        thinnestMeters,
+        body.shape.widthMeters,
+        body.shape.heightMeters,
+      );
     }
   }
 
@@ -887,9 +898,12 @@ function checkBoxMotionLimit(
     }
 
     // The corner moves fastest: the box's own speed plus spin times the distance to the corner.
-    const cornerDistance = Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    const cornerDistance =
+      Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
     const spin = Math.abs(card.body.velocity.angularRadiansPerSecond);
-    const travelMeters = (card.plan.maximumSpeedMetersPerSecond + spin * cornerDistance) * substepSeconds;
+    const travelMeters =
+      (card.plan.maximumSpeedMetersPerSecond + spin * cornerDistance) *
+      substepSeconds;
 
     if (travelMeters > limitMeters) {
       return failure(
@@ -908,7 +922,76 @@ function checkBoxMotionLimit(
 function recordedVelocity(body: MutableBodyState): Velocity {
   return body.kind === "dynamic" ? copyVelocity(body) : STILL_VELOCITY;
 }
+// Describe one side of a contact for the impulse formula
+function impulseBodyOf(
+  body: MutableBodyState,
+  pointMeters: Vector2,
+): ImpulseBody {
+  const offsetMeters = {
+    x: pointMeters.x - body.pose.positionMeters.x,
+    y: pointMeters.y - body.pose.positionMeters.y,
+  };
+  // Static body: inverse mass 0, inverse inertia 0, linear velocity {0,0}, angular 0.
+  if (body.kind === "static") {
+    return {
+      inverseMassPerKilogram: 0,
+      inverseInertia: 0,
+      linearVelocity: { x: 0, y: 0 },
+      angularVelocity: 0, //w
+      offsetMeters,
+    };
+  }
+  // so its dynamic
+  return {
+    inverseMassPerKilogram: 1 / body.massKilograms,
+    inverseInertia:
+      1 /
+      momentOfInertia(
+        body.massKilograms,
+        body.shape,
+        body.declaredMomentOfInertiaKilogramMetersSquared,
+      ), // 1 / I
+    linearVelocity: { ...body.velocity.linearMetersPerSecond },
+    angularVelocity: body.velocity.angularRadiansPerSecond,
+    offsetMeters,
+  };
+}
 
+// Push two touching moving bodies apart at one point and return j (N·s); n points from A to B.
+function applyPairImpulse(
+  bodyA: MutableDynamicBody,
+  bodyB: MutableDynamicBody,
+  pointMeters: Vector2,
+  normal: Vector2,
+): number {
+  const a = impulseBodyOf(bodyA, pointMeters);
+  const b = impulseBodyOf(bodyB, pointMeters);
+
+  //the less bouncy material decides.
+  const restitution = Math.min(
+    bodyA.material.restitution,
+    bodyB.material.restitution,
+  );
+  const j = normalImpulseMagnitude(a, b, normal, restitution);
+
+  // A is pushed backward along n: Δv = −j·n/m, Δω = −(rA×n)·j/I.
+  bodyA.velocity.linearMetersPerSecond.x -=
+    j * normal.x * a.inverseMassPerKilogram;
+  bodyA.velocity.linearMetersPerSecond.y -=
+    j * normal.y * a.inverseMassPerKilogram;
+  bodyA.velocity.angularRadiansPerSecond -=
+    cross(a.offsetMeters, normal) * j * a.inverseInertia;
+
+  // B is pushed forward along n by the same amount (Newton's third law).
+  bodyB.velocity.linearMetersPerSecond.x +=
+    j * normal.x * b.inverseMassPerKilogram;
+  bodyB.velocity.linearMetersPerSecond.y +=
+    j * normal.y * b.inverseMassPerKilogram;
+  bodyB.velocity.angularRadiansPerSecond +=
+    cross(b.offsetMeters, normal) * j * b.inverseInertia;
+
+  return j;
+}
 // Write one touch with no push yet; the bounce comes in the next task. A must be the name that sorts first.
 function recordTouch(
   context: TickContext,
@@ -919,7 +1002,12 @@ function recordTouch(
   normal: Vector2,
 ): void {
   context.tickContacts.push({
-    id: contactId(context.tick + 1, context.tickContacts.length, bodyA.id, bodyB.id),
+    id: contactId(
+      context.tick + 1,
+      context.tickContacts.length,
+      bodyA.id,
+      bodyB.id,
+    ),
     tick: context.tick + 1,
     timeSeconds,
     bodyAId: bodyA.id,
@@ -942,7 +1030,9 @@ function recordBoxTouches(
   context: TickContext,
 ): void {
   // Sort by name so in every pair the first body is A.
-  const sorted = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+  const sorted = [...bodies].sort((left, right) =>
+    left.id.localeCompare(right.id),
+  );
 
   for (let i = 0; i < sorted.length; i += 1) {
     for (let j = i + 1; j < sorted.length; j += 1) {
@@ -953,8 +1043,10 @@ function recordBoxTouches(
       }
 
       // Only pairs with a moving box; ball pairs and ball-wall pairs were already swept.
-      const firstIsMovingBox = first.kind === "dynamic" && first.shape.kind === "box";
-      const secondIsMovingBox = second.kind === "dynamic" && second.shape.kind === "box";
+      const firstIsMovingBox =
+        first.kind === "dynamic" && first.shape.kind === "box";
+      const secondIsMovingBox =
+        second.kind === "dynamic" && second.shape.kind === "box";
       if (!firstIsMovingBox && !secondIsMovingBox) {
         continue;
       }
@@ -966,7 +1058,14 @@ function recordBoxTouches(
         const contact = boxBoxContact(firstBox, secondBox);
         if (contact !== undefined) {
           for (const point of contact.points) {
-            recordTouch(context, timeSeconds, first, second, point, contact.normal);
+            recordTouch(
+              context,
+              timeSeconds,
+              first,
+              second,
+              point,
+              contact.normal,
+            );
           }
         }
         continue;
@@ -978,7 +1077,10 @@ function recordBoxTouches(
       if (ball.kind !== "dynamic" || box.shape.kind !== "box") {
         continue;
       }
-      const geometry = surfaceContactGeometry(movingCircleState(ball), { pose: box.pose, shape: box.shape });
+      const geometry = surfaceContactGeometry(movingCircleState(ball), {
+        pose: box.pose,
+        shape: box.shape,
+      });
       if (geometry.clearanceMeters > CONTACT_TOLERANCE_METERS) {
         continue;
       }
@@ -988,7 +1090,14 @@ function recordBoxTouches(
       if (ball === first) {
         normal = { x: -normal.x, y: -normal.y };
       }
-      recordTouch(context, timeSeconds, first, second, geometry.pointMeters, normal);
+      recordTouch(
+        context,
+        timeSeconds,
+        first,
+        second,
+        geometry.pointMeters,
+        normal,
+      );
     }
   }
 }
@@ -1031,7 +1140,12 @@ function advanceWorldSubstep(
   }
 
   // Stop before moving anything if a box is too fast to check safely.
-  const motionFailure = checkBoxMotionLimit(cards, bodies, internalTimeStepSeconds, tick);
+  const motionFailure = checkBoxMotionLimit(
+    cards,
+    bodies,
+    internalTimeStepSeconds,
+    tick,
+  );
   if (motionFailure !== undefined) {
     return motionFailure;
   }
@@ -1103,10 +1217,18 @@ function advanceWorldSubstep(
       }
     }
 
-    //  Two balls touched: remember the pair so we don't find the same touch again (Task 10 adds the bounce).
+    // Two balls touched: remember the pair so we don't find the same touch again.
     if (event !== undefined && event.kind === "circlePair") {
       handledPairs.add(bodyPairKey(event.bodyAId, event.bodyBId));
-      // Record the touch. No bounce yet (Task 10), so the push is 0 and before equals after.
+      // Save velocities before the push, then push the balls apart and record before and after.
+      const aBefore = copyVelocity(event.bodyA);
+      const bBefore = copyVelocity(event.bodyB);
+      const normalImpulse = applyPairImpulse(
+        event.bodyA,
+        event.bodyB,
+        event.candidate.pointMeters,
+        event.candidate.normal,
+      );
       context.tickContacts.push({
         id: contactId(
           tick + 1,
@@ -1120,10 +1242,10 @@ function advanceWorldSubstep(
         bodyBId: event.bodyBId,
         pointMeters: { ...event.candidate.pointMeters },
         normal: { ...event.candidate.normal },
-        normalImpulseNewtonSeconds: 0,
+        normalImpulseNewtonSeconds: normalImpulse,
         tangentImpulseNewtonSeconds: 0,
-        bodyAVelocityBefore: copyVelocity(event.bodyA),
-        bodyBVelocityBefore: copyVelocity(event.bodyB),
+        bodyAVelocityBefore: aBefore,
+        bodyBVelocityBefore: bBefore,
         bodyAVelocityAfter: copyVelocity(event.bodyA),
         bodyBVelocityAfter: copyVelocity(event.bodyB),
       });
@@ -1160,7 +1282,9 @@ function advanceWorldSubstep(
   }
 
   // Boxes are not swept, so look for their touches once the substep is done.
-  const substepEndSeconds = tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds;
+  const substepEndSeconds =
+    tick * settings.fixedTimeStepSeconds +
+    (substepIndex + 1) * internalTimeStepSeconds;
   recordBoxTouches(bodies, substepEndSeconds, context);
 
   return undefined;

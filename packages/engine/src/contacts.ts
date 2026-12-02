@@ -168,11 +168,18 @@ export function findInitialSurfaceOverlap(
           radiusMeters: body.shape.radiusMeters,
           positionMeters: body.pose.positionMeters,
         };
-        overlapping = surfaceContactGeometry(circle, surface).clearanceMeters < -CONTACT_TOLERANCE_METERS;
+        overlapping =
+          surfaceContactGeometry(circle, surface).clearanceMeters <
+          -CONTACT_TOLERANCE_METERS;
       } else {
         // Just touching is fine; only a real overlap is rejected.
-        const overlap = findBoxBoxOverlap({ pose: body.pose, shape: body.shape }, surface);
-        overlapping = overlap !== undefined && overlap.depthMeters > CONTACT_TOLERANCE_METERS;
+        const overlap = findBoxBoxOverlap(
+          { pose: body.pose, shape: body.shape },
+          surface,
+        );
+        overlapping =
+          overlap !== undefined &&
+          overlap.depthMeters > CONTACT_TOLERANCE_METERS;
       }
 
       if (overlapping) {
@@ -393,6 +400,65 @@ export function resolveStaticContactVelocity(
     y: velocityMetersPerSecond.y + normalSpeedChange * normal.y,
   };
 }
+
+export interface ImpulseBody {
+  readonly inverseMassPerKilogram: number; // 1 / m, or 0 for a static body
+  readonly inverseInertia: number; // 1 / I, or 0 for a static body
+  readonly linearVelocity: Vector2; //v
+  readonly angularVelocity: number; //w
+  readonly offsetMeters: Vector2;
+}
+
+function dot(a: Vector2, b: Vector2): number {
+  return a.x * b.x + a.y * b.y;
+}
+
+export function cross(a: Vector2, b: Vector2): number {
+  return a.x * b.y - a.y * b.x;
+}
+
+// How fast the contact point on this body is moving: v + ω × r.
+function contactPointVelocity(body: ImpulseBody): Vector2 {
+  return {
+    x: body.linearVelocity.x - body.angularVelocity * body.offsetMeters.y,
+    y: body.linearVelocity.y + body.angularVelocity * body.offsetMeters.x,
+  };
+}
+
+// Size of the normal push j (N·s) for one contact; 0 when the bodies are not approaching.
+export function normalImpulseMagnitude(
+  a: ImpulseBody,
+  b: ImpulseBody,
+  normal: Vector2,
+  restitution: number,
+): number {
+  // Relative point velocity: how fast B's contact point moves compared with A's.
+  const pointA = contactPointVelocity(a);
+  const pointB = contactPointVelocity(b);
+  const relative = { x: pointB.x - pointA.x, y: pointB.y - pointA.y };
+
+  // Closing speed along the normal (negative means the bodies are approaching).
+  const vn = dot(relative, normal);
+
+  if (vn >= 0) {
+    return 0;
+  }
+
+  //  Lever arms: how much a push along the normal would turn each body.
+  const rAn = cross(a.offsetMeters, normal);
+  const rBn = cross(b.offsetMeters, normal);
+
+  //  Effective mass (inverse): straight-line resistance plus spin resistance of both bodies.
+  const denominator =
+    a.inverseMassPerKilogram +
+    b.inverseMassPerKilogram +
+    rAn * rAn * a.inverseInertia +
+    rBn * rBn * b.inverseInertia;
+
+  // Impulse size from the restitution rule: vn_after = −e · vn_before.
+  return (-(1 + restitution) * vn) / denominator;
+}
+
 // Return a box's four world-space corners, counter-clockwise from bottom-left.
 function boxCorners(box: BoxState): Vector2[] {
   const cosine = Math.cos(box.pose.angleRadians);
