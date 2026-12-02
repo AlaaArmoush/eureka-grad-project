@@ -11,8 +11,12 @@ export function objectName(id: string): string {
 }
 
 // What kind of thing an object is, in the words the lab uses for it.
-export function objectKindLabel(kind: SceneObject["kind"]): string {
-  return kind === "dynamic" ? "Moving ball" : kind === "target" ? "Target · balls pass through" : "Solid surface";
+export function objectKindLabel(entity: SceneObject): string {
+  if (entity.kind === "dynamic") {
+    return entity.shape.kind === "box" ? "Moving box" : "Moving ball";
+  }
+
+  return entity.kind === "target" ? "Target · balls pass through" : "Solid surface";
 }
 
 // Reported by the canvas when a running or stepped tick fails; App uses it to mark a challenge attempt unjudgeable.
@@ -61,7 +65,8 @@ export function objectSummary(entity: SceneObject): string {
   if (entity.kind === "dynamic") {
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);
-    return speed === 0 ? "Ball · at rest" : `Ball · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
+    const noun = entity.shape.kind === "box" ? "Box" : "Ball";
+    return speed === 0 ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
   }
 
   if (entity.kind === "target") {
@@ -87,7 +92,8 @@ const FIELD_NAMES: readonly (readonly [string, string])[] = [
   ["radiusMeters", "Radius"],
   ["widthMeters", "Width"],
   ["heightMeters", "Height"],
-  ["restitution", "Restitution"],
+  ["restitution", "Bounciness"],
+  ["FrictionCoefficient", "Friction"],
   ["angleRadians", "Angle"],
   ["positionMeters", "Position"],
   ["linearMetersPerSecond", "Launch velocity"],
@@ -123,7 +129,9 @@ export function describeDiagnostic(diagnostic: Diagnostic): string {
     case "UNKNOWN_ENTITY_ID":
       return "That object is no longer in the scene. Select another one.";
     case "INVALID_BODY_KIND":
-      return "That change only works on a ball.";
+      return "That change doesn't apply to this object.";
+    case "UNSUPPORTED_SCENE_FEATURE":
+      return "This engine build can't simulate that yet. Moving boxes arrive with the collision solver.";
     case "DUPLICATE_ENTITY_ID":
       return "Two objects ended up with the same name. Undo the last change and try again.";
     case "RUN_IN_PROGRESS":

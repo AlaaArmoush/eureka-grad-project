@@ -1,17 +1,19 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw } from "lucide-react";
-import type { SceneDefinition } from "@eureka/contracts";
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";
 import type { DemonstrationSelection } from "../lab/demo-loading.js";
 import { runPreview } from "../lab/demonstration-preview.js";
+import type { PreviewBall } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
 import { initialState, type InvestigationState } from "./investigation-state.js";
 
-// How many balls a setup launches, said in words.
-function ballCount(scene: SceneDefinition): string {
-  const count = scene.bodies.filter((body) => body.kind === "dynamic").length;
-  return count === 1 ? "1 ball" : `${count} balls`;
+// Pair totals at launch → at the end of the run.
+function totals(balls: readonly PreviewBall[]): string {
+  const sum = (pick: (ball: PreviewBall) => number): string => balls.reduce((total, ball) => total + pick(ball), 0).toFixed(2);
+  const momentum = (key: "velocityBefore" | "velocityAfter"): string => `(${sum((ball) => ball.massKilograms * ball[key].x)}, ${sum((ball) => ball.massKilograms * ball[key].y)})`;
+  const energy = (key: "velocityBefore" | "velocityAfter"): string => sum((ball) => ball.massKilograms * (ball[key].x ** 2 + ball[key].y ** 2) / 2);
+  return `momentum ${momentum("velocityBefore")} → ${momentum("velocityAfter")} kg·m/s · kinetic energy ${energy("velocityBefore")} → ${energy("velocityAfter")} J`;
 }
 
 function OptionSelect({ control, value, label, onChange }: {
@@ -91,7 +93,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
           runId={`${state.runCount}-${sceneA.id}-${sceneB.id}`}
         />
         <figcaption className="setup-legend">
-          {([["A", state.reference, "reference", sceneA], ["B", state.comparison, "comparison", sceneB]] as const).map(([key, value, role, scene]) => (
+          {([["A", state.reference, "reference"], ["B", state.comparison, "comparison"]] as const).map(([key, value, role]) => (
             <label key={key} className={`setup-chip series-${key.toLowerCase()}`}>
               <span className={`setup-key${key === "B" ? " is-ring" : ""}`}>{key}</span>
               <span className="setup-label">{definition.primary.label}</span>
@@ -101,7 +103,6 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
                 label={`Setup ${key} ${definition.primary.label}`}
                 onChange={(next) => onChange(role === "reference" ? { reference: next } : { comparison: next })}
               />
-              <span className="setup-count">{ballCount(scene)}</span>
             </label>
           ))}
           {definition.shared.length > 0 && (
@@ -154,6 +155,10 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             {definition.prediction.reason}
             <span className="look-for"><strong>What to look for.</strong> {definition.lookFor}</span>
           </p>
+          {(["A", "B"] as const).map((key) => {
+            const run = balls?.[key];
+            return definition.topic === "collisions" && run !== undefined && run.length > 1 && <p key={key} className="investigation-note">{key}: {totals(run)}</p>;
+          })}
         </section>
       )}
     </article>

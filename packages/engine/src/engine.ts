@@ -180,9 +180,25 @@ function createWorld(scene: SceneDefinition): WorldState {
 function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
   return left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
     left.substeps === right.substeps &&
+    left.restitutionSpeedThresholdMetersPerSecond === right.restitutionSpeedThresholdMetersPerSecond &&
     left.scales.lengthMeters === right.scales.lengthMeters &&
     left.scales.massKilograms === right.scales.massKilograms &&
     left.scales.timeSeconds === right.scales.timeSeconds;
+}
+
+// Inputs this engine build does not simulate yet.
+function findUnsupportedFeature(scene: SceneDefinition): EngineFailure | undefined {
+  if ((scene.sinusoidalForces?.length ?? 0) > 0) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "sinusoidalForces", "This engine build does not yet evaluate scheduled sinusoidal forces.");
+  }
+
+  for (const [bodyIndex, body] of scene.bodies.entries()) {
+    if (body.kind === "dynamic" && body.shape.kind !== "circle") {
+      return failure("UNSUPPORTED_SCENE_FEATURE", `bodies[${bodyIndex}].shape`, "This engine build supports moving circles only.", body.id);
+    }
+  }
+
+  return undefined;
 }
 
 // The existing entity a command acts on, if any.
@@ -213,8 +229,12 @@ function findReferenceFailure(payload: CommandPayload, world: WorldState, defaul
       return undefined;
 
     case "addEntity":
-      return hasEntity(world, payload.entity.id)
-        ? failure("DUPLICATE_ENTITY_ID", "payload.entity.id", `Entity ID "${payload.entity.id}" already exists.`, payload.entity.id)
+      if (hasEntity(world, payload.entity.id)) {
+        return failure("DUPLICATE_ENTITY_ID", "payload.entity.id", `Entity ID "${payload.entity.id}" already exists.`, payload.entity.id);
+      }
+
+      return payload.entity.kind === "dynamic" && payload.entity.shape.kind !== "circle"
+        ? failure("UNSUPPORTED_SCENE_FEATURE", "payload.entity.shape", "This engine build supports moving circles only.", payload.entity.id)
         : undefined;
 
     case "removeEntity":
@@ -546,6 +566,12 @@ class EngineInstance implements Engine {
       return validation;
     }
 
+    const unsupported = findUnsupportedFeature(scene);
+
+    if (unsupported !== undefined) {
+      return unsupported;
+    }
+
     if (scene.id !== this.#scene.id) {
       return failure("SOURCE_CHANGED", "id", "A different scene needs a new engine.");
     }
@@ -750,5 +776,5 @@ export function createEngine(scene: SceneDefinition): EngineResult<Engine> {
     return validation;
   }
 
-  return { ok: true, value: new EngineInstance(scene) };
+  return findUnsupportedFeature(scene) ?? { ok: true, value: new EngineInstance(scene) };
 }

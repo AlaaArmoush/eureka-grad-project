@@ -12,7 +12,8 @@ export type Shape =
   | { readonly kind: "record"; readonly fields: Readonly<Record<string, Shape>> }
   | { readonly kind: "mapOf"; readonly value: Shape }
   | { readonly kind: "variants"; readonly tag: string; readonly cases: Readonly<Record<string, Shape>> }
-  | { readonly kind: "anyOf"; readonly description: string; readonly shapes: readonly Shape[] };
+  | { readonly kind: "anyOf"; readonly description: string; readonly shapes: readonly Shape[] }
+  | { readonly kind: "optional"; readonly shape: Shape };
 
 export const TEXT: Shape = { kind: "string" };
 export const NUMBER: Shape = { kind: "number" };
@@ -27,6 +28,7 @@ export const mapOf = (value: Shape): Shape => ({ kind: "mapOf", value });
 export const variants = (tag: string, cases: Record<string, Shape>): Shape => ({ kind: "variants", tag, cases });
 // A value that may have any one of several shapes, such as a fixed number or a setting reference.
 export const anyOf = (description: string, ...shapes: Shape[]): Shape => ({ kind: "anyOf", description, shapes });
+export const optional = (shape: Shape): Shape => ({ kind: "optional", shape });
 
 export const VECTOR = record({ x: NUMBER, y: NUMBER });
 export const POSE = record({ positionMeters: VECTOR, angleRadians: NUMBER });
@@ -82,6 +84,10 @@ export function checkRecord(value: unknown, fields: Readonly<Record<string, Shap
     const fieldPath = path === "" ? name : `${path}.${name}`;
 
     if (!Object.hasOwn(value, name)) {
+      if (fieldShape.kind === "optional") {
+        continue;
+      }
+
       problems.push({ code: "MISSING_FIELD", path: fieldPath, message: `"${name}" is required.` });
     } else {
       checkShape(value[name], fieldShape, fieldPath, problems);
@@ -166,6 +172,9 @@ export function checkShape(value: unknown, shape: Shape, path: string, problems:
       checkShape(value, chosen, path, problems);
       return;
     }
+    case "optional":
+      checkShape(value, shape.shape, path, problems);
+      return;
     case "anyOf":
       if (!shape.shapes.some((candidate) => {
         const trial: Diagnostic[] = [];

@@ -15,8 +15,16 @@ export interface Velocity {
 
 export interface Material {
   readonly restitution: number;
-}
 
+  // Resistance to starting a slide
+  readonly staticFrictionCoefficient?: number;
+
+  // Resistance during sliding
+  readonly kineticFrictionCoefficient?: number;
+
+  // A contact welds if either body is sticky; missing means false.
+  readonly sticky?: boolean;
+}
 export interface CircleShape {
   readonly kind: "circle";
   readonly radiusMeters: number;
@@ -28,16 +36,29 @@ export interface BoxShape {
   readonly heightMeters: number;
 }
 
-export interface DynamicBody {
+// circles or boxes
+interface DynamicBodyProperties {
   readonly id: string;
   readonly kind: "dynamic";
-  readonly shape: CircleShape;
   readonly massKilograms: number;
   readonly material: Material;
   readonly pose: Pose;
   readonly velocity: Velocity;
+  // Inertia about the centre; omission selects the uniform model for the shape
+  readonly momentOfInertiaKilogramMetersSquared?: number;
 }
 
+// A moving circle has a radius
+export interface DynamicCircleBody extends DynamicBodyProperties {
+  readonly shape: CircleShape;
+}
+
+// A moving box has width and height
+export interface DynamicBoxBody extends DynamicBodyProperties {
+  readonly shape: BoxShape;
+}
+// A dynamic body may use either supported collision shape
+export type DynamicBody = DynamicCircleBody | DynamicBoxBody;
 export interface StaticBody {
   readonly id: string;
   readonly kind: "static";
@@ -58,13 +79,28 @@ export interface TargetTrigger {
 export interface NumericalProfile {
   readonly fixedTimeStepSeconds: number;
   readonly substeps: number;
+  //minimum collision speed required for objects to bounce
+  // Omission selects 0.01 times the profile velocity scale; zero disables the cutoff.
+  readonly restitutionSpeedThresholdMetersPerSecond?: number;
   readonly scales: {
     readonly lengthMeters: number;
     readonly massKilograms: number;
     readonly timeSeconds: number;
   };
 }
+// A scheduled external cosine force, expressed as portable data
+export interface SinusoidalForceDefinition {
+  readonly forceVersion: 1;
+  readonly id: string;
+  readonly bodyId: string;
 
+  // World-space force amplitude in newtons.
+  readonly amplitudeNewtons: Vector2; // force
+  readonly angularFrequencyRadiansPerSecond: number; // How quickly the cosine phase change
+  // The cosine starts at its amplitude at start time
+  readonly startTimeSeconds: number;
+  readonly endTimeSeconds: number;
+}
 export interface SceneDefinition {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -76,6 +112,7 @@ export interface SceneDefinition {
     readonly linearDragKilogramsPerSecond: number;
   };
   readonly bodies: readonly Body[];
+  readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
   readonly triggers: readonly TargetTrigger[];
 }
 
@@ -119,10 +156,62 @@ export interface GroundContactEvent {
   readonly normal: Vector2;
 }
 
-export type SnapshotEvent =
-  | TargetEnteredEvent
-  | GroundContactEvent;
+export type SnapshotEvent = TargetEnteredEvent | GroundContactEvent;
 
+export interface ContactObservation {
+  readonly id: string;
+
+  // the tick at when the contact appeared
+  readonly tick: number;
+  readonly timeSeconds: number;
+
+  // contacting bodies
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+
+  // contact position in metres
+  readonly pointMeters: Vector2;
+
+  // Unit direction from A toward B
+  readonly normal: Vector2;
+
+  // Nonnegative impulse delivered to B along the normal
+  readonly normalImpulseNewtonSeconds: number;
+
+  // Signed impulse delivered to B along (-normal.y, normal.x)
+  readonly tangentImpulseNewtonSeconds: number;
+
+  //Vi
+  readonly bodyAVelocityBefore: Velocity;
+  readonly bodyBVelocityBefore: Velocity;
+  //Vf
+  readonly bodyAVelocityAfter: Velocity;
+  readonly bodyBVelocityAfter: Velocity;
+}
+// the joint body after collision
+export interface WeldClusterObservation {
+  readonly id: string;
+
+  // Original body IDs remain unchanged after joining
+  readonly bodyIds: readonly string[];
+}
+// describing the joining event
+export interface WeldObservation {
+  readonly id: string;
+  readonly tick: number;
+  readonly timeSeconds: number;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly clusterId: string;
+  readonly energyLossJoules: number;
+}
+
+//  physical losses since engine creation or reset
+export interface CollisionEnergyLosses {
+  readonly restitutionLossJoules: number;
+  readonly frictionLossJoules: number;
+  readonly weldLossJoules: number;
+}
 export interface Snapshot {
   readonly contractVersion: 1;
   readonly engineVersion: string;
@@ -135,6 +224,17 @@ export interface Snapshot {
   readonly userInteractionWorkJoules?: number;
   readonly events: readonly SnapshotEvent[];
   readonly diagnostics: readonly Diagnostic[];
+  // Missing means unavailable [] means no contact observations this tick
+  readonly contacts?: readonly ContactObservation[];
+  // Current joined groups
+  readonly weldClusters?: readonly WeldClusterObservation[];
+
+  // Joining events from this tick; missing means unavailable
+  readonly welds?: readonly WeldObservation[];
+  readonly collisionEnergyLosses?: CollisionEnergyLosses;
+
+  // Missing means unavailable; supported runs start/reset at zero
+  readonly sinusoidalForceWorkJoules?: number;
 }
 
 export interface EditBodyCommand {
@@ -426,20 +526,23 @@ export type DemonstrationBody =
     readonly id: string;
     readonly widthMeters: DemonstrationNumber;
     readonly heightMeters: DemonstrationNumber;
-    readonly restitution: number;
+    readonly restitution: DemonstrationNumber;
     readonly positionMeters: DemonstrationVector;
     readonly angleDegrees: DemonstrationNumber;
   }
-  | {
-    readonly kind: "dynamic";
-    readonly id: string;
-    readonly radiusMeters: DemonstrationNumber;
-    readonly massKilograms: DemonstrationNumber;
-    readonly restitution: number;
-    readonly positionMeters: DemonstrationVector;
-    readonly launchSpeedMetersPerSecond: DemonstrationNumber;
-    readonly launchAngleDegrees: DemonstrationNumber;
-  };
+  | ({ readonly kind: "dynamic"; readonly radiusMeters: DemonstrationNumber } & DemonstrationMovingBody)
+  | ({ readonly kind: "movingBox"; readonly widthMeters: DemonstrationNumber; readonly heightMeters: DemonstrationNumber } & DemonstrationMovingBody);
+
+interface DemonstrationMovingBody {
+  readonly id: string;
+  readonly massKilograms: DemonstrationNumber;
+  readonly restitution: DemonstrationNumber;
+  // Non-zero means sticky.
+  readonly sticky?: DemonstrationNumber;
+  readonly positionMeters: DemonstrationVector;
+  readonly launchSpeedMetersPerSecond: DemonstrationNumber;
+  readonly launchAngleDegrees: DemonstrationNumber;
+}
 
 // The scene a demonstration builds for one choice of settings. No scene list is stored; each setup is built when asked for.
 export interface DemonstrationSceneTemplate {
@@ -457,7 +560,8 @@ export interface DemonstrationSceneTemplate {
 // level: R = v²·sin(2θ)/g and peak = (v·sinθ)²/(2g). fall: launched horizontally from heightMeters, R = v·√(2h/g) and peak = h.
 export type DemonstrationFlight =
   | { readonly kind: "level"; readonly speedMetersPerSecond: DemonstrationNumber; readonly angleDegrees: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber }
-  | { readonly kind: "fall"; readonly speedMetersPerSecond: DemonstrationNumber; readonly heightMeters: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber };
+  | { readonly kind: "fall"; readonly speedMetersPerSecond: DemonstrationNumber; readonly heightMeters: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber }
+  | { readonly kind: "fixed"; readonly widthMeters: number; readonly heightMeters: number };
 
 // The view that shows a whole flight: from x = −left to range + right and from y = −bottom to peak + top.
 export interface DemonstrationFrame {

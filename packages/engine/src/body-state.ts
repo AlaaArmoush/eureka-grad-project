@@ -45,10 +45,17 @@ export function createMutableBody(body: Body, launchTick = 0): MutableBodyState 
   };
 
   if (body.kind === "dynamic") {
+    const shape = body.shape;
+
+    // createEngine, setInitialScene and addEntity reject moving boxes first.
+    if (shape.kind !== "circle") {
+      throw new Error("Internal error: unsupported moving shape reached body initialization.");
+    }
+
     return {
       ...sharedState,
       kind: "dynamic",
-      shape: { ...body.shape },
+      shape: { ...shape },
       massKilograms: body.massKilograms,
       flight: {
         launchTick,

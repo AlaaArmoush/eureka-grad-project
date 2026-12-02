@@ -1,4 +1,4 @@
-import type { SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { createEngine } from "@eureka/engine";
 
 // What the Curriculum page shows for one ball after "Run both".
@@ -12,6 +12,8 @@ export interface PreviewBall {
   readonly flightTimeSeconds: number;
   readonly rangeMeters: number;
   readonly peakHeightMeters: number;
+  readonly velocityBefore: Vector2;
+  readonly velocityAfter: Vector2;
 }
 
 const MAXIMUM_PREVIEW_SECONDS = 12;
@@ -28,13 +30,14 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
   const engine = engineResult.value;
 
   try {
-    const balls = scene.bodies.flatMap((body) => body.kind === "dynamic" ? [body] : []);
+    const balls = scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic");
     const start = new Map(balls.map((ball) => [ball.id, ball.pose.positionMeters]));
     const trails = new Map<string, Vector2[]>(balls.map((ball) => [ball.id, [{ ...ball.pose.positionMeters }]]));
     const landedAt = new Map<string, number>();
     // The ball's centre at the moment it touched down, from the engine's contact event rather than the end of that tick.
     const landingPoint = new Map<string, Vector2>();
-    const radii = new Map(balls.map((ball) => [ball.id, ball.shape.radiusMeters]));
+    const radii = new Map(balls.map((ball) => [ball.id, ball.shape.kind === "circle" ? ball.shape.radiusMeters : ball.shape.heightMeters / 2]));
+    const velocities = new Map(balls.map((ball) => [ball.id, ball.velocity.linearMetersPerSecond]));
     // A ball launched from a ledge touches it for a tick; only contact after leaving it is a landing.
     const airborne = new Set<string>();
     const peaks = new Map(balls.map((ball) => [ball.id, 0]));
@@ -61,6 +64,7 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
         }
 
         trail.push({ ...body.pose.positionMeters });
+        velocities.set(body.id, { ...body.velocity.linearMetersPerSecond });
         peaks.set(body.id, Math.max(peaks.get(body.id) ?? 0, body.pose.positionMeters.y - origin.y));
       }
 
@@ -104,6 +108,8 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
         flightTimeSeconds: landedAt.get(ball.id) ?? stepLimit * stepSeconds,
         rangeMeters: (landingPoint.get(ball.id) ?? last).x - ball.pose.positionMeters.x,
         peakHeightMeters: peaks.get(ball.id) ?? 0,
+        velocityBefore: launch,
+        velocityAfter: velocities.get(ball.id) ?? launch,
       };
     });
   } finally {

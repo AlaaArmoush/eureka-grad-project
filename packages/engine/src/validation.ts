@@ -1,4 +1,4 @@
-import type { Body, BoxShape, CircleShape, Command, Material, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, BoxShape, CircleShape, Command, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 
 // Contact geometry owns cross-body circle/static-box overlap checks.
@@ -60,15 +60,15 @@ function validateVector(value: Vector2, path: string): EngineFailure | undefined
 
 function validateMaterial(material: Material, path: string): EngineFailure | undefined {
   const restitutionPath = `${path}.restitution`;
+  // Omitted friction coefficients mean zero.
+  const staticFriction = material.staticFrictionCoefficient ?? 0;
+  const kineticFriction = material.kineticFrictionCoefficient ?? 0;
 
   return checkFinite(material.restitution, restitutionPath) ??
-    (material.restitution < 0 || material.restitution > 1
-      ? failure(
-        "OUT_OF_RANGE",
-        restitutionPath,
-        "Restitution must be between zero and one."
-      )
-      : undefined);
+    (material.restitution < 0 || material.restitution > 1 ? failure("OUT_OF_RANGE", restitutionPath, "Restitution must be between zero and one.") : undefined) ??
+    checkNonnegative(staticFriction, `${path}.staticFrictionCoefficient`) ??
+    checkNonnegative(kineticFriction, `${path}.kineticFrictionCoefficient`) ??
+    (kineticFriction > staticFriction ? failure("OUT_OF_RANGE", `${path}.kineticFrictionCoefficient`, "Kinetic friction must not exceed static friction.") : undefined);
 }
 
 function validateShape(shape: CircleShape | BoxShape, path: string): EngineFailure | undefined {
@@ -93,7 +93,8 @@ function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
   return validateShape(body.shape, `${path}.shape`) ??
     checkPositive(body.massKilograms, `${path}.massKilograms`) ??
     validateVector(body.velocity.linearMetersPerSecond, `${path}.velocity.linearMetersPerSecond`) ??
-    checkFinite(body.velocity.angularRadiansPerSecond, `${path}.velocity.angularRadiansPerSecond`);
+    checkFinite(body.velocity.angularRadiansPerSecond, `${path}.velocity.angularRadiansPerSecond`) ??
+    (body.momentOfInertiaKilogramMetersSquared === undefined ? undefined : checkPositive(body.momentOfInertiaKilogramMetersSquared, `${path}.momentOfInertiaKilogramMetersSquared`));
 }
 
 function validateTarget(target: TargetTrigger, path: string): EngineFailure | undefined {
@@ -106,6 +107,57 @@ function validateTarget(target: TargetTrigger, path: string): EngineFailure | un
 function validateEnvironment(environment: SceneDefinition["environment"], path: string): EngineFailure | undefined {
   return validateVector(environment.gravityMetersPerSecondSquared, `${path}.gravityMetersPerSecondSquared`) ??
     checkNonnegative(environment.linearDragKilogramsPerSecond, `${path}.linearDragKilogramsPerSecond`);
+}
+
+function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string, bodies: readonly Body[]): EngineFailure | undefined {
+  if (force.forceVersion !== 1) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.forceVersion`, "Unsupported force version.");
+  }
+
+  const fieldFailure =
+    checkId(force.id, `${path}.id`) ??
+    checkId(force.bodyId, `${path}.bodyId`) ??
+    validateVector(force.amplitudeNewtons, `${path}.amplitudeNewtons`) ??
+    checkNonnegative(force.angularFrequencyRadiansPerSecond, `${path}.angularFrequencyRadiansPerSecond`) ??
+    checkNonnegative(force.startTimeSeconds, `${path}.startTimeSeconds`) ??
+    checkFinite(force.endTimeSeconds, `${path}.endTimeSeconds`);
+
+  if (fieldFailure !== undefined) {
+    return fieldFailure;
+  }
+
+  if (force.endTimeSeconds <= force.startTimeSeconds) {
+    return failure("OUT_OF_RANGE", `${path}.endTimeSeconds`, "End time must be later than start time.");
+  }
+
+  const body = bodies.find((candidate) => candidate.id === force.bodyId);
+
+  if (body === undefined) {
+    return failure("UNKNOWN_ENTITY_ID", `${path}.bodyId`, `Force body "${force.bodyId}" does not exist.`, force.bodyId);
+  }
+
+  return body.kind === "dynamic" ? undefined : failure("INVALID_BODY_KIND", `${path}.bodyId`, "A scheduled force requires a dynamic body.", force.bodyId);
+}
+
+function validateSinusoidalForces(scene: SceneDefinition): EngineFailure | undefined {
+  const seenIds = new Set<string>();
+
+  for (const [forceIndex, force] of (scene.sinusoidalForces ?? []).entries()) {
+    const forcePath = `sinusoidalForces[${forceIndex}]`;
+    const forceFailure = validateSinusoidalForce(force, forcePath, scene.bodies);
+
+    if (forceFailure !== undefined) {
+      return forceFailure;
+    }
+
+    if (seenIds.has(force.id)) {
+      return failure("DUPLICATE_ENTITY_ID", `${forcePath}.id`, `Force ID "${force.id}" is duplicated.`, force.id);
+    }
+
+    seenIds.add(force.id);
+  }
+
+  return undefined;
 }
 
 // Reject a proposed placement that starts a projectile inside a static body.
@@ -155,6 +207,13 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     return sceneFailure;
   }
 
+  const threshold = scene.numericalProfile.restitutionSpeedThresholdMetersPerSecond;
+  const thresholdFailure = threshold === undefined ? undefined : checkNonnegative(threshold, "numericalProfile.restitutionSpeedThresholdMetersPerSecond");
+
+  if (thresholdFailure !== undefined) {
+    return thresholdFailure;
+  }
+
   const entityIds = new Set<string>();
 
   for (const [bodyIndex, body] of scene.bodies.entries()) {
@@ -201,6 +260,12 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     }
 
     entityIds.add(trigger.id);
+  }
+
+  const relationFailure = validateSinusoidalForces(scene);
+
+  if (relationFailure !== undefined) {
+    return relationFailure;
   }
 
   // Reject initial overlaps before accepting the scene.

@@ -28,7 +28,7 @@ export function createAttemptObserver(definition: ChallengeDefinition, launchSce
   const projectile = launchScene.bodies.find((body) => body.id === definition.projectileId);
   const launch = projectile?.kind === "dynamic" ? projectile : undefined;
   const origin = launch?.pose.positionMeters ?? { x: 0, y: 0 };
-  const radius = launch?.shape.radiusMeters ?? 0;
+  const radius = launch?.shape.kind === "circle" ? launch.shape.radiusMeters : 0;
   const velocity = launch?.velocity.linearMetersPerSecond ?? { x: 0, y: 0 };
   const gravity = Math.hypot(launchScene.environment.gravityMetersPerSecondSquared.x, launchScene.environment.gravityMetersPerSecondSquared.y);
   const speed = Math.hypot(velocity.x, velocity.y);

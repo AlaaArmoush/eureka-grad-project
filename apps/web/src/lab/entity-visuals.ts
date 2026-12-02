@@ -13,7 +13,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0) 
   const selection = new Graphics({ eventMode: "none" });
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
-  const name = entity.kind === "target" ? "Target zone" : entity.kind === "dynamic" ? "Projectile" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
+  const name = entity.kind === "target" ? "Target zone" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
   const color = objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
   graphic.addChild(selection, geometry, caption);
