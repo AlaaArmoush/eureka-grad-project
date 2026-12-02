@@ -344,7 +344,7 @@ export function App() {
       activeTool: { kind: "select" },
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
-      overlayVisibility: { ...loaded.overlays },
+      overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
       fieldGuide: null,
     });
 

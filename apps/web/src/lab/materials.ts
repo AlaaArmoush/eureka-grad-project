@@ -22,6 +22,7 @@ export const sceneColors = {
   target: 0x087c56,
   reference: 0xc1402c,
   velocity: 0x2466da,
+  momentum: 0xc26a12,
   trail: 0x7751b5,
   ground: 0x207949,
   ramp: 0x965d06,

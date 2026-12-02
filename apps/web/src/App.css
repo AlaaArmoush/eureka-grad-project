@@ -294,6 +294,8 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .overlay-key-trail { display: inline-block; color: #7751b5; }
 .overlay-key-prediction { display: inline-block; border-top-style: dashed; color: #c1402c; }
 .overlay-key-velocity, .overlay-key-components { display: inline-block; color: #2466da; }
+.overlay-key-momentum { display: inline-block; border-top-width: 4px; color: #c26a12; }
+.overlay-key-centerOfMass { display: inline-block; color: #354b53; }
 .overlay-key-events { display: inline-block; width: 8px; height: 8px; border: 1px solid #087c56; border-radius: 50%; }
 .display-options small { display: block; margin-top: 5px; color: var(--text-3); font-size: 11px; line-height: 1.5; }
 .display-options input { width: 15px; height: 15px; margin: 0; flex-shrink: 0; accent-color: var(--accent); }

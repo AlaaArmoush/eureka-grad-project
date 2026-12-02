@@ -1,4 +1,5 @@
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
+import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionQuantities, type MotionReading, type PairTotals, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
 
@@ -97,6 +98,11 @@ export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
   const [chosenId, setChosenId] = useState<string | null>(null);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
   const chosen = impacts.find(({ contact }) => contact.id === chosenId) ?? impacts[0];
+
+  useEffect(() => {
+    labStore.setState({ inspectedContact: chosen?.contact ?? null });
+    return () => labStore.setState({ inspectedContact: null });
+  }, [chosen]);
 
   if (chosen === undefined) {
     return <p className="instrument-empty">{selectedEntityId === null ? "No impacts in this run yet." : `${objectName(selectedEntityId)} has no impacts in this run yet.`}</p>;

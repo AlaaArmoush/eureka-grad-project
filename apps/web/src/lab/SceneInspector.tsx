@@ -11,6 +11,8 @@ const OVERLAY_OPTIONS = [
   { key: "trail", label: "Recorded trail", description: "The projectile's recorded positions." },
   { key: "velocity", label: "Velocity vector", description: "Direction and magnitude of motion." },
   { key: "components", label: "Vector components", description: "Horizontal and vertical velocity." },
+  { key: "momentum", label: "Momentum vector", description: "Mass × velocity of the selected body." },
+  { key: "centerOfMass", label: "Centre of mass", description: "Mass-weighted centre of the moving bodies and its path." },
   { key: "prediction", label: "Ideal prediction", description: "Reference flight without air resistance." },
   { key: "events", label: "Target entry", description: "Reported target-entry markers." },
   { key: "grid", label: "Coordinate grid", description: "World-space axes and metre divisions." },
