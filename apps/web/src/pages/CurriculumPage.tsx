@@ -5,8 +5,17 @@ import { setupParameters, unionFrames, type DemonstrationControl, type Demonstra
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";
 import type { DemonstrationSelection } from "../lab/demo-loading.js";
 import { runPreview } from "../lab/demonstration-preview.js";
+import type { PreviewBall } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
 import { initialState, type InvestigationState } from "./investigation-state.js";
+
+// Pair totals at launch → at the end of the run.
+function totals(balls: readonly PreviewBall[]): string {
+  const sum = (pick: (ball: PreviewBall) => number): string => balls.reduce((total, ball) => total + pick(ball), 0).toFixed(2);
+  const momentum = (key: "velocityBefore" | "velocityAfter"): string => `(${sum((ball) => ball.massKilograms * ball[key].x)}, ${sum((ball) => ball.massKilograms * ball[key].y)})`;
+  const energy = (key: "velocityBefore" | "velocityAfter"): string => sum((ball) => ball.massKilograms * (ball[key].x ** 2 + ball[key].y ** 2) / 2);
+  return `momentum ${momentum("velocityBefore")} → ${momentum("velocityAfter")} kg·m/s · kinetic energy ${energy("velocityBefore")} → ${energy("velocityAfter")} J`;
+}
 
 // How many balls a setup launches, said in words.
 function ballCount(scene: SceneDefinition): string {
@@ -154,6 +163,10 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             {definition.prediction.reason}
             <span className="look-for"><strong>What to look for.</strong> {definition.lookFor}</span>
           </p>
+          {(["A", "B"] as const).map((key) => {
+            const run = balls?.[key];
+            return run !== undefined && run.length > 1 && <p key={key} className="investigation-note">{key}: {totals(run)}</p>;
+          })}
         </section>
       )}
     </article>

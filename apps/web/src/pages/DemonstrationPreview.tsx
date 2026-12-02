@@ -68,18 +68,23 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   const y = toY(body.pose.positionMeters.y);
 
   switch (body.shape.kind) {
-    case "box":
+    case "box": {
+      const end = motion?.points[motion.points.length - 1];
+      const at = motion?.animate === false && end !== undefined ? end : { x, y };
+
       return (
-        <g transform={`translate(${x} ${y}) rotate(${-body.pose.angleRadians * 180 / Math.PI})`}>
+        <g transform={`translate(${at.x} ${at.y}) rotate(${-body.pose.angleRadians * 180 / Math.PI})`}>
           <rect
-            className={body.id === "default-ground" ? "preview-ground" : "preview-solid"}
+            className={body.kind === "dynamic" ? ballClass(setupKey) : body.id === "default-ground" ? "preview-ground" : "preview-solid"}
             x={-body.shape.widthMeters * scale / 2}
             y={-body.shape.heightMeters * scale / 2}
             width={body.shape.widthMeters * scale}
             height={body.shape.heightMeters * scale}
           />
+          {motion?.animate === true && <animateTransform attributeName="transform" type="translate" values={motion.points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(";")} dur={`${motion.duration}s`} fill="freeze" />}
         </g>
       );
+    }
     case "circle": {
       const radius = body.shape.radiusMeters * scale + (setupKey === "B" ? RING_GAP : 0);
       const end = motion?.points[motion.points.length - 1];
