@@ -562,30 +562,32 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
   .preview-landing { animation: none; opacity: 1; }
 }
 
-.setup-legend { display: flex; flex-wrap: wrap; gap: 10px; padding: 10px 12px; border-top: 1px solid var(--line); background: var(--bg-2); }
-.setup-chip { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border: 1px solid var(--line); border-left: 4px solid var(--series); border-radius: 8px; font-size: 12.5px; }
+.setup-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 37px; overflow: hidden; padding: 9px 14px; border-top: 1px solid var(--line); background: var(--bg-2); }
+.setup-legend select { padding: 3px 6px; font-size: 12.5px; }
+.setup-chip { display: flex; align-items: center; gap: 8px; font-size: 12.5px; }
+/* Each group starts with a hairline; the one at the start of a line is pushed outside the row and clipped. */
+.setup-chip, .shared-settings { margin-left: -19px; padding-left: 18px; border-left: 1px solid var(--line); }
 .setup-label { color: var(--text-2); }
 .investigation-note { margin: 0; padding: 9px 14px; border-top: 1px solid var(--line); background: var(--accent-wash); color: var(--accent-2); font-size: 12.5px; }
 
-/* Settings both setups share sit in the same row as the setup choices, after a divider. */
-.shared-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-left: auto; padding-left: 14px; border-left: 1px solid var(--line); }
+/* Settings both setups share, in the same row after a hairline. */
+.shared-settings { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; }
 .shared-title { color: var(--text-3); font-size: 11px; letter-spacing: .04em; text-transform: uppercase; }
 .shared-settings label { display: flex; align-items: center; gap: 6px; color: var(--text-2); font-size: 12.5px; }
-.setup-count { color: var(--text-3); font-size: 11.5px; }
 .setup-key.is-ring { background: var(--bg-2); color: var(--series); box-shadow: inset 0 0 0 2px var(--series); }
 
 .prediction { margin: 0; padding: 0; border: 0; }
 .prediction legend { padding: 0; margin-bottom: 10px; font-size: 15px; font-weight: 600; line-height: 1.45; }
 .prediction-step { display: inline-grid; place-items: center; width: 20px; height: 20px; margin-right: 8px; border-radius: 50%; background: var(--accent); color: var(--on-accent); font-size: 11px; font-weight: 600; }
 .prediction-choices { display: flex; flex-wrap: wrap; gap: 8px; }
-.prediction-choice { display: flex; align-items: center; gap: 8px; padding: 9px 13px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); font-size: 13.5px; cursor: pointer; }
+.prediction-choice { display: flex; align-items: center; gap: 7px; padding: 6px 11px; border: 1px solid var(--line-2); border-radius: 8px; background: var(--bg-2); font-size: 13px; cursor: pointer; }
 .prediction-choice:hover { border-color: var(--accent-line); background: var(--accent-wash); }
 .prediction-choice.is-chosen { border-color: var(--accent); background: var(--accent-wash); }
 .prediction-choice.is-answer { box-shadow: inset 0 0 0 1px var(--accent); }
 .prediction-choice input { accent-color: var(--accent); }
 
 .run-row { display: flex; align-items: center; flex-wrap: wrap; gap: 12px; }
-.run-both { display: inline-flex; align-items: center; gap: 9px; padding: 10px 18px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 14px; font-weight: 600; cursor: pointer; }
+.run-both { display: inline-flex; align-items: center; gap: 8px; padding: 7px 14px; border: 0; border-radius: 8px; background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 600; cursor: pointer; }
 .run-both:hover { background: var(--accent-2); }
 .run-both .prediction-step { background: var(--on-accent); color: var(--accent); }
 .run-hint { color: var(--text-3); font-size: 12.5px; }
@@ -594,8 +596,8 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 .results { display: grid; gap: 14px; }
 .feedback { margin: 0; padding: 12px 14px; border-radius: 8px; background: var(--bg-3); color: var(--text); font-size: 14px; line-height: 1.6; }
 .feedback strong { display: inline-flex; align-items: center; gap: 4px; }
-.feedback.is-correct { background: var(--accent-wash); box-shadow: inset 3px 0 0 var(--accent); }
-.feedback.is-incorrect { background: #f4e7e3; box-shadow: inset 3px 0 0 var(--red); }
+.feedback.is-correct { background: var(--accent-wash); }
+.feedback.is-incorrect { background: #f4e7e3; }
 .feedback .look-for { display: block; margin-top: 6px; color: var(--text-2); }
 .prediction-row { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; }
 
@@ -706,11 +708,11 @@ svg { flex-shrink: 0; stroke-width: 1.6; }
 /* Curriculum and Challenges in the same soft style, keeping their scale: big cards roundest, small items less so.
    Numbered dots stay circles. */
 .topic-card, .investigation, .challenge-card, .site-dialog { border-radius: 14px; }
-.investigation-figure, .rail-question, .setup-chip, .prediction-choice, .feedback, .site-dialog-icon { border-radius: 10px; }
+.investigation-figure, .rail-question, .prediction-choice, .feedback, .site-dialog-icon { border-radius: 10px; }
 .run-both, .open-lab, .challenge-result { border-radius: 9px; }
 @supports (corner-shape: squircle) {
   .topic-card, .investigation, .challenge-card, .site-dialog { border-radius: 21px; corner-shape: squircle; }
-  .investigation-figure, .rail-question, .setup-chip, .prediction-choice, .feedback, .site-dialog-icon { border-radius: 15px; corner-shape: squircle; }
+  .investigation-figure, .rail-question, .prediction-choice, .feedback, .site-dialog-icon { border-radius: 15px; corner-shape: squircle; }
   .run-both, .open-lab, .challenge-result { border-radius: 13px; corner-shape: squircle; }
 }
 

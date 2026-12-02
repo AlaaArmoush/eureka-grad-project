@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "complementary-angles",
-  "revision": 2,
+  "revision": 3,
   "topic": "projectiles",
   "order": 5,
   "title": "Same landing spot",
@@ -21,7 +21,7 @@
   "scenarioReference": "S01-05 / D01-05 / A01-05",
   "primary": {
     "key": "angle",
-    "label": "Shallow angle of the pair",
+    "label": "Angle pair",
     "options": [
       {
         "value": "15",
