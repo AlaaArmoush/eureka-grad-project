@@ -1,5 +1,6 @@
 // Coordinate one draft tick without owning the engine's queue or committed state.
 import type {
+  CollisionEnergyLosses,
   ContactObservation,
   SnapshotEvent,
   TargetTrigger,
@@ -24,20 +25,19 @@ import {
   surfaceContactGeometry,
   type MovingCircleState,
   type StaticContactCandidate,
-  cross,
-  normalImpulseMagnitude,
-  type ImpulseBody,
+  circleCircleContactGeometry,
+  createSolverContact,
+  normalSpeedWith,
+  solveContactPositions,
+  solveContactVelocities,
+  type SolverContact,
 } from "./contacts.js";
 import {
   failure,
   type EngineFailure,
   type EngineResult,
 } from "./diagnostics.js";
-import {
-  integrateSmoothMotion,
-  momentOfInertia,
-  type ForceInteraction,
-} from "./mechanics.js";
+import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
@@ -48,6 +48,15 @@ export interface StepSettings {
   readonly gravityMetersPerSecondSquared: Vector2;
   readonly linearDragKilogramsPerSecond: number;
   readonly targets: readonly TargetTrigger[];
+  readonly restitutionSpeedThresholdMetersPerSecond: number;
+}
+
+// The pushes one contact gave in the last substep.
+export interface WarmStartImpulse {
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly normalImpulse: number;
+  readonly tangentImpulse: number;
 }
 
 interface TickObservations {
@@ -55,6 +64,8 @@ interface TickObservations {
   readonly events: SnapshotEvent[];
   readonly contacts: ContactObservation[];
   readonly userInteractionWorkJoules: number;
+  readonly warmStarts: Map<string, WarmStartImpulse>;
+  readonly collisionEnergyLosses: CollisionEnergyLosses;
 }
 
 interface TickContext {
@@ -67,6 +78,11 @@ interface TickContext {
   readonly tickContacts: ContactObservation[];
   readonly interactions: readonly ForceInteraction[];
   userInteractionWorkJoules: number;
+  warmStarts: ReadonlyMap<string, WarmStartImpulse>; // saved last substep
+  nextWarmStarts: Map<string, WarmStartImpulse>; // saved this substep
+  substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
+  restitutionLossJoules: number;
+  frictionLossJoules: number;
 }
 
 interface SelectedStaticContact {
@@ -391,6 +407,14 @@ function applyStaticContact(
     ballAfter.linearMetersPerSecond.y - ballBefore.linearMetersPerSecond.y;
   const normalImpulse =
     body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
+
+  // A real hit loses ½m(v_before² − v_after²); a resting ball's touch is numerical.
+  const start = context.substepStartVelocities.get(body.id)?.linearMetersPerSecond ?? { x: 0, y: 0 };
+  if (start.x * wallToBall.x + start.y * wallToBall.y < -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds) {
+    const vBefore = ballBefore.linearMetersPerSecond;
+    const vAfter = ballAfter.linearMetersPerSecond;
+    context.restitutionLossJoules += 0.5 * body.massKilograms * (vBefore.x ** 2 + vBefore.y ** 2 - vAfter.x ** 2 - vAfter.y ** 2);
+  }
 
   // A is the name that sorts first; the normal must point from A to B.
   const ballIsA = body.id.localeCompare(candidate.surfaceBodyId) < 0;
@@ -922,113 +946,157 @@ function checkBoxMotionLimit(
 function recordedVelocity(body: MutableBodyState): Velocity {
   return body.kind === "dynamic" ? copyVelocity(body) : STILL_VELOCITY;
 }
-// Describe one side of a contact for the impulse formula
-function impulseBodyOf(
-  body: MutableBodyState,
-  pointMeters: Vector2,
-): ImpulseBody {
-  const offsetMeters = {
-    x: pointMeters.x - body.pose.positionMeters.x,
-    y: pointMeters.y - body.pose.positionMeters.y,
-  };
-  // Static body: inverse mass 0, inverse inertia 0, linear velocity {0,0}, angular 0.
-  if (body.kind === "static") {
-    return {
-      inverseMassPerKilogram: 0,
-      inverseInertia: 0,
-      linearVelocity: { x: 0, y: 0 },
-      angularVelocity: 0, //w
-      offsetMeters,
-    };
+
+// One name per touching point: both bodies plus which point.
+function warmStartKey(contact: SolverContact): string {
+  return JSON.stringify([contact.bodyA.id, contact.bodyB.id, contact.feature]);
+}
+
+// Forget saved pushes for a body that was edited, launched or removed.
+export function forgetWarmStarts(warmStarts: Map<string, WarmStartImpulse>, bodyId: string): void {
+  for (const [key, saved] of warmStarts) {
+    if (saved.bodyAId === bodyId || saved.bodyBId === bodyId) {
+      warmStarts.delete(key);
+    }
   }
-  // so its dynamic
-  return {
-    inverseMassPerKilogram: 1 / body.massKilograms,
-    inverseInertia:
-      1 /
-      momentOfInertia(
-        body.massKilograms,
-        body.shape,
-        body.declaredMomentOfInertiaKilogramMetersSquared,
-      ), // 1 / I
-    linearVelocity: { ...body.velocity.linearMetersPerSecond },
-    angularVelocity: body.velocity.angularRadiansPerSecond,
-    offsetMeters,
-  };
 }
 
-// Push two touching moving bodies apart at one point and return j (N·s); n points from A to B.
-function applyPairImpulse(
-  bodyA: MutableDynamicBody,
-  bodyB: MutableDynamicBody,
-  pointMeters: Vector2,
-  normal: Vector2,
-): number {
-  const a = impulseBodyOf(bodyA, pointMeters);
-  const b = impulseBodyOf(bodyB, pointMeters);
-
-  //the less bouncy material decides.
-  const restitution = Math.min(
-    bodyA.material.restitution,
-    bodyB.material.restitution,
-  );
-  const j = normalImpulseMagnitude(a, b, normal, restitution);
-
-  // A is pushed backward along n: Δv = −j·n/m, Δω = −(rA×n)·j/I.
-  bodyA.velocity.linearMetersPerSecond.x -=
-    j * normal.x * a.inverseMassPerKilogram;
-  bodyA.velocity.linearMetersPerSecond.y -=
-    j * normal.y * a.inverseMassPerKilogram;
-  bodyA.velocity.angularRadiansPerSecond -=
-    cross(a.offsetMeters, normal) * j * a.inverseInertia;
-
-  // B is pushed forward along n by the same amount (Newton's third law).
-  bodyB.velocity.linearMetersPerSecond.x +=
-    j * normal.x * b.inverseMassPerKilogram;
-  bodyB.velocity.linearMetersPerSecond.y +=
-    j * normal.y * b.inverseMassPerKilogram;
-  bodyB.velocity.angularRadiansPerSecond +=
-    cross(b.offsetMeters, normal) * j * b.inverseInertia;
-
-  return j;
+// A real hit: the bodies were already closing faster than the contact tolerance per substep when it began.
+function isImpact(contact: SolverContact, context: TickContext): boolean {
+  const startA = context.substepStartVelocities.get(contact.bodyA.id) ?? STILL_VELOCITY;
+  const startB = context.substepStartVelocities.get(contact.bodyB.id) ?? STILL_VELOCITY;
+  return normalSpeedWith(contact, startA, startB) < -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds;
 }
-// Write one touch with no push yet; the bounce comes in the next task. A must be the name that sorts first.
-function recordTouch(
-  context: TickContext,
+
+// Solve a group of touching points together, then write one record per point with its total push and the motion before and after.
+function solveAndRecordContacts(
+  contacts: SolverContact[],
   timeSeconds: number,
-  bodyA: MutableBodyState,
-  bodyB: MutableBodyState,
-  pointMeters: Vector2,
-  normal: Vector2,
+  context: TickContext,
 ): void {
-  context.tickContacts.push({
-    id: contactId(
-      context.tick + 1,
-      context.tickContacts.length,
-      bodyA.id,
-      bodyB.id,
-    ),
-    tick: context.tick + 1,
-    timeSeconds,
-    bodyAId: bodyA.id,
-    bodyBId: bodyB.id,
-    pointMeters: { ...pointMeters },
-    normal: { ...normal },
-    normalImpulseNewtonSeconds: 0,
-    tangentImpulseNewtonSeconds: 0,
-    bodyAVelocityBefore: recordedVelocity(bodyA),
-    bodyBVelocityBefore: recordedVelocity(bodyB),
-    bodyAVelocityAfter: recordedVelocity(bodyA),
-    bodyBVelocityAfter: recordedVelocity(bodyB),
-  });
+  const entries = contacts.map((contact) => ({
+    contact,
+    aBefore: recordedVelocity(contact.bodyA),
+    bBefore: recordedVelocity(contact.bodyB),
+  }));
+
+  // Start each contact from last substep's push, if it was touching then.
+  for (const contact of contacts) {
+    const saved = context.warmStarts.get(warmStartKey(contact));
+    if (saved !== undefined) {
+      contact.accumulatedNormalImpulse = saved.normalImpulse;
+      contact.accumulatedTangentImpulse = saved.tangentImpulse;
+    }
+  }
+
+  // One real hit makes the whole group's bounce loss physical, like a hit passed along a row of balls.
+  const isHit = contacts.some((contact) => isImpact(contact, context));
+  const losses = solveContactVelocities(contacts, isHit);
+  context.restitutionLossJoules += losses.restitutionJoules;
+  context.frictionLossJoules += losses.frictionJoules;
+  solveContactPositions(contacts);
+
+  for (const { contact, aBefore, bBefore } of entries) {
+    context.tickContacts.push({
+      id: contactId(
+        context.tick + 1,
+        context.tickContacts.length,
+        contact.bodyA.id,
+        contact.bodyB.id,
+      ),
+      tick: context.tick + 1,
+      timeSeconds,
+      bodyAId: contact.bodyA.id,
+      bodyBId: contact.bodyB.id,
+      pointMeters: { ...contact.pointMeters },
+      normal: { ...contact.normal },
+      normalImpulseNewtonSeconds: contact.accumulatedNormalImpulse,
+      tangentImpulseNewtonSeconds: contact.accumulatedTangentImpulse,
+      bodyAVelocityBefore: aBefore,
+      bodyBVelocityBefore: bBefore,
+      bodyAVelocityAfter: recordedVelocity(contact.bodyA),
+      bodyBVelocityAfter: recordedVelocity(contact.bodyB),
+    });
+    context.nextWarmStarts.set(warmStartKey(contact), {
+      bodyAId: contact.bodyA.id,
+      bodyBId: contact.bodyB.id,
+      normalImpulse: contact.accumulatedNormalImpulse,
+      tangentImpulse: contact.accumulatedTangentImpulse,
+    });
+  }
 }
 
-// Boxes are not swept, so at the end of a substep record every touch that has a moving box in it.
-function recordBoxTouches(
+// When two balls hit, collect every ball pair touching at that moment, so a hit passed along a row of balls is solved together.
+function findTouchingCirclePairs(
+  cards: readonly PlannedBody[],
+  event: CirclePairEvent,
+  restitutionSpeedThreshold: number,
+): SolverContact[] {
+  const contacts: SolverContact[] = [];
+
+  // Cards are sorted by name, so in every pair the first body is A.
+  for (let i = 0; i < cards.length; i += 1) {
+    for (let j = i + 1; j < cards.length; j += 1) {
+      const first = cards[i]?.body;
+      const second = cards[j]?.body;
+      if (
+        first === undefined ||
+        second === undefined ||
+        first.shape.kind !== "circle" ||
+        second.shape.kind !== "circle"
+      ) {
+        continue;
+      }
+
+      // The gap between the two balls now.
+      const geometry = circleCircleContactGeometry(
+        movingCircleState(first),
+        movingCircleState(second),
+      );
+
+      // The hit pair always takes part, with the exact point and normal from the sweep.
+      if (first === event.bodyA && second === event.bodyB) {
+        contacts.push(
+          createSolverContact(
+            first,
+            second,
+            event.candidate.pointMeters,
+            event.candidate.normal,
+            geometry.clearanceMeters,
+            restitutionSpeedThreshold,
+            "circle",
+          ),
+        );
+        continue;
+      }
+
+      // Other pairs join only if they touch now.
+      if (geometry.clearanceMeters <= CONTACT_TOLERANCE_METERS) {
+        contacts.push(
+          createSolverContact(
+            first,
+            second,
+            geometry.pointMeters,
+            geometry.normal,
+            geometry.clearanceMeters,
+            restitutionSpeedThreshold,
+            "circle",
+          ),
+        );
+      }
+    }
+  }
+
+  return contacts;
+}
+
+// Boxes are not swept, so at the end of a substep collect every touching point that has a moving box in it.
+function findBoxContacts(
   bodies: readonly MutableBodyState[],
-  timeSeconds: number,
-  context: TickContext,
-): void {
+  restitutionSpeedThreshold: number,
+): SolverContact[] {
+  const contacts: SolverContact[] = [];
+
   // Sort by name so in every pair the first body is A.
   const sorted = [...bodies].sort((left, right) =>
     left.id.localeCompare(right.id),
@@ -1058,13 +1126,16 @@ function recordBoxTouches(
         const contact = boxBoxContact(firstBox, secondBox);
         if (contact !== undefined) {
           for (const point of contact.points) {
-            recordTouch(
-              context,
-              timeSeconds,
-              first,
-              second,
-              point,
-              contact.normal,
+            contacts.push(
+              createSolverContact(
+                first,
+                second,
+                point.pointMeters,
+                contact.normal,
+                -contact.depthMeters,
+                restitutionSpeedThreshold,
+                point.feature,
+              ),
             );
           }
         }
@@ -1090,16 +1161,21 @@ function recordBoxTouches(
       if (ball === first) {
         normal = { x: -normal.x, y: -normal.y };
       }
-      recordTouch(
-        context,
-        timeSeconds,
-        first,
-        second,
-        geometry.pointMeters,
-        normal,
+      contacts.push(
+        createSolverContact(
+          first,
+          second,
+          geometry.pointMeters,
+          normal,
+          geometry.clearanceMeters,
+          restitutionSpeedThreshold,
+          "circle",
+        ),
       );
     }
   }
+
+  return contacts;
 }
 
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
@@ -1112,6 +1188,7 @@ function advanceWorldSubstep(
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
   const handledPairs = new Set<string>();
+  context.substepStartVelocities = new Map(bodies.map((body) => [body.id, recordedVelocity(body)]));
 
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
   const movingBodies: MutableDynamicBody[] = [];
@@ -1217,38 +1294,21 @@ function advanceWorldSubstep(
       }
     }
 
-    // Two balls touched: remember the pair so we don't find the same touch again.
+    // Two balls hit: solve them together with every other ball pair touching now, and don't find those touches again this substep.
     if (event !== undefined && event.kind === "circlePair") {
-      handledPairs.add(bodyPairKey(event.bodyAId, event.bodyBId));
-      // Save velocities before the push, then push the balls apart and record before and after.
-      const aBefore = copyVelocity(event.bodyA);
-      const bBefore = copyVelocity(event.bodyB);
-      const normalImpulse = applyPairImpulse(
-        event.bodyA,
-        event.bodyB,
-        event.candidate.pointMeters,
-        event.candidate.normal,
+      const touchingPairs = findTouchingCirclePairs(
+        cards,
+        event,
+        settings.restitutionSpeedThresholdMetersPerSecond,
       );
-      context.tickContacts.push({
-        id: contactId(
-          tick + 1,
-          context.tickContacts.length,
-          event.bodyAId,
-          event.bodyBId,
-        ),
-        tick: tick + 1,
-        timeSeconds: segmentStartTimeSeconds + segmentDurationSeconds,
-        bodyAId: event.bodyAId,
-        bodyBId: event.bodyBId,
-        pointMeters: { ...event.candidate.pointMeters },
-        normal: { ...event.candidate.normal },
-        normalImpulseNewtonSeconds: normalImpulse,
-        tangentImpulseNewtonSeconds: 0,
-        bodyAVelocityBefore: aBefore,
-        bodyBVelocityBefore: bBefore,
-        bodyAVelocityAfter: copyVelocity(event.bodyA),
-        bodyBVelocityAfter: copyVelocity(event.bodyB),
-      });
+      for (const contact of touchingPairs) {
+        handledPairs.add(bodyPairKey(contact.bodyA.id, contact.bodyB.id));
+      }
+      solveAndRecordContacts(
+        touchingPairs,
+        segmentStartTimeSeconds + segmentDurationSeconds,
+        context,
+      );
       for (const card of cards) {
         if (card.body === event.bodyA || card.body === event.bodyB) {
           card.eventAdvanceCount += 1;
@@ -1281,11 +1341,19 @@ function advanceWorldSubstep(
     }
   }
 
-  // Boxes are not swept, so look for their touches once the substep is done.
+  // Boxes are not swept, so solve all their touching points together once the substep is done.
   const substepEndSeconds =
     tick * settings.fixedTimeStepSeconds +
     (substepIndex + 1) * internalTimeStepSeconds;
-  recordBoxTouches(bodies, substepEndSeconds, context);
+  solveAndRecordContacts(
+    findBoxContacts(bodies, settings.restitutionSpeedThresholdMetersPerSecond),
+    substepEndSeconds,
+    context,
+  );
+
+  // Keep only this substep's pushes; pairs that came apart are forgotten.
+  context.warmStarts = context.nextWarmStarts;
+  context.nextWarmStarts = new Map();
 
   return undefined;
 }
@@ -1336,6 +1404,8 @@ export function simulateTick(
   settings: StepSettings,
   interactions: ReadonlyMap<string, ForceInteraction>,
   userInteractionWorkJoules: number,
+  warmStarts: ReadonlyMap<string, WarmStartImpulse>,
+  collisionEnergyLosses: CollisionEnergyLosses,
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -1362,6 +1432,11 @@ export function simulateTick(
     tickContacts: [],
     interactions: orderedInteractions,
     userInteractionWorkJoules,
+    warmStarts,
+    nextWarmStarts: new Map(),
+    substepStartVelocities: new Map(),
+    restitutionLossJoules: collisionEnergyLosses.restitutionLossJoules,
+    frictionLossJoules: collisionEnergyLosses.frictionLossJoules,
   };
 
   for (
@@ -1385,6 +1460,12 @@ export function simulateTick(
       events: context.tickEvents,
       contacts: context.tickContacts,
       userInteractionWorkJoules: context.userInteractionWorkJoules,
+      warmStarts: new Map(context.warmStarts),
+      collisionEnergyLosses: {
+        restitutionLossJoules: context.restitutionLossJoules,
+        frictionLossJoules: context.frictionLossJoules,
+        weldLossJoules: collisionEnergyLosses.weldLossJoules,
+      },
     },
   };
 }

@@ -1,4 +1,5 @@
 import type {
+  CollisionEnergyLosses,
   Command,
   CommandPayload,
   NumericalProfile,
@@ -26,9 +27,11 @@ import {
 } from "./diagnostics.js";
 import {
   collectInsideTargetPairs,
+  forgetWarmStarts,
   refreshTargetMembership,
   simulateTick,
   type StepSettings,
+  type WarmStartImpulse,
 } from "./stepping.js";
 import type { ForceInteraction } from "./mechanics.js";
 import {
@@ -71,7 +74,10 @@ interface WorldState {
   environment: Environment;
   interactions: Map<string, ForceInteraction>;
   insideTargetPairs: Set<string>;
+  warmStarts: Map<string, WarmStartImpulse>; // last substep's contact pushes
 }
+
+const NO_LOSSES: CollisionEnergyLosses = { restitutionLossJoules: 0, frictionLossJoules: 0, weldLossJoules: 0 };
 
 interface AppliedChanges {
   readonly placed: Set<string>;
@@ -87,6 +93,7 @@ function makeSnapshot(
   tick: number,
   fixedTimeStepSeconds: number,
   userInteractionWorkJoules: number,
+  collisionEnergyLosses: CollisionEnergyLosses,
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -106,6 +113,14 @@ function makeSnapshot(
       "NONFINITE_STATE",
       "userInteractionWorkJoules",
       `Tick ${tick} would expose nonfinite interaction work.`,
+    );
+  }
+
+  if (!Object.values(collisionEnergyLosses).every(Number.isFinite)) {
+    return failure(
+      "NONFINITE_STATE",
+      "collisionEnergyLosses",
+      `Tick ${tick} would expose a nonfinite collision energy loss.`,
     );
   }
 
@@ -198,6 +213,7 @@ function makeSnapshot(
       userInteractionWorkJoules,
       events: structuredClone(events),
       contacts: structuredClone(contacts),
+      collisionEnergyLosses: { ...collisionEnergyLosses },
       diagnostics: [],
     },
   };
@@ -239,6 +255,7 @@ function createWorld(scene: SceneDefinition): WorldState {
     environment: copyEnvironment(scene.environment),
     interactions: new Map(),
     insideTargetPairs: collectInsideTargetPairs(bodies, targets),
+    warmStarts: new Map(),
   };
 }
 
@@ -265,7 +282,6 @@ function findUnsupportedFeature(
       "This engine build does not yet evaluate scheduled sinusoidal forces.",
     );
   }
-
 
   return undefined;
 }
@@ -488,6 +504,7 @@ class EngineInstance implements Engine {
   readonly #defaultMaximumForceNewtons: number;
   #world: WorldState;
   #userInteractionWorkJoules = 0;
+  #collisionEnergyLosses = NO_LOSSES;
   #currentEvents: SnapshotEvent[] = [];
   #currentContacts: ContactObservation[] = [];
   #tick = 0;
@@ -627,6 +644,8 @@ class EngineInstance implements Engine {
         this.#stepSettings(draft),
         draft.interactions,
         this.#userInteractionWorkJoules,
+        draft.warmStarts,
+        this.#collisionEnergyLosses,
       );
 
       if (!step.ok) {
@@ -641,6 +660,7 @@ class EngineInstance implements Engine {
         this.#tick + 1,
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         step.value.userInteractionWorkJoules,
+        step.value.collisionEnergyLosses,
       );
 
       if (!nextSnapshot.ok) {
@@ -649,7 +669,9 @@ class EngineInstance implements Engine {
 
       // Only a successful tick replaces the authoritative state and its observations.
       draft.insideTargetPairs = step.value.insideTargetPairs;
+      draft.warmStarts = step.value.warmStarts;
       this.#world = draft;
+      this.#collisionEnergyLosses = step.value.collisionEnergyLosses;
       this.#currentEvents = step.value.events;
       this.#currentContacts = step.value.contacts;
       this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
@@ -687,6 +709,7 @@ class EngineInstance implements Engine {
         this.#tick,
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         this.#userInteractionWorkJoules,
+        this.#collisionEnergyLosses,
       );
 
       if (!snapshot.ok) {
@@ -818,6 +841,7 @@ class EngineInstance implements Engine {
     this.#pendingCommands = [];
     this.#world.interactions.clear();
     this.#world.insideTargetPairs.clear();
+    this.#world.warmStarts.clear();
     this.#acceptedCommandIds.clear();
     this.#currentEvents = [];
     this.#currentContacts = [];
@@ -834,6 +858,7 @@ class EngineInstance implements Engine {
     this.#nextSequence = 0;
     this.#pendingCommands = [];
     this.#userInteractionWorkJoules = 0;
+    this.#collisionEnergyLosses = NO_LOSSES;
     this.#acceptedCommandIds = new Set<string>();
     this.#borrowedSnapshot = undefined;
   }
@@ -847,6 +872,7 @@ class EngineInstance implements Engine {
       environment: this.#world.environment,
       interactions: new Map(this.#world.interactions),
       insideTargetPairs: new Set(this.#world.insideTargetPairs),
+      warmStarts: new Map(this.#world.warmStarts),
     };
   }
 
@@ -864,6 +890,10 @@ class EngineInstance implements Engine {
   }
 
   #stepSettings(world: WorldState): StepSettings {
+    const profile = this.#scene.numericalProfile;
+    // Omitted cutoff : 0.01 × velocity scale (length / time); 0 turns the cutoff off.
+    const defaultThreshold =
+      0.01 * (profile.scales.lengthMeters / profile.scales.timeSeconds);
     return {
       fixedTimeStepSeconds: this.#scene.numericalProfile.fixedTimeStepSeconds,
       substepCount: this.#scene.numericalProfile.substeps,
@@ -874,6 +904,8 @@ class EngineInstance implements Engine {
       targets: [...world.targets].sort((left, right) =>
         left.id.localeCompare(right.id),
       ),
+      restitutionSpeedThresholdMetersPerSecond:
+        profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
     };
   }
 
@@ -900,6 +932,14 @@ class EngineInstance implements Engine {
       }
 
       this.#applyCommand(command, world, changes);
+
+      // An edited, launched or removed body starts its contacts fresh.
+      const payload = command.payload;
+      if (payload.kind === "editBody" || payload.kind === "launchBody") {
+        forgetWarmStarts(world.warmStarts, payload.bodyId);
+      } else if (payload.kind === "removeEntity") {
+        forgetWarmStarts(world.warmStarts, payload.entityId);
+      }
     }
 
     if (changes.placed.size > 0) {
