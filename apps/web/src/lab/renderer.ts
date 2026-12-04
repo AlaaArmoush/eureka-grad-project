@@ -274,9 +274,7 @@ export function mountLabRenderer(
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
   const normalLabel = notebookLabel("", sceneColors.normal, 14);
-  const centerOfMassLabel = notebookLabel("", sceneColors.ink, 14);
-  vectorOverlay.addChild(vectorGraphic, velocityLabel, momentumLabel, spinLabel, normalLabel, centerOfMassLabel);
-  let centerOfMassPath: Vector2[] = [];
+  vectorOverlay.addChild(vectorGraphic, velocityLabel, momentumLabel, spinLabel, normalLabel);
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
   let pullState: PullState | null = null;
@@ -690,34 +688,11 @@ export function mountLabRenderer(
     label.visible = true;
   }
 
-  // Undefined with fewer than two moving bodies.
-  function centerOfMassMeters(snapshot: Snapshot): Vector2 | undefined {
-    let mass = 0;
-    let x = 0;
-    let y = 0;
-    let count = 0;
-
-    for (const body of currentScene.bodies) {
-      const position = snapshot.bodies.find((state) => state.id === body.id)?.pose.positionMeters;
-
-      if (body.kind !== "dynamic" || position === undefined) {
-        continue;
-      }
-
-      mass += body.massKilograms;
-      x += body.massKilograms * position.x;
-      y += body.massKilograms * position.y;
-      count += 1;
-    }
-
-    return count < 2 ? undefined : { x: x / mass, y: y / mass };
-  }
-
   function redrawVectorOverlay(viewport: ViewportTransform): void {
     const { selectedEntityId, overlayVisibility, inspectedContact } = labStore.getState();
     vectorGraphic.clear();
 
-    for (const label of [momentumLabel, spinLabel, normalLabel, centerOfMassLabel]) {
+    for (const label of [momentumLabel, spinLabel, normalLabel]) {
       label.visible = false;
     }
 
@@ -756,25 +731,13 @@ export function mountLabRenderer(
 
     if (inspectedContact !== null) {
       const point = worldToScreen(inspectedContact.pointMeters, viewport);
-      const tip = { x: point.x + inspectedContact.normal.x * 40, y: point.y - inspectedContact.normal.y * 40 };
+      // The engine's normal runs from A to B; when B is fixed it is flipped, so it points out of the surface toward the body it pushes.
+      const bFixed = currentScene.bodies.some((body) => body.id === inspectedContact.bodyBId && body.kind === "static");
+      const sign = bFixed ? -1 : 1;
+      const tip = { x: point.x + sign * inspectedContact.normal.x * 40, y: point.y - sign * inspectedContact.normal.y * 40 };
       vectorGraphic.circle(point.x, point.y, 5).stroke({ color: sceneColors.normal, width: 2 });
       drawVelocityArrow(vectorGraphic, point, tip, 1.5, sceneColors.normal);
       showLabel(normalLabel, "n", tip);
-    }
-
-    const [first, ...rest] = overlayVisibility.centerOfMass ? centerOfMassPath.map((point) => worldToScreen(point, viewport)) : [];
-
-    if (first !== undefined) {
-      vectorGraphic.moveTo(first.x, first.y);
-
-      for (const point of rest) {
-        vectorGraphic.lineTo(point.x, point.y);
-      }
-
-      vectorGraphic.stroke({ color: sceneColors.ink, width: 1, alpha: 0.6 });
-      const now = rest.at(-1) ?? first;
-      vectorGraphic.circle(now.x, now.y, 6).moveTo(now.x - 6, now.y).lineTo(now.x + 6, now.y).moveTo(now.x, now.y - 6).lineTo(now.x, now.y + 6).stroke({ color: sceneColors.ink, width: 1.5 });
-      showLabel(centerOfMassLabel, "CoM", now);
     }
   }
 
@@ -895,19 +858,9 @@ export function mountLabRenderer(
 
     if (latestTrailTick === null) {
       trailStartTick = snapshot.tick;
-      centerOfMassPath = [];
     }
 
     latestTrailTick = snapshot.tick;
-    const centerOfMass = centerOfMassMeters(snapshot);
-
-    if (centerOfMass !== undefined) {
-      centerOfMassPath.push(centerOfMass);
-    }
-
-    if (centerOfMassPath.length > MAXIMUM_TRAIL_SAMPLES) {
-      centerOfMassPath.shift();
-    }
     trailsDirty = true;
     const firstTick = firstKeptTick();
     const ballIds = new Set(currentScene.bodies.filter((body) => body.kind === "dynamic").map((body) => body.id));

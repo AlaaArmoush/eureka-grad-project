@@ -14,7 +14,7 @@ import {
   DEFAULT_PROJECTILE_PROPERTIES,
   DEFAULT_RAMP_PROPERTIES,
   DEFAULT_TARGET_PROPERTIES,
-  FRICTIONLESS,
+  DEFAULT_FRICTION,
 } from "./authoring.js";
 import { labStore } from "./store.js";
 import { NumberField } from "./NumberField.js";
@@ -179,7 +179,7 @@ export function ObjectLibrary() {
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
-                    ...FRICTIONLESS,
+                    ...DEFAULT_FRICTION,
                   },
                 });
 
@@ -274,7 +274,7 @@ export function ObjectLibrary() {
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
-                    ...FRICTIONLESS,
+                    ...DEFAULT_FRICTION,
                   },
                 });
 
@@ -496,7 +496,7 @@ export function ObjectLibrary() {
                     heightMeters: height,
                     angleDegrees: angle,
                     restitution,
-                    ...FRICTIONLESS,
+                    ...DEFAULT_FRICTION,
                   },
                 });
 

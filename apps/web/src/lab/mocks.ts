@@ -35,7 +35,8 @@ const scene = {
   seed: 0,
   numericalProfile: {
     fixedTimeStepSeconds: FIXED_TIME_STEP_SECONDS,
-    substeps: 1,
+    // Four checks per tick let a box move up to 60 m/s past the 0.5 m ground and ramp without its contacts being skipped.
+    substeps: 4,
     scales: {
       lengthMeters: 1,
       massKilograms: 1,
@@ -101,8 +102,11 @@ const scene = {
         heightMeters: 0.5,
       },
       // A bouncy floor: a ball bounces as much as its own restitution allows (the engine uses the smaller of the two).
+      // Friction matches DEFAULT_FRICTION so placed boxes stop; the starting ball is frictionless, so its run is unchanged.
       material: {
         restitution: 0.8,
+        staticFrictionCoefficient: 0.5,
+        kineticFrictionCoefficient: 0.4,
       },
       pose: {
         positionMeters: {
@@ -278,8 +282,6 @@ export const HEAD_ON_COLLISION_MOCK = {
   stepSeconds: FIXED_TIME_STEP_SECONDS,
 } as const satisfies RecordedCollision;
 
-const bounce = { parameter: "bounce", scale: 1, offset: 0 } as const;
-
 export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   schemaVersion: 1,
   id: "head-on-sample",
@@ -290,7 +292,6 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   question: "Where does the kinetic energy go?",
   summary: "A 2 kg ball at 4 m/s hits a resting 1 kg ball.",
   prediction: { prompt: "Is total momentum the same after the hit?", choices: ["Yes", "No"], answerIndex: 0, reason: "No outside force acts along the line of the hit." },
-  lookFor: "Momentum stays 8 kg·m/s; kinetic energy drops unless e = 1.",
   scenarioReference: "S02-01",
   primary: { key: "bounce", label: "Bounciness e", options: [{ value: "0.5", label: "0.5" }, { value: "1", label: "1" }] },
   reference: "0.5",
@@ -299,15 +300,21 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   sharedDefaults: {},
   overlays: { trail: true, velocity: true, components: false, prediction: false, events: true, grid: true, labels: false },
   scene: {
+    schemaVersion: 1,
     id: "head-on-sample-e{bounce}",
+    revision: 1,
     seed: 1,
     numericalProfile: { fixedTimeStepSeconds: FIXED_TIME_STEP_SECONDS, substeps: 1, scales: { lengthMeters: 1, massKilograms: 1, timeSeconds: 1 } },
-    gravityStrengthMetersPerSecondSquared: 0,
-    linearDragKilogramsPerSecond: 0,
+    environment: { gravityMetersPerSecondSquared: { x: 0, y: 0 }, linearDragKilogramsPerSecond: 0 },
     bodies: [
-      { kind: "dynamic", id: "striker", radiusMeters: 0.5, massKilograms: 2, restitution: bounce, positionMeters: { x: 1, y: 0 }, launchSpeedMetersPerSecond: 4, launchAngleDegrees: 0 },
-      { kind: "dynamic", id: "receiver", radiusMeters: 0.5, massKilograms: 1, restitution: bounce, sticky: 0, positionMeters: { x: 3, y: 0 }, launchSpeedMetersPerSecond: 0, launchAngleDegrees: 0 },
+      { kind: "dynamic", id: "striker", shape: { kind: "circle", radiusMeters: 0.5 }, massKilograms: 2, material: { restitution: 0 }, pose: { positionMeters: { x: 1, y: 0 }, angleRadians: 0 }, velocity: { linearMetersPerSecond: { x: 4, y: 0 }, angularRadiansPerSecond: 0 } },
+      { kind: "dynamic", id: "receiver", shape: { kind: "circle", radiusMeters: 0.5 }, massKilograms: 1, material: { restitution: 0 }, pose: { positionMeters: { x: 3, y: 0 }, angleRadians: 0 }, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } },
     ],
+    triggers: [],
   },
+  bindings: [
+    { setting: "bounce", path: "bodies.0.material.restitution", scale: 1, offset: 0 },
+    { setting: "bounce", path: "bodies.1.material.restitution", scale: 1, offset: 0 },
+  ],
   framing: { flight: { kind: "fixed", widthMeters: 8, heightMeters: 1 }, marginsMeters: { left: 1, right: 1, bottom: 1, top: 1 }, pixelsPerMeter: 40 },
 } as const satisfies SavedDemonstration;

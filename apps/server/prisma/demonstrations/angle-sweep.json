@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "angle-sweep",
-  "revision": 3,
+  "revision": 5,
   "topic": "projectiles",
   "order": 4,
   "title": "Best angle",
@@ -17,7 +17,6 @@
     "answerIndex": 1,
     "reason": "On level ground R = v²·sin(2θ)/g, which is greatest at 45°. A lower angle wastes speed sideways too early; a higher one spends it going up."
   },
-  "lookFor": "Range peaks at 45°. Now try 75°: it goes much higher but lands nearer than 45°, and it takes longer.",
   "scenarioReference": "S01-04 / D01-04 / A01-04",
   "primary": {
     "key": "angle",
@@ -80,7 +79,9 @@
     "labels": false
   },
   "scene": {
+    "schemaVersion": 1,
     "id": "angle-sweep-a{angle}-v{speed}",
+    "revision": 1,
     "seed": 17,
     "numericalProfile": {
       "fixedTimeStepSeconds": 0.016666666666666666,
@@ -91,45 +92,70 @@
         "timeSeconds": 1
       }
     },
-    "gravityStrengthMetersPerSecondSquared": 9.81,
-    "linearDragKilogramsPerSecond": 0,
-    "movingBodiesCollide": false,
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0,
+      "movingBodiesCollide": false
+    },
     "bodies": [
       {
-        "kind": "static",
         "id": "default-ground",
-        "widthMeters": 1200,
-        "heightMeters": 0.5,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": -0.75
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
         },
-        "angleDegrees": 0
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.75
+          },
+          "angleRadians": 0
+        }
       },
       {
-        "kind": "dynamic",
         "id": "projectile-1",
-        "radiusMeters": 0.5,
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
         "massKilograms": 1,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": 0
+        "material": {
+          "restitution": 0
         },
-        "launchSpeedMetersPerSecond": {
-          "parameter": "speed",
-          "scale": 1,
-          "offset": 0
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0
+          },
+          "angleRadians": 0
         },
-        "launchAngleDegrees": {
-          "parameter": "angle",
-          "scale": 1,
-          "offset": 0
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
         }
       }
-    ]
+    ],
+    "triggers": []
   },
+  "bindings": [
+    {
+      "path": "bodies.1.velocity.linearMetersPerSecond",
+      "speedSetting": "speed",
+      "angleSetting": "angle"
+    }
+  ],
   "framing": {
     "flight": {
       "kind": "level",

@@ -1,6 +1,7 @@
 import type { Body, SceneDefinition } from "@eureka/contracts";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
+import { momentOfInertia } from "../lab/collision-readings.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
@@ -13,10 +14,15 @@ const CANVAS_WIDTH = 960;
 // Every picture has the same shape; a tall or narrow flight is shown by zooming out, never by a taller picture.
 const CANVAS_HEIGHT = 300;
 const GRID_STEPS = [1, 2, 5, 10, 20, 50];
+// A moving body drawn at least this large (half its smaller side, in pixels) carries its mass, its direction arrows and the totals.
+const ANNOTATE_SIZE = 14;
+// Arrow length per metre per second, and the longest arrow.
+const ARROW_PIXELS_PER_SPEED = 15;
+const ARROW_MAXIMUM_PIXELS = 120;
 
-// Pick a grid spacing that gives roughly eight lines across the picture.
-function gridStep(widthMeters: number): number {
-  return GRID_STEPS.find((step) => widthMeters / step <= 9) ?? 100;
+// Pick a grid spacing that gives roughly eight lines across a full-width picture.
+function gridStep(widthMeters: number, width: number): number {
+  return GRID_STEPS.find((step) => widthMeters / step <= 9 * width / CANVAS_WIDTH) ?? 100;
 }
 
 // Setup A's balls are filled and setup B's are rings of the same size, so two balls at one spot both stay visible.
@@ -34,9 +40,9 @@ function labelY(pointY: number, gap: number, row: number, rowHeight: number): nu
 }
 
 // Keep a label inside the picture: near an edge it grows inward instead of being cut off.
-function labelAnchor(x: number): { readonly x: number; readonly textAnchor: "start" | "middle" | "end" } {
-  if (x > CANVAS_WIDTH - 120) {
-    return { x: Math.min(x, CANVAS_WIDTH - 6), textAnchor: "end" };
+function labelAnchor(x: number, width: number): { readonly x: number; readonly textAnchor: "start" | "middle" | "end" } {
+  if (x > width - 120) {
+    return { x: Math.min(x, width - 6), textAnchor: "end" };
   }
 
   if (x < 120) {
@@ -46,14 +52,47 @@ function labelAnchor(x: number): { readonly x: number; readonly textAnchor: "sta
   return { x, textAnchor: "middle" };
 }
 
-// Where a ball travels during a run, in picture pixels: one point per engine tick, played over `duration` seconds.
+// The distance from a body's centre to its top, for placing a label above it.
+function halfHeight(body: Body | undefined): number {
+  return body === undefined ? 0 : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.heightMeters / 2;
+}
+
+// Half the smaller side of a body in picture pixels: how much room it has for a label.
+function drawnSize(body: Body, scale: number): number {
+  return (body.shape.kind === "circle" ? body.shape.radiusMeters : Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2) * scale;
+}
+
+const speedText = (speed: number): string => speed < 0.005 ? "at rest" : `${speed.toFixed(2)} m/s`;
+// Screen y points down, so an anticlockwise angle turns the drawing the other way.
+const screenDegrees = (radians: number): string => (-radians * 180 / Math.PI).toFixed(1);
+
+// A velocity arrow that starts at a body's edge, `gap` pixels from (x, y), with its length set by the speed.
+function VelocityArrow({ x, y, gap, velocity, className }: { readonly x: number; readonly y: number; readonly gap: number; readonly velocity: { readonly x: number; readonly y: number }; readonly className: string }) {
+  const speed = Math.hypot(velocity.x, velocity.y);
+
+  if (speed < 0.005) {
+    return null;
+  }
+
+  const ux = velocity.x / speed;
+  const uy = -velocity.y / speed;
+  const length = Math.min(speed * ARROW_PIXELS_PER_SPEED, ARROW_MAXIMUM_PIXELS);
+  const from = { x: x + ux * gap, y: y + uy * gap };
+  const tip = { x: from.x + ux * length, y: from.y + uy * length };
+  const head = (side: number) => `${(tip.x - 9 * ux + side * 5 * uy).toFixed(1)},${(tip.y - 9 * uy - side * 5 * ux).toFixed(1)}`;
+
+  return <path className={className} d={`M${from.x.toFixed(1)},${from.y.toFixed(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}M${head(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}L${head(-1)}`} />;
+}
+
+// Where a body travels during a run, in picture pixels, and its angle there: one value per engine tick, played over `duration` seconds.
 interface PreviewMotion {
   readonly points: readonly { readonly x: number; readonly y: number }[];
+  readonly angles: readonly number[];
   readonly duration: number;
 }
 
 // The one place a scene object is drawn. It branches on the object's shape kind from the contracts, so ground, platforms,
-// walls and ramps (all boxes) share one case. A later topic adds one case for each new shape kind, never per scene or question.
+// walls, ramps and moving boxes share one case. A later topic adds one case for each new shape kind, never per scene or question.
 function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   readonly body: Body;
   // The setup a launched ball belongs to: A is drawn filled, B as a ring.
@@ -64,40 +103,28 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   // Present after a run: the ball moves along this path, or rests where it ended when motion is reduced.
   readonly motion?: (PreviewMotion & { readonly animate: boolean }) | undefined;
 }) {
-  const x = toX(body.pose.positionMeters.x);
-  const y = toY(body.pose.positionMeters.y);
+  const end = motion?.points.at(-1);
+  const at = motion?.animate === false && end !== undefined ? end : { x: toX(body.pose.positionMeters.x), y: toY(body.pose.positionMeters.y) };
+  const angle = motion?.animate === false ? motion.angles.at(-1) ?? body.pose.angleRadians : body.pose.angleRadians;
+  const showMass = body.kind === "dynamic" && drawnSize(body, scale) >= ANNOTATE_SIZE;
+  const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : "preview-solid";
+  const timing = { dur: `${motion?.duration ?? 0}s`, fill: "freeze" } as const;
 
-  switch (body.shape.kind) {
-    case "box": {
-      const end = motion?.points[motion.points.length - 1];
-      const at = motion?.animate === false && end !== undefined ? end : { x, y };
-
-      return (
-        <g transform={`translate(${at.x} ${at.y}) rotate(${-body.pose.angleRadians * 180 / Math.PI})`}>
-          <rect
-            className={body.kind === "dynamic" ? ballClass(setupKey) : body.id === "default-ground" ? "preview-ground" : "preview-solid"}
-            x={-body.shape.widthMeters * scale / 2}
-            y={-body.shape.heightMeters * scale / 2}
-            width={body.shape.widthMeters * scale}
-            height={body.shape.heightMeters * scale}
-          />
-          {motion?.animate === true && <animateTransform attributeName="transform" type="translate" values={motion.points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(";")} dur={`${motion.duration}s`} fill="freeze" />}
-        </g>
-      );
-    }
-    case "circle": {
-      const radius = body.shape.radiusMeters * scale + (setupKey === "B" ? RING_GAP : 0);
-      const end = motion?.points[motion.points.length - 1];
-      const start = motion?.animate === false && end !== undefined ? end : { x, y };
-
-      return (
-        <circle className={ballClass(setupKey)} cx={start.x} cy={start.y} r={radius}>
-          {motion?.animate === true && <animate attributeName="cx" values={motion.points.map((point) => point.x.toFixed(1)).join(";")} dur={`${motion.duration}s`} fill="freeze" />}
-          {motion?.animate === true && <animate attributeName="cy" values={motion.points.map((point) => point.y.toFixed(1)).join(";")} dur={`${motion.duration}s`} fill="freeze" />}
-        </circle>
-      );
-    }
-  }
+  // The body is drawn at the origin of a moving group, turned inside it; its mass label moves with it but stays upright.
+  return (
+    <g transform={`translate(${at.x} ${at.y})`}>
+      {motion?.animate === true && <animateTransform attributeName="transform" type="translate" values={motion.points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(";")} {...timing} />}
+      <g transform={`rotate(${screenDegrees(angle)})`}>
+        {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
+        {body.shape.kind === "circle"
+          ? <circle className={className} r={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} />
+          : <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />}
+      </g>
+      {showMass && body.kind === "dynamic" && (
+        <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
+      )}
+    </g>
+  );
 }
 
 // Whether the viewer asked for less motion; false when rendered on a server.
@@ -105,28 +132,30 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
-// Draw the starting scene and, once run, each ball travelling its engine-computed path, with its peak, landing distance and time.
-export function DemonstrationPreview({ setups, view, label, runId }: {
+// One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
+// with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
+function PreviewPicture({ setups, view, label, runId, width }: {
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
-  readonly label: string;
-  // Changing this restarts the path animation.
+  readonly label: string | undefined;
   readonly runId: string;
+  readonly width: number;
 }) {
   // Fit the requested view inside the fixed picture, keeping its left and bottom edges where they are.
-  const scale = Math.min(CANVAS_WIDTH / view.widthMeters, CANVAS_HEIGHT / view.heightMeters);
+  const scale = Math.min(width / view.widthMeters, CANVAS_HEIGHT / view.heightMeters);
   const height = CANVAS_HEIGHT;
   const xMin = view.centerWorldMeters.x - view.widthMeters / 2;
   const yMax = view.centerWorldMeters.y - view.heightMeters / 2 + CANVAS_HEIGHT / scale;
-  const shown = { widthMeters: CANVAS_WIDTH / scale, heightMeters: CANVAS_HEIGHT / scale };
+  const shown = { widthMeters: width / scale, heightMeters: CANVAS_HEIGHT / scale };
   const toX = (x: number): number => (x - xMin) * scale;
   const toY = (y: number): number => (yMax - y) * scale;
-  const step = gridStep(shown.widthMeters);
+  const step = gridStep(shown.widthMeters, width);
   const firstScene = setups[0]?.scene;
   const reducedMotion = prefersReducedMotion();
   // Each run ball's path in picture pixels. The engine records one position per tick, so evenly spaced animation values keep real time.
   const motions = new Map(setups.flatMap((setup) => (setup.balls ?? []).filter((ball) => ball.trail.length > 1).map((ball) => [`${setup.key}-${ball.id}`, {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
+    angles: ball.angles,
     duration: Math.min(Math.max(ball.flightTimeSeconds, 0.6), 8),
     animate: !reducedMotion,
   }] as const)));
@@ -134,16 +163,19 @@ export function DemonstrationPreview({ setups, view, label, runId }: {
     .filter((x) => x <= xMin + shown.widthMeters);
   const horizontalLines = Array.from({ length: Math.floor(shown.heightMeters / step) + 1 }, (_, index) => Math.ceil((yMax - shown.heightMeters) / step) * step + index * step)
     .filter((y) => y <= yMax);
+  const annotate = setups.some((setup) => setup.scene.bodies.some((body) => body.kind === "dynamic" && drawnSize(body, scale) >= ANNOTATE_SIZE));
+  // Name the setup in a label only when the picture holds both.
+  const prefix = (key: "A" | "B"): string => setups.length > 1 ? `${key}: ` : "";
 
   return (
     // A new run gets a new picture, so its animations start from the beginning of the new picture's own timeline.
-    <svg key={runId} className="demo-preview" viewBox={`0 0 ${CANVAS_WIDTH} ${height}`} role="img" aria-label={label} preserveAspectRatio="xMidYMid meet">
-      <rect className="preview-sky" width={CANVAS_WIDTH} height={height} />
+    <svg key={runId} className="demo-preview" viewBox={`0 0 ${width} ${height}`} role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined ? true : undefined} preserveAspectRatio="xMidYMid meet">
+      <rect className="preview-sky" width={width} height={height} />
       {verticalLines.map((x) => (
         <line key={`x${x}`} className="preview-grid" x1={toX(x)} x2={toX(x)} y1={0} y2={height} />
       ))}
       {horizontalLines.map((y) => (
-        <line key={`y${y}`} className="preview-grid" x1={0} x2={CANVAS_WIDTH} y1={toY(y)} y2={toY(y)} />
+        <line key={`y${y}`} className="preview-grid" x1={0} x2={width} y1={toY(y)} y2={toY(y)} />
       ))}
       {/* Fixed objects are shared by both setups, so they are drawn once from setup A's scene. */}
       {firstScene?.bodies.filter((body) => body.kind === "static").map((body) => (
@@ -176,15 +208,15 @@ export function DemonstrationPreview({ setups, view, label, runId }: {
 
         return (
           <g key={`${runId}-${setup.key}-${ball.id}`} className={setup.key === "A" ? "series-a" : "series-b"}>
-            <path className={`preview-trail${setup.key === "B" ? " is-wide" : ""}`} d={`M${points.map((point) => `${point.x},${point.y}`).join("L")}`} pathLength={1} strokeDasharray="1" strokeDashoffset={run.animate ? 1 : 0}>
+            <path className={`preview-trail${setup.key === "B" && setups.length > 1 ? " is-wide" : ""}`} d={`M${points.map((point) => `${point.x},${point.y}`).join("L")}`} pathLength={1} strokeDasharray="1" strokeDashoffset={run.animate ? 1 : 0}>
               {run.animate && <animate attributeName="stroke-dashoffset" values={dashValues} dur={`${run.duration}s`} fill="freeze" />}
             </path>
-            <g className="preview-landing" style={reveal}>
+            {ball.landed && <g className="preview-landing" style={reveal}>
               <circle className="preview-apex" cx={apex.x} cy={apex.y} r={3.5} />
-              {ball.peakHeightMeters > 0.05 && <text className="preview-apex-label" {...labelAnchor(apex.x)} y={labelY(apex.y, 10, labelRow, 15)}>{setup.key}: peak {ball.peakHeightMeters.toFixed(1)} m</text>}
+              {ball.peakHeightMeters > 0.05 && <text className="preview-apex-label" {...labelAnchor(apex.x, width)} y={labelY(apex.y, 10, labelRow, 15)}>{setup.key}: peak {ball.peakHeightMeters.toFixed(1)} m</text>}
               <circle cx={toX(last.x)} cy={toY(last.y)} r={5} />
-              <text {...labelAnchor(toX(last.x))} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {ball.rangeMeters.toFixed(1)} m {ball.landed ? `in ${ball.flightTimeSeconds.toFixed(2)} s` : "(still in flight)"}</text>
-            </g>
+              <text {...labelAnchor(toX(last.x), width)} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {ball.rangeMeters.toFixed(1)} m in {ball.flightTimeSeconds.toFixed(2)} s</text>
+            </g>}
           </g>
         );
       }))}
@@ -192,6 +224,128 @@ export function DemonstrationPreview({ setups, view, label, runId }: {
       {[...setups].reverse().map((setup) => setup.scene.bodies.filter((body) => body.kind === "dynamic").map((body) => (
         <PreviewObject key={`${setup.key}-${body.id}`} body={body} setupKey={setup.key} scale={scale} toX={toX} toY={toY} motion={motions.get(`${setup.key}-${body.id}`)} />
       )))}
+      {/* Before a run, large moving bodies show their starting speed and direction. */}
+      {annotate && setups.map((setup) => setup.balls === undefined && setup.scene.bodies.filter((body) => body.kind === "dynamic").map((body) => {
+        const x = toX(body.pose.positionMeters.x);
+        const y = toY(body.pose.positionMeters.y);
+        const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
+
+        return speed < 0.005 ? null : (
+          <g key={`${runId}-${setup.key}-start-${body.id}`} className={`preview-start ${setup.key === "A" ? "series-a" : "series-b"}`}>
+            <VelocityArrow x={x} y={y} gap={drawnSize(body, scale) + 4} velocity={body.velocity.linearMetersPerSecond} className="preview-arrow" />
+            <text {...labelAnchor(x, width)} y={labelY(toY(body.pose.positionMeters.y + halfHeight(body)), 8, 0, 0)}>{prefix(setup.key)}{speedText(speed)}</text>
+          </g>
+        );
+      }))}
+      {/* Bodies still moving when the run ends, on top of everything: each one's speed and direction, a joined or touching group once at its centre, and for a large drawing the totals. */}
+      {setups.map((setup) => {
+        if (setup.balls === undefined) {
+          return null;
+        }
+
+        const balls = setup.balls;
+        const moving = balls.filter((ball) => !ball.landed && ball.trail.length > 1);
+        const groups = new Map<string, PreviewBall[]>();
+        const body = (ball: PreviewBall) => setup.scene.bodies.find((item) => item.id === ball.id);
+        const end = (ball: PreviewBall) => ball.trail.at(-1) ?? { x: 0, y: 0 };
+        const size = (ball: PreviewBall) => halfHeight(body(ball));
+        // Balls that end touching at the same velocity travel together, so they share a label too.
+        const together = (first: PreviewBall, second: PreviewBall) => Math.hypot(first.velocityAfter.x - second.velocityAfter.x, first.velocityAfter.y - second.velocityAfter.y) < 1e-3
+          && Math.hypot(end(first).x - end(second).x, end(first).y - end(second).y) <= size(first) + size(second) + 0.01;
+
+        for (const ball of moving) {
+          const key = ball.groupId ?? [...groups.entries()].find(([, members]) => members.some((member) => together(member, ball)))?.[0] ?? ball.id;
+          groups.set(key, [...(groups.get(key) ?? []), ball]);
+        }
+
+        const duration = Math.min(Math.max(moving[0]?.flightTimeSeconds ?? 0, 0.6), 8);
+        const reveal = { animationDelay: reducedMotion ? "0s" : `${duration}s` };
+        const series = setup.key === "A" ? "series-a" : "series-b";
+
+        return (
+          <g key={`${runId}-${setup.key}-end`} className={`preview-landing ${series}`} style={reveal}>
+            {[...groups.values()].map((members, index) => {
+              const mass = members.reduce((sum, ball) => sum + ball.massKilograms, 0);
+              const average = (pick: (ball: PreviewBall) => number): number => members.reduce((sum, ball) => sum + ball.massKilograms * pick(ball), 0) / mass;
+              const centre = { x: average((ball) => end(ball).x), y: average((ball) => end(ball).y) };
+              const velocity = { x: average((ball) => ball.velocityAfter.x), y: average((ball) => ball.velocityAfter.y) };
+              const top = Math.max(...members.map((ball) => end(ball).y + size(ball)));
+              const reach = Math.max(...members.map((ball) => Math.hypot(end(ball).x - centre.x, end(ball).y - centre.y) + size(ball))) * scale;
+
+              return (
+                <g key={index}>
+                  {annotate && <VelocityArrow x={toX(centre.x)} y={toY(centre.y)} gap={reach + 4} velocity={velocity} className="preview-arrow" />}
+                  <text {...labelAnchor(toX(centre.x), width)} y={labelY(toY(top), 8, 0, 0)}>{prefix(setup.key)}{speedText(Math.hypot(velocity.x, velocity.y))}</text>
+                </g>
+              );
+            })}
+          </g>
+        );
+      })}
     </svg>
+  );
+}
+
+// A run's totals over every moving body, at launch and at the end: momentum |Σmv| and kinetic energy Σ(½mv² + ½Iω²).
+// Only for a finished run of two or more bodies that are all still moving, such as a collision.
+function runTotals(setup: PreviewSetup): { readonly momentum: readonly [number, number]; readonly energy: readonly [number, number] } | undefined {
+  const balls = setup.balls;
+
+  if (balls === undefined || balls.length < 2 || balls.some((ball) => ball.landed)) {
+    return undefined;
+  }
+
+  const sum = (velocity: (ball: PreviewBall) => { readonly x: number; readonly y: number }, spin: (ball: PreviewBall) => number) => balls.reduce((total, ball) => {
+    const body = setup.scene.bodies.find((item) => item.id === ball.id);
+    const v = velocity(ball);
+    const inertia = body?.kind === "dynamic" ? momentOfInertia(body) : 0;
+    return { px: total.px + ball.massKilograms * v.x, py: total.py + ball.massKilograms * v.y, energy: total.energy + 0.5 * ball.massKilograms * (v.x ** 2 + v.y ** 2) + 0.5 * inertia * spin(ball) ** 2 };
+  }, { px: 0, py: 0, energy: 0 });
+  const before = sum((ball) => ball.velocityBefore, (ball) => {
+    const body = setup.scene.bodies.find((item) => item.id === ball.id);
+    return body?.kind === "dynamic" ? body.velocity.angularRadiansPerSecond : 0;
+  });
+  const after = sum((ball) => ball.velocityAfter, (ball) => ball.spinAfterRadiansPerSecond);
+
+  return { momentum: [Math.hypot(before.px, before.py), Math.hypot(after.px, after.py)], energy: [before.energy, after.energy] };
+}
+
+function PanelTotals({ setup }: { readonly setup: PreviewSetup }) {
+  const totals = runTotals(setup);
+
+  return totals === undefined ? null : (
+    <table className="preview-totals">
+      <thead><tr><td /><th scope="col">Before</th><th scope="col">After</th></tr></thead>
+      <tbody>
+        <tr><th scope="row">Total momentum</th><td>{totals.momentum[0].toFixed(2)} kg·m/s</td><td>{totals.momentum[1].toFixed(2)} kg·m/s</td></tr>
+        <tr><th scope="row">Total kinetic energy</th><td>{totals.energy[0].toFixed(2)} J</td><td>{totals.energy[1].toFixed(2)} J</td></tr>
+      </tbody>
+    </table>
+  );
+}
+
+// The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay" }: {
+  readonly setups: readonly PreviewSetup[];
+  readonly view: CameraView;
+  readonly label: string;
+  // Changing this restarts the path animation.
+  readonly runId: string;
+  readonly layout?: "overlay" | "sideBySide" | undefined;
+}) {
+  if (layout === "overlay") {
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} />;
+  }
+
+  return (
+    <div className="preview-panels" role="group" aria-label={label}>
+      {setups.map((setup) => (
+        <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
+          <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} />
+          <PanelTotals setup={setup} />
+        </div>
+      ))}
+    </div>
   );
 }

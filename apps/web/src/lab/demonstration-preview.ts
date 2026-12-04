@@ -8,19 +8,24 @@ export interface PreviewBall {
   readonly speedMetersPerSecond: number;
   readonly angleDegrees: number;
   readonly trail: readonly Vector2[];
+  // The body's angle at each trail point, in radians.
+  readonly angles: readonly number[];
   readonly landed: boolean;
   readonly flightTimeSeconds: number;
   readonly rangeMeters: number;
   readonly peakHeightMeters: number;
   readonly velocityBefore: Vector2;
   readonly velocityAfter: Vector2;
+  readonly spinAfterRadiansPerSecond: number;
+  // The joined group the ball ended in, if any.
+  readonly groupId: string | undefined;
 }
 
 const MAXIMUM_PREVIEW_SECONDS = 12;
 
-// Run a scene headlessly until every ball touches a surface, collecting each ball's path.
+// Run a scene headlessly until every ball touches a surface, or for runSeconds when given, collecting each ball's path.
 // This uses the same engine as the lab and never draws or advances any visible controller.
-export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | undefined {
+export function runPreview(scene: SceneDefinition, runSeconds?: number): readonly PreviewBall[] | undefined {
   const engineResult = createEngine(structuredClone(scene));
 
   if (!engineResult.ok) {
@@ -38,11 +43,15 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
     const landingPoint = new Map<string, Vector2>();
     const radii = new Map(balls.map((ball) => [ball.id, ball.shape.kind === "circle" ? ball.shape.radiusMeters : ball.shape.heightMeters / 2]));
     const velocities = new Map(balls.map((ball) => [ball.id, ball.velocity.linearMetersPerSecond]));
+    const angles = new Map(balls.map((ball) => [ball.id, [ball.pose.angleRadians]]));
+    const spins = new Map(balls.map((ball) => [ball.id, ball.velocity.angularRadiansPerSecond]));
+    const groups = new Map<string, string>();
     // A ball launched from a ledge touches it for a tick; only contact after leaving it is a landing.
     const airborne = new Set<string>();
     const peaks = new Map(balls.map((ball) => [ball.id, 0]));
     const stepSeconds = scene.numericalProfile.fixedTimeStepSeconds;
-    const stepLimit = Math.ceil(MAXIMUM_PREVIEW_SECONDS / stepSeconds);
+    const stepLimit = Math.ceil((runSeconds ?? MAXIMUM_PREVIEW_SECONDS) / stepSeconds);
+    let elapsedSeconds = 0;
 
     for (let step = 0; step < stepLimit && landedAt.size < balls.length; step += 1) {
       if (!engine.advance(1).ok) {
@@ -55,6 +64,14 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
         break;
       }
 
+      elapsedSeconds = snapshot.value.simulationTimeSeconds;
+
+      for (const cluster of snapshot.value.weldClusters ?? []) {
+        for (const bodyId of cluster.bodyIds) {
+          groups.set(bodyId, cluster.id);
+        }
+      }
+
       for (const body of snapshot.value.bodies) {
         const trail = trails.get(body.id);
         const origin = start.get(body.id);
@@ -64,7 +81,9 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
         }
 
         trail.push({ ...body.pose.positionMeters });
+        angles.get(body.id)?.push(body.pose.angleRadians);
         velocities.set(body.id, { ...body.velocity.linearMetersPerSecond });
+        spins.set(body.id, body.velocity.angularRadiansPerSecond);
         peaks.set(body.id, Math.max(peaks.get(body.id) ?? 0, body.pose.positionMeters.y - origin.y));
       }
 
@@ -104,12 +123,15 @@ export function runPreview(scene: SceneDefinition): readonly PreviewBall[] | und
         speedMetersPerSecond: Math.hypot(launch.x, launch.y),
         angleDegrees: Math.atan2(launch.y, launch.x) * 180 / Math.PI,
         trail,
+        angles: angles.get(ball.id) ?? [],
         landed: landedAt.has(ball.id),
-        flightTimeSeconds: landedAt.get(ball.id) ?? stepLimit * stepSeconds,
+        flightTimeSeconds: landedAt.get(ball.id) ?? elapsedSeconds,
         rangeMeters: (landingPoint.get(ball.id) ?? last).x - ball.pose.positionMeters.x,
         peakHeightMeters: peaks.get(ball.id) ?? 0,
         velocityBefore: launch,
         velocityAfter: velocities.get(ball.id) ?? launch,
+        spinAfterRadiansPerSecond: spins.get(ball.id) ?? 0,
+        groupId: groups.get(ball.id),
       };
     });
   } finally {

@@ -32,11 +32,12 @@ export const optional = (shape: Shape): Shape => ({ kind: "optional", shape });
 
 export const VECTOR = record({ x: NUMBER, y: NUMBER });
 export const POSE = record({ positionMeters: VECTOR, angleRadians: NUMBER });
-export const MATERIAL = record({ restitution: NUMBER });
+export const MATERIAL = record({ restitution: NUMBER, staticFrictionCoefficient: optional(NUMBER), kineticFrictionCoefficient: optional(NUMBER), sticky: optional(FLAG) });
 export const TOPIC = oneOf("projectiles", "collisions", "rotationFriction", "oscillations", "energyMeasurement", "fields", "optics");
 export const NUMERICAL_PROFILE = record({
   fixedTimeStepSeconds: NUMBER,
   substeps: NUMBER,
+  restitutionSpeedThresholdMetersPerSecond: optional(NUMBER),
   scales: record({ lengthMeters: NUMBER, massKilograms: NUMBER, timeSeconds: NUMBER }),
 });
 export const OVERLAYS = record({ trail: FLAG, velocity: FLAG, components: FLAG, prediction: FLAG, events: FLAG, grid: FLAG, labels: FLAG });
@@ -53,11 +54,15 @@ export const SCENE = record({
     dynamic: record({
       id: TEXT,
       kind: exactly("dynamic"),
-      shape: record({ kind: exactly("circle"), radiusMeters: NUMBER }),
+      shape: variants("kind", {
+        circle: record({ kind: exactly("circle"), radiusMeters: NUMBER }),
+        box: record({ kind: exactly("box"), widthMeters: NUMBER, heightMeters: NUMBER }),
+      }),
       massKilograms: NUMBER,
       material: MATERIAL,
       pose: POSE,
       velocity: record({ linearMetersPerSecond: VECTOR, angularRadiansPerSecond: NUMBER }),
+      momentOfInertiaKilogramMetersSquared: optional(NUMBER),
     }),
     static: record({
       id: TEXT,

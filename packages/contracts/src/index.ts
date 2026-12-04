@@ -513,52 +513,27 @@ export interface ChallengeDefinition {
 
 // ---------- Demonstrations: the Curriculum's predict-run-compare questions ----------
 
-// A number in a demonstration's scene or frame: fixed, or taken from one chosen setting as offset + scale × value.
+// A number in a demonstration's frame: fixed, or taken from one chosen setting as offset + scale × value.
 export type DemonstrationNumber = number | { readonly parameter: string; readonly scale: number; readonly offset: number };
 
-export interface DemonstrationVector {
-  readonly x: DemonstrationNumber;
-  readonly y: DemonstrationNumber;
+// Writes offset + scale × one setting's chosen value into the scene at a dot path, such as "bodies.1.massKilograms".
+export interface DemonstrationNumberBinding {
+  readonly setting: string;
+  readonly path: string;
+  readonly scale: number;
+  readonly offset: number;
 }
 
-// One body of the scene template. A dynamic body is launched with a speed and an angle in degrees.
-export type DemonstrationBody =
-  | {
-    readonly kind: "static";
-    readonly id: string;
-    readonly widthMeters: DemonstrationNumber;
-    readonly heightMeters: DemonstrationNumber;
-    readonly restitution: DemonstrationNumber;
-    readonly positionMeters: DemonstrationVector;
-    readonly angleDegrees: DemonstrationNumber;
-  }
-  | ({ readonly kind: "dynamic"; readonly radiusMeters: DemonstrationNumber } & DemonstrationMovingBody)
-  | ({ readonly kind: "movingBox"; readonly widthMeters: DemonstrationNumber; readonly heightMeters: DemonstrationNumber } & DemonstrationMovingBody);
-
-interface DemonstrationMovingBody {
-  readonly id: string;
-  readonly massKilograms: DemonstrationNumber;
-  readonly restitution: DemonstrationNumber;
-  // Non-zero means sticky.
-  readonly sticky?: DemonstrationNumber;
-  readonly positionMeters: DemonstrationVector;
-  readonly launchSpeedMetersPerSecond: DemonstrationNumber;
-  readonly launchAngleDegrees: DemonstrationNumber;
+// Writes speed × (cos θ, sin θ) at a velocity path. θ in degrees is angleOffset + angleScale × the angle setting (defaults 0 and 1).
+export interface DemonstrationVelocityBinding {
+  readonly path: string;
+  readonly speedSetting: string;
+  readonly angleSetting: string;
+  readonly angleScale?: number;
+  readonly angleOffset?: number;
 }
 
-// The scene a demonstration builds for one choice of settings. No scene list is stored; each setup is built when asked for.
-export interface DemonstrationSceneTemplate {
-  // The built scene's id. Each {key} is replaced by the chosen value of that setting.
-  readonly id: string;
-  readonly seed: number;
-  readonly numericalProfile: NumericalProfile;
-  // Gravity points straight down with this strength.
-  readonly gravityStrengthMetersPerSecondSquared: DemonstrationNumber;
-  readonly linearDragKilogramsPerSecond: DemonstrationNumber;
-  // Copied to environment.movingBodiesCollide (D56).
-  readonly movingBodiesCollide?: boolean;
-  readonly bodies: readonly DemonstrationBody[];
-}
+export type DemonstrationBinding = DemonstrationNumberBinding | DemonstrationVelocityBinding;
 
 // The ideal flight a frame is sized around, from the origin down to height zero.
 // level: R = v²·sin(2θ)/g and peak = (v·sinθ)²/(2g). fall: launched horizontally from heightMeters, R = v·√(2h/g) and peak = h.
@@ -572,6 +547,10 @@ export interface DemonstrationFrame {
   readonly flight: DemonstrationFlight;
   readonly marginsMeters: { readonly left: number; readonly right: number; readonly bottom: number; readonly top: number };
   readonly pixelsPerMeter: number;
+  // How long the preview runs; missing means until every ball lands (12 s at most).
+  readonly runSeconds?: number;
+  // Setups drawn over each other in one picture (missing), or in two panels side by side.
+  readonly layout?: "overlay" | "sideBySide";
 }
 
 export interface DemonstrationOption {
@@ -603,7 +582,6 @@ export interface SavedDemonstration {
     readonly answerIndex: number;
     readonly reason: string;
   };
-  readonly lookFor: string;
   readonly scenarioReference: string;
   readonly primary: DemonstrationControl;
   readonly reference: string;
@@ -611,7 +589,10 @@ export interface SavedDemonstration {
   readonly shared: readonly DemonstrationControl[];
   readonly sharedDefaults: Readonly<Record<string, string>>;
   readonly overlays: ChallengeOverlays;
-  readonly scene: DemonstrationSceneTemplate;
+  // The starting scene; each {key} in its id is replaced by that setting's chosen value.
+  readonly scene: SceneDefinition;
+  // Where the chosen settings are written into a copy of the scene.
+  readonly bindings: readonly DemonstrationBinding[];
   // How the view around one setup's flight is sized.
   readonly framing: DemonstrationFrame;
 }

@@ -1,115 +1,242 @@
-import { Fragment, useEffect, useState } from "react";
-import type { ContactObservation } from "@eureka/contracts";
+import { useEffect, useState } from "react";
+import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
-import { readCollision, type ContactBodyReading, type MotionQuantities, type MotionReading, type PairTotals, type RecordedCollision } from "./collision-readings.js";
+import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
 
 function formatValue(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
     return "Unavailable";
   }
-  const text = value.toFixed(4);
+  const text = value.toFixed(2);
   return Number(text) === 0 ? "0" : text;
 }
 
-interface Row {
-  readonly label: string;
-  readonly unit: string;
-  readonly cell: (body: ContactBodyReading, motion: MotionReading) => string;
-  readonly pair?: (totals: PairTotals) => readonly [number, number];
+const formatVector = (vector: Vector2 | undefined): string => vector === undefined ? "Unavailable" : `(${formatValue(vector.x)}, ${formatValue(vector.y)})`;
+
+function kineticEnergy(motion: MotionReading): number | undefined {
+  return motion.quantities === undefined ? undefined : motion.quantities.translationalEnergyJoules + motion.quantities.rotationalEnergyJoules;
 }
 
-// A static body has no momentum or energy of its own; a missing mass reads "Unavailable".
-function quantityText(body: ContactBodyReading, motion: MotionReading, pick: (quantities: MotionQuantities) => number): string {
-  if (body.isStatic) {
-    return "—";
+// A sum over the moving bodies; undefined when any of them has no known mass.
+function sumMoving<T>(bodies: readonly ContactBodyReading[], pick: (body: ContactBodyReading) => T | undefined, add: (sum: T, item: T) => T, zero: T): T | undefined {
+  let sum = zero;
+
+  for (const body of bodies.filter((item) => !item.isStatic)) {
+    const value = pick(body);
+
+    if (value === undefined) {
+      return undefined;
+    }
+
+    sum = add(sum, value);
   }
-  return formatValue(motion.quantities === undefined ? undefined : pick(motion.quantities));
+
+  return sum;
 }
 
-const ROWS: readonly Row[] = [
-  { label: "Mass", unit: "kg", cell: (body) => body.isStatic ? "Static" : formatValue(body.massKilograms) },
-  { label: "Velocity x", unit: "m/s", cell: (_body, motion) => formatValue(motion.velocity.linearMetersPerSecond.x) },
-  { label: "Velocity y", unit: "m/s", cell: (_body, motion) => formatValue(motion.velocity.linearMetersPerSecond.y) },
-  { label: "Spin", unit: "rad/s", cell: (_body, motion) => formatValue(motion.velocity.angularRadiansPerSecond) },
-  { label: "Momentum x", unit: "kg·m/s", cell: (body, motion) => quantityText(body, motion, (q) => q.momentum.x), pair: (t) => [t.momentumBefore.x, t.momentumAfter.x] },
-  { label: "Momentum y", unit: "kg·m/s", cell: (body, motion) => quantityText(body, motion, (q) => q.momentum.y), pair: (t) => [t.momentumBefore.y, t.momentumAfter.y] },
-  { label: "Translational KE", unit: "J", cell: (body, motion) => quantityText(body, motion, (q) => q.translationalEnergyJoules) },
-  { label: "Rotational KE", unit: "J", cell: (body, motion) => quantityText(body, motion, (q) => q.rotationalEnergyJoules) },
-  { label: "Total KE", unit: "J", cell: (body, motion) => quantityText(body, motion, (q) => q.translationalEnergyJoules + q.rotationalEnergyJoules), pair: (t) => [t.kineticEnergyBeforeJoules, t.kineticEnergyAfterJoules] },
-];
+const addVectors = (first: Vector2, second: Vector2): Vector2 => ({ x: first.x + second.x, y: first.y + second.y });
+const addNumbers = (first: number, second: number): number => first + second;
 
-// Normal force averaged over the tick that delivered the impulse, so the bar's area is the impulse. Never an instantaneous peak.
-function ImpulseGraph({ contact, stepSeconds, nameB }: { contact: ContactObservation; stepSeconds: number; nameB: string }) {
-  const impulse = contact.normalImpulseNewtonSeconds;
-  const force = impulse / stepSeconds;
-  const start = (contact.tick - 1) * stepSeconds;
+const DIAGRAM_WIDTH = 260;
+const DIAGRAM_HEIGHT = 200;
+const BODY_PIXELS = 18;
+const LONGEST_ARROW = 74;
+
+// The same arrow as the Curriculum previews, in diagram pixels; screen y points down, so the vector's y is flipped.
+function Arrow({ from, vector, scale, className }: { readonly from: Vector2; readonly vector: Vector2; readonly scale: number; readonly className: string }) {
+  const length = Math.hypot(vector.x, vector.y) * scale;
+
+  if (length < 3) {
+    return null;
+  }
+
+  const ux = vector.x * scale / length;
+  const uy = -vector.y * scale / length;
+  const tip = { x: from.x + ux * length, y: from.y + uy * length };
+  const head = (side: number) => `${(tip.x - 9 * ux + side * 5 * uy).toFixed(1)},${(tip.y - 9 * uy - side * 5 * ux).toFixed(1)}`;
+
+  return <path className={className} d={`M${from.x.toFixed(1)},${from.y.toFixed(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}M${head(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}L${head(-1)}`} />;
+}
+
+// The body whose push is shown: B, unless B is fixed in place, then A (its push is the opposite one).
+function pushedBody(contact: ContactObservation, bodies: readonly ContactBodyReading[]): { readonly bodyId: string; readonly sign: number } {
+  return bodies[1]?.isStatic === true ? { bodyId: contact.bodyAId, sign: -1 } : { bodyId: contact.bodyBId, sign: 1 };
+}
+
+// How far along `direction` (screen pixels per unit) a line from `from` can run before it leaves the drawing's margin.
+function roomAlong(from: Vector2, direction: Vector2): number {
+  const margin = 8;
+  const limit = (start: number, step: number, size: number) => step > 0 ? (size - margin - start) / step : step < 0 ? (margin - start) / step : Infinity;
+  return Math.max(0, Math.min(limit(from.x, direction.x, DIAGRAM_WIDTH), limit(from.y, direction.y, DIAGRAM_HEIGHT)));
+}
+
+// The hit drawn at its contact point, not to scale in size: a fixed body as a band along the surface, a moving one as its shape,
+// A on one side and B on the other. Each moving body's velocity before arrives at its edge (dashed) and its velocity after
+// leaves from it (solid). Two moving bodies are drawn apart with the contact point between them, each with its arrows in a lane
+// just off the centre line. Arrow lengths share one scale, as long as fits inside the drawing.
+function CollisionDiagram({ contact, readings, definitions }: { contact: ContactObservation; readings: readonly ContactBodyReading[]; definitions: readonly Body[] }) {
+  const pushed = pushedBody(contact, readings);
+  const point = { x: DIAGRAM_WIDTH / 2, y: DIAGRAM_HEIGHT / 2 };
+  // Screen directions (y down): the normal from A to B, and the surface across it.
+  const normal = { x: contact.normal.x, y: -contact.normal.y };
+  const across = { x: -normal.y, y: normal.x };
+  const moving = readings.filter((body) => !body.isStatic);
+  const gap = moving.length > 1 ? 56 : 0;
+  const screen = (vector: Vector2): Vector2 => ({ x: vector.x, y: -vector.y });
+  const unit = (vector: Vector2): Vector2 => {
+    const length = Math.hypot(vector.x, vector.y) || 1;
+    return { x: vector.x / length, y: vector.y / length };
+  };
+
+  const layout = readings.map((body, index) => {
+    const side = index === 0 ? -1 : 1;
+    const centre = { x: point.x + side * normal.x * (BODY_PIXELS + gap / 2), y: point.y + side * normal.y * (BODY_PIXELS + gap / 2) };
+    const offset = moving.length > 1 ? side * 9 : 0;
+    const lane = { x: centre.x + offset * across.x, y: centre.y + offset * across.y };
+    const reach = Math.sqrt(Math.max(BODY_PIXELS ** 2 - offset ** 2, 0)) + 3;
+    const before = screen(body.before.velocity.linearMetersPerSecond);
+    const after = screen(body.after.velocity.linearMetersPerSecond);
+    const into = unit(before);
+    const out = unit(after);
+    return {
+      body, side, centre,
+      arrival: { x: lane.x - reach * into.x, y: lane.y - reach * into.y },
+      departure: { x: lane.x + reach * out.x, y: lane.y + reach * out.y },
+      before, after, into, out,
+    };
+  });
+
+  // The longest an arrow may be per m/s: each one must end inside the drawing, and between two bodies inside the gap.
+  const limits = layout.filter(({ body }) => !body.isStatic).flatMap(({ arrival, departure, before, after, into, out, side }) => {
+    const speedBefore = Math.hypot(before.x, before.y);
+    const speedAfter = Math.hypot(after.x, after.y);
+    const towardOther = -side * (out.x * normal.x + out.y * normal.y);
+    return [
+      speedBefore > 0 ? roomAlong(arrival, { x: -into.x, y: -into.y }) / speedBefore : Infinity,
+      speedAfter > 0 ? roomAlong(departure, out) / speedAfter : Infinity,
+      gap > 0 && towardOther > 0 && speedAfter > 0 ? (gap - 8) / (speedAfter * towardOther) : Infinity,
+    ];
+  });
+  const fastest = Math.max(...layout.filter(({ body }) => !body.isStatic).flatMap(({ before, after }) => [Math.hypot(before.x, before.y), Math.hypot(after.x, after.y)]), 1e-9);
+  const scale = Math.min(LONGEST_ARROW / fastest, ...limits);
+  const impulse = { x: pushed.sign * (contact.normal.x * contact.normalImpulseNewtonSeconds - contact.normal.y * contact.tangentImpulseNewtonSeconds), y: pushed.sign * (contact.normal.y * contact.normalImpulseNewtonSeconds + contact.normal.x * contact.tangentImpulseNewtonSeconds) };
+  const impulseScale = (gap > 0 ? 20 : 32) / Math.max(Math.hypot(impulse.x, impulse.y), 1e-9);
 
   return (
-    <figure className="impulse-graph">
-      <svg viewBox="0 0 300 92" role="img" aria-label={`Average normal force on ${nameB}: ${formatValue(force)} N for ${formatValue(stepSeconds)} s`}>
-        <line className="impulse-axis" x1={20} x2={290} y1={70} y2={70} />
-        {Number.isFinite(force) && force > 0 && <rect className="impulse-bar" x={110} y={14} width={90} height={56} />}
-        <text x={155} y={46} textAnchor="middle">{formatValue(impulse)} N·s</text>
-        <text x={20} y={12}>{formatValue(force)} N</text>
-        <text x={110} y={86} textAnchor="middle">{formatValue(start)} s</text>
-        <text x={200} y={86} textAnchor="middle">{formatValue(start + stepSeconds)} s</text>
-      </svg>
-      <figcaption>
-        Average force on {nameB} over one tick: normal {formatValue(force)} N × {formatValue(stepSeconds)} s = {formatValue(impulse)} N·s (the bar&apos;s area) · along the surface {formatValue(contact.tangentImpulseNewtonSeconds / stepSeconds)} N
-      </figcaption>
-    </figure>
+    <svg className="collision-diagram" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`} role="img" aria-label={`Velocities before and after the hit, and the push on ${objectName(pushed.bodyId)}`}>
+      {layout.map(({ body, side, centre, arrival, departure, before, after }, index) => {
+        if (body.isStatic) {
+          // A fixed body is a band along the surface on its own side.
+          const angle = Math.atan2(across.y, across.x) * 180 / Math.PI;
+          const middle = { x: point.x + side * normal.x * 9, y: point.y + side * normal.y * 9 };
+          return <rect key={body.bodyId} className="diagram-fixed" x={-90} y={-9} width={180} height={18} transform={`translate(${middle.x.toFixed(1)} ${middle.y.toFixed(1)}) rotate(${angle.toFixed(1)})`} />;
+        }
+
+        const shape = definitions.find((item) => item.id === body.bodyId)?.shape;
+
+        return (
+          <g key={body.bodyId} className={index === 0 ? "series-a" : "series-b"}>
+            {shape?.kind === "box"
+              ? <rect className="diagram-body" x={centre.x - BODY_PIXELS} y={centre.y - BODY_PIXELS} width={2 * BODY_PIXELS} height={2 * BODY_PIXELS} />
+              : <circle className="diagram-body" cx={centre.x} cy={centre.y} r={BODY_PIXELS} />}
+            <Arrow from={{ x: arrival.x - before.x * scale, y: arrival.y - before.y * scale }} vector={{ x: before.x, y: -before.y }} scale={scale} className="diagram-arrow is-before" />
+            <Arrow from={departure} vector={{ x: after.x, y: -after.y }} scale={scale} className="diagram-arrow" />
+          </g>
+        );
+      })}
+      {/* The push ends at the contact point from the side that gives it; between two moving bodies it starts there, inside the gap. */}
+      <Arrow from={gap > 0 ? point : { x: point.x - impulse.x * impulseScale, y: point.y + impulse.y * impulseScale }} vector={impulse} scale={impulseScale} className="diagram-push" />
+      <circle className="diagram-point" cx={point.x} cy={point.y} r={3} />
+    </svg>
   );
 }
 
+// One impact: the drawing and its key, every body's motion before and after with the pair's totals, then the push.
 export function CollisionInspector({ collision }: { collision: RecordedCollision }) {
-  const { contact, losses } = collision;
+  const { contact } = collision;
   const reading = readCollision(contact, collision.bodies);
   const bodies = [reading.bodyA, reading.bodyB];
   const staticBody = bodies.find((body) => body.isStatic);
-  const totals = reading.totals;
-  const nameA = objectName(contact.bodyAId);
-  const nameB = objectName(contact.bodyBId);
+  const pushed = pushedBody(contact, bodies);
+  const momentum = (motion: MotionReading) => motion.quantities?.momentum;
+  const total = (pick: (body: ContactBodyReading) => MotionReading) => ({
+    momentum: sumMoving(bodies, (body) => momentum(pick(body)), addVectors, { x: 0, y: 0 }),
+    energy: sumMoving(bodies, (body) => kineticEnergy(pick(body)), addNumbers, 0),
+  });
+  const before = total((body) => body.before);
+  const after = total((body) => body.after);
+  const force = contact.normalImpulseNewtonSeconds / collision.stepSeconds;
+  const columnHeads = <><th scope="col" className="is-group-start">Velocity <small>m/s</small></th><th scope="col">Momentum <small>kg·m/s</small></th><th scope="col">Kinetic energy <small>J</small></th></>;
+  const cells = (motion: MotionReading) => (
+    <>
+      <td className="is-group-start">{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
+      <td>{formatVector(momentum(motion))}</td>
+      <td>{formatValue(kineticEnergy(motion))}</td>
+    </>
+  );
 
   return (
     <section className="collision-inspector" aria-labelledby="collision-title">
-      <h3 id="collision-title">Collision · {nameA} and {nameB} · tick {contact.tick} · {contact.timeSeconds.toFixed(3)} s</h3>
-      <p>
-        Point ({formatValue(contact.pointMeters.x)}, {formatValue(contact.pointMeters.y)}) m · Normal from {nameA} toward {nameB} ({formatValue(contact.normal.x)}, {formatValue(contact.normal.y)}) · Impulse on {nameB}: {formatValue(contact.normalImpulseNewtonSeconds)} N·s along the normal, {formatValue(contact.tangentImpulseNewtonSeconds)} N·s along the surface
-      </p>
-      <ImpulseGraph contact={contact} stepSeconds={collision.stepSeconds} nameB={nameB} />
-      {staticBody !== undefined && <p>{objectName(staticBody.bodyId)} is fixed in place: it takes the momentum, so there is no pair total to compare.</p>}
-      <div className="collision-scroll">
-        <table className="collision-table">
-          <thead>
-            <tr>
-              <th scope="col" rowSpan={2}>Quantity</th>
-              {bodies.map((body) => <th key={body.bodyId} scope="colgroup" colSpan={2}>{objectName(body.bodyId)}</th>)}
-              {totals !== undefined && <th scope="colgroup" colSpan={2}>Both together</th>}
-            </tr>
-            <tr>
-              {bodies.map((body) => <Fragment key={body.bodyId}><th scope="col">Before</th><th scope="col">After</th></Fragment>)}
-              {totals !== undefined && <><th scope="col">Before</th><th scope="col">After</th></>}
-            </tr>
-          </thead>
-          <tbody>
-            {ROWS.map((row) => {
-              const pair = totals === undefined || row.pair === undefined ? undefined : row.pair(totals);
-
-              return (
-                <tr key={row.label}>
-                  <th scope="row">{row.label} <small>{row.unit}</small></th>
-                  {bodies.map((body) => <Fragment key={body.bodyId}><td>{row.cell(body, body.before)}</td><td>{row.cell(body, body.after)}</td></Fragment>)}
-                  {totals !== undefined && <><td>{pair === undefined ? "" : formatValue(pair[0])}</td><td>{pair === undefined ? "" : formatValue(pair[1])}</td></>}
+      <header className="collision-heading">
+        <h3 id="collision-title">{objectName(contact.bodyAId)} and {objectName(contact.bodyBId)}</h3>
+        <span>{contact.timeSeconds.toFixed(3)} s</span>
+        <span>Tick {contact.tick}</span>
+      </header>
+      <div className="collision-detail">
+        <figure className="collision-figure">
+          <CollisionDiagram contact={contact} readings={bodies} definitions={collision.bodies} />
+          <ul className="collision-key">
+            <li><span className="key-line is-before" aria-hidden="true" />Velocity before the hit</li>
+            <li><span className="key-line" aria-hidden="true" />Velocity after the hit</li>
+            <li><span className="key-line is-push" aria-hidden="true" />Push on {objectName(pushed.bodyId)}</li>
+          </ul>
+        </figure>
+        <div className="collision-numbers">
+          <div className="collision-scroll">
+            <table className="collision-table">
+              <thead>
+                <tr>
+                  <th scope="col" rowSpan={2}>Object</th>
+                  <th scope="col" rowSpan={2}>Mass <small>kg</small></th>
+                  <th scope="colgroup" colSpan={3} className="is-group-start">Before the hit</th>
+                  <th scope="colgroup" colSpan={3} className="is-group-start">After the hit</th>
                 </tr>
-              );
-            })}
-          </tbody>
-        </table>
+                <tr>{columnHeads}{columnHeads}</tr>
+              </thead>
+              <tbody>
+                {bodies.map((body, index) => (
+                  <tr key={body.bodyId}>
+                    <th scope="row"><span className={`collision-swatch ${body.isStatic ? "is-static" : index === 0 ? "series-a" : "series-b"}`} aria-hidden="true" />{objectName(body.bodyId)}</th>
+                    {body.isStatic
+                      ? <><td>—</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td></>
+                      : <><td>{formatValue(body.massKilograms)}</td>{cells(body.before)}{cells(body.after)}</>}
+                  </tr>
+                ))}
+                {staticBody === undefined && (
+                  <tr className="is-total">
+                    <th scope="row">Both</th>
+                    <td>{formatValue((reading.bodyA.massKilograms ?? NaN) + (reading.bodyB.massKilograms ?? NaN))}</td>
+                    <td className="is-group-start" />
+                    <td>{formatVector(before.momentum)}</td>
+                    <td>{formatValue(before.energy)}</td>
+                    <td className="is-group-start" />
+                    <td>{formatVector(after.momentum)}</td>
+                    <td>{formatValue(after.energy)}</td>
+                  </tr>
+                )}
+              </tbody>
+            </table>
+          </div>
+          <dl className="collision-facts">
+            <div><dt>Push on {objectName(pushed.bodyId)}</dt><dd>{formatValue(contact.normalImpulseNewtonSeconds)} N·s<small>Its change in momentum</small></dd></div>
+            <div><dt>Contact time</dt><dd>{collision.stepSeconds.toFixed(3)} s<small>One tick of the simulation</small></dd></div>
+            <div><dt>Average force</dt><dd>{formatValue(force)} N<small>Push ÷ contact time</small></dd></div>
+            <div><dt>Kinetic energy lost</dt><dd>{before.energy === undefined || after.energy === undefined ? "Unavailable" : `${formatValue(before.energy - after.energy)} J`}<small>Kinetic energy before − after</small></dd></div>
+          </dl>
+          {staticBody !== undefined && <p className="collision-note">{objectName(staticBody.bodyId)} is fixed in place, so it takes momentum and the moving body's momentum is not kept.</p>}
+        </div>
       </div>
-      <p>
-        {losses === undefined ? "Energy lost so far this run: unavailable" : `Energy lost so far this run (up to tick ${contact.tick}): bounce ${formatValue(losses.restitutionLossJoules)} J · friction ${formatValue(losses.frictionLossJoules)} J · joining ${formatValue(losses.weldLossJoules)} J`}
-      </p>
     </section>
   );
 }
@@ -140,7 +267,7 @@ export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
           <li key={contact.id}>
             <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
               <strong>{objectName(contact.bodyAId)} ↔ {objectName(contact.bodyBId)}</strong>
-              <span>{contact.timeSeconds.toFixed(3)} s · tick {contact.tick}</span>
+              <span>{contact.timeSeconds.toFixed(3)} s</span>
             </button>
           </li>
         ))}

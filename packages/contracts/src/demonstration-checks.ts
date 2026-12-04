@@ -1,10 +1,15 @@
 // The one check for a stored demonstration from any source: exact shape, then references between its parts.
 import type { DemonstrationNumber, Diagnostic, SavedDemonstration } from "./index.js";
-import { anyOf, checkShape, exactly, FLAG, listOf, mapOf, NUMBER, NUMERICAL_PROFILE, optional, OVERLAYS, record, TEXT, TOPIC, variants } from "./data-shape.js";
+import { bindingTarget } from "./demonstration-builder.js";
+import { anyOf, checkShape, exactly, listOf, mapOf, NUMBER, oneOf, optional, OVERLAYS, record, SCENE, TEXT, TOPIC, variants } from "./data-shape.js";
 
-// A number field may also name one setting: offset + scale × its chosen value.
+// A frame number may also name one setting: offset + scale × its chosen value.
 const AMOUNT = anyOf("a number or { parameter, scale, offset }", NUMBER, record({ parameter: TEXT, scale: NUMBER, offset: NUMBER }));
-const POINT = record({ x: AMOUNT, y: AMOUNT });
+const BINDING = anyOf(
+  "{ setting, path, scale, offset } or { path, speedSetting, angleSetting }",
+  record({ setting: TEXT, path: TEXT, scale: NUMBER, offset: NUMBER }),
+  record({ path: TEXT, speedSetting: TEXT, angleSetting: TEXT, angleScale: optional(NUMBER), angleOffset: optional(NUMBER) }),
+);
 const CONTROL = record({ key: TEXT, label: TEXT, options: listOf(record({ value: TEXT, label: TEXT })) });
 
 // Keep this in step with SavedDemonstration in index.ts.
@@ -18,7 +23,6 @@ const DEMONSTRATION = record({
   question: TEXT,
   summary: TEXT,
   prediction: record({ prompt: TEXT, choices: listOf(TEXT), answerIndex: NUMBER, reason: TEXT }),
-  lookFor: TEXT,
   scenarioReference: TEXT,
   primary: CONTROL,
   reference: TEXT,
@@ -26,19 +30,8 @@ const DEMONSTRATION = record({
   shared: listOf(CONTROL),
   sharedDefaults: mapOf(TEXT),
   overlays: OVERLAYS,
-  scene: record({
-    id: TEXT,
-    seed: NUMBER,
-    numericalProfile: NUMERICAL_PROFILE,
-    gravityStrengthMetersPerSecondSquared: AMOUNT,
-    linearDragKilogramsPerSecond: AMOUNT,
-    movingBodiesCollide: optional(FLAG),
-    bodies: listOf(variants("kind", {
-      static: record({ kind: exactly("static"), id: TEXT, widthMeters: AMOUNT, heightMeters: AMOUNT, restitution: AMOUNT, positionMeters: POINT, angleDegrees: AMOUNT }),
-      dynamic: record({ kind: exactly("dynamic"), id: TEXT, radiusMeters: AMOUNT, massKilograms: AMOUNT, restitution: AMOUNT, sticky: optional(AMOUNT), positionMeters: POINT, launchSpeedMetersPerSecond: AMOUNT, launchAngleDegrees: AMOUNT }),
-      movingBox: record({ kind: exactly("movingBox"), id: TEXT, widthMeters: AMOUNT, heightMeters: AMOUNT, massKilograms: AMOUNT, restitution: AMOUNT, sticky: optional(AMOUNT), positionMeters: POINT, launchSpeedMetersPerSecond: AMOUNT, launchAngleDegrees: AMOUNT }),
-    })),
-  }),
+  scene: SCENE,
+  bindings: listOf(BINDING),
   framing: record({
     flight: variants("kind", {
       level: record({ kind: exactly("level"), speedMetersPerSecond: AMOUNT, angleDegrees: AMOUNT, gravityMetersPerSecondSquared: AMOUNT }),
@@ -47,43 +40,13 @@ const DEMONSTRATION = record({
     }),
     marginsMeters: record({ left: NUMBER, right: NUMBER, bottom: NUMBER, top: NUMBER }),
     pixelsPerMeter: NUMBER,
+    runSeconds: optional(NUMBER),
+    layout: optional(oneOf("overlay", "sideBySide")),
   }),
 });
 
-// Every number source in the template and frame, with its path, so each named setting can be checked.
+// Every number source in the frame, with its path, so each named setting can be checked.
 function* numberSources(demonstration: SavedDemonstration): Generator<readonly [string, DemonstrationNumber]> {
-  const scene = demonstration.scene;
-  yield ["scene.gravityStrengthMetersPerSecondSquared", scene.gravityStrengthMetersPerSecondSquared];
-  yield ["scene.linearDragKilogramsPerSecond", scene.linearDragKilogramsPerSecond];
-
-  for (const [index, body] of scene.bodies.entries()) {
-    const path = `scene.bodies[${index}]`;
-    yield [`${path}.positionMeters.x`, body.positionMeters.x];
-    yield [`${path}.positionMeters.y`, body.positionMeters.y];
-    yield [`${path}.restitution`, body.restitution];
-
-    if (body.kind === "static") {
-      yield [`${path}.widthMeters`, body.widthMeters];
-      yield [`${path}.heightMeters`, body.heightMeters];
-      yield [`${path}.angleDegrees`, body.angleDegrees];
-    } else {
-      if (body.kind === "dynamic") {
-        yield [`${path}.radiusMeters`, body.radiusMeters];
-      } else {
-        yield [`${path}.widthMeters`, body.widthMeters];
-        yield [`${path}.heightMeters`, body.heightMeters];
-      }
-
-      yield [`${path}.massKilograms`, body.massKilograms];
-      yield [`${path}.launchSpeedMetersPerSecond`, body.launchSpeedMetersPerSecond];
-      yield [`${path}.launchAngleDegrees`, body.launchAngleDegrees];
-
-      if (body.sticky !== undefined) {
-        yield [`${path}.sticky`, body.sticky];
-      }
-    }
-  }
-
   const flight = demonstration.framing.flight;
 
   if (flight.kind === "fixed") {
@@ -161,6 +124,22 @@ function findReferenceProblems(demonstration: SavedDemonstration): readonly Diag
     }
   }
 
+  demonstration.bindings.forEach((binding, index) => {
+    const path = `bindings[${index}]`;
+    const settings = "setting" in binding ? [binding.setting] : [binding.speedSetting, binding.angleSetting];
+    const target = bindingTarget(demonstration.scene, binding.path);
+    const value = target?.holder[target.key];
+    const fits = "setting" in binding ? typeof value === "number" : typeof value === "object" && value !== null && typeof (value as { x?: unknown }).x === "number" && typeof (value as { y?: unknown }).y === "number";
+
+    for (const setting of settings.filter((key) => !keys.includes(key))) {
+      report("UNKNOWN_REFERENCE", path, `"${setting}" is not a setting of this demonstration.`);
+    }
+
+    if (!fits) {
+      report("UNKNOWN_REFERENCE", `${path}.path`, `"${binding.path}" is not ${"setting" in binding ? "a number" : "a vector"} in the scene.`);
+    }
+  });
+
   for (const match of demonstration.scene.id.matchAll(/\{([A-Za-z][A-Za-z0-9]*)\}/g)) {
     if (!keys.includes(match[1] ?? "")) {
       report("UNKNOWN_REFERENCE", "scene.id", `{${match[1]}} is not a setting of this demonstration.`);
@@ -181,8 +160,8 @@ function findReferenceProblems(demonstration: SavedDemonstration): readonly Diag
 
   const margins = demonstration.framing.marginsMeters;
 
-  if (!(demonstration.framing.pixelsPerMeter > 0) || [margins.left, margins.right, margins.bottom, margins.top].some((margin) => margin < 0)) {
-    report("OUT_OF_RANGE", "framing", "The framing needs a positive scale and margins that are not negative.");
+  if (!(demonstration.framing.pixelsPerMeter > 0) || [margins.left, margins.right, margins.bottom, margins.top].some((margin) => margin < 0) || (demonstration.framing.runSeconds !== undefined && !(demonstration.framing.runSeconds > 0))) {
+    report("OUT_OF_RANGE", "framing", "The framing needs a positive scale and run time, and margins that are not negative.");
   }
 
   return problems;

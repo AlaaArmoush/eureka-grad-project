@@ -1,0 +1,155 @@
+{
+  "schemaVersion": 1,
+  "id": "heavy-meets-light",
+  "revision": 5,
+  "topic": "collisions",
+  "order": 2,
+  "title": "Heavy meets light",
+  "question": "How fast does a light ball fly off when a heavy one hits it?",
+  "summary": "A 100 kg ball and a 1 kg ball collide head-on and elastically at 4 m/s. Only which ball is moving changes.",
+  "prediction": {
+    "prompt": "When the 100 kg ball hits the resting 1 kg ball at 4 m/s, how fast does the 1 kg ball leave?",
+    "choices": [
+      "4 m/s",
+      "About 8 m/s",
+      "400 m/s"
+    ],
+    "answerIndex": 1,
+    "reason": "In an elastic collision the balls separate as fast as they approached. The heavy ball barely slows, to 3.92 m/s, so the light ball leaves 4 m/s faster than it: 7.92 m/s."
+  },
+  "scenarioReference": "S02-05 / D02-05 / A02-05",
+  "primary": {
+    "key": "mover",
+    "label": "Moving ball",
+    "options": [
+      {
+        "value": "1",
+        "label": "100 kg ball"
+      },
+      {
+        "value": "0",
+        "label": "1 kg ball"
+      }
+    ]
+  },
+  "reference": "1",
+  "comparison": "0",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": true,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "heavy-meets-light-m{mover}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 1,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": 0
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "heavy-ball",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 1
+        },
+        "massKilograms": 100,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0.5,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "light-ball",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 3.5,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "mover",
+      "path": "bodies.0.velocity.linearMetersPerSecond.x",
+      "scale": 4,
+      "offset": 0
+    },
+    {
+      "setting": "mover",
+      "path": "bodies.1.velocity.linearMetersPerSecond.x",
+      "scale": 4,
+      "offset": -4
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1,
+      "bottom": 3.125,
+      "top": 3.125
+    },
+    "pixelsPerMeter": 48,
+    "runSeconds": 0.95,
+    "layout": "sideBySide"
+  }
+}
