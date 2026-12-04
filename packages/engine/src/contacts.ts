@@ -8,7 +8,7 @@ import type {
   Pose,
   Velocity,
 } from "@eureka/contracts";
-import type { MutableBodyState } from "./body-state.js";
+import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { momentOfInertia } from "./mechanics.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
@@ -545,6 +545,9 @@ export interface SolverContact {
   readonly startSeparationMeters: number; // gap at the start
   readonly startPoseA: Pose;
   readonly startPoseB: Pose;
+  // A welded side: the solver moves its whole group (bodyA/B), but records name this member.
+  readonly memberA?: MutableDynamicBody;
+  readonly memberB?: MutableDynamicBody;
 }
 
 // Prepare one touching point before solving; the bounce target comes from the speed at the moment of impact.
