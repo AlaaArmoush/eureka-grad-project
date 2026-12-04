@@ -34,7 +34,8 @@ function combineSetups(sceneA: SceneDefinition, sceneB: SceneDefinition): SceneD
   const staticsA = sceneA.bodies.filter((body) => body.kind === "static");
   const staticsB = sceneB.bodies.filter((body) => body.kind === "static");
 
-  if (JSON.stringify(sceneA.environment) !== JSON.stringify(sceneB.environment) || JSON.stringify(staticsA) !== JSON.stringify(staticsB)) {
+  // Setups whose moving bodies collide would hit each other in one world.
+  if (sceneA.environment.movingBodiesCollide !== false || JSON.stringify(sceneA.environment) !== JSON.stringify(sceneB.environment) || JSON.stringify(staticsA) !== JSON.stringify(staticsB)) {
     return undefined;
   }
 

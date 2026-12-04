@@ -3,18 +3,10 @@ import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw 
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";
 import type { DemonstrationSelection } from "../lab/demo-loading.js";
+import { TOPIC_TITLES, type TopicPage } from "../navigation.js";
 import { runPreview } from "../lab/demonstration-preview.js";
-import type { PreviewBall } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
 import { initialState, type InvestigationState } from "./investigation-state.js";
-
-// Pair totals at launch → at the end of the run.
-function totals(balls: readonly PreviewBall[]): string {
-  const sum = (pick: (ball: PreviewBall) => number): string => balls.reduce((total, ball) => total + pick(ball), 0).toFixed(2);
-  const momentum = (key: "velocityBefore" | "velocityAfter"): string => `(${sum((ball) => ball.massKilograms * ball[key].x)}, ${sum((ball) => ball.massKilograms * ball[key].y)})`;
-  const energy = (key: "velocityBefore" | "velocityAfter"): string => sum((ball) => ball.massKilograms * (ball[key].x ** 2 + ball[key].y ** 2) / 2);
-  return `momentum ${momentum("velocityBefore")} → ${momentum("velocityAfter")} kg·m/s · kinetic energy ${energy("velocityBefore")} → ${energy("velocityAfter")} J`;
-}
 
 function OptionSelect({ control, value, label, onChange }: {
   readonly control: DemonstrationControl;
@@ -44,17 +36,17 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
   const sceneA = useMemo(() => definition.buildScene(setupParameters(definition, state.reference, state.shared)), [definition, state.reference, state.shared]);
   const sceneB = useMemo(() => definition.buildScene(setupParameters(definition, state.comparison, state.shared)), [definition, state.comparison, state.shared]);
   const hasRun = state.runCount > 0;
-  // Re-simulate whenever a setting changes after the first run, so exploring never needs a second page.
-  const balls = useMemo(
-    () => hasRun ? { A: runPreview(sceneA), B: runPreview(sceneB) } : null,
-    [hasRun, sceneA, sceneB],
-  );
   const view = useMemo(
     () => unionFrames([
       definition.frame(setupParameters(definition, state.reference, state.shared)),
       definition.frame(setupParameters(definition, state.comparison, state.shared)),
     ]),
     [definition, state.reference, state.comparison, state.shared],
+  );
+  // Re-simulate whenever a setting changes after the first run, so exploring never needs a second page.
+  const balls = useMemo(
+    () => hasRun ? { A: runPreview(sceneA, definition.framing.runSeconds), B: runPreview(sceneB, definition.framing.runSeconds) } : null,
+    [hasRun, sceneA, sceneB, definition],
   );
   const identical = state.reference === state.comparison;
   const answered = state.choice !== null;
@@ -89,6 +81,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             { key: "B", scene: sceneB, balls: balls?.B },
           ]}
           view={view}
+          layout={definition.framing.layout}
           label={`${definition.title}: setup A and setup B, drawn to scale${hasRun ? ", with their flight paths" : ""}`}
           runId={`${state.runCount}-${sceneA.id}-${sceneB.id}`}
         />
@@ -150,23 +143,24 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
 
       {hasRun && (
         <section className="results" aria-label="Results" aria-live="polite">
-          <p className={`feedback${answered ? (correct ? " is-correct" : " is-incorrect") : ""}`}>
-            {answered && <><strong>{correct ? <><Check size={14} /> Your prediction was right.</> : "Not quite."}</strong>{" "}</>}
-            {definition.prediction.reason}
-            <span className="look-for"><strong>What to look for.</strong> {definition.lookFor}</span>
-          </p>
-          {(["A", "B"] as const).map((key) => {
-            const run = balls?.[key];
-            return definition.topic === "collisions" && run !== undefined && run.length > 1 && <p key={key} className="investigation-note">{key}: {totals(run)}</p>;
-          })}
+          {/* The answer first, then why. */}
+          <div className={`feedback${answered ? (correct ? " is-correct" : " is-incorrect") : ""}`}>
+            {answered && <p className="feedback-verdict"><strong>{correct ? <><Check size={14} /> Your prediction was right.</> : "Not quite."}</strong></p>}
+            <dl className="feedback-parts">
+              <div><dt>Answer.</dt><dd>{definition.prediction.choices[definition.prediction.answerIndex]}</dd></div>
+              <div><dt>Why.</dt><dd>{definition.prediction.reason}</dd></div>
+            </dl>
+          </div>
         </section>
       )}
     </article>
   );
 }
 
-export function ProjectilesBrowser({ demonstrations, heading, onOpen }: {
+// One topic's question list and its open question.
+export function ProjectilesBrowser({ demonstrations, heading, label = "Projectile questions", onOpen }: {
   readonly demonstrations: readonly DemonstrationDefinition[];
+  readonly label?: string;
   // The topic's title and page actions, shown above the question list.
   readonly heading?: ReactNode;
   onOpen(selection: DemonstrationSelection): void;
@@ -186,7 +180,7 @@ export function ProjectilesBrowser({ demonstrations, heading, onOpen }: {
     <div className="investigation-layout">
       <div className="question-column">
       {heading}
-      <nav className="question-rail" aria-label="Projectile questions">
+      <nav className="question-rail" aria-label={label}>
         <ol>
           {demonstrations.map((item, itemIndex) => {
             const explored = (states[item.id]?.runCount ?? 0) > 0;
@@ -224,22 +218,28 @@ export function ProjectilesBrowser({ demonstrations, heading, onOpen }: {
   );
 }
 
-// The topic card shows a real flight, so the topic is recognisable before it is opened: the angle question when it is published, else the first.
-function ProjectilesTopicCard({ demonstrations, onOpen }: { readonly demonstrations: readonly DemonstrationDefinition[]; onOpen(): void }) {
-  const definition = demonstrations.find((item) => item.id === "angle-sweep") ?? demonstrations[0];
+const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonly blurb: string; readonly previewId: string }>> = {
+  projectiles: { kicker: "Topic 1 · Mechanics", blurb: "How things fly: launch angle and speed, gravity, mass and air resistance.", previewId: "angle-sweep" },
+  collisions: { kicker: "Topic 2 · Mechanics", blurb: "What happens when things hit: momentum, elastic and inelastic collisions, and sticking together.", previewId: "glancing-blow" },
+};
+
+// The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
+function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPage; readonly demonstrations: readonly DemonstrationDefinition[]; onOpen(): void }) {
+  const card = TOPIC_CARDS[topic];
+  const definition = demonstrations.find((item) => item.id === card.previewId) ?? demonstrations[0];
   const preview = useMemo(() => {
     if (definition === undefined) return undefined;
     const parametersA = setupParameters(definition, definition.reference, definition.sharedDefaults);
     const parametersB = setupParameters(definition, definition.comparison, definition.sharedDefaults);
     const sceneA = definition.buildScene(parametersA);
     const sceneB = definition.buildScene(parametersB);
+    const view = unionFrames([definition.frame(parametersA), definition.frame(parametersB)]);
+    const runSeconds = definition.framing.runSeconds;
 
     return {
-      sceneA,
-      sceneB,
-      ballsA: runPreview(sceneA),
-      ballsB: runPreview(sceneB),
-      view: unionFrames([definition.frame(parametersA), definition.frame(parametersB)]),
+      setups: [{ key: "A" as const, scene: sceneA, balls: runPreview(sceneA, runSeconds) }, { key: "B" as const, scene: sceneB, balls: runPreview(sceneB, runSeconds) }],
+      view,
+      layout: definition.framing.layout,
     };
   }, [definition]);
 
@@ -248,30 +248,30 @@ function ProjectilesTopicCard({ demonstrations, onOpen }: { readonly demonstrati
       <span className="topic-preview" aria-hidden="true">
         {preview !== undefined && (
           <DemonstrationPreview
-            setups={[
-              { key: "A", scene: preview.sceneA, balls: preview.ballsA },
-              { key: "B", scene: preview.sceneB, balls: preview.ballsB },
-            ]}
+            setups={preview.setups}
             view={preview.view}
+            layout={preview.layout}
             label=""
             runId="topic"
           />
         )}
       </span>
       <span className="topic-body">
-        <span className="topic-kicker">Topic 1 · Mechanics</span>
-        <strong>Projectiles</strong>
-        <span>How things fly: launch angle and speed, gravity, mass and air resistance.</span>
-        <span className="topic-meta">{demonstrations.length} questions · predict, run and compare</span>
+        <span className="topic-kicker">{card.kicker}</span>
+        <strong>{TOPIC_TITLES[topic]}</strong>
+        <span>{card.blurb}</span>
+        <span className="topic-meta">{demonstrations.length} questions to predict, run and compare</span>
         <span className="topic-start">Start exploring <ArrowRight size={14} /></span>
       </span>
     </button>
   );
 }
 
-export function CurriculumPage({ visible, topicOpen, catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onShowTopics }: {
+export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
+  // The open topic page; Projectiles when not given.
+  readonly topic?: TopicPage | undefined;
   // The questions as loaded from the server.
   readonly catalogue: DemonstrationCatalogue;
   onRetry(): void;
@@ -280,23 +280,29 @@ export function CurriculumPage({ visible, topicOpen, catalogue, onRetry, error, 
   readonly onRestoreDemonstration: (() => void) | null;
   onReturnToLab(): void;
   onOpenProjectiles(): void;
+  onOpenCollisions?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const projectiles = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "projectiles") : [], [catalogue]);
+  const collisions = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "collisions") : [], [catalogue]);
+  const topics = [
+    { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
+    { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
+  ] as const;
 
   useEffect(() => {
     if (visible) {
       headingRef.current?.focus();
     }
-  }, [visible, topicOpen]);
+  }, [visible, topicOpen, topic]);
 
   const heading = (
     <header className="curriculum-heading">
       <div>
         {topicOpen && <button className="crumb-back" type="button" onClick={onShowTopics}><ArrowLeft size={13} />All topics</button>}
         <h1 id="curriculum-title" ref={headingRef} tabIndex={-1}>
-          {topicOpen ? "Projectiles" : "Curriculum"}
+          {topicOpen ? TOPIC_TITLES[topic] : "Curriculum"}
         </h1>
         <p>{topicOpen ? "Make a prediction, run the experiment, then change something and see what happens." : "Pick a topic. Each one is a handful of questions you answer by predicting, then testing."}</p>
       </div>
@@ -311,7 +317,7 @@ export function CurriculumPage({ visible, topicOpen, catalogue, onRetry, error, 
     </header>
   );
   // An open topic puts its heading above the question list, so the question itself starts at the top of the page.
-  const headingInColumn = topicOpen && projectiles.length > 0;
+  const headingInColumn = topicOpen && (topic === "projectiles" ? projectiles : collisions).length > 0;
 
   return (
     <main className={`curriculum-shell${headingInColumn ? " is-topic" : ""}`} hidden={!visible} aria-labelledby="curriculum-title">
@@ -324,12 +330,17 @@ export function CurriculumPage({ visible, topicOpen, catalogue, onRetry, error, 
           <button className="tool-btn" type="button" onClick={onRetry}><RefreshCw size={13} />Try again</button>
         </div>
       )}
-      {catalogue.status === "ready" && projectiles.length === 0 && <p role="status">No questions are published yet.</p>}
-      {projectiles.length > 0 && (
-        <>
-          <div hidden={!topicOpen}><ProjectilesBrowser demonstrations={projectiles} heading={headingInColumn ? heading : undefined} onOpen={onOpen} /></div>
-          {!topicOpen && <ProjectilesTopicCard demonstrations={projectiles} onOpen={onOpenProjectiles} />}
-        </>
+      {catalogue.status === "ready" && projectiles.length + collisions.length === 0 && <p role="status">No questions are published yet.</p>}
+      {/* Each topic's browser stays mounted while hidden, so its answers survive leaving the page. */}
+      {topics.map((item) => item.demonstrations.length > 0 && (
+        <div key={item.topic} hidden={!topicOpen || topic !== item.topic}>
+          <ProjectilesBrowser demonstrations={item.demonstrations} label={`${TOPIC_TITLES[item.topic]} questions`} heading={headingInColumn && topic === item.topic ? heading : undefined} onOpen={onOpen} />
+        </div>
+      ))}
+      {!topicOpen && (
+        <div className="topic-cards">
+          {topics.map((item) => item.demonstrations.length > 0 && <TopicCard key={item.topic} topic={item.topic} demonstrations={item.demonstrations} onOpen={() => item.onOpenTopic?.()} />)}
+        </div>
       )}
     </main>
   );

@@ -59,7 +59,6 @@ it.each(TOPIC_ONE_DEMONSTRATIONS)("shows paths, a results table and feedback aft
   expect(html).toContain("preview-trail");
   expect(html).toContain("Your prediction was right.");
   expect(render(wrong)).toContain("Not quite.");
-  expect(html).toContain("What to look for.");
   // One landing result per simulated ball in each setup; the pair question launches two balls per setup.
   const expectedRows = definition.id === "complementary-angles" ? 4 : 2;
   expect([...html.matchAll(/class="preview-landing"/g)]).toHaveLength(expectedRows);

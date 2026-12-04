@@ -34,7 +34,7 @@ export interface CollisionReading {
 }
 
 // Resistance to spinning about the centre: a declared value wins, otherwise the uniform disc or rectangle.
-function momentOfInertia(body: DynamicBody): number {
+export function momentOfInertia(body: DynamicBody): number {
   if (body.momentOfInertiaKilogramMetersSquared !== undefined) {
     return body.momentOfInertiaKilogramMetersSquared;
   }
