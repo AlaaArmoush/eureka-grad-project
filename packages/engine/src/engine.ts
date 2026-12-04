@@ -41,7 +41,7 @@ import {
   validateCommand,
   validateScene,
 } from "./validation.js";
-import type { WeldCluster } from "./constraints.js";
+import { breakWeldsWith, type WeldCluster } from "./constraints.js";
 export interface CommandAcceptance {
   readonly sequence: number;
 }
@@ -966,10 +966,13 @@ class EngineInstance implements Engine {
 
       // An edited, launched or removed body starts its contacts fresh.
       const payload = command.payload;
+      // An edited launched or removed body also leaves its weld group
       if (payload.kind === "editBody" || payload.kind === "launchBody") {
         forgetWarmStarts(world.warmStarts, payload.bodyId);
+        world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
       } else if (payload.kind === "removeEntity") {
         forgetWarmStarts(world.warmStarts, payload.entityId);
+        world.weldClusters = breakWeldsWith(world.weldClusters, payload.entityId);
       }
     }
 

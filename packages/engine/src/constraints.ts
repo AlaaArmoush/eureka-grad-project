@@ -153,6 +153,16 @@ export function createWeldCluster(
     energyLossJoules: result.energyLossJoules,
   };
 }
+// An edited launched or removed body breaks its group and every member moves on its own
+export function breakWeldsWith(
+  clusters: readonly WeldCluster[],
+  bodyId: string,
+): WeldCluster[] {
+  return clusters.filter(
+    (cluster) => !cluster.members.some((member) => member.bodyId === bodyId),
+  );
+}
+
 // Turn a vector counter-clockwise by an angle.
 function rotate(vector: Vector2, angleRadians: number): Vector2 {
   const cosine = Math.cos(angleRadians);
