@@ -126,6 +126,12 @@ export function App() {
   // What the editor shows: queued edits when there are any, otherwise the authoritative world.
   const [editableScene, setEditableScene] = useState<SceneDefinition>(labSource);
   const [queuedForTick, setQueuedForTick] = useState<number | null>(null);
+  // Open on the starting ball, so its arrows and readouts show before anything is clicked.
+  useEffect(() => {
+    if (labStore.getState().selectedEntityId === null) {
+      labStore.getState().selectEntity(PROJECTILE_LAB_MOCK.scene.bodies[0].id);
+    }
+  }, []);
   const [navigation] = useState(() => createWorkspaceNavigation(window));
   const activePage = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
 
