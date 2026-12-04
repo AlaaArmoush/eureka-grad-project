@@ -1,6 +1,6 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ArrowLeftRight, ChevronDown, ChevronUp, Gauge, ListOrdered, TriangleAlert, type LucideIcon } from "lucide-react";
-import type { Snapshot, SnapshotEvent } from "@eureka/contracts";
+import type { Body, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
@@ -56,8 +56,11 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ snapshot, selectedEntityId, runEvents, collisions = [], onInspectImpact }: {
+export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId, runEvents, collisions = [], onInspectImpact }: {
   snapshot: Snapshot;
+  // The scene's bodies, for the readouts that need a mass.
+  readonly bodies?: readonly Body[] | undefined;
+  readonly targets?: readonly TargetTrigger[] | undefined;
   selectedEntityId: string | null;
   runEvents: readonly SnapshotEvent[];
   // The run's recorded impacts; the Collisions tab appears with the first one.
@@ -69,7 +72,7 @@ export function MeasurementDrawer({ snapshot, selectedEntityId, runEvents, colli
   const open = preferences.open;
 
   const events = selectionEvents(runEvents, selectedEntityId);
-  const readouts: Instrument = { id: "readouts", label: "Readouts", Icon: Gauge, content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} /> };
+  const readouts: Instrument = { id: "readouts", label: "Readouts", Icon: Gauge, content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
   const instruments: Instrument[] = [
     readouts,
     { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} /> },

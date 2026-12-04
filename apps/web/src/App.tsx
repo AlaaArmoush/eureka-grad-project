@@ -48,7 +48,7 @@ import { ReplaceSceneDialog } from "./lab/ReplaceSceneDialog.js";
 import { CurriculumPage } from "./pages/CurriculumPage.js";
 import { useDemonstrationCatalogue } from "./lab/demonstration-client.js";
 import { ChallengesPage } from "./pages/ChallengesPage.js";
-import { createWorkspaceNavigation, type WorkspacePage } from "./navigation.js";
+import { createWorkspaceNavigation, isTopicPage, TOPIC_TITLES, type TopicPage, type WorkspacePage } from "./navigation.js";
 // Supplies learner-facing wording for engine and controller problems.
 import { describeProblem, EMPTY_SCENE_HINT, FIELD_GUIDE, LAB_NOT_READY, RUN_STOPPED } from "./lab/lab-messages.js";
 import { DEMONSTRATION_GUIDE_FIELDS } from "./lab/demonstrations.js";
@@ -136,9 +136,9 @@ export function App() {
     }
   }, [activePage]);
   // The sidebar's Curriculum link returns to where the student left off, not to the topic list.
-  const lastCurriculumPageRef = useRef<"curriculum" | "projectiles">("curriculum");
+  const lastCurriculumPageRef = useRef<"curriculum" | TopicPage>("curriculum");
 
-  if (activePage === "curriculum" || activePage === "projectiles") {
+  if (activePage === "curriculum" || isTopicPage(activePage)) {
     lastCurriculumPageRef.current = activePage;
   }
   const [activeDemonstration, setActiveDemonstration] = useState<DemonstrationSelection | null>(null);
@@ -161,9 +161,11 @@ export function App() {
   const reportEngineFailure = challenge.onEngineFailure;
   const challengeActive = challenge.session !== null;
   // The open Curriculum question's title, shown in the breadcrumb; none for the learner's own scene or a challenge.
-  const openQuestionTitle = activeDemonstration === null || challengeActive || demonstrationCatalogue.catalogue.status !== "ready"
-    ? null
-    : demonstrationCatalogue.catalogue.demonstrations.find((demonstration) => demonstration.id === activeDemonstration.groupId)?.title ?? null;
+  const openQuestion = activeDemonstration === null || challengeActive || demonstrationCatalogue.catalogue.status !== "ready"
+    ? undefined
+    : demonstrationCatalogue.catalogue.demonstrations.find((demonstration) => demonstration.id === activeDemonstration.groupId);
+  const openQuestionTitle = openQuestion?.title ?? null;
+  const openQuestionTopic: TopicPage = openQuestion !== undefined && isTopicPage(openQuestion.topic) ? openQuestion.topic : "projectiles";
   const [sceneOutlineOpen, setSceneOutlineOpen] = useState(() => window.matchMedia("(min-width: 1101px)").matches);
   const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia("(min-width: 901px)").matches);
   const [navigationOpen, setNavigationOpen] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
@@ -611,13 +613,13 @@ export function App() {
               {section.items.map(({ id, label, Icon }) => id === "laboratory" || id === "curriculum" || id === "challenges" ? (
                 <button
                   key={id}
-                  className={`rail-link${activePage === id || (id === "curriculum" && activePage === "projectiles") ? " is-current" : ""}`}
+                  className={`rail-link${activePage === id || (id === "curriculum" && isTopicPage(activePage)) ? " is-current" : ""}`}
                   type="button"
-                  aria-current={activePage === id || (id === "curriculum" && activePage === "projectiles") ? "page" : undefined}
+                  aria-current={activePage === id || (id === "curriculum" && isTopicPage(activePage)) ? "page" : undefined}
                   aria-label={label}
                   title={label}
                   // From inside Curriculum the link goes to the topic list; from elsewhere it returns where you were.
-                  onClick={() => navigateTo(id !== "curriculum" ? id : activePage === "curriculum" || activePage === "projectiles" ? "curriculum" : lastCurriculumPageRef.current)}
+                  onClick={() => navigateTo(id !== "curriculum" ? id : activePage === "curriculum" || isTopicPage(activePage) ? "curriculum" : lastCurriculumPageRef.current)}
                 ><Icon size={18} /><span>{label}</span></button>
               ) : (
                 <button key={id} className="rail-link" type="button" aria-label={label} title={label} disabled><Icon size={18} /><span>{label}</span></button>
@@ -639,13 +641,13 @@ export function App() {
           <div className="workspace-breadcrumb">
             {activePage === "laboratory" ? (
               openQuestionTitle !== null
-                ? <><button className="crumb-link" type="button" onClick={() => navigateTo("curriculum")}>Curriculum</button><ChevronRight size={12} /><button className="crumb-link" type="button" onClick={() => navigateTo("projectiles")}>Projectiles</button><ChevronRight size={12} /><strong>{openQuestionTitle}</strong></>
+                ? <><button className="crumb-link" type="button" onClick={() => navigateTo("curriculum")}>Curriculum</button><ChevronRight size={12} /><button className="crumb-link" type="button" onClick={() => navigateTo(openQuestionTopic)}>{TOPIC_TITLES[openQuestionTopic]}</button><ChevronRight size={12} /><strong>{openQuestionTitle}</strong></>
                 : <strong>Physics lab</strong>
             ) : activePage === "challenges" ? (
               <><span>Challenges</span><ChevronRight size={12} /><strong>Projectiles</strong></>
             ) : (
-              activePage === "projectiles"
-                ? <><button className="crumb-link" type="button" onClick={() => navigateTo("curriculum")}>Curriculum</button><ChevronRight size={12} /><strong>Projectiles</strong></>
+              isTopicPage(activePage)
+                ? <><button className="crumb-link" type="button" onClick={() => navigateTo("curriculum")}>Curriculum</button><ChevronRight size={12} /><strong>{TOPIC_TITLES[activePage]}</strong></>
                 : <span>Curriculum</span>
             )}
           </div>
@@ -653,17 +655,19 @@ export function App() {
           {activePage === "laboratory" && (
             <div className="topbar-actions">
               {activeDemonstration !== null && !challengeActive && (
-                <button className="tool-btn" type="button" onClick={() => navigateTo("projectiles")}><ArrowLeft size={14} />Back to question</button>
+                <button className="tool-btn" type="button" onClick={() => navigateTo(openQuestionTopic)}><ArrowLeft size={14} />Back to question</button>
               )}
             </div>
           )}
         </div>
         <CurriculumPage
-          visible={activePage === "curriculum" || activePage === "projectiles"}
-          topicOpen={activePage === "projectiles"}
+          visible={activePage === "curriculum" || isTopicPage(activePage)}
+          topicOpen={isTopicPage(activePage)}
+          topic={isTopicPage(activePage) ? activePage : undefined}
           catalogue={demonstrationCatalogue.catalogue}
           onRetry={demonstrationCatalogue.retry}
           onOpenProjectiles={() => navigateTo("projectiles")}
+          onOpenCollisions={() => navigateTo("collisions")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
@@ -823,7 +827,7 @@ export function App() {
               </div>
             </div>
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
-            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
       </div>
