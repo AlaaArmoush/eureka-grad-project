@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "complementary-angles",
-  "revision": 4,
+  "revision": 6,
   "topic": "projectiles",
   "order": 5,
   "title": "Same landing spot",
@@ -17,7 +17,6 @@
     "answerIndex": 1,
     "reason": "R = v²·sin(2θ)/g and sin(2θ) = sin(2(90° − θ)), so complementary angles share a range. The steeper ball rises higher and stays in the air longer."
   },
-  "lookFor": "Within each pair the two balls land at the same distance, but the steeper one takes longer and goes higher. Compare 15°/75° with 30°/60°.",
   "scenarioReference": "S01-05 / D01-05 / A01-05",
   "primary": {
     "key": "angle",
@@ -68,7 +67,9 @@
     "labels": false
   },
   "scene": {
+    "schemaVersion": 1,
     "id": "complementary-a{angle}-v{speed}",
+    "revision": 1,
     "seed": 17,
     "numericalProfile": {
       "fixedTimeStepSeconds": 0.016666666666666666,
@@ -79,66 +80,103 @@
         "timeSeconds": 1
       }
     },
-    "gravityStrengthMetersPerSecondSquared": 9.81,
-    "linearDragKilogramsPerSecond": 0,
-    "movingBodiesCollide": false,
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0,
+      "movingBodiesCollide": false
+    },
     "bodies": [
       {
-        "kind": "static",
         "id": "default-ground",
-        "widthMeters": 1200,
-        "heightMeters": 0.5,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": -0.75
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
         },
-        "angleDegrees": 0
-      },
-      {
-        "kind": "dynamic",
-        "id": "projectile-1",
-        "radiusMeters": 0.5,
-        "massKilograms": 1,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": 0
+        "material": {
+          "restitution": 0
         },
-        "launchSpeedMetersPerSecond": {
-          "parameter": "speed",
-          "scale": 1,
-          "offset": 0
-        },
-        "launchAngleDegrees": {
-          "parameter": "angle",
-          "scale": 1,
-          "offset": 0
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.75
+          },
+          "angleRadians": 0
         }
       },
       {
+        "id": "projectile-1",
         "kind": "dynamic",
-        "id": "projectile-2",
-        "radiusMeters": 0.5,
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
         "massKilograms": 1,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": 0
+        "material": {
+          "restitution": 0
         },
-        "launchSpeedMetersPerSecond": {
-          "parameter": "speed",
-          "scale": 1,
-          "offset": 0
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0
+          },
+          "angleRadians": 0
         },
-        "launchAngleDegrees": {
-          "parameter": "angle",
-          "scale": -1,
-          "offset": 90
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "projectile-2",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
         }
       }
-    ]
+    ],
+    "triggers": []
   },
+  "bindings": [
+    {
+      "path": "bodies.1.velocity.linearMetersPerSecond",
+      "speedSetting": "speed",
+      "angleSetting": "angle"
+    },
+    {
+      "path": "bodies.2.velocity.linearMetersPerSecond",
+      "speedSetting": "speed",
+      "angleSetting": "angle",
+      "angleScale": -1,
+      "angleOffset": 90
+    }
+  ],
   "framing": {
     "flight": {
       "kind": "level",

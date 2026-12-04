@@ -1,5 +1,5 @@
 // Turns a stored demonstration and one choice of settings into a scene and a view. The one generic builder: no question has code of its own.
-import type { Body, ChallengeView, DemonstrationNumber, DemonstrationVector, SavedDemonstration, SceneDefinition } from "./index.js";
+import type { ChallengeView, DemonstrationNumber, SavedDemonstration, SceneDefinition } from "./index.js";
 
 type Settings = Readonly<Record<string, string>>;
 
@@ -12,59 +12,42 @@ function resolveNumber(value: DemonstrationNumber, settings: Settings): number {
   return value.offset + value.scale * Number(settings[value.parameter]);
 }
 
-function resolveVector(vector: DemonstrationVector, settings: Settings): { x: number; y: number } {
-  return { x: resolveNumber(vector.x, settings), y: resolveNumber(vector.y, settings) };
-}
-
 const radians = (degrees: number): number => (degrees * Math.PI) / 180;
 
-// Build the starting scene of one setup. Settings must already be checked against the offered options.
-export function buildDemonstrationScene(demonstration: SavedDemonstration, settings: Settings): SceneDefinition {
-  const template = demonstration.scene;
-  const bodies: Body[] = template.bodies.map((body) => {
-    const positionMeters = resolveVector(body.positionMeters, settings);
+// The object (or list) holding the last part of a dot path, and that part; undefined when a step is missing.
+export function bindingTarget(scene: SceneDefinition, path: string): { readonly holder: Record<string, unknown>; readonly key: string } | undefined {
+  const parts = path.split(".");
+  const key = parts.pop() ?? "";
+  let holder: unknown = scene;
 
-    if (body.kind === "static") {
-      return {
-        id: body.id,
-        kind: "static",
-        shape: { kind: "box", widthMeters: resolveNumber(body.widthMeters, settings), heightMeters: resolveNumber(body.heightMeters, settings) },
-        material: { restitution: resolveNumber(body.restitution, settings) },
-        pose: { positionMeters, angleRadians: radians(resolveNumber(body.angleDegrees, settings)) },
-      };
+  for (const part of parts) {
+    holder = typeof holder === "object" && holder !== null && Object.hasOwn(holder, part) ? (holder as Record<string, unknown>)[part] : undefined;
+  }
+
+  return typeof holder === "object" && holder !== null && Object.hasOwn(holder, key) ? { holder: holder as Record<string, unknown>, key } : undefined;
+}
+
+// Build the starting scene of one setup. Settings and bindings must already be checked.
+export function buildDemonstrationScene(demonstration: SavedDemonstration, settings: Settings): SceneDefinition {
+  const scene = structuredClone(demonstration.scene);
+
+  for (const binding of demonstration.bindings) {
+    const target = bindingTarget(scene, binding.path);
+
+    if (target === undefined) {
+      throw new Error(`Binding path ${binding.path} is not in the scene.`);
     }
 
-    const speed = resolveNumber(body.launchSpeedMetersPerSecond, settings);
-    const angle = radians(resolveNumber(body.launchAngleDegrees, settings));
+    if ("setting" in binding) {
+      target.holder[target.key] = binding.offset + binding.scale * Number(settings[binding.setting]);
+    } else {
+      const speed = Number(settings[binding.speedSetting]);
+      const angle = radians((binding.angleOffset ?? 0) + (binding.angleScale ?? 1) * Number(settings[binding.angleSetting]));
+      target.holder[target.key] = { x: speed * Math.cos(angle), y: speed * Math.sin(angle) };
+    }
+  }
 
-    const moving = {
-      id: body.id,
-      kind: "dynamic" as const,
-      massKilograms: resolveNumber(body.massKilograms, settings),
-      material: { restitution: resolveNumber(body.restitution, settings), sticky: body.sticky !== undefined && resolveNumber(body.sticky, settings) !== 0 },
-      pose: { positionMeters, angleRadians: 0 },
-      velocity: { linearMetersPerSecond: { x: speed * Math.cos(angle), y: speed * Math.sin(angle) }, angularRadiansPerSecond: 0 },
-    };
-
-    return body.kind === "dynamic"
-      ? { ...moving, shape: { kind: "circle", radiusMeters: resolveNumber(body.radiusMeters, settings) } }
-      : { ...moving, shape: { kind: "box", widthMeters: resolveNumber(body.widthMeters, settings), heightMeters: resolveNumber(body.heightMeters, settings) } };
-  });
-
-  return {
-    schemaVersion: 1,
-    id: template.id.replace(/\{([A-Za-z][A-Za-z0-9]*)\}/g, (token: string, key: string) => settings[key] ?? token),
-    revision: 1,
-    seed: template.seed,
-    numericalProfile: structuredClone(template.numericalProfile),
-    environment: {
-      gravityMetersPerSecondSquared: { x: 0, y: -resolveNumber(template.gravityStrengthMetersPerSecondSquared, settings) },
-      linearDragKilogramsPerSecond: resolveNumber(template.linearDragKilogramsPerSecond, settings),
-      ...(template.movingBodiesCollide === undefined ? {} : { movingBodiesCollide: template.movingBodiesCollide }),
-    },
-    bodies,
-    triggers: [],
-  };
+  return { ...scene, id: scene.id.replace(/\{([A-Za-z][A-Za-z0-9]*)\}/g, (token: string, key: string) => settings[key] ?? token) };
 }
 
 // A view around the given world box, wide enough to read and never so wide that a flight becomes a thin strip.

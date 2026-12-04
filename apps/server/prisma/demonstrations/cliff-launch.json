@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cliff-launch",
-  "revision": 3,
+  "revision": 5,
   "topic": "projectiles",
   "order": 3,
   "title": "Off a cliff",
@@ -17,7 +17,6 @@
     "answerIndex": 2,
     "reason": "Vertical and horizontal motion are independent. Both start with zero vertical speed and fall 20 m, so t = √(2h/g) ≈ 2.0 s for each. Speed only decides how far they travel in that time."
   },
-  "lookFor": "The flight times match; only the ranges differ, and each range is horizontal speed × 2.0 s.",
   "scenarioReference": "S01-03 / D01-03 / A01-03",
   "primary": {
     "key": "speed",
@@ -51,7 +50,9 @@
     "labels": false
   },
   "scene": {
+    "schemaVersion": 1,
     "id": "cliff-launch-v{speed}",
+    "revision": 1,
     "seed": 17,
     "numericalProfile": {
       "fixedTimeStepSeconds": 0.016666666666666666,
@@ -62,53 +63,90 @@
         "timeSeconds": 1
       }
     },
-    "gravityStrengthMetersPerSecondSquared": 9.81,
-    "linearDragKilogramsPerSecond": 0,
-    "movingBodiesCollide": false,
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0,
+      "movingBodiesCollide": false
+    },
     "bodies": [
       {
-        "kind": "static",
         "id": "default-ground",
-        "widthMeters": 1200,
-        "heightMeters": 0.5,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": -0.75
-        },
-        "angleDegrees": 0
-      },
-      {
-        "kind": "dynamic",
-        "id": "projectile-1",
-        "radiusMeters": 0.5,
-        "massKilograms": 1,
-        "restitution": 0,
-        "positionMeters": {
-          "x": 0,
-          "y": 20
-        },
-        "launchSpeedMetersPerSecond": {
-          "parameter": "speed",
-          "scale": 1,
-          "offset": 0
-        },
-        "launchAngleDegrees": 0
-      },
-      {
         "kind": "static",
-        "id": "platform-1",
-        "widthMeters": 4,
-        "heightMeters": 20,
-        "restitution": 0,
-        "positionMeters": {
-          "x": -2,
-          "y": 9.5
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
         },
-        "angleDegrees": 0
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.75
+          },
+          "angleRadians": 0
+        }
+      },
+      {
+        "id": "projectile-1",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 20
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "platform-1",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 4,
+          "heightMeters": 20
+        },
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": -2,
+            "y": 9.5
+          },
+          "angleRadians": 0
+        }
       }
-    ]
+    ],
+    "triggers": []
   },
+  "bindings": [
+    {
+      "setting": "speed",
+      "path": "bodies.1.velocity.linearMetersPerSecond.x",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
   "framing": {
     "flight": {
       "kind": "fall",
