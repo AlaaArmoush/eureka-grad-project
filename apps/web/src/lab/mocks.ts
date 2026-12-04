@@ -136,6 +136,34 @@ const scene = {
         angleRadians: (50 * Math.PI) / 180,
       },
     },
+    {
+      // After the target the ball falls near x ≈ 5 at t ≈ 7.2 s and strikes this box's top-right corner,
+      // pushing it left to slide to a stop on the ground's friction: a hit to inspect in the Collisions tab.
+      id: "box",
+      kind: "dynamic",
+      shape: {
+        kind: "box",
+        widthMeters: 1,
+        heightMeters: 1,
+      },
+      massKilograms: 2,
+      material: {
+        restitution: 0.5,
+        staticFrictionCoefficient: 0.5,
+        kineticFrictionCoefficient: 0.4,
+      },
+      pose: {
+        positionMeters: {
+          x: 4.2,
+          y: 0.5,
+        },
+        angleRadians: 0,
+      },
+      velocity: {
+        linearMetersPerSecond: { x: 0, y: 0 },
+        angularRadiansPerSecond: 0,
+      },
+    },
   ],
   triggers: [
     {
