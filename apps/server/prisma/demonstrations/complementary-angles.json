@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "complementary-angles",
-  "revision": 3,
+  "revision": 4,
   "topic": "projectiles",
   "order": 5,
   "title": "Same landing spot",
@@ -81,6 +81,7 @@
     },
     "gravityStrengthMetersPerSecondSquared": 9.81,
     "linearDragKilogramsPerSecond": 0,
+    "movingBodiesCollide": false,
     "bodies": [
       {
         "kind": "static",

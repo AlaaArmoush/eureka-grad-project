@@ -1,6 +1,6 @@
 // The one check for a stored demonstration from any source: exact shape, then references between its parts.
 import type { DemonstrationNumber, Diagnostic, SavedDemonstration } from "./index.js";
-import { anyOf, checkShape, exactly, listOf, mapOf, NUMBER, NUMERICAL_PROFILE, optional, OVERLAYS, record, TEXT, TOPIC, variants } from "./data-shape.js";
+import { anyOf, checkShape, exactly, FLAG, listOf, mapOf, NUMBER, NUMERICAL_PROFILE, optional, OVERLAYS, record, TEXT, TOPIC, variants } from "./data-shape.js";
 
 // A number field may also name one setting: offset + scale × its chosen value.
 const AMOUNT = anyOf("a number or { parameter, scale, offset }", NUMBER, record({ parameter: TEXT, scale: NUMBER, offset: NUMBER }));
@@ -32,6 +32,7 @@ const DEMONSTRATION = record({
     numericalProfile: NUMERICAL_PROFILE,
     gravityStrengthMetersPerSecondSquared: AMOUNT,
     linearDragKilogramsPerSecond: AMOUNT,
+    movingBodiesCollide: optional(FLAG),
     bodies: listOf(variants("kind", {
       static: record({ kind: exactly("static"), id: TEXT, widthMeters: AMOUNT, heightMeters: AMOUNT, restitution: AMOUNT, positionMeters: POINT, angleDegrees: AMOUNT }),
       dynamic: record({ kind: exactly("dynamic"), id: TEXT, radiusMeters: AMOUNT, massKilograms: AMOUNT, restitution: AMOUNT, sticky: optional(AMOUNT), positionMeters: POINT, launchSpeedMetersPerSecond: AMOUNT, launchAngleDegrees: AMOUNT }),

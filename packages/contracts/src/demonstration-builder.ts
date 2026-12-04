@@ -60,6 +60,7 @@ export function buildDemonstrationScene(demonstration: SavedDemonstration, setti
     environment: {
       gravityMetersPerSecondSquared: { x: 0, y: -resolveNumber(template.gravityStrengthMetersPerSecondSquared, settings) },
       linearDragKilogramsPerSecond: resolveNumber(template.linearDragKilogramsPerSecond, settings),
+      ...(template.movingBodiesCollide === undefined ? {} : { movingBodiesCollide: template.movingBodiesCollide }),
     },
     bodies,
     triggers: [],

@@ -1,5 +1,11 @@
 // Reuse the portable vector shape without depending on engine lifecycle state.
-import type { SetForceInteractionCommand, Vector2 } from "@eureka/contracts";
+import type {
+  SetForceInteractionCommand,
+  SinusoidalForceDefinition,
+  Vector2,
+  BoxShape,
+  CircleShape,
+} from "@eureka/contracts";
 
 // The engine resolves the optional public limit before a force reaches the solver.
 export interface ForceInteraction extends SetForceInteractionCommand {
@@ -22,10 +28,62 @@ interface SmoothMotionStepResult {
   readonly velocityMetersPerSecond: Vector2;
   readonly interactionForceNewtons: Vector2;
 }
+// Resistance to spinning about the centre=
+export function momentOfInertia(
+  massKilograms: number,
+  shape: CircleShape | BoxShape,
+  declaredKilogramMetersSquared: number | undefined,
+): number {
+  if (declaredKilogramMetersSquared !== undefined) {
+    return declaredKilogramMetersSquared;
+  }
+  if (shape.kind === "circle") {
+    // Uniform disk: I = ½ m R².
+
+    declaredKilogramMetersSquared =
+      0.5 * massKilograms * shape.radiusMeters ** 2;
+  } else {
+    // Uniform rectangle about its centre: I = m (w² + h²) / 12.
+    declaredKilogramMetersSquared =
+      (massKilograms * (shape.widthMeters ** 2 + shape.heightMeters ** 2)) / 12;
+  }
+  return declaredKilogramMetersSquared;
+}
+// Push a scheduled cosine force gives between two times
+export function sinusoidalImpulse(
+  force: SinusoidalForceDefinition,
+  fromSeconds: number,
+  toSeconds: number,
+): Vector2 {
+  // only the part of the window where the force is switched on
+  const from = Math.max(fromSeconds, force.startTimeSeconds);
+  const to = Math.min(toSeconds, force.endTimeSeconds);
+  if (to <= from) {
+    return { x: 0, y: 0 };
+  }
+
+  // area under cos(w(t - start)) from "from" to "to"
+  const angularFrequency = force.angularFrequencyRadiansPerSecond;
+  let area = to - from;
+  if (angularFrequency !== 0) {
+    const phaseTo = angularFrequency * (to - force.startTimeSeconds);
+    const phaseFrom = angularFrequency * (from - force.startTimeSeconds);
+    area = (Math.sin(phaseTo) - Math.sin(phaseFrom)) / angularFrequency;
+  }
+
+  return {
+    x: force.amplitudeNewtons.x * area,
+    y: force.amplitudeNewtons.y * area,
+  };
+}
 
 // Topic 1 treats the circle as a translating projectile. Rotate its grab offset
 // into world coordinates; torque and angular dynamics belong to Topic 3.
-function interactionForce(input: SmoothMotionStepInput, position: Vector2, velocity: Vector2): Vector2 {
+function interactionForce(
+  input: SmoothMotionStepInput,
+  position: Vector2,
+  velocity: Vector2,
+): Vector2 {
   let totalX = 0;
   let totalY = 0;
   const cosine = Math.cos(input.angleRadians);
@@ -35,9 +93,13 @@ function interactionForce(input: SmoothMotionStepInput, position: Vector2, veloc
     const anchor = interaction.localAnchorMeters;
     const anchorX = position.x + cosine * anchor.x - sine * anchor.y;
     const anchorY = position.y + sine * anchor.x + cosine * anchor.y;
-    let forceX = interaction.stiffnessNewtonsPerMeter * (interaction.targetPositionMeters.x - anchorX) -
+    let forceX =
+      interaction.stiffnessNewtonsPerMeter *
+        (interaction.targetPositionMeters.x - anchorX) -
       interaction.dampingKilogramsPerSecond * velocity.x;
-    let forceY = interaction.stiffnessNewtonsPerMeter * (interaction.targetPositionMeters.y - anchorY) -
+    let forceY =
+      interaction.stiffnessNewtonsPerMeter *
+        (interaction.targetPositionMeters.y - anchorY) -
       interaction.dampingKilogramsPerSecond * velocity.y;
 
     // Overflow is a failed physical step, never a reason to hide a bad raw force.
@@ -54,8 +116,8 @@ function interactionForce(input: SmoothMotionStepInput, position: Vector2, veloc
       const scaledLength = Math.hypot(scaledX, scaledY);
 
       if (largestComponent > interaction.maximumForceNewtons / scaledLength) {
-        forceX = scaledX / scaledLength * interaction.maximumForceNewtons;
-        forceY = scaledY / scaledLength * interaction.maximumForceNewtons;
+        forceX = (scaledX / scaledLength) * interaction.maximumForceNewtons;
+        forceY = (scaledY / scaledLength) * interaction.maximumForceNewtons;
       }
     }
 
@@ -67,7 +129,9 @@ function interactionForce(input: SmoothMotionStepInput, position: Vector2, veloc
 }
 
 // Update position and velocity for one physics step
-export function integrateSmoothMotion(input: SmoothMotionStepInput): SmoothMotionStepResult {
+export function integrateSmoothMotion(
+  input: SmoothMotionStepInput,
+): SmoothMotionStepResult {
   const halfTimeStepSeconds = 0.5 * input.timeStepSeconds;
   const hasLinearDrag = input.linearDragKilogramsPerSecond > 0;
 
@@ -77,9 +141,12 @@ export function integrateSmoothMotion(input: SmoothMotionStepInput): SmoothMotio
   let velocityAfterFirstDragY = input.velocityMetersPerSecond.y;
 
   if (hasLinearDrag) {
-    const dragRatePerSecond = input.linearDragKilogramsPerSecond / input.massKilograms;
+    const dragRatePerSecond =
+      input.linearDragKilogramsPerSecond / input.massKilograms;
 
-    dragMultiplierForHalfStep = Math.exp(-dragRatePerSecond * halfTimeStepSeconds);
+    dragMultiplierForHalfStep = Math.exp(
+      -dragRatePerSecond * halfTimeStepSeconds,
+    );
 
     // Apply the first exact drag flow over half the substep.
     velocityAfterFirstDragX *= dragMultiplierForHalfStep;
@@ -87,29 +154,44 @@ export function integrateSmoothMotion(input: SmoothMotionStepInput): SmoothMotio
   }
 
   const firstForce = interactionForce(input, input.positionMeters, {
-    x: velocityAfterFirstDragX, y: velocityAfterFirstDragY
+    x: velocityAfterFirstDragX,
+    y: velocityAfterFirstDragY,
   });
-  const accelerationX = input.gravityMetersPerSecondSquared.x + firstForce.x / input.massKilograms;
-  const accelerationY = input.gravityMetersPerSecondSquared.y + firstForce.y / input.massKilograms;
+  const accelerationX =
+    input.gravityMetersPerSecondSquared.x + firstForce.x / input.massKilograms;
+  const accelerationY =
+    input.gravityMetersPerSecondSquared.y + firstForce.y / input.massKilograms;
 
   // Advance velocity through the first gravity/interaction half-kick.
-  const midpointVelocityX = velocityAfterFirstDragX + accelerationX * halfTimeStepSeconds;
-  const midpointVelocityY = velocityAfterFirstDragY + accelerationY * halfTimeStepSeconds;
+  const midpointVelocityX =
+    velocityAfterFirstDragX + accelerationX * halfTimeStepSeconds;
+  const midpointVelocityY =
+    velocityAfterFirstDragY + accelerationY * halfTimeStepSeconds;
 
   // Drift position through the complete substep.
-  const nextPositionX = input.positionMeters.x + midpointVelocityX * input.timeStepSeconds;
-  const nextPositionY = input.positionMeters.y + midpointVelocityY * input.timeStepSeconds;
+  const nextPositionX =
+    input.positionMeters.x + midpointVelocityX * input.timeStepSeconds;
+  const nextPositionY =
+    input.positionMeters.y + midpointVelocityY * input.timeStepSeconds;
 
   // Predict endpoint velocity for the interaction's damping term. Together with
   // the two half-kicks this is second order, including velocity-dependent forces.
-  const lastForce = interactionForce(input, { x: nextPositionX, y: nextPositionY }, {
-    x: velocityAfterFirstDragX + accelerationX * input.timeStepSeconds,
-    y: velocityAfterFirstDragY + accelerationY * input.timeStepSeconds
-  });
-  const finalAccelerationX = input.gravityMetersPerSecondSquared.x + lastForce.x / input.massKilograms;
-  const finalAccelerationY = input.gravityMetersPerSecondSquared.y + lastForce.y / input.massKilograms;
-  const velocityAfterGravityX = midpointVelocityX + finalAccelerationX * halfTimeStepSeconds;
-  const velocityAfterGravityY = midpointVelocityY + finalAccelerationY * halfTimeStepSeconds;
+  const lastForce = interactionForce(
+    input,
+    { x: nextPositionX, y: nextPositionY },
+    {
+      x: velocityAfterFirstDragX + accelerationX * input.timeStepSeconds,
+      y: velocityAfterFirstDragY + accelerationY * input.timeStepSeconds,
+    },
+  );
+  const finalAccelerationX =
+    input.gravityMetersPerSecondSquared.x + lastForce.x / input.massKilograms;
+  const finalAccelerationY =
+    input.gravityMetersPerSecondSquared.y + lastForce.y / input.massKilograms;
+  const velocityAfterGravityX =
+    midpointVelocityX + finalAccelerationX * halfTimeStepSeconds;
+  const velocityAfterGravityY =
+    midpointVelocityY + finalAccelerationY * halfTimeStepSeconds;
 
   // Start with the gravity result for the clean zero-drag path.
   let nextVelocityX = velocityAfterGravityX;
@@ -124,15 +206,15 @@ export function integrateSmoothMotion(input: SmoothMotionStepInput): SmoothMotio
   return {
     positionMeters: {
       x: nextPositionX,
-      y: nextPositionY
+      y: nextPositionY,
     },
     velocityMetersPerSecond: {
       x: nextVelocityX,
-      y: nextVelocityY
+      y: nextVelocityY,
     },
     interactionForceNewtons: {
       x: 0.5 * firstForce.x + 0.5 * lastForce.x,
-      y: 0.5 * firstForce.y + 0.5 * lastForce.y
-    }
+      y: 0.5 * firstForce.y + 0.5 * lastForce.y,
+    },
   };
 }

@@ -48,7 +48,7 @@ export const SCENE = record({
   revision: NUMBER,
   seed: NUMBER,
   numericalProfile: NUMERICAL_PROFILE,
-  environment: record({ gravityMetersPerSecondSquared: VECTOR, linearDragKilogramsPerSecond: NUMBER }),
+  environment: record({ gravityMetersPerSecondSquared: VECTOR, linearDragKilogramsPerSecond: NUMBER, movingBodiesCollide: optional(FLAG) }),
   bodies: listOf(variants("kind", {
     dynamic: record({
       id: TEXT,

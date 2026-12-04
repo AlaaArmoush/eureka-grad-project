@@ -110,6 +110,8 @@ export interface SceneDefinition {
   readonly environment: {
     readonly gravityMetersPerSecondSquared: Vector2;
     readonly linearDragKilogramsPerSecond: number;
+    // D56: false = moving bodies pass through each other (overlaid trials); missing = true. Not for mutual-force scenes.
+    readonly movingBodiesCollide?: boolean;
   };
   readonly bodies: readonly Body[];
   readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
@@ -553,6 +555,8 @@ export interface DemonstrationSceneTemplate {
   // Gravity points straight down with this strength.
   readonly gravityStrengthMetersPerSecondSquared: DemonstrationNumber;
   readonly linearDragKilogramsPerSecond: DemonstrationNumber;
+  // Copied to environment.movingBodiesCollide (D56).
+  readonly movingBodiesCollide?: boolean;
   readonly bodies: readonly DemonstrationBody[];
 }
 

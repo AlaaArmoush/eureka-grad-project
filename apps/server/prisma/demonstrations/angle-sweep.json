@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "angle-sweep",
-  "revision": 2,
+  "revision": 3,
   "topic": "projectiles",
   "order": 4,
   "title": "Best angle",
@@ -93,6 +93,7 @@
     },
     "gravityStrengthMetersPerSecondSquared": 9.81,
     "linearDragKilogramsPerSecond": 0,
+    "movingBodiesCollide": false,
     "bodies": [
       {
         "kind": "static",

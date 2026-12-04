@@ -86,6 +86,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
     }
 
     const result = controller.updateEnvironment({
+      ...props.editableScene.environment,
       gravityMetersPerSecondSquared: nextGravity,
       linearDragKilogramsPerSecond: drag,
     });
