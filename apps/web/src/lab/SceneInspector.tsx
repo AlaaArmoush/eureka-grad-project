@@ -55,6 +55,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
     const strength = Number(strengthText);
     const direction = Number(directionText);
     const drag = Number(dragText);
+    const movingBodiesCollide = form.get("environment-collide") === "on";
 
     if (![strength, direction, drag].every(Number.isFinite) || strength < 0 || drag < 0) {
       reject("Enter a number in every field. Gravity and drag can't be negative.");
@@ -89,6 +90,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
       ...props.editableScene.environment,
       gravityMetersPerSecondSquared: nextGravity,
       linearDragKilogramsPerSecond: drag,
+      movingBodiesCollide,
     });
 
     if (!result.ok) {
@@ -142,6 +144,10 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
           >
             <NumberField label="Gravity" unit="m/s²" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
             <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
+            <label className="property-check">
+              <input type="checkbox" name="environment-collide" defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+              <span><strong>Body collisions</strong><small>Off: moving bodies pass through each other, like separate trials.</small></span>
+            </label>
             <details className="gravity-direction">
               <summary>Gravity direction</summary>
               <NumberField label="Direction" unit="°" name="environment-direction" defaultValue={gravityDirectionDegrees} />
@@ -162,8 +168,8 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
         <div className="display-options">
           {OVERLAY_OPTIONS.map((option) => (
             <label key={option.key}>
-              <span><strong><i className={`overlay-key overlay-key-${option.key}`} aria-hidden="true" />{option.label}</strong><small>{option.description}</small></span>
               <input type="checkbox" checked={overlayVisibility[option.key]} onChange={(event) => labStore.getState().setOverlayVisible(option.key, event.currentTarget.checked)} />
+              <span><strong><i className={`overlay-key overlay-key-${option.key}`} aria-hidden="true" />{option.label}</strong><small>{option.description}</small></span>
             </label>
           ))}
         </div>
