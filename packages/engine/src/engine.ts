@@ -5,6 +5,7 @@ import type {
   NumericalProfile,
   ProjectileReadout,
   SceneDefinition,
+  SinusoidalForceDefinition,
   Snapshot,
   SnapshotBody,
   SnapshotEvent,
@@ -78,6 +79,7 @@ interface WorldState {
   insideTargetPairs: Set<string>;
   warmStarts: Map<string, WarmStartImpulse>; // last substep's contact pushes
   weldClusters: WeldCluster[];
+  sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes from the scene
 }
 
 const NO_LOSSES: CollisionEnergyLosses = {
@@ -103,6 +105,7 @@ function makeSnapshot(
   collisionEnergyLosses: CollisionEnergyLosses,
   welds: readonly WeldObservation[],
   weldClusters: readonly WeldCluster[],
+  sinusoidalForceWorkJoules: number,
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -122,6 +125,14 @@ function makeSnapshot(
       "NONFINITE_STATE",
       "userInteractionWorkJoules",
       `Tick ${tick} would expose nonfinite interaction work.`,
+    );
+  }
+
+  if (!Number.isFinite(sinusoidalForceWorkJoules)) {
+    return failure(
+      "NONFINITE_STATE",
+      "sinusoidalForceWorkJoules",
+      `Tick ${tick} would expose nonfinite scheduled force work.`,
     );
   }
 
@@ -223,14 +234,17 @@ function makeSnapshot(
       events: structuredClone(events),
       contacts: structuredClone(contacts),
       collisionEnergyLosses: { ...collisionEnergyLosses },
+      sinusoidalForceWorkJoules,
       welds: structuredClone(welds),
       // only the group ID and original body IDs are public
       weldClusters: [...weldClusters]
         .sort((left, right) => left.id.localeCompare(right.id))
-        .map((cluster): WeldClusterObservation => ({
-          id: cluster.id,
-          bodyIds: cluster.members.map((member) => member.bodyId),
-        })),
+        .map(
+          (cluster): WeldClusterObservation => ({
+            id: cluster.id,
+            bodyIds: cluster.members.map((member) => member.bodyId),
+          }),
+        ),
       diagnostics: [],
     },
   };
@@ -274,6 +288,8 @@ function createWorld(scene: SceneDefinition): WorldState {
     insideTargetPairs: collectInsideTargetPairs(bodies, targets),
     warmStarts: new Map(),
     weldClusters: [],
+    // force records never change so sharing them is safe
+    sinusoidalForces: [...(scene.sinusoidalForces ?? [])],
   };
 }
 
@@ -287,21 +303,6 @@ function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
     left.scales.massKilograms === right.scales.massKilograms &&
     left.scales.timeSeconds === right.scales.timeSeconds
   );
-}
-
-// Inputs this engine build does not simulate yet.
-function findUnsupportedFeature(
-  scene: SceneDefinition,
-): EngineFailure | undefined {
-  if ((scene.sinusoidalForces?.length ?? 0) > 0) {
-    return failure(
-      "UNSUPPORTED_SCENE_FEATURE",
-      "sinusoidalForces",
-      "This engine build does not yet evaluate scheduled sinusoidal forces.",
-    );
-  }
-
-  return undefined;
 }
 
 // The existing entity a command acts on, if any.
@@ -522,6 +523,7 @@ class EngineInstance implements Engine {
   readonly #defaultMaximumForceNewtons: number;
   #world: WorldState;
   #userInteractionWorkJoules = 0;
+  #sinusoidalForceWorkJoules = 0; // work by scheduled pushes since start or Reset
   #collisionEnergyLosses = NO_LOSSES;
   #currentEvents: SnapshotEvent[] = [];
   #currentContacts: ContactObservation[] = [];
@@ -666,6 +668,7 @@ class EngineInstance implements Engine {
         draft.warmStarts,
         this.#collisionEnergyLosses,
         draft.weldClusters,
+        this.#sinusoidalForceWorkJoules,
       );
 
       if (!step.ok) {
@@ -683,6 +686,7 @@ class EngineInstance implements Engine {
         step.value.collisionEnergyLosses,
         step.value.welds,
         draft.weldClusters,
+        step.value.sinusoidalForceWorkJoules,
       );
 
       if (!nextSnapshot.ok) {
@@ -698,6 +702,7 @@ class EngineInstance implements Engine {
       this.#currentContacts = step.value.contacts;
       this.#currentWelds = step.value.welds;
       this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
+      this.#sinusoidalForceWorkJoules = step.value.sinusoidalForceWorkJoules;
 
       const removedIds = applied.value;
 
@@ -735,6 +740,7 @@ class EngineInstance implements Engine {
         this.#collisionEnergyLosses,
         this.#currentWelds,
         this.#world.weldClusters,
+        this.#sinusoidalForceWorkJoules,
       );
 
       if (!snapshot.ok) {
@@ -809,12 +815,6 @@ class EngineInstance implements Engine {
       return validation;
     }
 
-    const unsupported = findUnsupportedFeature(scene);
-
-    if (unsupported !== undefined) {
-      return unsupported;
-    }
-
     if (scene.id !== this.#scene.id) {
       return failure(
         "SOURCE_CHANGED",
@@ -886,6 +886,7 @@ class EngineInstance implements Engine {
     this.#nextSequence = 0;
     this.#pendingCommands = [];
     this.#userInteractionWorkJoules = 0;
+    this.#sinusoidalForceWorkJoules = 0;
     this.#collisionEnergyLosses = NO_LOSSES;
     this.#acceptedCommandIds = new Set<string>();
     this.#borrowedSnapshot = undefined;
@@ -902,6 +903,7 @@ class EngineInstance implements Engine {
       insideTargetPairs: new Set(this.#world.insideTargetPairs),
       warmStarts: new Map(this.#world.warmStarts),
       weldClusters: structuredClone(this.#world.weldClusters),
+      sinusoidalForces: [...this.#world.sinusoidalForces],
     };
   }
 
@@ -937,6 +939,7 @@ class EngineInstance implements Engine {
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
       // Explicit sticky pairs only
       weldOnImpactPairs: world.weldOnImpactPairs,
+      sinusoidalForces: world.sinusoidalForces,
     };
   }
 
@@ -972,7 +975,10 @@ class EngineInstance implements Engine {
         world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
       } else if (payload.kind === "removeEntity") {
         forgetWarmStarts(world.warmStarts, payload.entityId);
-        world.weldClusters = breakWeldsWith(world.weldClusters, payload.entityId);
+        world.weldClusters = breakWeldsWith(
+          world.weldClusters,
+          payload.entityId,
+        );
       }
     }
 
@@ -1045,6 +1051,11 @@ class EngineInstance implements Engine {
           (pair) => !(pair.bodyAId === id || pair.bodyBId === id),
         );
 
+        // a removed body takes its scheduled pushes with it
+        world.sinusoidalForces = world.sinusoidalForces.filter(
+          (force) => force.bodyId !== id,
+        );
+
         for (const [interactionId, interaction] of world.interactions) {
           if (interaction.bodyId === id) {
             world.interactions.delete(interactionId);
@@ -1098,10 +1109,5 @@ export function createEngine(scene: SceneDefinition): EngineResult<Engine> {
     return validation;
   }
 
-  return (
-    findUnsupportedFeature(scene) ?? {
-      ok: true,
-      value: new EngineInstance(scene),
-    }
-  );
+  return { ok: true, value: new EngineInstance(scene) };
 }

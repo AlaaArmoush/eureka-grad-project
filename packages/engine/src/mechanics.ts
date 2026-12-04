@@ -1,6 +1,7 @@
 // Reuse the portable vector shape without depending on engine lifecycle state.
 import type {
   SetForceInteractionCommand,
+  SinusoidalForceDefinition,
   Vector2,
   BoxShape,
   CircleShape,
@@ -48,6 +49,34 @@ export function momentOfInertia(
   }
   return declaredKilogramMetersSquared;
 }
+// Push a scheduled cosine force gives between two times
+export function sinusoidalImpulse(
+  force: SinusoidalForceDefinition,
+  fromSeconds: number,
+  toSeconds: number,
+): Vector2 {
+  // only the part of the window where the force is switched on
+  const from = Math.max(fromSeconds, force.startTimeSeconds);
+  const to = Math.min(toSeconds, force.endTimeSeconds);
+  if (to <= from) {
+    return { x: 0, y: 0 };
+  }
+
+  // area under cos(w(t - start)) from "from" to "to"
+  const angularFrequency = force.angularFrequencyRadiansPerSecond;
+  let area = to - from;
+  if (angularFrequency !== 0) {
+    const phaseTo = angularFrequency * (to - force.startTimeSeconds);
+    const phaseFrom = angularFrequency * (from - force.startTimeSeconds);
+    area = (Math.sin(phaseTo) - Math.sin(phaseFrom)) / angularFrequency;
+  }
+
+  return {
+    x: force.amplitudeNewtons.x * area,
+    y: force.amplitudeNewtons.y * area,
+  };
+}
+
 // Topic 1 treats the circle as a translating projectile. Rotate its grab offset
 // into world coordinates; torque and angular dynamics belong to Topic 3.
 function interactionForce(

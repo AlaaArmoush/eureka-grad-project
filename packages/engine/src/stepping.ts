@@ -4,6 +4,7 @@ import type {
   ContactObservation,
   SnapshotEvent,
   TargetTrigger,
+  SinusoidalForceDefinition,
   Velocity,
   Vector2,
   WeldObservation,
@@ -45,7 +46,11 @@ import {
   type EngineFailure,
   type EngineResult,
 } from "./diagnostics.js";
-import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
+import {
+  integrateSmoothMotion,
+  sinusoidalImpulse,
+  type ForceInteraction,
+} from "./mechanics.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
@@ -58,6 +63,7 @@ export interface StepSettings {
   readonly targets: readonly TargetTrigger[];
   readonly restitutionSpeedThresholdMetersPerSecond: number;
   readonly weldOnImpactPairs: readonly WeldOnImpactPair[];
+  readonly sinusoidalForces: readonly SinusoidalForceDefinition[]; // scheduled pushes
 }
 
 // The pushes one contact gave in the last substep.
@@ -76,6 +82,7 @@ interface TickObservations {
   readonly warmStarts: Map<string, WarmStartImpulse>;
   readonly collisionEnergyLosses: CollisionEnergyLosses;
   readonly welds: WeldObservation[];
+  readonly sinusoidalForceWorkJoules: number; // running total after this tick
 }
 
 interface TickContext {
@@ -96,6 +103,7 @@ interface TickContext {
   readonly weldClusters: WeldCluster[];
   readonly tickWelds: WeldObservation[];
   weldLossJoules: number;
+  sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
 }
 
 interface SelectedStaticContact {
@@ -1395,6 +1403,51 @@ function advanceWeldClusters(
   return undefined;
 }
 
+// Give each free body its scheduled push for this substep and add the work it does
+function applyScheduledPushes(
+  bodies: readonly MutableBodyState[],
+  welded: ReadonlySet<string>,
+  fromSeconds: number,
+  toSeconds: number,
+  context: TickContext,
+): EngineFailure | undefined {
+  for (const force of context.settings.sinusoidalForces) {
+    const impulse = sinusoidalImpulse(force, fromSeconds, toSeconds);
+    if (impulse.x === 0 && impulse.y === 0) {
+      continue;
+    }
+
+    // welded groups cannot take a push yet
+    if (welded.has(force.bodyId)) {
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        "sinusoidalForces",
+        `Welded body "${force.bodyId}" cannot take a scheduled force yet.`,
+        force.bodyId,
+      );
+    }
+
+    const body = bodies.find((candidate) => candidate.id === force.bodyId);
+    if (body === undefined || body.kind !== "dynamic") {
+      continue;
+    }
+
+    // the push changes velocity by J / m and its work is the kinetic energy it adds
+    const before = body.velocity.linearMetersPerSecond;
+    const after = {
+      x: before.x + impulse.x / body.massKilograms,
+      y: before.y + impulse.y / body.massKilograms,
+    };
+    body.velocity.linearMetersPerSecond = after;
+    context.sinusoidalForceWorkJoules +=
+      0.5 *
+      body.massKilograms *
+      (after.x ** 2 + after.y ** 2 - before.x ** 2 - before.y ** 2);
+  }
+
+  return undefined;
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
@@ -1568,7 +1621,11 @@ function advanceWorldSubstep(
     (substepIndex + 1) * internalTimeStepSeconds;
 
   // groups move as rigid bodies to the substep end; members follow
-  const clusterFailure = advanceWeldClusters(bodies, substepEndSeconds, context);
+  const clusterFailure = advanceWeldClusters(
+    bodies,
+    substepEndSeconds,
+    context,
+  );
   if (clusterFailure !== undefined) {
     return clusterFailure;
   }
@@ -1576,8 +1633,27 @@ function advanceWorldSubstep(
   // bodies inside a group never touch each other as contacts
   const weldedNow = weldedBodyIds(context.weldClusters);
   const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
+
+  // scheduled pushes land just before the contact solve so friction can hold against them
+  const substepStartSeconds =
+    tick * settings.fixedTimeStepSeconds +
+    substepIndex * internalTimeStepSeconds;
+  const pushFailure = applyScheduledPushes(
+    freeBodies,
+    weldedNow,
+    substepStartSeconds,
+    substepEndSeconds,
+    context,
+  );
+  if (pushFailure !== undefined) {
+    return pushFailure;
+  }
+
   solveAndRecordContacts(
-    findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond),
+    findBoxContacts(
+      freeBodies,
+      settings.restitutionSpeedThresholdMetersPerSecond,
+    ),
     substepEndSeconds,
     context,
   );
@@ -1638,6 +1714,7 @@ export function simulateTick(
   warmStarts: ReadonlyMap<string, WarmStartImpulse>,
   collisionEnergyLosses: CollisionEnergyLosses,
   weldClusters: WeldCluster[],
+  sinusoidalForceWorkJoules: number,
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -1672,6 +1749,7 @@ export function simulateTick(
     weldClusters,
     tickWelds: [],
     weldLossJoules: collisionEnergyLosses.weldLossJoules,
+    sinusoidalForceWorkJoules,
   };
 
   for (
@@ -1702,6 +1780,7 @@ export function simulateTick(
         weldLossJoules: context.weldLossJoules,
       },
       welds: context.tickWelds,
+      sinusoidalForceWorkJoules: context.sinusoidalForceWorkJoules,
     },
   };
 }
