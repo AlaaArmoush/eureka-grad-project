@@ -324,16 +324,12 @@ export interface ChallengeView {
   readonly pixelsPerMeter: number;
 }
 
-// The overlay switches a challenge starts with. Same shape as the lab overlay switches.
-export interface ChallengeOverlays {
-  readonly trail: boolean;
-  readonly velocity: boolean;
-  readonly components: boolean;
-  readonly prediction: boolean;
-  readonly events: boolean;
-  readonly grid: boolean;
-  readonly labels: boolean;
-}
+// The lab's display switches; the list itself lives with the stored-record shapes.
+export type OverlayKey = (typeof import("./data-shape.js").OVERLAY_KEYS)[number];
+export type OverlaySwitches = { readonly [K in OverlayKey]: boolean };
+
+// The switches a saved question or challenge sets when opened; the rest keep the viewer's choice.
+export type ChallengeOverlays = Partial<OverlaySwitches>;
 
 // The only values a challenge can open for editing or hold fixed. Angles are degrees; speed m/s; mass kg; gravity m/s²; drag kg/s.
 export type ChallengeProperty = "launchSpeed" | "launchAngle" | "mass" | "gravity" | "linearDrag";
@@ -599,5 +595,6 @@ export interface SavedDemonstration {
 
 export { buildDemonstrationScene, demonstrationFrame, frameAround } from "./demonstration-builder.js";
 export { findDemonstrationProblems } from "./demonstration-checks.js";
+export { OVERLAY_KEYS } from "./data-shape.js";
 export { findChallengeDefinitionProblems } from "./challenge-checks.js";
 export { CHALLENGE_MESSAGE_TOKEN, evaluateAttempt, judgeCriterion, type ChallengeResult, type CriterionResult, type CriterionStatus } from "./challenge-evaluator.js";

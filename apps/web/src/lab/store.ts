@@ -1,4 +1,4 @@
-import type { ChallengeZone, ContactObservation, Vector2 } from "@eureka/contracts";
+import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 
 // Supplies a framework-independent editor store.
@@ -13,16 +13,19 @@ export const CAMERA_ZOOM = {
   stops: [5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200],
 } as const;
 
-export interface OverlayVisibility {
-  readonly trail: boolean;
-  readonly velocity: boolean;
-  readonly components: boolean;
-  readonly prediction: boolean;
-  readonly events: boolean;
-  readonly grid: boolean;
-  readonly labels: boolean;
-  readonly momentum: boolean;
-}
+export type OverlayVisibility = OverlaySwitches;
+
+// Every display switch's Inspector text and default; the Record type requires an entry per key.
+export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: string; readonly description: string; readonly on: boolean }>> = {
+  trail: { label: "Recorded trail", description: "The projectile's recorded positions.", on: true },
+  velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
+  components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
+  momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
+  prediction: { label: "Ideal prediction", description: "Reference flight without air resistance.", on: false },
+  events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
+  grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
+  labels: { label: "Object labels", description: "Names and annotations in the scene.", on: false },
+};
 
 // A target object used as a challenge zone, and where the current attempt stands with it: red until reached, green once reached, amber when too close to call.
 export interface ChallengeZoneView {
@@ -66,7 +69,7 @@ export interface LabEditorState {
   setChallengeOverlay(overlay: ChallengeOverlay): void;
 
   setCamera(centerWorldMeters: Vector2, pixelsPerMeter: number): void;
-  setOverlayVisible(overlay: keyof OverlayVisibility, visible: boolean): void;
+  setOverlayVisible(overlay: OverlayKey, visible: boolean): void;
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
@@ -102,16 +105,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setFieldGuide: (fieldGuide) => {
     set({ fieldGuide });
   },
-  overlayVisibility: {
-    trail: true,
-    velocity: true,
-    components: true,
-    prediction: false,
-    events: true,
-    grid: true,
-    labels: false,
-    momentum: false
-  },
+  overlayVisibility: Object.fromEntries(OVERLAY_KEYS.map((key) => [key, OVERLAY_OPTIONS[key].on])) as OverlayVisibility,
 
   challengeOverlay: { zones: [], live: [], ghosts: [] },
   setChallengeOverlay: (challengeOverlay) => {

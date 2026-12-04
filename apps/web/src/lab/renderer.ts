@@ -17,7 +17,7 @@ import {
   type ViewportTransform,
 } from "./coordinates.js";
 
-import { CAMERA_ZOOM, labStore } from "./store.js";
+import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
@@ -99,6 +99,12 @@ export interface LabRenderer {
   // The same source after an edit, boundary or Reset: keep unchanged graphics and the trail.
   updateWorld(scene: SceneDefinition, preview: SceneDefinition | null, start: SceneDefinition, snapshot: Snapshot): void;
   dispose(): void;
+}
+
+// One display layer: a graphic on the stage and how to redraw it each frame. Adding an overlay means adding one entry to a list.
+interface Overlay {
+  readonly graphic: Container;
+  draw(viewport: ViewportTransform, state: LabEditorState): void;
 }
 
 interface TrailPoint {
@@ -245,36 +251,22 @@ export function mountLabRenderer(
     return Math.max(trailStartTick, (latestTrailTick ?? 0) - MAXIMUM_TRAIL_SAMPLES + 1);
   }
 
-  const trailGraphic = new Graphics({ label: "projectile-trails" });
-  const predictionGraphic = new Graphics({ label: "selected-projectile-ideal-prediction" });
-  predictionGraphic.eventMode = "none";
-  const challengePathGraphic = new Graphics({ label: "challenge-paths" });
-  challengePathGraphic.eventMode = "none";
-  const velocityGraphic = new Graphics({
-    label: "selected-projectile-velocity",
-  });
-  velocityGraphic.eventMode = "none";
-  const horizontalVelocityGraphic = new Graphics({
-    label: "selected-projectile-horizontal-velocity",
-  });
-  const verticalVelocityGraphic = new Graphics({
-    label: "selected-projectile-vertical-velocity",
-  });
-  verticalVelocityGraphic.eventMode = "none";
-  horizontalVelocityGraphic.eventMode = "none";
-
-  trailGraphic.eventMode = "none";
-  const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75 });
-  launchGraphic.eventMode = "none";
-  const pullGraphic = new Graphics({ label: "pointer-pull-spring" });
-  pullGraphic.eventMode = "none";
-  const vectorOverlay = new Container({ eventMode: "none" });
-  const vectorGraphic = new Graphics();
+  const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
+  const predictionGraphic = new Graphics({ label: "selected-projectile-ideal-prediction", eventMode: "none" });
+  const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
+  const velocityGraphic = new Graphics({ label: "selected-projectile-velocity" });
   const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
+  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic, velocityLabel] });
+  const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
+  const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
+  const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
+  const vectorGraphic = new Graphics();
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
   const normalLabel = notebookLabel("", sceneColors.normal, 14);
-  vectorOverlay.addChild(vectorGraphic, velocityLabel, momentumLabel, spinLabel, normalLabel);
+  const vectorOverlay = new Container({ eventMode: "none", children: [vectorGraphic, momentumLabel, spinLabel, normalLabel] });
+  // Scene objects sit between the paths below them and the arrows above them.
+  const bodyLayer = new Container();
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
   let pullState: PullState | null = null;
@@ -421,11 +413,10 @@ export function mountLabRenderer(
   }
 
   // Ideal flight from the starting conditions, up to the formula landing time.
-  function redrawSelectedPrediction(
-    viewport: ViewportTransform,
-    selectedProjectile: ReturnType<typeof getSelectedProjectile>,
-  ): void {
+  function redrawSelectedPrediction(viewport: ViewportTransform, state: LabEditorState): void {
     predictionGraphic.clear();
+    predictionGraphic.visible = state.overlayVisibility.prediction;
+    const selectedProjectile = getSelectedProjectile(state.selectedEntityId);
 
     if (!predictionGraphic.visible || selectedProjectile === undefined) {
       return;
@@ -482,7 +473,8 @@ export function mountLabRenderer(
   }
 
   // Every ball draws its own trail in its own colour, selected or not.
-  function redrawTrails(viewport: ViewportTransform): void {
+  function redrawTrails(viewport: ViewportTransform, state: LabEditorState): void {
+    trailGraphic.visible = state.overlayVisibility.trail;
     const scale = viewport.pixelsPerMeter;
     // Trails are drawn in metres, so panning only moves the graphic.
     trailGraphic.position.set(viewport.widthPixels / 2 - viewport.centerWorldMeters.x * scale, viewport.heightPixels / 2 + viewport.centerWorldMeters.y * scale);
@@ -534,10 +526,10 @@ export function mountLabRenderer(
 
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
-  function redrawChallengePaths(viewport: ViewportTransform): void {
+  function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
     challengePathGraphic.clear();
-
-    const { live, ghosts } = labStore.getState().challengeOverlay;
+    challengePathGraphic.visible = state.overlayVisibility.trail;
+    const { live, ghosts } = state.challengeOverlay;
 
     const strokePath = (points: readonly Vector2[], alpha: number, width: number): void => {
       const [first, ...rest] = points;
@@ -564,71 +556,51 @@ export function mountLabRenderer(
     strokePath(live, 0.9, 2);
   }
 
-  // Draw velocity from the selected projectile's authoritative snapshot.
-  function redrawSelectedVelocity(
-    viewport: ViewportTransform,
-    selectedProjectile: ReturnType<typeof getSelectedProjectile>,
-  ): void {
-    // Remove previous arrows before checking selection and visibility.
-    velocityGraphic.clear();
-    horizontalVelocityGraphic.clear();
-    verticalVelocityGraphic.clear();
-    velocityLabel.visible = false;
-
-    if (selectedProjectile === undefined || (!velocityGraphic.visible && !horizontalVelocityGraphic.visible)) {
-      return;
-    }
-
-    const snapshotBody = previewScene !== null ? selectedProjectile : currentSnapshot.bodies.find((body) => body.id === selectedProjectile.id);
+  // The selected projectile's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
+  function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; speed: number } | undefined {
+    const selectedProjectile = getSelectedProjectile(state.selectedEntityId);
+    const snapshotBody = selectedProjectile === undefined ? undefined : previewScene !== null ? selectedProjectile : currentSnapshot.bodies.find((body) => body.id === selectedProjectile.id);
 
     if (snapshotBody === undefined) {
-      return;
+      return undefined;
     }
 
-    const position = snapshotBody.pose.positionMeters;
     const velocity = snapshotBody.velocity.linearMetersPerSecond;
-    const speedMetersPerSecond = Math.hypot(velocity.x, velocity.y);
+    const speed = Math.hypot(velocity.x, velocity.y);
 
-    if (speedMetersPerSecond === 0) {
-      return;
+    if (speed === 0) {
+      return undefined;
     }
 
     // Bound screen length independently of zoom and leave room on small canvases.
-    const maximumLengthPixels = Math.min(
-      VELOCITY_ARROW_SCALE.maximumLengthPixels,
-      Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35,
-    );
+    const maximumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
     const minimumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.minimumLengthPixels, maximumLengthPixels);
-    const lengthPixels = Math.min(
-      maximumLengthPixels,
-      Math.max(minimumLengthPixels, speedMetersPerSecond * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond),
-    );
+    const lengthPixels = Math.min(maximumLengthPixels, Math.max(minimumLengthPixels, speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond));
+    // Screen y points down, so the velocity's y is flipped.
+    const start = worldToScreen(snapshotBody.pose.positionMeters, viewport);
+    const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
+    return { start, tip, speed };
+  }
 
-    // Keep the authoritative anchor and reverse world y once for screen direction.
-    const start = worldToScreen(position, viewport);
-    const tip = {
-      x: start.x + (velocity.x / speedMetersPerSecond) * lengthPixels,
-      y: start.y - (velocity.y / speedMetersPerSecond) * lengthPixels,
-    };
+  function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
+    velocityGraphic.clear();
+    velocityLabel.visible = false;
+    const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
-    // Project the displayed full vector onto the horizontal direction.
-    const horizontalTip = {
-      x: tip.x,
-      y: start.y,
-    };
-
-    const verticalTip = {
-      x: start.x,
-      y: tip.y,
-    };
-    if (horizontalVelocityGraphic.visible) {
-      drawVelocityArrow(horizontalVelocityGraphic, start, horizontalTip, 1);
-      drawVelocityArrow(verticalVelocityGraphic, start, verticalTip, 1);
+    if (arrow !== undefined) {
+      drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
+      showLabel(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.tip);
     }
+  }
 
-    if (velocityGraphic.visible) {
-      drawVelocityArrow(velocityGraphic, start, tip, 1.8);
-      showLabel(velocityLabel, `v ${speedMetersPerSecond.toFixed(2)} m/s`, tip);
+  // The horizontal and vertical parts of the displayed velocity arrow.
+  function redrawVelocityComponents(viewport: ViewportTransform, state: LabEditorState): void {
+    componentsGraphic.clear();
+    const arrow = state.overlayVisibility.components ? selectedVelocityArrow(viewport, state) : undefined;
+
+    if (arrow !== undefined) {
+      drawVelocityArrow(componentsGraphic, arrow.start, { x: arrow.tip.x, y: arrow.start.y }, 1);
+      drawVelocityArrow(componentsGraphic, arrow.start, { x: arrow.start.x, y: arrow.tip.y }, 1);
     }
   }
 
@@ -657,10 +629,10 @@ export function mountLabRenderer(
 
   // Before the first tick, each ball shows a faint arrow along its launch velocity in its own colour,
   // so the scene says what will happen. The selected ball already has its full velocity arrow.
-  function redrawLaunchArrows(viewport: ViewportTransform, selectedEntityId: string | null, velocityVisible: boolean): void {
+  function redrawLaunchArrows(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
     launchGraphic.clear();
 
-    if (currentSnapshot.tick !== 0 || !velocityVisible) {
+    if (currentSnapshot.tick !== 0 || !overlayVisibility.velocity) {
       return;
     }
 
@@ -688,8 +660,7 @@ export function mountLabRenderer(
     label.visible = true;
   }
 
-  function redrawVectorOverlay(viewport: ViewportTransform): void {
-    const { selectedEntityId, overlayVisibility, inspectedContact } = labStore.getState();
+  function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact }: LabEditorState): void {
     vectorGraphic.clear();
 
     for (const label of [momentumLabel, spinLabel, normalLabel]) {
@@ -740,6 +711,21 @@ export function mountLabRenderer(
       showLabel(normalLabel, "n", tip);
     }
   }
+
+  // Drawn in this order: paths below the scene objects, arrows above them.
+  const pathOverlays: readonly Overlay[] = [
+    { graphic: trailGraphic, draw: redrawTrails },
+    { graphic: challengePathGraphic, draw: redrawChallengePaths },
+    { graphic: predictionGraphic, draw: redrawSelectedPrediction },
+    { graphic: launchGraphic, draw: redrawLaunchArrows },
+  ];
+  const arrowOverlays: readonly Overlay[] = [
+    { graphic: componentsGraphic, draw: redrawVelocityComponents },
+    { graphic: vectorOverlay, draw: redrawVectorOverlay },
+    { graphic: velocityLayer, draw: redrawSelectedVelocity },
+    { graphic: pullGraphic, draw: redrawPull },
+  ];
+  const overlays = [...pathOverlays, ...arrowOverlays];
 
   function requestRender(): void {
     if (renderFrame !== null || !initialized || disposed) {
@@ -801,12 +787,6 @@ export function mountLabRenderer(
           editorState.activeTool.kind === "place" ? "copy" :
             editorState.activeTool.kind === "delete" ? DELETE_CURSOR : "default";
     background.cursor = toolCursor;
-    trailGraphic.visible = editorState.overlayVisibility.trail;
-    challengePathGraphic.visible = editorState.overlayVisibility.trail;
-    predictionGraphic.visible = editorState.overlayVisibility.prediction;
-    velocityGraphic.visible = editorState.overlayVisibility.velocity;
-    horizontalVelocityGraphic.visible = editorState.overlayVisibility.components;
-    verticalVelocityGraphic.visible = editorState.overlayVisibility.components;
 
     const viewport = getViewport();
     if (paper !== undefined) {
@@ -814,14 +794,10 @@ export function mountLabRenderer(
       paper.height = height;
     }
     notebook.update(viewport, editorState.overlayVisibility.grid);
-    const selectedProjectile = getSelectedProjectile(editorState.selectedEntityId);
-    redrawTrails(viewport);
-    redrawChallengePaths(viewport);
-    redrawSelectedVelocity(viewport, selectedProjectile);
-    redrawSelectedPrediction(viewport, selectedProjectile);
-    redrawLaunchArrows(viewport, editorState.selectedEntityId, editorState.overlayVisibility.velocity);
-    redrawPull(viewport);
-    redrawVectorOverlay(viewport);
+
+    for (const overlay of overlays) {
+      overlay.draw(viewport, editorState);
+    }
 
     for (const item of renderItems.values()) {
       item.graphic.cursor = editorState.activeTool.kind === "select" && panState === null ? "pointer" : toolCursor;
@@ -1213,8 +1189,7 @@ export function mountLabRenderer(
       return;
     }
 
-    const overlayIndex = application.stage.getChildIndex(horizontalVelocityGraphic);
-    application.stage.setChildIndex(item.graphic, overlayIndex - 1);
+    bodyLayer.setChildIndex(item.graphic, bodyLayer.children.length - 1);
   }
 
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
@@ -1270,9 +1245,7 @@ export function mountLabRenderer(
     item.graphic.on("pointerupoutside", finishDrag);
     item.graphic.on("pointercancel", cancelPointerDrag);
 
-    // Keep bodies beneath both velocity overlays.
-    const overlayIndex = application.stage.getChildIndex(horizontalVelocityGraphic);
-    application.stage.addChildAt(item.graphic, overlayIndex);
+    bodyLayer.addChild(item.graphic);
   }
 
   // The removal may come from this item's own pointer handler, so destroy it after the event finishes.
@@ -1392,11 +1365,7 @@ export function mountLabRenderer(
     paperTexture = createPaperTexture();
     paper = new TilingSprite({ texture: paperTexture, width: host.clientWidth, height: host.clientHeight, eventMode: "none" });
     application.stage.addChild(paper, notebook.root);
-    // Paths stay behind bodies; arrows and the pull line go above them.
-    application.stage.addChild(
-      trailGraphic, challengePathGraphic, predictionGraphic, launchGraphic,
-      horizontalVelocityGraphic, verticalVelocityGraphic, vectorOverlay, velocityGraphic, pullGraphic,
-    );
+    application.stage.addChild(...pathOverlays.map((overlay) => overlay.graphic), bodyLayer, ...arrowOverlays.map((overlay) => overlay.graphic));
     application.stage.addChildAt(background, 0);
     syncRenderItems();
     application.stage.eventMode = "static";
@@ -1544,16 +1513,12 @@ export function mountLabRenderer(
       application.destroy({ removeView: true }, { children: true });
     } else {
       // These graphics are not stage children yet, so release them directly.
-      trailGraphic.destroy();
+      for (const overlay of overlays) {
+        overlay.graphic.destroy(ITEM_DESTROY_OPTIONS);
+      }
+
       background.destroy();
-      velocityGraphic.destroy();
-      horizontalVelocityGraphic.destroy();
-      verticalVelocityGraphic.destroy();
-      predictionGraphic.destroy();
-      challengePathGraphic.destroy();
-      launchGraphic.destroy();
-      pullGraphic.destroy();
-      vectorOverlay.destroy(ITEM_DESTROY_OPTIONS);
+      bodyLayer.destroy();
       notebook.root.destroy({ children: true });
     }
 

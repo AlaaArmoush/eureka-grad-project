@@ -3,20 +3,10 @@ import { Eye, SlidersHorizontal, X } from "lucide-react";
 import { useStore } from "zustand";
 import { NumberField } from "./NumberField.js";
 import { PropertiesPanel } from "./PropertiesPanel.js";
-import { labStore } from "./store.js";
+import { OVERLAY_KEYS } from "@eureka/contracts";
+import { labStore, OVERLAY_OPTIONS } from "./store.js";
 // Supplies learner-facing wording for rejected settings.
 import { describeProblem, LAB_NOT_READY } from "./lab-messages.js";
-
-const OVERLAY_OPTIONS = [
-  { key: "trail", label: "Recorded trail", description: "The projectile's recorded positions." },
-  { key: "velocity", label: "Velocity vector", description: "Direction and magnitude of motion." },
-  { key: "components", label: "Vector components", description: "Horizontal and vertical velocity." },
-  { key: "momentum", label: "Momentum vector", description: "Mass × velocity of the selected body." },
-  { key: "prediction", label: "Ideal prediction", description: "Reference flight without air resistance." },
-  { key: "events", label: "Target entry", description: "Reported target-entry markers." },
-  { key: "grid", label: "Coordinate grid", description: "World-space axes and metre divisions." },
-  { key: "labels", label: "Object labels", description: "Names and annotations in the scene." },
-] as const;
 
 // Keep selected-object properties and identity in one stable inspector.
 export function SceneInspector({ onClose, ...props }: ComponentProps<typeof PropertiesPanel> & { onClose(): void }) {
@@ -164,10 +154,10 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
         <h3>Viewport overlays</h3>
         <p>Choose what the experiment reveals.</p>
         <div className="display-options">
-          {OVERLAY_OPTIONS.map((option) => (
-            <label key={option.key}>
-              <input type="checkbox" checked={overlayVisibility[option.key]} onChange={(event) => labStore.getState().setOverlayVisible(option.key, event.currentTarget.checked)} />
-              <span><strong><i className={`overlay-key overlay-key-${option.key}`} aria-hidden="true" />{option.label}</strong><small>{option.description}</small></span>
+          {OVERLAY_KEYS.map((key) => (
+            <label key={key}>
+              <input type="checkbox" checked={overlayVisibility[key]} onChange={(event) => labStore.getState().setOverlayVisible(key, event.currentTarget.checked)} />
+              <span><strong><i className={`overlay-key overlay-key-${key}`} aria-hidden="true" />{OVERLAY_OPTIONS[key].label}</strong><small>{OVERLAY_OPTIONS[key].description}</small></span>
             </label>
           ))}
         </div>
