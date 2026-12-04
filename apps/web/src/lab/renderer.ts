@@ -1290,13 +1290,27 @@ export function mountLabRenderer(
         include(point.positionMeters.x, point.positionMeters.y);
       }
     }
-    // Frame where each ball is going, so a launched ball starts near the left with room for its flight.
+    // Frame where each ball is going, up to the first surface its ideal flight reaches, so empty sky past a wall is not framed.
+    const surfaces = currentScene.bodies.filter((body): body is StaticBody => body.kind === "static" && !isGroundPlane(body));
     for (const entity of currentScene.bodies.filter((body): body is DynamicCircleBody => body.kind === "dynamic" && body.shape.kind === "circle")) {
       const flightSeconds = idealLandingTimeSeconds(currentScene, entity);
+      const radius = entity.shape.radiusMeters;
 
       for (let index = 1; index <= 24; index += 1) {
         const point = idealPositionMeters(currentScene, entity, flightSeconds * index / 24);
-        include(point.x, point.y, entity.shape.radiusMeters, entity.shape.radiusMeters);
+        include(point.x, point.y, radius, radius);
+
+        // Stop at the first point touching a surface's box, measured in the box's own axes.
+        const hit = surfaces.some((surface) => {
+          const dx = point.x - surface.pose.positionMeters.x;
+          const dy = point.y - surface.pose.positionMeters.y;
+          const cosine = Math.cos(surface.pose.angleRadians);
+          const sine = Math.sin(surface.pose.angleRadians);
+          return Math.abs(cosine * dx + sine * dy) <= surface.shape.widthMeters / 2 + radius && Math.abs(-sine * dx + cosine * dy) <= surface.shape.heightMeters / 2 + radius;
+        });
+        if (hit) {
+          break;
+        }
       }
     }
     if (currentScene.bodies.length + currentScene.triggers.length === 0) {
