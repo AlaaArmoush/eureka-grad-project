@@ -1,0 +1,154 @@
+{
+  "schemaVersion": 1,
+  "id": "pass-it-on",
+  "revision": 6,
+  "topic": "collisions",
+  "order": 1,
+  "title": "Pass it on",
+  "question": "What happens when a moving ball hits an identical resting ball?",
+  "summary": "A ball at 4 m/s hits a resting 1 kg ball head-on in an elastic collision (e = 1), where no kinetic energy is lost. Only the moving ball's mass changes.",
+  "prediction": {
+    "prompt": "When both balls are 1 kg, what does the moving ball do after the hit?",
+    "choices": [
+      "It stops",
+      "Both roll on at 2 m/s",
+      "It bounces back"
+    ],
+    "answerIndex": 0,
+    "reason": "An elastic collision keeps both momentum and kinetic energy. For equal masses the only way to keep both is to swap velocities."
+  },
+  "scenarioReference": "S02-01 / D02-01 / A02-01; S02-02 / D02-02 / A02-02",
+  "primary": {
+    "key": "mass",
+    "label": "Moving ball",
+    "options": [
+      {
+        "value": "0.5",
+        "label": "0.5 kg (lighter)"
+      },
+      {
+        "value": "1",
+        "label": "1 kg (same)"
+      },
+      {
+        "value": "2",
+        "label": "2 kg (heavier)"
+      }
+    ]
+  },
+  "reference": "1",
+  "comparison": "2",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": true,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "pass-it-on-m{mass}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 1,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": 0
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "striker",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 4,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "receiver",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 3,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "mass",
+      "path": "bodies.0.massKilograms",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1,
+      "bottom": 3.125,
+      "top": 3.125
+    },
+    "pixelsPerMeter": 48,
+    "runSeconds": 1.4,
+    "layout": "sideBySide"
+  }
+}

@@ -1,0 +1,149 @@
+{
+  "schemaVersion": 1,
+  "id": "glancing-blow",
+  "revision": 6,
+  "topic": "collisions",
+  "order": 4,
+  "title": "Glancing blow",
+  "question": "Where do the balls go after an off-centre hit?",
+  "summary": "The 2 kg ball at 4 m/s meets the resting 1 kg ball either head-on or 0.5 m off its line. The collision is elastic.",
+  "prediction": {
+    "prompt": "After the off-centre hit, which way do the balls go?",
+    "choices": [
+      "Both straight ahead",
+      "To opposite sides of the line",
+      "Both to the same side"
+    ],
+    "answerIndex": 1,
+    "reason": "The push acts along the line joining the centres, so the 1 kg ball goes up at 30° and the 2 kg ball is pushed down. Their sideways momenta cancel, so the total stays 8 kg·m/s straight ahead."
+  },
+  "scenarioReference": "S02-04 / D02-04 / A02-04",
+  "primary": {
+    "key": "offset",
+    "label": "Offset",
+    "options": [
+      {
+        "value": "0",
+        "label": "Head-on"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5 m off-centre"
+      }
+    ]
+  },
+  "reference": "0",
+  "comparison": "0.5",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": true,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "glancing-blow-o{offset}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 1,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": 0
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "striker",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 2,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -1
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 4,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "receiver",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 1
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 3,
+            "y": -1
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "offset",
+      "path": "bodies.1.pose.positionMeters.y",
+      "scale": 1,
+      "offset": -1
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1,
+      "bottom": 3.125,
+      "top": 3.125
+    },
+    "pixelsPerMeter": 48,
+    "runSeconds": 1.5,
+    "layout": "sideBySide"
+  }
+}

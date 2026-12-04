@@ -163,7 +163,7 @@ async function readDemonstrationFile(fileName: string): Promise<{ readonly demon
 
   const demonstration = parsed as SavedDemonstration;
 
-  if (fileName !== `${demonstration.id}.json`) {
+  if (!fileName.endsWith(`/${demonstration.id}.json`) && fileName !== `${demonstration.id}.json`) {
     throw new Error(`${fileName}: the file must be named ${demonstration.id}.json after its id.`);
   }
 
@@ -180,7 +180,8 @@ async function readDemonstrationFile(fileName: string): Promise<{ readonly demon
 
 // Store each demonstration once per id and revision, as for challenges.
 async function seedDemonstrations(): Promise<void> {
-  const fileNames = (await readdir(demonstrationDirectory)).filter((name) => name.endsWith(".json")).sort();
+  // Topic 1 files sit at the top; later topics have their own folder.
+  const fileNames = (await readdir(demonstrationDirectory, { recursive: true })).filter((name) => name.endsWith(".json")).sort();
 
   for (const fileName of fileNames) {
     const { demonstration, stored } = await readDemonstrationFile(fileName);

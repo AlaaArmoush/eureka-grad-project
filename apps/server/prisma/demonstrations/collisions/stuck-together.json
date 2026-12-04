@@ -1,0 +1,152 @@
+{
+  "schemaVersion": 1,
+  "id": "stuck-together",
+  "revision": 7,
+  "topic": "collisions",
+  "order": 5,
+  "title": "Stuck together",
+  "question": "What does a stuck pair do after an off-centre hit?",
+  "summary": "The 1 kg box is sticky, so the boxes join where they touch: a perfectly inelastic collision. The 2 kg box at 4 m/s meets it head-on or 0.5 m off-centre.",
+  "prediction": {
+    "prompt": "After the off-centre hit, what does the joined pair do?",
+    "choices": [
+      "Slides straight on",
+      "Spins while it slides on",
+      "Stops"
+    ],
+    "answerIndex": 1,
+    "reason": "Momentum is kept, so the pair slides on at 8 ÷ 3 = 2.67 m/s either way. Off-centre, the hit also sets the pair turning at 1 rad/s, so part of the energy that is left is spin."
+  },
+  "scenarioReference": "S02-03 / D02-03 / A02-03",
+  "primary": {
+    "key": "offset",
+    "label": "Offset",
+    "options": [
+      {
+        "value": "0",
+        "label": "Head-on"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5 m off-centre"
+      }
+    ]
+  },
+  "reference": "0",
+  "comparison": "0.5",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": true,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "stuck-together-o{offset}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": 0
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "box-a",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1,
+          "heightMeters": 1
+        },
+        "massKilograms": 2,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -1
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 4,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "box-b",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1,
+          "heightMeters": 1
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "sticky": true
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 3,
+            "y": -1
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "offset",
+      "path": "bodies.1.pose.positionMeters.y",
+      "scale": 1,
+      "offset": -1
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1,
+      "bottom": 3.125,
+      "top": 3.125
+    },
+    "pixelsPerMeter": 48,
+    "runSeconds": 1.9,
+    "layout": "sideBySide"
+  }
+}
