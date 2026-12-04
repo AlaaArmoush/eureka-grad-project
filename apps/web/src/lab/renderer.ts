@@ -42,6 +42,10 @@ export const VELOCITY_ARROW_SCALE = {
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
 
+// Below these a resting body's solver jitter would make arrows flip direction every frame, so none is drawn.
+const RESTING_SPEED_METERS_PER_SECOND = 0.01;
+const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
+
 // A ball's whole trail stays while it flies; this long after it first touches a surface, the trail starts erasing from its start.
 const TRAIL_AFTER_CONTACT_SECONDS = 3;
 // Memory bound for very long runs: keep at most this many recorded ticks (one minute at 60 Hz).
@@ -568,7 +572,7 @@ export function mountLabRenderer(
     const velocity = snapshotBody.velocity.linearMetersPerSecond;
     const speed = Math.hypot(velocity.x, velocity.y);
 
-    if (speed === 0) {
+    if (speed < RESTING_SPEED_METERS_PER_SECOND) {
       return undefined;
     }
 
@@ -676,7 +680,7 @@ export function mountLabRenderer(
       const momentum = { x: selected.massKilograms * velocity.x, y: selected.massKilograms * velocity.y };
       const size = Math.hypot(momentum.x, momentum.y);
 
-      if (overlayVisibility.momentum && size > 0) {
+      if (overlayVisibility.momentum && size >= selected.massKilograms * RESTING_SPEED_METERS_PER_SECOND) {
         const length = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, size * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond));
         const tip = { x: start.x + momentum.x / size * length, y: start.y - momentum.y / size * length };
         drawVelocityArrow(vectorGraphic, start, tip, 4, sceneColors.momentum);
@@ -685,7 +689,7 @@ export function mountLabRenderer(
 
       const spin = motion.velocity.angularRadiansPerSecond;
 
-      if (overlayVisibility.velocity && spin !== 0) {
+      if (overlayVisibility.velocity && Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND) {
         const shape = selected.shape;
         const radius = (shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2) * viewport.pixelsPerMeter + 8;
         // Screen y points down, so anticlockwise (positive) spin decreases the screen angle.
