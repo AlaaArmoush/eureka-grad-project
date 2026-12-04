@@ -1,5 +1,5 @@
 // Owns property-form errors and types the existing controller reference.
-import { Fragment, useRef, useState, type CSSProperties, type FocusEvent, type RefObject } from "react";
+import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
 import type { SceneDefinition, Snapshot } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
@@ -7,9 +7,8 @@ import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
 import type { FrictionProperties } from "./authoring.js";
 import { labStore } from "./store.js";
-import { swatchColor } from "./materials.js";
 // Supplies learner-facing wording for rejected edits.
-import { describeProblem, LAB_NOT_READY, objectKindLabel, objectName } from "./lab-messages.js";
+import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
 
 // Remember launch text alongside the physical values accepted for this projectile.
 interface AcceptedLaunchInput {
@@ -239,29 +238,13 @@ export function PropertiesPanel(props: {
         });
       }}
     >
-      <header className="property-identity">
-        <h2>
-          {selectedDefinition !== undefined && (
-            <span
-              className={`object-swatch is-${selectedDefinition.kind}`}
-              style={{ "--swatch": swatchColor(selectedDefinition, editableScene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === selectedDefinition.id)) } as CSSProperties}
-              aria-hidden="true"
-            />
-          )}
-          {selectedDefinition === undefined
-            ? selectedEntityId === null ? "No object selected" : "Object no longer exists"
-            : objectName(selectedDefinition.id)}
-        </h2>
-        <p>
-          {selectedDefinition === undefined
-            ? selectedEntityId === null
-              ? "Select an object on the page or open the scene outline."
-              : "This object is absent from the scene. Select another object."
-            : selectedDefinition.kind === "static"
-              ? `${selectedDefinition.id.toLowerCase().includes("ground") ? "Ground" : selectedDefinition.id.toLowerCase().includes("ramp") ? "Inclined plane" : "Platform"} · solid surface`
-              : objectKindLabel(selectedDefinition)}
+      {/* With nothing valid selected, say so; a selected object's name is already in the scene list and on the canvas. */}
+      {selectedDefinition === undefined && (
+        <p className="property-empty">
+          <strong>{selectedEntityId === null ? "No object selected" : "Object no longer exists"}</strong>
+          {selectedEntityId === null ? "Select an object on the page or open the scene outline." : "This object is absent from the scene. Select another object."}
         </p>
-      </header>
+      )}
       {selectedPose !== undefined && selectedDefinition !== undefined && <h3 className="property-group-title">Position</h3>}
       {selectedPose !== undefined && selectedDefinition !== undefined && (
         <dl className="property-position">

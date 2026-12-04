@@ -12,7 +12,6 @@ const OVERLAY_OPTIONS = [
   { key: "velocity", label: "Velocity vector", description: "Direction and magnitude of motion." },
   { key: "components", label: "Vector components", description: "Horizontal and vertical velocity." },
   { key: "momentum", label: "Momentum vector", description: "Mass × velocity of the selected body." },
-  { key: "centerOfMass", label: "Centre of mass", description: "Mass-weighted centre of the moving bodies and its path." },
   { key: "prediction", label: "Ideal prediction", description: "Reference flight without air resistance." },
   { key: "events", label: "Target entry", description: "Reported target-entry markers." },
   { key: "grid", label: "Coordinate grid", description: "World-space axes and metre divisions." },
@@ -129,7 +128,6 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
       </div>
       <div id="inspector-properties" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden={activeTab !== "properties"}>
         <PropertiesPanel {...props} />
-        <footer className="inspector-footer"><span>Object ID</span><code>{props.selectedEntityId ?? "—"}</code></footer>
       </div>
       <div id="inspector-environment" role="tabpanel" aria-labelledby="inspector-tab-environment" hidden={activeTab !== "environment"}>
         <section className="properties" aria-label="Scene environment">
@@ -146,7 +144,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
             <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
             <label className="property-check">
               <input type="checkbox" name="environment-collide" defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-              <span><strong>Body collisions</strong><small>Off: moving bodies pass through each other, like separate trials.</small></span>
+              <span><strong>Body collisions</strong><small>Off: moving bodies pass through each other.</small></span>
             </label>
             <details className="gravity-direction">
               <summary>Gravity direction</summary>

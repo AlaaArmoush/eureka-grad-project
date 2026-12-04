@@ -22,7 +22,6 @@ export interface OverlayVisibility {
   readonly grid: boolean;
   readonly labels: boolean;
   readonly momentum: boolean;
-  readonly centerOfMass: boolean;
 }
 
 // A target object used as a challenge zone, and where the current attempt stands with it: red until reached, green once reached, amber when too close to call.
@@ -111,8 +110,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     events: true,
     grid: true,
     labels: false,
-    momentum: false,
-    centerOfMass: false
+    momentum: false
   },
 
   challengeOverlay: { zones: [], live: [], ghosts: [] },
