@@ -225,7 +225,8 @@ function makeSnapshot(
     value: {
       contractVersion: 1,
       engineVersion: "0.0.0",
-      engineBuild: "collision-state-v1",
+      // new name whenever results can change
+      engineBuild: "collision-solver-v1",
       tick,
       simulationTimeSeconds,
       bodies: snapshotBodies,
