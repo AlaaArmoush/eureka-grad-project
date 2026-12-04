@@ -131,7 +131,8 @@ export function describeDiagnostic(diagnostic: Diagnostic): string {
     case "INVALID_BODY_KIND":
       return "That change doesn't apply to this object.";
     case "UNSUPPORTED_SCENE_FEATURE":
-      return "This engine build can't simulate that yet. Moving boxes arrive with the collision solver.";
+      // The engine names the exact limit, such as a joined group touching another body.
+      return `The engine can't simulate that yet: ${diagnostic.message}`;
     case "DUPLICATE_ENTITY_ID":
       return "Two objects ended up with the same name. Undo the last change and try again.";
     case "RUN_IN_PROGRESS":

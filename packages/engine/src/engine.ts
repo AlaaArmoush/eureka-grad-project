@@ -335,21 +335,11 @@ function findReferenceFailure(
       return undefined;
 
     case "addEntity":
-      if (hasEntity(world, payload.entity.id)) {
-        return failure(
-          "DUPLICATE_ENTITY_ID",
-          "payload.entity.id",
-          `Entity ID "${payload.entity.id}" already exists.`,
-          payload.entity.id,
-        );
-      }
-
-      return payload.entity.kind === "dynamic" &&
-        payload.entity.shape.kind !== "circle"
+      return hasEntity(world, payload.entity.id)
         ? failure(
-            "UNSUPPORTED_SCENE_FEATURE",
-            "payload.entity.shape",
-            "This engine build supports moving circles only.",
+            "DUPLICATE_ENTITY_ID",
+            "payload.entity.id",
+            `Entity ID "${payload.entity.id}" already exists.`,
             payload.entity.id,
           )
         : undefined;
