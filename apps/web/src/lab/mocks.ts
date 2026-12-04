@@ -101,8 +101,11 @@ const scene = {
         heightMeters: 0.5,
       },
       // A bouncy floor: a ball bounces as much as its own restitution allows (the engine uses the smaller of the two).
+      // Friction matches DEFAULT_FRICTION so placed boxes stop; the starting ball is frictionless, so its run is unchanged.
       material: {
         restitution: 0.8,
+        staticFrictionCoefficient: 0.5,
+        kineticFrictionCoefficient: 0.4,
       },
       pose: {
         positionMeters: {

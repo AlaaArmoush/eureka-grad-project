@@ -80,6 +80,9 @@ export interface FrictionProperties {
 // A missing coefficient means 0 in the contract.
 export const FRICTIONLESS: FrictionProperties = { staticFrictionCoefficient: 0, kineticFrictionCoefficient: 0 };
 
+// Ordinary dry surfaces. Friction is √(μA·μB), so it acts only when both bodies have some.
+export const DEFAULT_FRICTION: FrictionProperties = { staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 };
+
 // What every moving body's form edits besides its size.
 export interface MovingBodyProperties extends FrictionProperties {
   readonly massKilograms: number;
