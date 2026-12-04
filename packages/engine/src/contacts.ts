@@ -419,7 +419,7 @@ function dot(a: Vector2, b: Vector2): number {
 }
 
 // 2D cross product: how much a turns toward b (a single number).
-function cross(a: Vector2, b: Vector2): number {
+export function cross(a: Vector2, b: Vector2): number {
   return a.x * b.y - a.y * b.x;
 }
 
@@ -731,7 +731,7 @@ function setVelocities(bodies: readonly MutableBodyState[], velocities: readonly
 }
 
 // ½mv² + ½Iω² of the moving bodies.
-function kineticEnergy(bodies: readonly MutableBodyState[]): number {
+export function kineticEnergy(bodies: readonly MutableBodyState[]): number {
   let total = 0;
   for (const body of bodies) {
     if (body.kind === "static") {

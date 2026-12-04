@@ -6,7 +6,15 @@ import type {
   TargetTrigger,
   Velocity,
   Vector2,
+  WeldObservation,
+  WeldOnImpactPair,
 } from "@eureka/contracts";
+import {
+  createWeldCluster,
+  moveWeldCluster,
+  placeWeldMembers,
+  type WeldCluster,
+} from "./constraints.js";
 import type {
   MutableBodyState,
   MutableDynamicBody,
@@ -49,6 +57,7 @@ export interface StepSettings {
   readonly linearDragKilogramsPerSecond: number;
   readonly targets: readonly TargetTrigger[];
   readonly restitutionSpeedThresholdMetersPerSecond: number;
+  readonly weldOnImpactPairs: readonly WeldOnImpactPair[];
 }
 
 // The pushes one contact gave in the last substep.
@@ -66,6 +75,7 @@ interface TickObservations {
   readonly userInteractionWorkJoules: number;
   readonly warmStarts: Map<string, WarmStartImpulse>;
   readonly collisionEnergyLosses: CollisionEnergyLosses;
+  readonly welds: WeldObservation[];
 }
 
 interface TickContext {
@@ -83,6 +93,9 @@ interface TickContext {
   substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
   restitutionLossJoules: number;
   frictionLossJoules: number;
+  readonly weldClusters: WeldCluster[];
+  readonly tickWelds: WeldObservation[];
+  weldLossJoules: number;
 }
 
 interface SelectedStaticContact {
@@ -409,11 +422,18 @@ function applyStaticContact(
     body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
 
   // A real hit loses ½m(v_before² − v_after²); a resting ball's touch is numerical.
-  const start = context.substepStartVelocities.get(body.id)?.linearMetersPerSecond ?? { x: 0, y: 0 };
-  if (start.x * wallToBall.x + start.y * wallToBall.y < -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds) {
+  const start = context.substepStartVelocities.get(body.id)
+    ?.linearMetersPerSecond ?? { x: 0, y: 0 };
+  if (
+    start.x * wallToBall.x + start.y * wallToBall.y <
+    -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
+  ) {
     const vBefore = ballBefore.linearMetersPerSecond;
     const vAfter = ballAfter.linearMetersPerSecond;
-    context.restitutionLossJoules += 0.5 * body.massKilograms * (vBefore.x ** 2 + vBefore.y ** 2 - vAfter.x ** 2 - vAfter.y ** 2);
+    context.restitutionLossJoules +=
+      0.5 *
+      body.massKilograms *
+      (vBefore.x ** 2 + vBefore.y ** 2 - vAfter.x ** 2 - vAfter.y ** 2);
   }
 
   // A is the name that sorts first; the normal must point from A to B.
@@ -953,7 +973,10 @@ function warmStartKey(contact: SolverContact): string {
 }
 
 // Forget saved pushes for a body that was edited, launched or removed.
-export function forgetWarmStarts(warmStarts: Map<string, WarmStartImpulse>, bodyId: string): void {
+export function forgetWarmStarts(
+  warmStarts: Map<string, WarmStartImpulse>,
+  bodyId: string,
+): void {
   for (const [key, saved] of warmStarts) {
     if (saved.bodyAId === bodyId || saved.bodyBId === bodyId) {
       warmStarts.delete(key);
@@ -963,11 +986,75 @@ export function forgetWarmStarts(warmStarts: Map<string, WarmStartImpulse>, body
 
 // A real hit: the bodies were already closing faster than the contact tolerance per substep when it began.
 function isImpact(contact: SolverContact, context: TickContext): boolean {
-  const startA = context.substepStartVelocities.get(contact.bodyA.id) ?? STILL_VELOCITY;
-  const startB = context.substepStartVelocities.get(contact.bodyB.id) ?? STILL_VELOCITY;
-  return normalSpeedWith(contact, startA, startB) < -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds;
+  const startA =
+    context.substepStartVelocities.get(contact.bodyA.id) ?? STILL_VELOCITY;
+  const startB =
+    context.substepStartVelocities.get(contact.bodyB.id) ?? STILL_VELOCITY;
+  return (
+    normalSpeedWith(contact, startA, startB) <
+    -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
+  );
 }
 
+function shouldWeld(
+  bodyA: MutableDynamicBody,
+  bodyB: MutableDynamicBody,
+  contact: SolverContact,
+  context: TickContext,
+): boolean {
+  const listed = context.settings.weldOnImpactPairs.some(
+    (pair) =>
+      (pair.bodyAId === bodyA.id && pair.bodyBId === bodyB.id) ||
+      (pair.bodyAId === bodyB.id && pair.bodyBId === bodyA.id),
+  );
+  if (!listed) {
+    return false;
+  }
+
+  const alreadyJoined = context.weldClusters.some((cluster) =>
+    cluster.members.some(
+      (member) => member.bodyId === bodyA.id || member.bodyId === bodyB.id,
+    ),
+  );
+  if (alreadyJoined) {
+    return false;
+  }
+
+  return isImpact(contact, context);
+}
+
+// Join the pair, store the group, add the loss, and save B's impulse
+function weldAtContact(
+  contact: SolverContact,
+  bodyA: MutableDynamicBody,
+  bodyB: MutableDynamicBody,
+  timeSeconds: number,
+  context: TickContext,
+): void {
+  const bBefore = bodyB.velocity.linearMetersPerSecond;
+  const weld = createWeldCluster(bodyA, bodyB, timeSeconds);
+  const bAfter = bodyB.velocity.linearMetersPerSecond;
+
+  // Impulse on B is its momentum change: J = m (v_after − v_before).
+  const impulseX = bodyB.massKilograms * (bAfter.x - bBefore.x);
+  const impulseY = bodyB.massKilograms * (bAfter.y - bBefore.y);
+  const normal = contact.normal;
+  contact.accumulatedNormalImpulse = impulseX * normal.x + impulseY * normal.y;
+  contact.accumulatedTangentImpulse =
+    -impulseX * normal.y + impulseY * normal.x;
+
+  context.weldClusters.push(weld.cluster);
+  context.weldLossJoules += weld.energyLossJoules;
+  context.tickWelds.push({
+    id: `${weld.cluster.id}@${context.tick + 1}`,
+    tick: context.tick + 1,
+    timeSeconds,
+    bodyAId: bodyA.id,
+    bodyBId: bodyB.id,
+    clusterId: weld.cluster.id,
+    energyLossJoules: weld.energyLossJoules,
+  });
+}
 // Solve a group of touching points together, then write one record per point with its total push and the motion before and after.
 function solveAndRecordContacts(
   contacts: SolverContact[],
@@ -980,8 +1067,24 @@ function solveAndRecordContacts(
     bBefore: recordedVelocity(contact.bodyB),
   }));
 
-  // Start each contact from last substep's push, if it was touching then.
+  // Sticky hits join first; they never bounce, so they are left out of the solve below.
+  const bouncing: SolverContact[] = [];
   for (const contact of contacts) {
+    const bodyA = contact.bodyA;
+    const bodyB = contact.bodyB;
+    if (
+      bodyA.kind === "dynamic" &&
+      bodyB.kind === "dynamic" &&
+      shouldWeld(bodyA, bodyB, contact, context)
+    ) {
+      weldAtContact(contact, bodyA, bodyB, timeSeconds, context);
+    } else {
+      bouncing.push(contact);
+    }
+  }
+
+  // Start each contact from last substep's push, if it was touching then.
+  for (const contact of bouncing) {
     const saved = context.warmStarts.get(warmStartKey(contact));
     if (saved !== undefined) {
       contact.accumulatedNormalImpulse = saved.normalImpulse;
@@ -990,11 +1093,13 @@ function solveAndRecordContacts(
   }
 
   // One real hit makes the whole group's bounce loss physical, like a hit passed along a row of balls.
-  const isHit = contacts.some((contact) => isImpact(contact, context));
-  const losses = solveContactVelocities(contacts, isHit);
-  context.restitutionLossJoules += losses.restitutionJoules;
-  context.frictionLossJoules += losses.frictionJoules;
-  solveContactPositions(contacts);
+  if (bouncing.length > 0) {
+    const isHit = bouncing.some((contact) => isImpact(contact, context));
+    const losses = solveContactVelocities(bouncing, isHit);
+    context.restitutionLossJoules += losses.restitutionJoules;
+    context.frictionLossJoules += losses.frictionJoules;
+    solveContactPositions(bouncing);
+  }
 
   for (const { contact, aBefore, bBefore } of entries) {
     context.tickContacts.push({
@@ -1178,6 +1283,118 @@ function findBoxContacts(
   return contacts;
 }
 
+// IDs of every body already in a weld group
+function weldedBodyIds(clusters: readonly WeldCluster[]): Set<string> {
+  const ids = new Set<string>();
+  for (const cluster of clusters) {
+    for (const member of cluster.members) {
+      ids.add(member.bodyId);
+    }
+  }
+  return ids;
+}
+
+// True when a welded body touches a body outside its group
+function touchesOutsideBody(
+  member: MutableDynamicBody,
+  other: MutableBodyState,
+): boolean {
+  if (member.shape.kind === "box" && other.shape.kind === "box") {
+    const memberBox: BoxState = { pose: member.pose, shape: member.shape };
+    const otherBox: BoxState = { pose: other.pose, shape: other.shape };
+    return boxBoxContact(memberBox, otherBox) !== undefined;
+  }
+
+  if (
+    member.shape.kind === "circle" &&
+    other.kind === "dynamic" &&
+    other.shape.kind === "circle"
+  ) {
+    const geometry = circleCircleContactGeometry(
+      movingCircleState(member),
+      movingCircleState(other),
+    );
+    return geometry.clearanceMeters <= CONTACT_TOLERANCE_METERS;
+  }
+
+  // one circle and one box
+  const circle = member.shape.kind === "circle" ? member : other;
+  const box = circle === member ? other : member;
+  if (circle.kind !== "dynamic" || box.shape.kind !== "box") {
+    return false;
+  }
+  const geometry = surfaceContactGeometry(movingCircleState(circle), {
+    pose: box.pose,
+    shape: box.shape,
+  });
+  return geometry.clearanceMeters <= CONTACT_TOLERANCE_METERS;
+}
+
+// Move every group to the substep end and place its members; refuse what groups can't do yet
+function advanceWeldClusters(
+  bodies: readonly MutableBodyState[],
+  endTimeSeconds: number,
+  context: TickContext,
+): EngineFailure | undefined {
+  if (context.weldClusters.length === 0) {
+    return undefined;
+  }
+  const welded = weldedBodyIds(context.weldClusters);
+
+  // groups feel only gravity for now
+  if (context.settings.linearDragKilogramsPerSecond !== 0) {
+    return failure(
+      "UNSUPPORTED_SCENE_FEATURE",
+      "environment.linearDragKilogramsPerSecond",
+      "Welded groups do not yet support linear drag.",
+    );
+  }
+  for (const interaction of context.interactions) {
+    if (welded.has(interaction.bodyId)) {
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        "",
+        `Welded body "${interaction.bodyId}" cannot take a force interaction yet.`,
+        interaction.bodyId,
+      );
+    }
+  }
+
+  const dynamicBodies = bodies.filter(
+    (body): body is MutableDynamicBody => body.kind === "dynamic",
+  );
+  for (const cluster of context.weldClusters) {
+    moveWeldCluster(
+      cluster,
+      endTimeSeconds,
+      context.settings.gravityMetersPerSecondSquared,
+    );
+    placeWeldMembers(cluster, dynamicBodies);
+  }
+
+  // groups don't collide yet, so stop the tick instead of passing through
+  for (const cluster of context.weldClusters) {
+    const memberIds = new Set(cluster.members.map((member) => member.bodyId));
+    for (const member of dynamicBodies) {
+      if (!memberIds.has(member.id)) {
+        continue;
+      }
+      for (const other of bodies) {
+        if (!memberIds.has(other.id) && touchesOutsideBody(member, other)) {
+          return failure(
+            "UNSUPPORTED_SCENE_FEATURE",
+            "",
+            `Welded body "${member.id}" touched "${other.id}"; welded groups do not collide yet.`,
+            member.id,
+          );
+        }
+      }
+    }
+  }
+
+  return undefined;
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
@@ -1188,12 +1405,16 @@ function advanceWorldSubstep(
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
   const handledPairs = new Set<string>();
-  context.substepStartVelocities = new Map(bodies.map((body) => [body.id, recordedVelocity(body)]));
+  context.substepStartVelocities = new Map(
+    bodies.map((body) => [body.id, recordedVelocity(body)]),
+  );
 
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
+  // welded bodies move with their group at the substep end
+  const weldedAtStart = weldedBodyIds(context.weldClusters);
   const movingBodies: MutableDynamicBody[] = [];
   for (const body of bodies) {
-    if (body.kind === "dynamic") {
+    if (body.kind === "dynamic" && !weldedAtStart.has(body.id)) {
       movingBodies.push(body);
     }
   }
@@ -1345,8 +1566,18 @@ function advanceWorldSubstep(
   const substepEndSeconds =
     tick * settings.fixedTimeStepSeconds +
     (substepIndex + 1) * internalTimeStepSeconds;
+
+  // groups move as rigid bodies to the substep end; members follow
+  const clusterFailure = advanceWeldClusters(bodies, substepEndSeconds, context);
+  if (clusterFailure !== undefined) {
+    return clusterFailure;
+  }
+
+  // bodies inside a group never touch each other as contacts
+  const weldedNow = weldedBodyIds(context.weldClusters);
+  const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
   solveAndRecordContacts(
-    findBoxContacts(bodies, settings.restitutionSpeedThresholdMetersPerSecond),
+    findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond),
     substepEndSeconds,
     context,
   );
@@ -1406,6 +1637,7 @@ export function simulateTick(
   userInteractionWorkJoules: number,
   warmStarts: ReadonlyMap<string, WarmStartImpulse>,
   collisionEnergyLosses: CollisionEnergyLosses,
+  weldClusters: WeldCluster[],
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -1437,6 +1669,9 @@ export function simulateTick(
     substepStartVelocities: new Map(),
     restitutionLossJoules: collisionEnergyLosses.restitutionLossJoules,
     frictionLossJoules: collisionEnergyLosses.frictionLossJoules,
+    weldClusters,
+    tickWelds: [],
+    weldLossJoules: collisionEnergyLosses.weldLossJoules,
   };
 
   for (
@@ -1464,8 +1699,9 @@ export function simulateTick(
       collisionEnergyLosses: {
         restitutionLossJoules: context.restitutionLossJoules,
         frictionLossJoules: context.frictionLossJoules,
-        weldLossJoules: collisionEnergyLosses.weldLossJoules,
+        weldLossJoules: context.weldLossJoules,
       },
+      welds: context.tickWelds,
     },
   };
 }

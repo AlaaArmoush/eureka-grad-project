@@ -11,6 +11,8 @@ import type {
   TargetTrigger,
   WeldOnImpactPair,
   ContactObservation,
+  WeldClusterObservation,
+  WeldObservation,
 } from "@eureka/contracts";
 
 import {
@@ -39,7 +41,7 @@ import {
   validateCommand,
   validateScene,
 } from "./validation.js";
-
+import type { WeldCluster } from "./constraints.js";
 export interface CommandAcceptance {
   readonly sequence: number;
 }
@@ -75,9 +77,14 @@ interface WorldState {
   interactions: Map<string, ForceInteraction>;
   insideTargetPairs: Set<string>;
   warmStarts: Map<string, WarmStartImpulse>; // last substep's contact pushes
+  weldClusters: WeldCluster[];
 }
 
-const NO_LOSSES: CollisionEnergyLosses = { restitutionLossJoules: 0, frictionLossJoules: 0, weldLossJoules: 0 };
+const NO_LOSSES: CollisionEnergyLosses = {
+  restitutionLossJoules: 0,
+  frictionLossJoules: 0,
+  weldLossJoules: 0,
+};
 
 interface AppliedChanges {
   readonly placed: Set<string>;
@@ -94,6 +101,8 @@ function makeSnapshot(
   fixedTimeStepSeconds: number,
   userInteractionWorkJoules: number,
   collisionEnergyLosses: CollisionEnergyLosses,
+  welds: readonly WeldObservation[],
+  weldClusters: readonly WeldCluster[],
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -214,6 +223,14 @@ function makeSnapshot(
       events: structuredClone(events),
       contacts: structuredClone(contacts),
       collisionEnergyLosses: { ...collisionEnergyLosses },
+      welds: structuredClone(welds),
+      // only the group ID and original body IDs are public
+      weldClusters: [...weldClusters]
+        .sort((left, right) => left.id.localeCompare(right.id))
+        .map((cluster): WeldClusterObservation => ({
+          id: cluster.id,
+          bodyIds: cluster.members.map((member) => member.bodyId),
+        })),
       diagnostics: [],
     },
   };
@@ -256,6 +273,7 @@ function createWorld(scene: SceneDefinition): WorldState {
     interactions: new Map(),
     insideTargetPairs: collectInsideTargetPairs(bodies, targets),
     warmStarts: new Map(),
+    weldClusters: [],
   };
 }
 
@@ -507,6 +525,7 @@ class EngineInstance implements Engine {
   #collisionEnergyLosses = NO_LOSSES;
   #currentEvents: SnapshotEvent[] = [];
   #currentContacts: ContactObservation[] = [];
+  #currentWelds: WeldObservation[] = [];
   #tick = 0;
   #nextSequence = 0;
   #disposed = false;
@@ -646,6 +665,7 @@ class EngineInstance implements Engine {
         this.#userInteractionWorkJoules,
         draft.warmStarts,
         this.#collisionEnergyLosses,
+        draft.weldClusters,
       );
 
       if (!step.ok) {
@@ -661,6 +681,8 @@ class EngineInstance implements Engine {
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         step.value.userInteractionWorkJoules,
         step.value.collisionEnergyLosses,
+        step.value.welds,
+        draft.weldClusters,
       );
 
       if (!nextSnapshot.ok) {
@@ -674,6 +696,7 @@ class EngineInstance implements Engine {
       this.#collisionEnergyLosses = step.value.collisionEnergyLosses;
       this.#currentEvents = step.value.events;
       this.#currentContacts = step.value.contacts;
+      this.#currentWelds = step.value.welds;
       this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
 
       const removedIds = applied.value;
@@ -710,6 +733,8 @@ class EngineInstance implements Engine {
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         this.#userInteractionWorkJoules,
         this.#collisionEnergyLosses,
+        this.#currentWelds,
+        this.#world.weldClusters,
       );
 
       if (!snapshot.ok) {
@@ -842,9 +867,11 @@ class EngineInstance implements Engine {
     this.#world.interactions.clear();
     this.#world.insideTargetPairs.clear();
     this.#world.warmStarts.clear();
+    this.#world.weldClusters = [];
     this.#acceptedCommandIds.clear();
     this.#currentEvents = [];
     this.#currentContacts = [];
+    this.#currentWelds = [];
     this.#borrowedSnapshot = undefined;
 
     return { ok: true };
@@ -854,6 +881,7 @@ class EngineInstance implements Engine {
     this.#world = createWorld(this.#scene);
     this.#currentEvents = [];
     this.#currentContacts = [];
+    this.#currentWelds = [];
     this.#tick = 0;
     this.#nextSequence = 0;
     this.#pendingCommands = [];
@@ -873,6 +901,7 @@ class EngineInstance implements Engine {
       interactions: new Map(this.#world.interactions),
       insideTargetPairs: new Set(this.#world.insideTargetPairs),
       warmStarts: new Map(this.#world.warmStarts),
+      weldClusters: structuredClone(this.#world.weldClusters),
     };
   }
 
@@ -906,6 +935,8 @@ class EngineInstance implements Engine {
       ),
       restitutionSpeedThresholdMetersPerSecond:
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
+      // Explicit sticky pairs only
+      weldOnImpactPairs: world.weldOnImpactPairs,
     };
   }
 
