@@ -1,4 +1,4 @@
-import type { Body, DynamicCircleBody, SceneDefinition, Snapshot, SnapshotEvent, StaticBody, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, SnapshotEvent, StaticBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 
 import {
   Application,
@@ -7,6 +7,7 @@ import {
   Graphics,
   TilingSprite,
   type Texture,
+  type Text,
   type FederatedPointerEvent,
 } from "pixi.js";
 import {
@@ -19,7 +20,7 @@ import {
 import { CAMERA_ZOOM, labStore } from "./store.js";
 import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
-import { createNotebookGrid } from "./sketchbook.js";
+import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -35,6 +36,7 @@ export const VELOCITY_ARROW_SCALE = {
   pixelsPerMeterPerSecond: 6,
   minimumLengthPixels: 24,
   maximumLengthPixels: 144,
+  pixelsPerNewtonSecond: 6,
 } as const;
 
 // Used only when there is no ground below the ball to land on.
@@ -266,6 +268,15 @@ export function mountLabRenderer(
   launchGraphic.eventMode = "none";
   const pullGraphic = new Graphics({ label: "pointer-pull-spring" });
   pullGraphic.eventMode = "none";
+  const vectorOverlay = new Container({ eventMode: "none" });
+  const vectorGraphic = new Graphics();
+  const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
+  const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
+  const spinLabel = notebookLabel("", sceneColors.velocity, 14);
+  const normalLabel = notebookLabel("", sceneColors.normal, 14);
+  const centerOfMassLabel = notebookLabel("", sceneColors.ink, 14);
+  vectorOverlay.addChild(vectorGraphic, velocityLabel, momentumLabel, spinLabel, normalLabel, centerOfMassLabel);
+  let centerOfMassPath: Vector2[] = [];
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
   let pullState: PullState | null = null;
@@ -284,9 +295,8 @@ export function mountLabRenderer(
   const notebook = createNotebookGrid();
   let paperTexture: Texture | undefined;
   let paper: TilingSprite | undefined;
-  const resizeObserver = new ResizeObserver(() => {
-    if (initialized && !disposed) requestRender();
-  });
+  // Draw before paint so a resized canvas is never shown blank.
+  const resizeObserver = new ResizeObserver(() => drawFrame());
 
   function getViewport(): ViewportTransform {
     const editorState = labStore.getState();
@@ -565,6 +575,7 @@ export function mountLabRenderer(
     velocityGraphic.clear();
     horizontalVelocityGraphic.clear();
     verticalVelocityGraphic.clear();
+    velocityLabel.visible = false;
 
     if (selectedProjectile === undefined || (!velocityGraphic.visible && !horizontalVelocityGraphic.visible)) {
       return;
@@ -619,6 +630,7 @@ export function mountLabRenderer(
 
     if (velocityGraphic.visible) {
       drawVelocityArrow(velocityGraphic, start, tip, 1.8);
+      showLabel(velocityLabel, `v ${speedMetersPerSecond.toFixed(2)} m/s`, tip);
     }
   }
 
@@ -672,6 +684,100 @@ export function mountLabRenderer(
     }
   }
 
+  function showLabel(label: Text, text: string, at: Vector2, below = false): void {
+    label.text = text;
+    label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
+    label.visible = true;
+  }
+
+  // Undefined with fewer than two moving bodies.
+  function centerOfMassMeters(snapshot: Snapshot): Vector2 | undefined {
+    let mass = 0;
+    let x = 0;
+    let y = 0;
+    let count = 0;
+
+    for (const body of currentScene.bodies) {
+      const position = snapshot.bodies.find((state) => state.id === body.id)?.pose.positionMeters;
+
+      if (body.kind !== "dynamic" || position === undefined) {
+        continue;
+      }
+
+      mass += body.massKilograms;
+      x += body.massKilograms * position.x;
+      y += body.massKilograms * position.y;
+      count += 1;
+    }
+
+    return count < 2 ? undefined : { x: x / mass, y: y / mass };
+  }
+
+  function redrawVectorOverlay(viewport: ViewportTransform): void {
+    const { selectedEntityId, overlayVisibility, inspectedContact } = labStore.getState();
+    vectorGraphic.clear();
+
+    for (const label of [momentumLabel, spinLabel, normalLabel, centerOfMassLabel]) {
+      label.visible = false;
+    }
+
+    const selected = shownScene().bodies.find((body): body is DynamicBody => body.id === selectedEntityId && body.kind === "dynamic");
+    const motion = previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selectedEntityId);
+
+    if (selected !== undefined && motion !== undefined) {
+      const start = worldToScreen(motion.pose.positionMeters, viewport);
+      const velocity = motion.velocity.linearMetersPerSecond;
+      const momentum = { x: selected.massKilograms * velocity.x, y: selected.massKilograms * velocity.y };
+      const size = Math.hypot(momentum.x, momentum.y);
+
+      if (overlayVisibility.momentum && size > 0) {
+        const length = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, size * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond));
+        const tip = { x: start.x + momentum.x / size * length, y: start.y - momentum.y / size * length };
+        drawVelocityArrow(vectorGraphic, start, tip, 4, sceneColors.momentum);
+        showLabel(momentumLabel, `p ${size.toFixed(2)} kg·m/s`, tip, true);
+      }
+
+      const spin = motion.velocity.angularRadiansPerSecond;
+
+      if (overlayVisibility.velocity && spin !== 0) {
+        const shape = selected.shape;
+        const radius = (shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2) * viewport.pixelsPerMeter + 8;
+        // Screen y points down, so anticlockwise (positive) spin decreases the screen angle.
+        const turn = spin > 0 ? -1 : 1;
+        const from = -Math.PI / 4;
+        const to = from + turn * 1.5 * Math.PI;
+        const end = { x: start.x + radius * Math.cos(to), y: start.y + radius * Math.sin(to) };
+        const tail = { x: end.x + turn * 12 * Math.sin(to), y: end.y - turn * 12 * Math.cos(to) };
+        vectorGraphic.moveTo(start.x + radius * Math.cos(from), start.y + radius * Math.sin(from)).arc(start.x, start.y, radius, from, to, spin > 0).stroke({ color: sceneColors.velocity, width: 1.5 });
+        drawVelocityArrow(vectorGraphic, tail, end, 1.5);
+        showLabel(spinLabel, `ω ${spin.toFixed(2)} rad/s`, end);
+      }
+    }
+
+    if (inspectedContact !== null) {
+      const point = worldToScreen(inspectedContact.pointMeters, viewport);
+      const tip = { x: point.x + inspectedContact.normal.x * 40, y: point.y - inspectedContact.normal.y * 40 };
+      vectorGraphic.circle(point.x, point.y, 5).stroke({ color: sceneColors.normal, width: 2 });
+      drawVelocityArrow(vectorGraphic, point, tip, 1.5, sceneColors.normal);
+      showLabel(normalLabel, "n", tip);
+    }
+
+    const [first, ...rest] = overlayVisibility.centerOfMass ? centerOfMassPath.map((point) => worldToScreen(point, viewport)) : [];
+
+    if (first !== undefined) {
+      vectorGraphic.moveTo(first.x, first.y);
+
+      for (const point of rest) {
+        vectorGraphic.lineTo(point.x, point.y);
+      }
+
+      vectorGraphic.stroke({ color: sceneColors.ink, width: 1, alpha: 0.6 });
+      const now = rest.at(-1) ?? first;
+      vectorGraphic.circle(now.x, now.y, 6).moveTo(now.x - 6, now.y).lineTo(now.x + 6, now.y).moveTo(now.x, now.y - 6).lineTo(now.x, now.y + 6).stroke({ color: sceneColors.ink, width: 1.5 });
+      showLabel(centerOfMassLabel, "CoM", now);
+    }
+  }
+
   function requestRender(): void {
     if (renderFrame !== null || !initialized || disposed) {
       return;
@@ -704,13 +810,13 @@ export function mountLabRenderer(
       backgroundHeight = height;
     }
 
-    const editorState = labStore.getState();
+    let editorState = labStore.getState();
 
     // A loaded demonstration waits for the actual visible canvas dimensions.
     if (editorState.pendingCameraView !== null) {
       const camera = fitCameraView(editorState.pendingCameraView, width, height);
       editorState.setCamera(camera.centerWorldMeters, camera.pixelsPerMeter);
-      return;
+      editorState = labStore.getState();
     }
 
     // Fit the first scene, a newly loaded scene, or a still-fitted view whose canvas changed size.
@@ -722,7 +828,7 @@ export function mountLabRenderer(
     if (!editorState.cameraInitialized || fitPending || (resized && stillFitted)) {
       fitPending = false;
       fitScene();
-      return;
+      editorState = labStore.getState();
     }
 
     // Apply editor choices without changing the physical snapshot.
@@ -752,6 +858,7 @@ export function mountLabRenderer(
     redrawSelectedPrediction(viewport, selectedProjectile);
     redrawLaunchArrows(viewport, editorState.selectedEntityId, editorState.overlayVisibility.velocity);
     redrawPull(viewport);
+    redrawVectorOverlay(viewport);
 
     for (const item of renderItems.values()) {
       item.graphic.cursor = editorState.activeTool.kind === "select" && panState === null ? "pointer" : toolCursor;
@@ -788,9 +895,19 @@ export function mountLabRenderer(
 
     if (latestTrailTick === null) {
       trailStartTick = snapshot.tick;
+      centerOfMassPath = [];
     }
 
     latestTrailTick = snapshot.tick;
+    const centerOfMass = centerOfMassMeters(snapshot);
+
+    if (centerOfMass !== undefined) {
+      centerOfMassPath.push(centerOfMass);
+    }
+
+    if (centerOfMassPath.length > MAXIMUM_TRAIL_SAMPLES) {
+      centerOfMassPath.shift();
+    }
     trailsDirty = true;
     const firstTick = firstKeptTick();
     const ballIds = new Set(currentScene.bodies.filter((body) => body.kind === "dynamic").map((body) => body.id));
@@ -1325,7 +1442,7 @@ export function mountLabRenderer(
     // Paths stay behind bodies; arrows and the pull line go above them.
     application.stage.addChild(
       trailGraphic, challengePathGraphic, predictionGraphic, launchGraphic,
-      horizontalVelocityGraphic, verticalVelocityGraphic, velocityGraphic, pullGraphic,
+      horizontalVelocityGraphic, verticalVelocityGraphic, vectorOverlay, velocityGraphic, pullGraphic,
     );
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -1425,7 +1542,8 @@ export function mountLabRenderer(
         state.selectedEntityId !== previousState.selectedEntityId ||
         state.activeTool !== previousState.activeTool ||
         state.overlayVisibility !== previousState.overlayVisibility ||
-        state.challengeOverlay !== previousState.challengeOverlay
+        state.challengeOverlay !== previousState.challengeOverlay ||
+        state.inspectedContact !== previousState.inspectedContact
       ) {
         // The new tool's cursor must show immediately.
         if (state.activeTool !== previousState.activeTool) {
@@ -1437,6 +1555,7 @@ export function mountLabRenderer(
       }
     });
     updateSnapshot(currentSnapshot);
+    drawFrame();
   };
 
   void initialize().catch((error: unknown) => {
@@ -1481,6 +1600,7 @@ export function mountLabRenderer(
       challengePathGraphic.destroy();
       launchGraphic.destroy();
       pullGraphic.destroy();
+      vectorOverlay.destroy(ITEM_DESTROY_OPTIONS);
       notebook.root.destroy({ children: true });
     }
 

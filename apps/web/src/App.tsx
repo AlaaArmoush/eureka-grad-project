@@ -1,5 +1,4 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
-// Supply the lab's starting 20 m/s, 30° projectile scene.
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import type { MoveEntityRequest, PlacementRequest } from "./lab/authoring";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
@@ -7,9 +6,7 @@ import {
   Atom,
   Moon,
   Sun,
-  Activity,
   ArrowLeft,
-  ChevronDown,
   ChevronRight,
   Layers,
   BookOpen,
@@ -42,7 +39,8 @@ import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
 import { SceneOutline } from "./lab/SceneOutline.js";
-import { ObservationNotebook } from "./lab/ObservationNotebook.js";
+import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
+import type { RecordedCollision } from "./lab/collision-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -168,12 +166,13 @@ export function App() {
     : demonstrationCatalogue.catalogue.demonstrations.find((demonstration) => demonstration.id === activeDemonstration.groupId)?.title ?? null;
   const [sceneOutlineOpen, setSceneOutlineOpen] = useState(() => window.matchMedia("(min-width: 1101px)").matches);
   const [inspectorOpen, setInspectorOpen] = useState(() => window.matchMedia("(min-width: 901px)").matches);
-  const [measurementsOpen, setMeasurementsOpen] = useState(true);
   const [navigationOpen, setNavigationOpen] = useState(() => window.matchMedia("(min-width: 1280px)").matches);
   const [dockTab, setDockTab] = useState<"scene" | "objects">("scene");
   const outlineToggleRef = useRef<HTMLButtonElement>(null);
   const inspectorToggleRef = useRef<HTMLButtonElement>(null);
   const viewportRef = useRef<HTMLDivElement>(null);
+  // Where the editor sat before expanding, so it can grow from that spot.
+  const expandFromRef = useRef<DOMRect | null>(null);
   const labHeadingRef = useRef<HTMLHeadingElement>(null);
   const previousPageRef = useRef<WorkspacePage>(activePage);
   const [viewportExpanded, setViewportExpanded] = useState(false);
@@ -224,6 +223,7 @@ export function App() {
       if (document.fullscreenElement === viewport) {
         await document.exitFullscreen();
       } else {
+        expandFromRef.current = viewport.getBoundingClientRect();
         await viewport.requestFullscreen();
       }
     } catch {
@@ -233,87 +233,24 @@ export function App() {
 
   useEffect(() => {
     function handleFullscreenChange(): void {
-      setViewportExpanded(viewportRef.current !== null && document.fullscreenElement === viewportRef.current);
+      const viewport = viewportRef.current;
+      const expanded = viewport !== null && document.fullscreenElement === viewport;
+      setViewportExpanded(expanded);
       setViewportError(null);
+
+      const from = expandFromRef.current;
+      expandFromRef.current = null;
+
+      // Reveal the full-size editor outward from where it sat; exiting needs no animation.
+      if (expanded && from !== null && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+        const to = viewport.getBoundingClientRect();
+        const inset = [from.top - to.top, to.right - from.right, to.bottom - from.bottom, from.left - to.left].map((side) => `${Math.max(0, side)}px`).join(" ");
+        viewport.animate([{ clipPath: `inset(${inset} round 12px)` }, { clipPath: "inset(0 round 0)" }], { duration: 320, easing: "cubic-bezier(.2, .7, .2, 1)" });
+      }
     }
     document.addEventListener("fullscreenchange", handleFullscreenChange);
     return () => document.removeEventListener("fullscreenchange", handleFullscreenChange);
   }, []);
-
-  // Fill the available desktop space while keeping the complete measurement panel visible.
-  useLayoutEffect(() => {
-    const layout = viewportRef.current;
-
-    if (layout === null || activePage !== "laboratory") {
-      return;
-    }
-
-    const canvasPage = layout.querySelector<HTMLElement>(".canvas-page");
-    const canvasFrame = layout.querySelector<HTMLElement>(".canvas");
-    const measurements = layout.querySelector<HTMLElement>(".measurement-dock");
-
-    if (canvasPage === null || canvasFrame === null || measurements === null) {
-      return;
-    }
-
-    let pendingFrame: number | null = null;
-
-    const sizeCanvas = (): void => {
-      // Mobile and expanded-editor modes retain their dedicated CSS layouts.
-      if (window.matchMedia("(max-width: 700px)").matches || document.fullscreenElement === layout) {
-        layout.style.removeProperty("--canvas-height");
-        layout.style.removeProperty("--scene-dock-height");
-        return;
-      }
-
-      const canvasBounds = canvasPage.getBoundingClientRect();
-      const belowCanvas = measurements.getBoundingClientRect().bottom - canvasBounds.bottom;
-      const canvasTop = canvasBounds.top + window.scrollY;
-      const availableHeight = document.documentElement.clientHeight - canvasTop - belowCanvas - 12;
-      const height = `${Math.max(160, Math.min(1000, Math.floor(availableHeight)))}px`;
-
-      if (layout.style.getPropertyValue("--canvas-height") !== height) {
-        layout.style.setProperty("--canvas-height", height);
-      }
-
-      // Align the scene dock to the canvas frame rather than an estimated toolbar height.
-      const dockHeight = `${Math.ceil(canvasFrame.getBoundingClientRect().bottom - layout.getBoundingClientRect().top)}px`;
-
-      if (layout.style.getPropertyValue("--scene-dock-height") !== dockHeight) {
-        layout.style.setProperty("--scene-dock-height", dockHeight);
-      }
-    };
-
-    // Coalesce layout notifications and avoid writing sizes inside an observer callback.
-    function scheduleSizing(): void {
-      if (pendingFrame !== null) {
-        return;
-      }
-
-      pendingFrame = window.requestAnimationFrame(() => {
-        pendingFrame = null;
-        sizeCanvas();
-      });
-    }
-
-    const observer = new ResizeObserver(scheduleSizing);
-    observer.observe(layout);
-    observer.observe(measurements);
-    window.addEventListener("resize", scheduleSizing);
-    document.addEventListener("fullscreenchange", scheduleSizing);
-    sizeCanvas();
-
-    return () => {
-      observer.disconnect();
-      window.removeEventListener("resize", scheduleSizing);
-      document.removeEventListener("fullscreenchange", scheduleSizing);
-      if (pendingFrame !== null) {
-        window.cancelAnimationFrame(pendingFrame);
-      }
-      layout.style.removeProperty("--canvas-height");
-      layout.style.removeProperty("--scene-dock-height");
-    };
-  }, [activePage]);
 
   const selectedEntityId = useStore(
     labStore,
@@ -325,6 +262,7 @@ export function App() {
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
   // The current run's events; changes only when an event arrives or Reset clears them.
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
+  const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [labError, setLabError] = useState<string | null>(null);
 
   // Any mounted controller can run its scene on the real engine.
@@ -406,7 +344,7 @@ export function App() {
       activeTool: { kind: "select" },
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
-      overlayVisibility: { ...loaded.overlays },
+      overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
       fieldGuide: null,
     });
 
@@ -737,103 +675,105 @@ export function App() {
           {/* The breadcrumb already names the page; this heading is for screen readers and focus after navigation. */}
           <h1 ref={labHeadingRef} tabIndex={-1} className="visually-hidden">Physics lab</h1>
           <div ref={viewportRef} className={`lab-layout${sceneOutlineOpen ? " scene-open" : ""}${inspectorOpen ? "" : " inspector-closed"}`}>
-            <aside id="editor-panels" className="scene-dock" aria-label="Scene and object library" hidden={!sceneOutlineOpen}>
-              <div className="scene-dock-tabs" aria-label="Editor panels">
-                <button type="button" aria-pressed={dockTab === "scene"} onClick={() => setDockTab("scene")}><Layers size={13} />Scene</button>
-                <button type="button" aria-pressed={dockTab === "objects"} onClick={() => setDockTab("objects")}><Plus size={14} />Objects</button>
-                <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
-              </div>
-              <div className="scene-content" hidden={dockTab !== "scene"}>
-                {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityId={selectedEntityId} onClose={closeSceneOutline} />}
-                <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
-              </div>
-              <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
-            </aside>
-            <div className="workbench-column">
-              <div className="playback-bar">
-                <div className="transport-controls">
-                  <span className="playback-action" title={playbackState?.playing ? "Pause (Space)" : "Run (Space)"}>
-                    <button
-                      className={`run-button${playbackState?.playing ? " is-running" : ""}`}
-                      aria-label={playbackState?.playing ? "Pause" : "Play"} type="button"
-                      disabled={playbackState?.playing !== true && !playbackReady}
-                      onClick={() => handlePlaybackAction(playbackState?.playing ? "pause" : "play")}
-                    >
-                      {playbackState?.playing ? <Pause size={14} /> : <Play size={14} />}<span>{playbackState?.playing ? "Pause" : "Run"}</span>
-                    </button>
-                  </span>
-                  <span className="playback-action" title="Step one tick (.)">
-                    <button
-                      aria-label="Step" type="button"
-                      disabled={!playbackReady || playbackState?.playing === true}
-                      onClick={() => handlePlaybackAction("stepOnce")}
-                    >
-                      <StepForward size={14} />
-                    </button>
-                  </span>
-                  <span className="playback-action" title="Reset (R)">
-                    <button
-                      aria-label="Reset" type="button"
+            {/* Scene, canvas and inspector share one row of the same height. */}
+            <div className="lab-top">
+              <aside id="editor-panels" className="scene-dock" aria-label="Scene and object library" hidden={!sceneOutlineOpen}>
+                <div className="scene-dock-tabs" aria-label="Editor panels">
+                  <button type="button" aria-pressed={dockTab === "scene"} onClick={() => setDockTab("scene")}><Layers size={13} />Scene</button>
+                  <button type="button" aria-pressed={dockTab === "objects"} onClick={() => setDockTab("objects")}><Plus size={14} />Objects</button>
+                  <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
+                </div>
+                <div className="scene-content" hidden={dockTab !== "scene"}>
+                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityId={selectedEntityId} onClose={closeSceneOutline} />}
+                  <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
+                </div>
+                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
+              </aside>
+              <div className="workbench-column">
+                <div className="playback-bar">
+                  <div className="transport-controls">
+                    <span className="playback-action" title={playbackState?.playing ? "Pause (Space)" : "Run (Space)"}>
+                      <button
+                        className={`run-button${playbackState?.playing ? " is-running" : ""}`}
+                        aria-label={playbackState?.playing ? "Pause" : "Play"} type="button"
+                        disabled={playbackState?.playing !== true && !playbackReady}
+                        onClick={() => handlePlaybackAction(playbackState?.playing ? "pause" : "play")}
+                      >
+                        {playbackState?.playing ? <Pause size={14} /> : <Play size={14} />}<span>{playbackState?.playing ? "Pause" : "Run"}</span>
+                      </button>
+                    </span>
+                    <span className="playback-action" title="Step one tick (.)">
+                      <button
+                        aria-label="Step" type="button"
+                        disabled={!playbackReady || playbackState?.playing === true}
+                        onClick={() => handlePlaybackAction("stepOnce")}
+                      >
+                        <StepForward size={14} />
+                      </button>
+                    </span>
+                    <span className="playback-action" title="Reset (R)">
+                      <button
+                        aria-label="Reset" type="button"
+                        disabled={playbackState === null}
+                        onClick={() => handlePlaybackAction("reset")}
+                      >
+                        <RotateCcw size={14} />
+                      </button>
+                    </span>
+                    <span className="transport-divider" />
+                    <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
+                    <select
+                      id="simulation-speed" name="speed"
+                      value={playbackState?.speed ?? 1}
                       disabled={playbackState === null}
-                      onClick={() => handlePlaybackAction("reset")}
+                      onChange={(event) => handleSpeedChange(event.currentTarget.value)}
                     >
-                      <RotateCcw size={14} />
-                    </button>
+                      {PLAYBACK_SPEEDS.map((speed) => (
+                        <option key={speed} value={speed}>{speed}×</option>
+                      ))}
+                    </select>
+                  </div>
+                  <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status">
+                    <span className="status-dot" />
+                    {playbackState === null
+                      ? "Unavailable"
+                      : playbackState.playing
+                        ? "Running"
+                        : displayedSnapshot.tick === 0 ? "Ready" : "Paused"}
                   </span>
-                  <span className="transport-divider" />
-                  <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
-                  <select
-                    id="simulation-speed" name="speed"
-                    value={playbackState?.speed ?? 1}
-                    disabled={playbackState === null}
-                    onChange={(event) => handleSpeedChange(event.currentTarget.value)}
-                  >
-                    {PLAYBACK_SPEEDS.map((speed) => (
-                      <option key={speed} value={speed}>{speed}×</option>
-                    ))}
-                  </select>
+                  {playbackState?.unableToMaintainRealTimeSpeed && (
+                    <span role="status">Unable to maintain real-time speed.</span>
+                  )}
+                  <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
+                  <div className="viewport-actions">
+                    <button className="tool-btn add-object-toolbar" type="button" onClick={openObjectLibrary}><Plus size={14} />Add</button>
+                    <button
+                      ref={outlineToggleRef}
+                      className="tool-btn"
+                      type="button"
+                      aria-label="Scene"
+                      title="Scene objects"
+                      aria-expanded={sceneOutlineOpen}
+                      aria-controls="editor-panels"
+                      onClick={toggleSceneOutline}
+                    >
+                      <PanelLeft size={14} /><span className="tool-label">Scene</span>
+                    </button>
+                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" title="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
+                    <button
+                      className="tool-btn"
+                      type="button"
+                      aria-label={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
+                      title={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
+                      disabled={!document.fullscreenEnabled}
+                      onClick={() => { void toggleViewportSize(); }}
+                    >
+                      {viewportExpanded ? <Shrink size={14} /> : <Expand size={14} />}
+                    </button>
+                  </div>
                 </div>
-                <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status">
-                  <span className="status-dot" />
-                  {playbackState === null
-                    ? "Unavailable"
-                    : playbackState.playing
-                      ? "Running"
-                      : displayedSnapshot.tick === 0 ? "Ready" : "Paused"}
-                </span>
-                {playbackState?.unableToMaintainRealTimeSpeed && (
-                  <span role="status">Unable to maintain real-time speed.</span>
-                )}
-                <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
-                <div className="viewport-actions">
-                  <button className="tool-btn add-object-toolbar" type="button" onClick={openObjectLibrary}><Plus size={14} />Add</button>
-                  <button
-                    ref={outlineToggleRef}
-                    className="tool-btn"
-                    type="button"
-                    aria-label="Scene"
-                    title="Scene objects"
-                    aria-expanded={sceneOutlineOpen}
-                    aria-controls="editor-panels"
-                    onClick={toggleSceneOutline}
-                  >
-                    <PanelLeft size={14} /><span className="tool-label">Scene</span>
-                  </button>
-                  <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" title="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
-                  <button
-                    className="tool-btn"
-                    type="button"
-                    aria-label={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
-                    title={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
-                    disabled={!document.fullscreenEnabled}
-                    onClick={() => { void toggleViewportSize(); }}
-                  >
-                    {viewportExpanded ? <Shrink size={14} /> : <Expand size={14} />}
-                  </button>
-                </div>
-              </div>
-              <section className="canvas" aria-label="Scene viewport">
-                <div className="canvas-workbench">
+                {/* The canvas takes all the height the playback bar and the measurement drawer leave. */}
+                <section className="canvas" aria-label="Scene viewport">
                   <div className="canvas-page">
                     <div className="canvas-heading">
                       <CanvasTools />
@@ -841,7 +781,7 @@ export function App() {
                     <LabCanvas
                       source={labSource}
                       onSceneView={handleSceneView}
-                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents}
+                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions}
                       onPlaybackChange={setPlaybackState}
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
@@ -874,18 +814,16 @@ export function App() {
                       </div>
                     )}
                   </div>
-                </div>
-              </section>
-              <section className="measurement-dock" aria-label="Measurement dock">
-                <button className="measurement-toggle" type="button" aria-expanded={measurementsOpen} aria-controls="measurement-content" onClick={() => setMeasurementsOpen((open) => !open)}><Activity size={15} /><span>Measurements & events</span><ChevronDown size={14} /></button>
-                <div id="measurement-content" className="measurement-content" hidden={!measurementsOpen}><ObservationNotebook key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} /></div>
-              </section>
+                </section>
+              </div>
+              <div id="inspector-dock" className="inspector-dock" hidden={!inspectorOpen}>
+                {challenge.session === null
+                  ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} displayedSnapshot={displayedSnapshot} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} playing={playbackState?.playing ?? false} />
+                  : <ChallengePanel session={challenge.session} playing={playbackState?.playing ?? false} canLaunch={playbackState !== null} onSetValue={challenge.setValue} onLaunch={() => handlePlaybackAction("play")} onRetry={challenge.retry} onShowSample={challenge.showSample} onExit={challenge.end} />}
+              </div>
             </div>
-            <div id="inspector-dock" className="inspector-dock" hidden={!inspectorOpen}>
-              {challenge.session === null
-                ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} displayedSnapshot={displayedSnapshot} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} playing={playbackState?.playing ?? false} />
-                : <ChallengePanel session={challenge.session} playing={playbackState?.playing ?? false} canLaunch={playbackState !== null} onSetValue={challenge.setValue} onLaunch={() => handlePlaybackAction("play")} onRetry={challenge.retry} onShowSample={challenge.showSample} onExit={challenge.end} />}
-            </div>
+            {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
+            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
       </div>

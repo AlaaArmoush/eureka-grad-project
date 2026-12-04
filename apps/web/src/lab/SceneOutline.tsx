@@ -3,7 +3,7 @@ import type { SceneDefinition } from "@eureka/contracts";
 import { Layers, Search } from "lucide-react";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
-import { ballPigment, objectColor, zoneColors } from "./materials.js";
+import { swatchColor } from "./materials.js";
 // Supplies readable object names and kinds.
 import { objectName, objectSummary } from "./lab-messages.js";
 
@@ -12,10 +12,9 @@ type SceneEntity = SceneDefinition["bodies"][number] | SceneDefinition["triggers
 // A small swatch in the object's canvas colour: a ball in its own colour, a target ring as it looks before a hit,
 // and a surface bar tilted to its angle.
 function swatchStyle(entity: SceneEntity, ballIndex: number): CSSProperties {
-  const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : objectColor(entity, 0);
   const angleDegrees = entity.kind === "static" ? -entity.pose.angleRadians * 180 / Math.PI : 0;
 
-  return { "--swatch": `#${color.toString(16).padStart(6, "0")}`, transform: angleDegrees === 0 ? undefined : `rotate(${angleDegrees}deg)` } as CSSProperties;
+  return { "--swatch": swatchColor(entity, ballIndex), transform: angleDegrees === 0 ? undefined : `rotate(${angleDegrees}deg)` } as CSSProperties;
 }
 
 // List the current scene independently of the property form and canvas lifetime.

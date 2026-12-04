@@ -101,6 +101,7 @@ export function applyValues(definition: ChallengeDefinition, values: ChallengeVa
     ...base,
     bodies,
     environment: {
+      ...base.environment,
       gravityMetersPerSecondSquared: gravityStrength === undefined ? base.environment.gravityMetersPerSecondSquared : { x: 0, y: -gravityStrength },
       linearDragKilogramsPerSecond: chosen("linearDrag", null) ?? base.environment.linearDragKilogramsPerSecond,
     },

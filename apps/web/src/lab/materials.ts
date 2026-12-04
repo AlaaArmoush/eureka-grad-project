@@ -22,6 +22,7 @@ export const sceneColors = {
   target: 0x087c56,
   reference: 0xc1402c,
   velocity: 0x2466da,
+  momentum: 0xc26a12,
   trail: 0x7751b5,
   ground: 0x207949,
   ramp: 0x965d06,
@@ -202,6 +203,12 @@ export function ballPigment(index: number): BallPigment {
 }
 
 // The colour an object is known by: its canvas caption and its swatch in the scene list.
+// An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
+export function swatchColor(entity: Body | TargetTrigger, ballIndex: number): string {
+  const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : objectColor(entity, 0);
+  return `#${color.toString(16).padStart(6, "0")}`;
+}
+
 export function objectColor(entity: Body | TargetTrigger, ballIndex: number): number {
   if (entity.kind === "target") {
     return sceneColors.target;
@@ -267,6 +274,15 @@ function paintSurface(g: Graphics, width: number, height: number, ramp: boolean,
   }
 }
 
+// A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
+function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment): void {
+  g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x7b6550, alpha: .06 });
+  g.rect(-width / 2, -height / 2, width, height).fill(pigment.fill);
+  g.rect(-width / 2, -height / 2, width, height * .3).fill({ color: pigment.light, alpha: .45 });
+  g.rect(-width / 2, height / 5, width, height * .3).fill({ color: pigment.shade, alpha: .2 });
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
+}
+
 export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT): void {
   g.clear();
   const shape = entity.shape;
@@ -278,6 +294,7 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPer
   }
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
-  if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
+  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment);
+  else if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
   else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible);
 }

@@ -8,7 +8,6 @@ import type {
   Velocity,
   Vector2,
   WeldObservation,
-  WeldOnImpactPair,
 } from "@eureka/contracts";
 import {
   createWeldCluster,
@@ -60,9 +59,9 @@ export interface StepSettings {
   readonly substepCount: number;
   readonly gravityMetersPerSecondSquared: Vector2;
   readonly linearDragKilogramsPerSecond: number;
+  readonly movingBodiesCollide: boolean; // D56
   readonly targets: readonly TargetTrigger[];
   readonly restitutionSpeedThresholdMetersPerSecond: number;
-  readonly weldOnImpactPairs: readonly WeldOnImpactPair[];
   readonly sinusoidalForces: readonly SinusoidalForceDefinition[]; // scheduled pushes
 }
 
@@ -800,6 +799,7 @@ function findEarliestWorldEvent(
   staticSurfaces: readonly MutableStaticBody[],
   handledPairs: ReadonlySet<string>,
   remainingTimeSeconds: number,
+  movingBodiesCollide: boolean,
 ): WorldEvent | undefined {
   let earliest: WorldEvent | undefined = undefined;
 
@@ -809,6 +809,10 @@ function findEarliestWorldEvent(
     if (event !== undefined && isEarlierEvent(event, earliest)) {
       earliest = event;
     }
+  }
+
+  if (!movingBodiesCollide) {
+    return earliest;
   }
 
   // every pair of balls, once each.
@@ -1010,12 +1014,8 @@ function shouldWeld(
   contact: SolverContact,
   context: TickContext,
 ): boolean {
-  const listed = context.settings.weldOnImpactPairs.some(
-    (pair) =>
-      (pair.bodyAId === bodyA.id && pair.bodyBId === bodyB.id) ||
-      (pair.bodyAId === bodyB.id && pair.bodyBId === bodyA.id),
-  );
-  if (!listed) {
+  // D54: either sticky material welds.
+  if (bodyA.material.sticky !== true && bodyB.material.sticky !== true) {
     return false;
   }
 
@@ -1207,6 +1207,7 @@ function findTouchingCirclePairs(
 function findBoxContacts(
   bodies: readonly MutableBodyState[],
   restitutionSpeedThreshold: number,
+  movingBodiesCollide: boolean,
 ): SolverContact[] {
   const contacts: SolverContact[] = [];
 
@@ -1229,6 +1230,9 @@ function findBoxContacts(
       const secondIsMovingBox =
         second.kind === "dynamic" && second.shape.kind === "box";
       if (!firstIsMovingBox && !secondIsMovingBox) {
+        continue;
+      }
+      if (!movingBodiesCollide && first.kind === "dynamic" && second.kind === "dynamic") {
         continue;
       }
 
@@ -1508,6 +1512,7 @@ function advanceWorldSubstep(
       staticSurfaces,
       handledPairs,
       remainingTimeSeconds,
+      settings.movingBodiesCollide,
     );
 
     // Safety cap: a body already in 8 hits this substep must not take another one.
@@ -1653,6 +1658,7 @@ function advanceWorldSubstep(
     findBoxContacts(
       freeBodies,
       settings.restitutionSpeedThresholdMetersPerSecond,
+      settings.movingBodiesCollide,
     ),
     substepEndSeconds,
     context,

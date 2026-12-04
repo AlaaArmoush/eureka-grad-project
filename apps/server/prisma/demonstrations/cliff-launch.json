@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cliff-launch",
-  "revision": 2,
+  "revision": 3,
   "topic": "projectiles",
   "order": 3,
   "title": "Off a cliff",
@@ -64,6 +64,7 @@
     },
     "gravityStrengthMetersPerSecondSquared": 9.81,
     "linearDragKilogramsPerSecond": 0,
+    "movingBodiesCollide": false,
     "bodies": [
       {
         "kind": "static",

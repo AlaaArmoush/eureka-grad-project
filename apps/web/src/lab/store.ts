@@ -1,5 +1,4 @@
-// Supplies the portable camera-center coordinate.
-import type { ChallengeZone, Vector2 } from "@eureka/contracts";
+import type { ChallengeZone, ContactObservation, Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 
 // Supplies a framework-independent editor store.
@@ -22,6 +21,8 @@ export interface OverlayVisibility {
   readonly events: boolean;
   readonly grid: boolean;
   readonly labels: boolean;
+  readonly momentum: boolean;
+  readonly centerOfMass: boolean;
 }
 
 // A target object used as a challenge zone, and where the current attempt stands with it: red until reached, green once reached, amber when too close to call.
@@ -55,6 +56,7 @@ export interface LabEditorState {
   fitCamera(): void;
   readonly selectedEntityId: string | null;
   readonly selectionNotice: string | null;
+  readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
   readonly inspectorTab: InspectorTab;
   setInspectorTab(tab: InspectorTab): void;
@@ -92,6 +94,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectionNotice: null,
+  inspectedContact: null,
   inspectorTab: "environment",
   setInspectorTab: (inspectorTab) => {
     set({ inspectorTab });
@@ -108,6 +111,8 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     events: true,
     grid: true,
     labels: false,
+    momentum: false,
+    centerOfMass: false
   },
 
   challengeOverlay: { zones: [], live: [], ghosts: [] },

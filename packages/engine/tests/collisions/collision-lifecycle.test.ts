@@ -103,8 +103,8 @@ const receiverStartXMeters = 1.05;
 // Build a pair that welds during the second tick.
 function makeStickyHistoryScene(): SceneDefinition {
   const circles = [
-    { id: "striker", x: 0, velocityX: 2 },
-    { id: "receiver", x: receiverStartXMeters, velocityX: 0 },
+    { id: "striker", x: 0, velocityX: 2, sticky: true },
+    { id: "receiver", x: receiverStartXMeters, velocityX: 0, sticky: false },
   ];
 
   return {
@@ -122,19 +122,18 @@ function makeStickyHistoryScene(): SceneDefinition {
       gravityMetersPerSecondSquared: { x: 0, y: 0 },
       linearDragKilogramsPerSecond: 0,
     },
-    bodies: circles.map<DynamicCircleBody>(({ id, x, velocityX }) => ({
+    bodies: circles.map<DynamicCircleBody>(({ id, x, velocityX, sticky }) => ({
       id,
       kind: "dynamic",
       shape: { kind: "circle", radiusMeters: 0.5 },
       massKilograms: 1,
-      material: { restitution: 0 },
+      material: { restitution: 0, sticky },
       pose: { positionMeters: { x, y: 0 }, angleRadians: 0 },
       velocity: {
         linearMetersPerSecond: { x: velocityX, y: 0 },
         angularRadiansPerSecond: 0,
       },
     })),
-    weldOnImpactPairs: [{ bodyAId: "receiver", bodyBId: "striker" }],
     triggers: [],
   };
 }

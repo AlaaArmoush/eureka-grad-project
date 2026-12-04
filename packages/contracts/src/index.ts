@@ -21,11 +21,9 @@ export interface Material {
 
   // Resistance during sliding
   readonly kineticFrictionCoefficient?: number;
-}
-// If the bodies stay together after collision
-export interface WeldOnImpactPair {
-  readonly bodyAId: string;
-  readonly bodyBId: string;
+
+  // A contact welds if either body is sticky; missing means false.
+  readonly sticky?: boolean;
 }
 export interface CircleShape {
   readonly kind: "circle";
@@ -112,10 +110,10 @@ export interface SceneDefinition {
   readonly environment: {
     readonly gravityMetersPerSecondSquared: Vector2;
     readonly linearDragKilogramsPerSecond: number;
+    // D56: false = moving bodies pass through each other (overlaid trials); missing = true. Not for mutual-force scenes.
+    readonly movingBodiesCollide?: boolean;
   };
   readonly bodies: readonly Body[];
-  // nothing means no pairs are configured to weld on impact
-  readonly weldOnImpactPairs?: readonly WeldOnImpactPair[];
   readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
   readonly triggers: readonly TargetTrigger[];
 }
@@ -530,20 +528,23 @@ export type DemonstrationBody =
     readonly id: string;
     readonly widthMeters: DemonstrationNumber;
     readonly heightMeters: DemonstrationNumber;
-    readonly restitution: number;
+    readonly restitution: DemonstrationNumber;
     readonly positionMeters: DemonstrationVector;
     readonly angleDegrees: DemonstrationNumber;
   }
-  | {
-    readonly kind: "dynamic";
-    readonly id: string;
-    readonly radiusMeters: DemonstrationNumber;
-    readonly massKilograms: DemonstrationNumber;
-    readonly restitution: number;
-    readonly positionMeters: DemonstrationVector;
-    readonly launchSpeedMetersPerSecond: DemonstrationNumber;
-    readonly launchAngleDegrees: DemonstrationNumber;
-  };
+  | ({ readonly kind: "dynamic"; readonly radiusMeters: DemonstrationNumber } & DemonstrationMovingBody)
+  | ({ readonly kind: "movingBox"; readonly widthMeters: DemonstrationNumber; readonly heightMeters: DemonstrationNumber } & DemonstrationMovingBody);
+
+interface DemonstrationMovingBody {
+  readonly id: string;
+  readonly massKilograms: DemonstrationNumber;
+  readonly restitution: DemonstrationNumber;
+  // Non-zero means sticky.
+  readonly sticky?: DemonstrationNumber;
+  readonly positionMeters: DemonstrationVector;
+  readonly launchSpeedMetersPerSecond: DemonstrationNumber;
+  readonly launchAngleDegrees: DemonstrationNumber;
+}
 
 // The scene a demonstration builds for one choice of settings. No scene list is stored; each setup is built when asked for.
 export interface DemonstrationSceneTemplate {
@@ -554,6 +555,8 @@ export interface DemonstrationSceneTemplate {
   // Gravity points straight down with this strength.
   readonly gravityStrengthMetersPerSecondSquared: DemonstrationNumber;
   readonly linearDragKilogramsPerSecond: DemonstrationNumber;
+  // Copied to environment.movingBodiesCollide (D56).
+  readonly movingBodiesCollide?: boolean;
   readonly bodies: readonly DemonstrationBody[];
 }
 
@@ -561,7 +564,8 @@ export interface DemonstrationSceneTemplate {
 // level: R = v²·sin(2θ)/g and peak = (v·sinθ)²/(2g). fall: launched horizontally from heightMeters, R = v·√(2h/g) and peak = h.
 export type DemonstrationFlight =
   | { readonly kind: "level"; readonly speedMetersPerSecond: DemonstrationNumber; readonly angleDegrees: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber }
-  | { readonly kind: "fall"; readonly speedMetersPerSecond: DemonstrationNumber; readonly heightMeters: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber };
+  | { readonly kind: "fall"; readonly speedMetersPerSecond: DemonstrationNumber; readonly heightMeters: DemonstrationNumber; readonly gravityMetersPerSecondSquared: DemonstrationNumber }
+  | { readonly kind: "fixed"; readonly widthMeters: number; readonly heightMeters: number };
 
 // The view that shows a whole flight: from x = −left to range + right and from y = −bottom to peak + top.
 export interface DemonstrationFrame {

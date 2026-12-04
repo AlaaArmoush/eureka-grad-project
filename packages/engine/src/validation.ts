@@ -160,50 +160,6 @@ function validateSinusoidalForces(scene: SceneDefinition): EngineFailure | undef
   return undefined;
 }
 
-// Each pair names two different existing bodies, at least one dynamic, at most once.
-function validateWeldPairs(scene: SceneDefinition): EngineFailure | undefined {
-  const seenPairs = new Set<string>();
-
-  for (const [pairIndex, pair] of (scene.weldOnImpactPairs ?? []).entries()) {
-    const pairPath = `weldOnImpactPairs[${pairIndex}]`;
-    const idFailure = checkId(pair.bodyAId, `${pairPath}.bodyAId`) ?? checkId(pair.bodyBId, `${pairPath}.bodyBId`);
-
-    if (idFailure !== undefined) {
-      return idFailure;
-    }
-
-    const bodyA = scene.bodies.find((body) => body.id === pair.bodyAId);
-    const bodyB = scene.bodies.find((body) => body.id === pair.bodyBId);
-
-    if (bodyA === undefined) {
-      return failure("UNKNOWN_ENTITY_ID", `${pairPath}.bodyAId`, `Weld participant "${pair.bodyAId}" does not identify a body`, pair.bodyAId);
-    }
-
-    if (bodyB === undefined) {
-      return failure("UNKNOWN_ENTITY_ID", `${pairPath}.bodyBId`, `Weld participant "${pair.bodyBId}" does not identify a body`, pair.bodyBId);
-    }
-
-    if (pair.bodyAId === pair.bodyBId) {
-      return failure("DUPLICATE_ENTITY_ID", `${pairPath}.bodyBId`, "A weld pair must reference two different bodies.", pair.bodyBId);
-    }
-
-    if (bodyA.kind === "static" && bodyB.kind === "static") {
-      return failure("INVALID_BODY_KIND", pairPath, "A weld pair requires at least one dynamic body.");
-    }
-
-    // A–B and B–A are the same pair.
-    const pairKey = JSON.stringify([pair.bodyAId, pair.bodyBId].sort());
-
-    if (seenPairs.has(pairKey)) {
-      return failure("DUPLICATE_ENTITY_ID", pairPath, "This body pair is already configured to weld.");
-    }
-
-    seenPairs.add(pairKey);
-  }
-
-  return undefined;
-}
-
 // Reject a proposed placement that starts a projectile inside a static body.
 export function validateBodyPlacements(bodies: readonly Body[], changedIds?: ReadonlySet<string>): EngineFailure | undefined {
   const initialOverlap = findInitialSurfaceOverlap(bodies, changedIds);
@@ -306,7 +262,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateWeldPairs(scene) ?? validateSinusoidalForces(scene);
+  const relationFailure = validateSinusoidalForces(scene);
 
   if (relationFailure !== undefined) {
     return relationFailure;

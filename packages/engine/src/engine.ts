@@ -10,7 +10,6 @@ import type {
   SnapshotBody,
   SnapshotEvent,
   TargetTrigger,
-  WeldOnImpactPair,
   ContactObservation,
   WeldClusterObservation,
   WeldObservation,
@@ -73,7 +72,6 @@ type Environment = SceneDefinition["environment"];
 interface WorldState {
   bodies: MutableBodyState[];
   targets: TargetTrigger[];
-  weldOnImpactPairs: WeldOnImpactPair[];
   environment: Environment;
   interactions: Map<string, ForceInteraction>;
   insideTargetPairs: Set<string>;
@@ -269,21 +267,17 @@ function copyEnvironment(environment: Environment): Environment {
       ...environment.gravityMetersPerSecondSquared,
     },
     linearDragKilogramsPerSecond: environment.linearDragKilogramsPerSecond,
+    ...(environment.movingBodiesCollide === undefined ? {} : { movingBodiesCollide: environment.movingBodiesCollide }),
   };
 }
 
 function createWorld(scene: SceneDefinition): WorldState {
   const bodies = scene.bodies.map((body) => createMutableBody(body));
   const targets = scene.triggers.map(copyTarget);
-  const pairs =
-    scene.weldOnImpactPairs?.map((pair) => {
-      return { ...pair };
-    }) ?? [];
 
   return {
     bodies,
     targets,
-    weldOnImpactPairs: pairs,
     environment: copyEnvironment(scene.environment),
     interactions: new Map(),
     insideTargetPairs: collectInsideTargetPairs(bodies, targets),
@@ -772,11 +766,6 @@ class EngineInstance implements Engine {
       return disposedFailure;
     }
 
-    const weldOnImpactPairs =
-      this.#scene.weldOnImpactPairs === undefined
-        ? undefined
-        : this.#world.weldOnImpactPairs;
-
     return {
       ok: true,
       value: {
@@ -787,9 +776,6 @@ class EngineInstance implements Engine {
         numericalProfile: structuredClone(this.#scene.numericalProfile),
         environment: copyEnvironment(this.#world.environment),
         bodies: this.#world.bodies.map(describeBody),
-        ...(weldOnImpactPairs === undefined
-          ? {}
-          : { weldOnImpactPairs: structuredClone(weldOnImpactPairs) }),
         triggers: this.#world.targets.map(copyTarget),
       },
     };
@@ -898,7 +884,6 @@ class EngineInstance implements Engine {
       bodies: cloneBodies(this.#world.bodies),
       // Targets and the environment are replaced, never changed in place, so sharing them is safe.
       targets: [...this.#world.targets],
-      weldOnImpactPairs: [...this.#world.weldOnImpactPairs],
       environment: this.#world.environment,
       interactions: new Map(this.#world.interactions),
       insideTargetPairs: new Set(this.#world.insideTargetPairs),
@@ -933,13 +918,12 @@ class EngineInstance implements Engine {
         world.environment.gravityMetersPerSecondSquared,
       linearDragKilogramsPerSecond:
         world.environment.linearDragKilogramsPerSecond,
+      movingBodiesCollide: world.environment.movingBodiesCollide ?? true,
       targets: [...world.targets].sort((left, right) =>
         left.id.localeCompare(right.id),
       ),
       restitutionSpeedThresholdMetersPerSecond:
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
-      // Explicit sticky pairs only
-      weldOnImpactPairs: world.weldOnImpactPairs,
       sinusoidalForces: world.sinusoidalForces,
     };
   }
@@ -1048,10 +1032,6 @@ class EngineInstance implements Engine {
         const id = payload.entityId;
         world.bodies = world.bodies.filter((body) => body.id !== id);
         world.targets = world.targets.filter((target) => target.id !== id);
-        world.weldOnImpactPairs = world.weldOnImpactPairs.filter(
-          (pair) => !(pair.bodyAId === id || pair.bodyBId === id),
-        );
-
         // a removed body takes its scheduled pushes with it
         world.sinusoidalForces = world.sinusoidalForces.filter(
           (force) => force.bodyId !== id,

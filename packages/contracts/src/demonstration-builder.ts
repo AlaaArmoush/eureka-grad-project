@@ -29,7 +29,7 @@ export function buildDemonstrationScene(demonstration: SavedDemonstration, setti
         id: body.id,
         kind: "static",
         shape: { kind: "box", widthMeters: resolveNumber(body.widthMeters, settings), heightMeters: resolveNumber(body.heightMeters, settings) },
-        material: { restitution: body.restitution },
+        material: { restitution: resolveNumber(body.restitution, settings) },
         pose: { positionMeters, angleRadians: radians(resolveNumber(body.angleDegrees, settings)) },
       };
     }
@@ -37,15 +37,18 @@ export function buildDemonstrationScene(demonstration: SavedDemonstration, setti
     const speed = resolveNumber(body.launchSpeedMetersPerSecond, settings);
     const angle = radians(resolveNumber(body.launchAngleDegrees, settings));
 
-    return {
+    const moving = {
       id: body.id,
-      kind: "dynamic",
-      shape: { kind: "circle", radiusMeters: resolveNumber(body.radiusMeters, settings) },
+      kind: "dynamic" as const,
       massKilograms: resolveNumber(body.massKilograms, settings),
-      material: { restitution: body.restitution },
+      material: { restitution: resolveNumber(body.restitution, settings), sticky: body.sticky !== undefined && resolveNumber(body.sticky, settings) !== 0 },
       pose: { positionMeters, angleRadians: 0 },
       velocity: { linearMetersPerSecond: { x: speed * Math.cos(angle), y: speed * Math.sin(angle) }, angularRadiansPerSecond: 0 },
     };
+
+    return body.kind === "dynamic"
+      ? { ...moving, shape: { kind: "circle", radiusMeters: resolveNumber(body.radiusMeters, settings) } }
+      : { ...moving, shape: { kind: "box", widthMeters: resolveNumber(body.widthMeters, settings), heightMeters: resolveNumber(body.heightMeters, settings) } };
   });
 
   return {
@@ -57,6 +60,7 @@ export function buildDemonstrationScene(demonstration: SavedDemonstration, setti
     environment: {
       gravityMetersPerSecondSquared: { x: 0, y: -resolveNumber(template.gravityStrengthMetersPerSecondSquared, settings) },
       linearDragKilogramsPerSecond: resolveNumber(template.linearDragKilogramsPerSecond, settings),
+      ...(template.movingBodiesCollide === undefined ? {} : { movingBodiesCollide: template.movingBodiesCollide }),
     },
     bodies,
     triggers: [],
@@ -79,6 +83,11 @@ export function frameAround(xMin: number, xMax: number, yMin: number, yMax: numb
 // The view that shows the whole ideal flight of one setup, from the formulas named in DemonstrationFlight.
 export function demonstrationFrame(demonstration: SavedDemonstration, settings: Settings): ChallengeView {
   const { flight, marginsMeters, pixelsPerMeter } = demonstration.framing;
+
+  if (flight.kind === "fixed") {
+    return frameAround(-marginsMeters.left, flight.widthMeters + marginsMeters.right, -marginsMeters.bottom, flight.heightMeters + marginsMeters.top, pixelsPerMeter);
+  }
+
   const speed = resolveNumber(flight.speedMetersPerSecond, settings);
   const gravity = resolveNumber(flight.gravityMetersPerSecondSquared, settings);
   let range: number;

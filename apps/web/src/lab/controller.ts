@@ -18,15 +18,19 @@ import {
   type EngineStatus,
 } from "@eureka/engine";
 
+import type { RecordedCollision } from "./collision-readings.js";
+
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
   type PlacementRequest,
   type SceneDraftChange,
+  type MovingBoxPlacementProperties,
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
   type TargetPlacementProperties,
   updateProjectileInScene,
+  updateMovingBoxInScene,
   updateStaticBodyInScene,
   updateTargetInScene,
   moveEntityInScene,
@@ -41,7 +45,6 @@ export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
 // Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
 export const RUN_EVENT_LIMIT = 100;
 
-// Contact reports for the same ball and surface less than this far apart count as one contact.
 const CONTINUING_CONTACT_GAP_SECONDS = 0.1;
 
 // The pull is a spring scaled by mass (k = m·ω², c = 2·m·ω), so every ball settles in about half a second.
@@ -119,6 +122,7 @@ export interface LabController {
     // Mid-run only: also relaunch the ball from where it is with the new launch velocity.
     options?: { readonly relaunch?: boolean },
   ): EngineResult<SceneDraftChange>;
+  updateMovingBoxProperties(boxId: string, properties: MovingBoxPlacementProperties, options?: { readonly relaunch?: boolean }): EngineResult<SceneDraftChange>;
   updateStaticBodyProperties(
     bodyId: string,
     properties: RampPlacementProperties,
@@ -142,13 +146,11 @@ export interface LabControllerOptions {
   readonly engine: Engine;
   readonly initialScene: SceneDefinition;
   readonly consumeSnapshot: SnapshotConsumer;
-  // Receive owned snapshots for retained HTML measurements.
   readonly consumeReadout?: SnapshotConsumer | undefined;
   readonly consumeTick?: SnapshotConsumer | undefined;
-  // Receives the scene view before the snapshot that matches it.
   readonly consumeScene?: ((view: LabSceneView, snapshot: Snapshot) => void) | undefined;
-  // Receives this run's events whenever the list changes.
   readonly consumeRunEvents?: ((events: readonly SnapshotEvent[]) => void) | undefined;
+  readonly consumeRunCollisions?: ((collisions: readonly RecordedCollision[]) => void) | undefined;
   readonly releaseView: () => void;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
@@ -238,7 +240,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
-    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, releaseView,
+    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, releaseView,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -323,6 +325,36 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     runEvents.push(...structuredClone(newEvents.slice(0, room)));
     publishRunEvents();
+  }
+
+  let runCollisions: RecordedCollision[] = [];
+  let lastImpactTimes = new Map<string, number>();
+
+  function publishRunCollisions(): void {
+    consumeRunCollisions?.(runCollisions.slice());
+  }
+
+  // Objects resting together keep being reported; list only the first report of each impact.
+  function recordRunCollisions(snapshot: Snapshot): void {
+    let recorded = false;
+
+    for (const contact of snapshot.contacts ?? []) {
+      const pairKey = [contact.bodyAId, contact.bodyBId].sort().join(":");
+      const previousTime = lastImpactTimes.get(pairKey);
+      lastImpactTimes.set(pairKey, contact.timeSeconds);
+
+      if (runCollisions.length >= RUN_EVENT_LIMIT || (previousTime !== undefined && contact.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_SECONDS)) {
+        continue;
+      }
+
+      // Copied with the bodies at this tick, so later edits never change a recorded impact.
+      runCollisions.push(structuredClone({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds }));
+      recorded = true;
+    }
+
+    if (recorded) {
+      publishRunCollisions();
+    }
   }
 
   function activeStatus(): EngineStatus {
@@ -516,6 +548,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     recordRunEvents(snapshotResult.value);
+    recordRunCollisions(snapshotResult.value);
     consumeSnapshot(snapshotResult.value);
     consumeTick?.(snapshotResult.value);
     return { ok: true };
@@ -665,6 +698,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
     runEvents = [];
     lastContactTimes = new Map();
     publishRunEvents();
+    runCollisions = [];
+    lastImpactTimes = new Map();
+    publishRunCollisions();
 
     droppedWallTimeSeconds = 0;
     unableToMaintainRealTimeSpeed = false;
@@ -950,12 +986,32 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return missingEntity("projectileId", projectileId);
       }
 
-      if (selectedBody.kind !== "dynamic") {
+      if (selectedBody.kind !== "dynamic" || selectedBody.shape.kind !== "circle") {
         return wrongKind("projectileId", projectileId, "These settings only apply to a ball.");
       }
 
       return { ok: true, value: updateProjectileInScene(base, projectileId, properties) };
     }, options.relaunch === true ? projectileId : undefined);
+  }
+
+  function updateMovingBoxProperties(
+    boxId: string,
+    properties: MovingBoxPlacementProperties,
+    options: { readonly relaunch?: boolean } = {},
+  ): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const selectedBody = base.bodies.find((body) => body.id === boxId);
+
+      if (selectedBody === undefined) {
+        return missingEntity("boxId", boxId);
+      }
+
+      if (selectedBody.kind !== "dynamic" || selectedBody.shape.kind !== "box") {
+        return wrongKind("boxId", boxId, "These settings only apply to a moving box.");
+      }
+
+      return { ok: true, value: updateMovingBoxInScene(base, boxId, properties) };
+    }, options.relaunch === true ? boxId : undefined);
   }
 
   function updateStaticBodyProperties(bodyId: string, properties: RampPlacementProperties): EngineResult<SceneDraftChange> {
@@ -1007,6 +1063,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Prime retained measurements before making the controller available to the toolbar.
   publishReadout(true);
   publishRunEvents();
+  publishRunCollisions();
   reportPlaybackChange();
 
   return {
@@ -1030,6 +1087,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateEnvironment,
       placeEntity,
       updateProjectileProperties,
+      updateMovingBoxProperties,
       updateStaticBodyProperties,
       updateTargetProperties,
       moveEntityWhilePaused,
