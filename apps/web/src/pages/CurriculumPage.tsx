@@ -136,7 +136,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
           </div>
           <button className="run-both" type="button" onClick={() => onChange({ runCount: state.runCount + 1 })}>
             {hasRun ? <RotateCcw size={15} /> : <Play size={15} />}
-            <span><span className="prediction-step">2</span>{hasRun ? "Run again" : "Run both"}</span>
+            <span>{hasRun ? "Run again" : "Run"}</span>
           </button>
         </div>
       </fieldset>
@@ -226,6 +226,9 @@ const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonl
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
 function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPage; readonly demonstrations: readonly DemonstrationDefinition[]; onOpen(): void }) {
   const card = TOPIC_CARDS[topic];
+  // The card shows the finished run; hovering or focusing it plays the run from the start.
+  const [plays, setPlays] = useState(0);
+  const [playing, setPlaying] = useState(false);
   const definition = demonstrations.find((item) => item.id === card.previewId) ?? demonstrations[0];
   const preview = useMemo(() => {
     if (definition === undefined) return undefined;
@@ -244,7 +247,15 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
   }, [definition]);
 
   return (
-    <button className="topic-card" type="button" onClick={onOpen}>
+    <button
+      className="topic-card"
+      type="button"
+      onClick={onOpen}
+      onPointerEnter={() => { setPlaying(true); setPlays((count) => count + 1); }}
+      onPointerLeave={() => setPlaying(false)}
+      onFocus={() => { setPlaying(true); setPlays((count) => count + 1); }}
+      onBlur={() => setPlaying(false)}
+    >
       <span className="topic-preview" aria-hidden="true">
         {preview !== undefined && (
           <DemonstrationPreview
@@ -252,7 +263,8 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
             view={preview.view}
             layout={preview.layout}
             label=""
-            runId="topic"
+            runId={`topic-${plays}`}
+            still={!playing}
           />
         )}
       </span>

@@ -1,7 +1,6 @@
 import type { Body, SceneDefinition } from "@eureka/contracts";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
-import { momentOfInertia } from "../lab/collision-readings.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
@@ -14,7 +13,7 @@ const CANVAS_WIDTH = 960;
 // Every picture has the same shape; a tall or narrow flight is shown by zooming out, never by a taller picture.
 const CANVAS_HEIGHT = 300;
 const GRID_STEPS = [1, 2, 5, 10, 20, 50];
-// A moving body drawn at least this large (half its smaller side, in pixels) carries its mass, its direction arrows and the totals.
+// A moving body drawn at least this large (half its smaller side, in pixels) carries its mass and its direction arrows.
 const ANNOTATE_SIZE = 14;
 // Arrow length per metre per second, and the longest arrow.
 const ARROW_PIXELS_PER_SPEED = 15;
@@ -134,7 +133,8 @@ function prefersReducedMotion(): boolean {
 
 // One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
 // with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
-function PreviewPicture({ setups, view, label, runId, width }: {
+function PreviewPicture({ setups, view, label, runId, width, still = false }: {
+  readonly still?: boolean;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string | undefined;
@@ -157,7 +157,7 @@ function PreviewPicture({ setups, view, label, runId, width }: {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
     angles: ball.angles,
     duration: Math.min(Math.max(ball.flightTimeSeconds, 0.6), 8),
-    animate: !reducedMotion,
+    animate: !reducedMotion && !still,
   }] as const)));
   const verticalLines = Array.from({ length: Math.floor(shown.widthMeters / step) + 1 }, (_, index) => Math.ceil(xMin / step) * step + index * step)
     .filter((x) => x <= xMin + shown.widthMeters);
@@ -237,7 +237,7 @@ function PreviewPicture({ setups, view, label, runId, width }: {
           </g>
         );
       }))}
-      {/* Bodies still moving when the run ends, on top of everything: each one's speed and direction, a joined or touching group once at its centre, and for a large drawing the totals. */}
+      {/* Bodies still moving when the run ends, on top of everything: each one's speed and direction, and a joined or touching group once at its centre. */}
       {setups.map((setup) => {
         if (setup.balls === undefined) {
           return null;
@@ -286,46 +286,11 @@ function PreviewPicture({ setups, view, label, runId, width }: {
   );
 }
 
-// A run's totals over every moving body, at launch and at the end: momentum |Σmv| and kinetic energy Σ(½mv² + ½Iω²).
-// Only for a finished run of two or more bodies that are all still moving, such as a collision.
-function runTotals(setup: PreviewSetup): { readonly momentum: readonly [number, number]; readonly energy: readonly [number, number] } | undefined {
-  const balls = setup.balls;
-
-  if (balls === undefined || balls.length < 2 || balls.some((ball) => ball.landed)) {
-    return undefined;
-  }
-
-  const sum = (velocity: (ball: PreviewBall) => { readonly x: number; readonly y: number }, spin: (ball: PreviewBall) => number) => balls.reduce((total, ball) => {
-    const body = setup.scene.bodies.find((item) => item.id === ball.id);
-    const v = velocity(ball);
-    const inertia = body?.kind === "dynamic" ? momentOfInertia(body) : 0;
-    return { px: total.px + ball.massKilograms * v.x, py: total.py + ball.massKilograms * v.y, energy: total.energy + 0.5 * ball.massKilograms * (v.x ** 2 + v.y ** 2) + 0.5 * inertia * spin(ball) ** 2 };
-  }, { px: 0, py: 0, energy: 0 });
-  const before = sum((ball) => ball.velocityBefore, (ball) => {
-    const body = setup.scene.bodies.find((item) => item.id === ball.id);
-    return body?.kind === "dynamic" ? body.velocity.angularRadiansPerSecond : 0;
-  });
-  const after = sum((ball) => ball.velocityAfter, (ball) => ball.spinAfterRadiansPerSecond);
-
-  return { momentum: [Math.hypot(before.px, before.py), Math.hypot(after.px, after.py)], energy: [before.energy, after.energy] };
-}
-
-function PanelTotals({ setup }: { readonly setup: PreviewSetup }) {
-  const totals = runTotals(setup);
-
-  return totals === undefined ? null : (
-    <table className="preview-totals">
-      <thead><tr><td /><th scope="col">Before</th><th scope="col">After</th></tr></thead>
-      <tbody>
-        <tr><th scope="row">Total momentum</th><td>{totals.momentum[0].toFixed(2)} kg·m/s</td><td>{totals.momentum[1].toFixed(2)} kg·m/s</td></tr>
-        <tr><th scope="row">Total kinetic energy</th><td>{totals.energy[0].toFixed(2)} J</td><td>{totals.energy[1].toFixed(2)} J</td></tr>
-      </tbody>
-    </table>
-  );
-}
 
 // The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
-export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay" }: {
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false }: {
+  // Draws the finished run without playing it.
+  readonly still?: boolean | undefined;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string;
@@ -334,7 +299,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
   readonly layout?: "overlay" | "sideBySide" | undefined;
 }) {
   if (layout === "overlay") {
-    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} />;
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} />;
   }
 
   return (
@@ -342,8 +307,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
       {setups.map((setup) => (
         <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
           <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
-          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} />
-          <PanelTotals setup={setup} />
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} />
         </div>
       ))}
     </div>

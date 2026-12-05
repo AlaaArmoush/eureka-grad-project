@@ -1,8 +1,15 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, type CSSProperties } from "react";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
+import { swatchColor } from "./materials.js";
+
+// A body in its lab colour, as in the scene list, for the drawing, the table and the impact list.
+function bodyColor(bodyId: string, bodies: readonly Body[]): CSSProperties | undefined {
+  const entity = bodies.find((item) => item.id === bodyId);
+  return entity === undefined ? undefined : { "--series": swatchColor(entity, bodies.filter((item) => item.kind === "dynamic").findIndex((item) => item.id === bodyId)) } as CSSProperties;
+}
 
 function formatValue(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
@@ -125,18 +132,18 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
 
   return (
     <svg className="collision-diagram" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`} role="img" aria-label={`Velocities before and after the hit, and the push on ${objectName(pushed.bodyId)}`}>
-      {layout.map(({ body, side, centre, arrival, departure, before, after }, index) => {
+      {layout.map(({ body, side, centre, arrival, departure, before, after }) => {
         if (body.isStatic) {
           // A fixed body is a band along the surface on its own side.
           const angle = Math.atan2(across.y, across.x) * 180 / Math.PI;
           const middle = { x: point.x + side * normal.x * 9, y: point.y + side * normal.y * 9 };
-          return <rect key={body.bodyId} className="diagram-fixed" x={-90} y={-9} width={180} height={18} transform={`translate(${middle.x.toFixed(1)} ${middle.y.toFixed(1)}) rotate(${angle.toFixed(1)})`} />;
+          return <rect key={body.bodyId} className="diagram-fixed" style={bodyColor(body.bodyId, definitions)} x={-90} y={-9} width={180} height={18} transform={`translate(${middle.x.toFixed(1)} ${middle.y.toFixed(1)}) rotate(${angle.toFixed(1)})`} />;
         }
 
         const shape = definitions.find((item) => item.id === body.bodyId)?.shape;
 
         return (
-          <g key={body.bodyId} className={index === 0 ? "series-a" : "series-b"}>
+          <g key={body.bodyId} style={bodyColor(body.bodyId, definitions)}>
             {shape?.kind === "box"
               ? <rect className="diagram-body" x={centre.x - BODY_PIXELS} y={centre.y - BODY_PIXELS} width={2 * BODY_PIXELS} height={2 * BODY_PIXELS} />
               : <circle className="diagram-body" cx={centre.x} cy={centre.y} r={BODY_PIXELS} />}
@@ -205,9 +212,9 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
                 <tr>{columnHeads}{columnHeads}</tr>
               </thead>
               <tbody>
-                {bodies.map((body, index) => (
+                {bodies.map((body) => (
                   <tr key={body.bodyId}>
-                    <th scope="row"><span className={`collision-swatch ${body.isStatic ? "is-static" : index === 0 ? "series-a" : "series-b"}`} aria-hidden="true" />{objectName(body.bodyId)}</th>
+                    <th scope="row"><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</th>
                     {body.isStatic
                       ? <><td>—</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td></>
                       : <><td>{formatValue(body.massKilograms)}</td>{cells(body.before)}{cells(body.after)}</>}
@@ -263,10 +270,10 @@ export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
   return (
     <div className="collisions-panel">
       <ul className="impact-list" aria-label="Impacts in this run">
-        {impacts.map(({ contact }) => (
+        {impacts.map(({ contact, bodies }) => (
           <li key={contact.id}>
             <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
-              <strong>{objectName(contact.bodyAId)} ↔ {objectName(contact.bodyBId)}</strong>
+              <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
               <span>{contact.timeSeconds.toFixed(3)} s</span>
             </button>
           </li>

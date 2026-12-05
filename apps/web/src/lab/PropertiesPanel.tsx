@@ -419,7 +419,7 @@ export function PropertiesPanel(props: {
             <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
             <label className="property-check">
               <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-              <span><strong>Sticky</strong><small>Joins whatever it hits.</small></span>
+              <span className="property-check-inline"><strong>Sticky</strong><small>Joins whatever it hits.</small></span>
             </label>
           </fieldset>
 

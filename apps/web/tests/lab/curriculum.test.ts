@@ -33,7 +33,6 @@ it("shows a picture of both setups, a prediction and a Run button before anythin
   expect(browserHtml).toContain('aria-label="Setup A Mass"');
   expect(browserHtml).toContain('aria-label="Setup B Mass"');
   expect([...browserHtml.matchAll(/type="radio"/g)]).toHaveLength(3);
-  expect(browserHtml).toContain("Run both");
   expect(browserHtml).toContain("Open in lab");
   // Answers stay hidden until the experiment has run.
   expect(browserHtml).not.toContain("preview-landing");
