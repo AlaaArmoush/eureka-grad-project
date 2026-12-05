@@ -38,7 +38,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
             <dd title={available ? `${reading.value} ${reading.unit}` : undefined}>
               {formatMeasurement(reading.value, reading.decimals)}
-              {available && <small>{reading.unit}</small>}
+              <small>{available ? reading.unit : ""}</small>
             </dd>
           </div>
         );

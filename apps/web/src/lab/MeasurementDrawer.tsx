@@ -91,6 +91,18 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   // When the saved tab has nothing to show (Reset clears impacts), Readouts stands in; the saved choice returns with its data.
   const active = instruments.find((instrument) => instrument.id === preferences.tab) ?? readouts;
 
+  // The tool stays drawn while the drawer slides shut (the CSS transition's length), then unmounts.
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (!closing) {
+      return;
+    }
+
+    const timer = window.setTimeout(() => setClosing(false), 280);
+    return () => window.clearTimeout(timer);
+  }, [closing]);
+
   useEffect(() => {
     try {
       localStorage.setItem(PREFERENCES_KEY, JSON.stringify(preferences));
@@ -148,14 +160,17 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
           aria-controls="measurement-panel"
           aria-label={open ? "Hide measurements" : "Show measurements"}
           title={open ? "Hide measurements" : "Show measurements"}
-          onClick={() => setPreferences((current) => ({ ...current, open: !current.open }))}
+          onClick={() => {
+            setClosing(open);
+            setPreferences((current) => ({ ...current, open: !current.open }));
+          }}
         >
           {open ? <ChevronUp size={15} /> : <ChevronDown size={15} />}
         </button>
       </div>
-      {/* Only the open tool renders. */}
-      <div id="measurement-panel" className="drawer-body" role="tabpanel" aria-labelledby={`drawer-tab-${active.id}`} hidden={!open}>
-        {open && active.content}
+      {/* Only the open tool renders, and while closing, the one sliding shut. */}
+      <div id="measurement-panel" className={`drawer-body${open ? "" : " is-closing"}`} role="tabpanel" aria-labelledby={`drawer-tab-${active.id}`} hidden={!open && !closing}>
+        {(open || closing) && active.content}
       </div>
     </section>
   );

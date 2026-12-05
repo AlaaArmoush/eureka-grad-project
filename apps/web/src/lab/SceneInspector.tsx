@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from "react";
-import { Eye, SlidersHorizontal, X } from "lucide-react";
+import { X } from "lucide-react";
 import { useStore } from "zustand";
 import { NumberField } from "./NumberField.js";
 import { PropertiesPanel } from "./PropertiesPanel.js";
@@ -92,30 +92,31 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
 
   return (
     <aside className="scene-inspector" aria-label="Scene inspector">
-      <header className="panel-heading">
-        <h2><SlidersHorizontal size={14} />Inspector</h2>
+      {/* One strip, like the scene panel: the tabs, then the close button. */}
+      <header className="panel-heading inspector-heading">
+        <h2 className="visually-hidden">Inspector</h2>
+        <div className="inspector-tabs" role="tablist" aria-label="Inspector panels" onKeyDown={(event) => {
+          if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
+            return;
+          }
+
+          event.preventDefault();
+          const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
+          const currentIndex = tabs.findIndex((tab) => tab.id === `inspector-tab-${activeTab}`);
+          const nextIndex = event.key === "Home" ? 0
+            : event.key === "End" ? tabs.length - 1
+              : event.key === "ArrowRight" ? (currentIndex + 1) % tabs.length
+                : (currentIndex + tabs.length - 1) % tabs.length;
+
+          tabs[nextIndex]?.click();
+          tabs[nextIndex]?.focus();
+        }}>
+          <button id="inspector-tab-properties" type="button" role="tab" aria-selected={activeTab === "properties"} aria-controls="inspector-properties" tabIndex={activeTab === "properties" ? 0 : -1} onClick={() => setActiveTab("properties")}>Object</button>
+          <button id="inspector-tab-environment" type="button" role="tab" aria-selected={activeTab === "environment"} aria-controls="inspector-environment" tabIndex={activeTab === "environment" ? 0 : -1} onClick={() => setActiveTab("environment")}>Environment</button>
+          <button id="inspector-tab-display" type="button" role="tab" aria-selected={activeTab === "display"} aria-controls="inspector-display" tabIndex={activeTab === "display" ? 0 : -1} onClick={() => setActiveTab("display")}>Display</button>
+        </div>
         <button className="tool-btn" type="button" aria-label="Close inspector" onClick={onClose}><X size={14} /></button>
       </header>
-      <div className="inspector-tabs" role="tablist" aria-label="Inspector panels" onKeyDown={(event) => {
-        if (!["ArrowLeft", "ArrowRight", "Home", "End"].includes(event.key)) {
-          return;
-        }
-
-        event.preventDefault();
-        const tabs = Array.from(event.currentTarget.querySelectorAll<HTMLButtonElement>('[role="tab"]'));
-        const currentIndex = tabs.findIndex((tab) => tab.id === `inspector-tab-${activeTab}`);
-        const nextIndex = event.key === "Home" ? 0
-          : event.key === "End" ? tabs.length - 1
-            : event.key === "ArrowRight" ? (currentIndex + 1) % tabs.length
-              : (currentIndex + tabs.length - 1) % tabs.length;
-
-        tabs[nextIndex]?.click();
-        tabs[nextIndex]?.focus();
-      }}>
-        <button id="inspector-tab-properties" type="button" role="tab" aria-selected={activeTab === "properties"} aria-controls="inspector-properties" tabIndex={activeTab === "properties" ? 0 : -1} onClick={() => setActiveTab("properties")}>Object</button>
-        <button id="inspector-tab-environment" type="button" role="tab" aria-selected={activeTab === "environment"} aria-controls="inspector-environment" tabIndex={activeTab === "environment" ? 0 : -1} onClick={() => setActiveTab("environment")}>Environment</button>
-        <button id="inspector-tab-display" type="button" role="tab" aria-selected={activeTab === "display"} aria-controls="inspector-display" tabIndex={activeTab === "display" ? 0 : -1} onClick={() => setActiveTab("display")}><Eye size={13} />Display</button>
-      </div>
       <div id="inspector-properties" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden={activeTab !== "properties"}>
         <PropertiesPanel {...props} />
       </div>
@@ -130,6 +131,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
             }}
             onReset={() => setEnvironmentError(null)}
           >
+            <h3 className="property-group-title">Physics</h3>
             <NumberField label="Gravity" unit="m/s²" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
             <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
             <label className="property-check">

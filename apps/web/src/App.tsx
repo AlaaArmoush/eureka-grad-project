@@ -756,7 +756,7 @@ export function App() {
                   )}
                   <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
                   <div className="viewport-actions">
-                    <button className="tool-btn add-object-toolbar" type="button" onClick={openObjectLibrary}><Plus size={14} />Add</button>
+                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" title="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
                     <button
                       ref={outlineToggleRef}
                       className="tool-btn"
