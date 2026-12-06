@@ -1007,7 +1007,7 @@ function checkBoxMotionLimit(
     if (travelMeters > limitMeters) {
       return failure(
         "UNSUPPORTED_SCENE_FEATURE",
-        "",
+        "numericalProfile.substeps",
         `Advancing tick ${tick + 1}: box "${card.body.id}" moves too far in one substep to check its contacts safely.`,
         card.body.id,
       );

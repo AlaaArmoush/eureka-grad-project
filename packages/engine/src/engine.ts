@@ -80,6 +80,9 @@ interface WorldState {
   sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes from the scene
 }
 
+// Most a tick's substeps are multiplied for a fast box; bounds the work per tick.
+const MAXIMUM_SUBSTEP_SPLIT = 64;
+
 const NO_LOSSES: CollisionEnergyLosses = {
   restitutionLossJoules: 0,
   frictionLossJoules: 0,
@@ -636,25 +639,36 @@ class EngineInstance implements Engine {
     }
 
     for (let stepIndex = 0; stepIndex < tickCount; stepIndex += 1) {
-      const draft = this.#copyWorld();
-      const applied = this.#applyCommands(draft, this.#dueCommands());
+      // A box too fast for its substep reruns the tick from scratch with twice the substeps, up to 64×.
+      let split = 1;
+      let draft: WorldState;
+      let applied: EngineResult<ReadonlySet<string>>;
+      let step: ReturnType<typeof simulateTick>;
+      while (true) {
+        draft = this.#copyWorld();
+        applied = this.#applyCommands(draft, this.#dueCommands());
+        if (!applied.ok) {
+          return applied;
+        }
 
-      if (!applied.ok) {
-        return applied;
+        const settings = this.#stepSettings(draft);
+        step = simulateTick(
+          draft.bodies,
+          draft.insideTargetPairs,
+          this.#tick,
+          { ...settings, substepCount: settings.substepCount * split },
+          draft.interactions,
+          this.#userInteractionWorkJoules,
+          draft.warmStarts,
+          this.#collisionEnergyLosses,
+          draft.weldClusters,
+          this.#sinusoidalForceWorkJoules,
+        );
+        if (step.ok || step.diagnostics[0]?.path !== "numericalProfile.substeps" || split >= MAXIMUM_SUBSTEP_SPLIT) {
+          break;
+        }
+        split *= 2;
       }
-
-      const step = simulateTick(
-        draft.bodies,
-        draft.insideTargetPairs,
-        this.#tick,
-        this.#stepSettings(draft),
-        draft.interactions,
-        this.#userInteractionWorkJoules,
-        draft.warmStarts,
-        this.#collisionEnergyLosses,
-        draft.weldClusters,
-        this.#sinusoidalForceWorkJoules,
-      );
 
       if (!step.ok) {
         return step;
