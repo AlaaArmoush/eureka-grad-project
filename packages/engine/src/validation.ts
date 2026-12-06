@@ -1,4 +1,4 @@
-import type { Body, BoxShape, CircleShape, Command, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, BoxShape, CircleShape, Command, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 
 // Contact geometry owns cross-body circle/static-box overlap checks.
@@ -161,6 +161,77 @@ function validateSinusoidalForces(scene: SceneDefinition): EngineFailure | undef
   return undefined;
 }
 
+function findJointBody(bodies: readonly Body[], id: string, path: string): EngineResult<Body> {
+  const body = bodies.find((candidate) => candidate.id === id);
+  return body === undefined ? failure("UNKNOWN_ENTITY_ID", path, `Joint body "${id}" does not exist.`, id) : { ok: true, value: body };
+}
+
+function validateJoint(joint: Joint, path: string, scene: SceneDefinition): EngineFailure | undefined {
+  const idFailure = checkId(joint.id, `${path}.id`);
+  if (idFailure !== undefined) {
+    return idFailure;
+  }
+
+  if (joint.kind === "pin") {
+    const body = findJointBody(scene.bodies, joint.bodyId, `${path}.bodyId`);
+    if (!body.ok) {
+      return body;
+    }
+    return validateVector(joint.anchorMeters, `${path}.anchorMeters`) ??
+      (body.value.kind === "dynamic" ? undefined : failure("INVALID_BODY_KIND", `${path}.bodyId`, "A pin needs a dynamic body.", joint.bodyId));
+  }
+
+  const bodyA = findJointBody(scene.bodies, joint.bodyAId, `${path}.bodyAId`);
+  const bodyB = findJointBody(scene.bodies, joint.bodyBId, `${path}.bodyBId`);
+  if (!bodyA.ok) {
+    return bodyA;
+  }
+  if (!bodyB.ok) {
+    return bodyB;
+  }
+  const lengthFailure = checkPositive(joint.lengthMeters, `${path}.lengthMeters`);
+  if (lengthFailure !== undefined) {
+    return lengthFailure;
+  }
+  if (joint.bodyAId === joint.bodyBId) {
+    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, "A rope joins two different bodies.", joint.bodyBId);
+  }
+  if (bodyA.value.kind === "static" && bodyB.value.kind === "static") {
+    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, "A rope needs at least one dynamic body.", joint.bodyBId);
+  }
+  if (joint.pulley === undefined) {
+    return undefined;
+  }
+
+  const pulleyPath = `${path}.pulley.bodyId`;
+  const pulley = findJointBody(scene.bodies, joint.pulley.bodyId, pulleyPath);
+  if (!pulley.ok) {
+    return pulley;
+  }
+  const pinned = (scene.joints ?? []).some((other) => other.kind === "pin" && other.bodyId === joint.pulley?.bodyId);
+  const usable = pulley.value.kind === "dynamic" && pulley.value.shape.kind === "circle" && pinned && joint.pulley.bodyId !== joint.bodyAId && joint.pulley.bodyId !== joint.bodyBId;
+  return usable ? undefined : failure("INVALID_BODY_KIND", pulleyPath, "A pulley must be a pinned dynamic circle that is not a rope end.", joint.pulley.bodyId);
+}
+
+function validateJoints(scene: SceneDefinition, entityIds: Set<string>): EngineFailure | undefined {
+  for (const [jointIndex, joint] of (scene.joints ?? []).entries()) {
+    const jointPath = `joints[${jointIndex}]`;
+    const jointFailure = validateJoint(joint, jointPath, scene);
+
+    if (jointFailure !== undefined) {
+      return jointFailure;
+    }
+
+    if (entityIds.has(joint.id)) {
+      return failure("DUPLICATE_ENTITY_ID", `${jointPath}.id`, `Entity ID "${joint.id}" is duplicated.`, joint.id);
+    }
+
+    entityIds.add(joint.id);
+  }
+
+  return undefined;
+}
+
 // Reject a proposed placement that starts a projectile inside a static body.
 export function validateBodyPlacements(bodies: readonly Body[], changedIds?: ReadonlySet<string>): EngineFailure | undefined {
   const initialOverlap = findInitialSurfaceOverlap(bodies, changedIds);
@@ -263,7 +334,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateSinusoidalForces(scene);
+  const relationFailure = validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;

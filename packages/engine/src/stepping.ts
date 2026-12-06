@@ -13,6 +13,11 @@ import {
   createWeldCluster,
   moveWeldCluster,
   placeWeldMembers,
+  recordRopeTensions,
+  solveJointPositions,
+  solveJointVelocities,
+  startJointRows,
+  type JointState,
   type WeldCluster,
 } from "./constraints.js";
 import type {
@@ -105,6 +110,7 @@ interface TickContext {
   readonly tickWelds: WeldObservation[];
   weldLossJoules: number;
   sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
+  readonly joints: readonly JointState[];
 }
 
 interface SelectedStaticContact {
@@ -1113,6 +1119,8 @@ function solveAndRecordContacts(
   context: TickContext,
   // Moves welded members to their group's new motion before the "after" values are read.
   afterSolve?: () => void,
+  // Given at the substep end: the joints are solved with these contacts.
+  jointBodies?: readonly MutableBodyState[],
 ): void {
   const entries = contacts.map((contact) => ({
     contact,
@@ -1148,12 +1156,15 @@ function solveAndRecordContacts(
   }
 
   // One real hit makes the whole group's bounce loss physical, like a hit passed along a row of balls.
-  if (bouncing.length > 0) {
+  const joints = jointBodies === undefined ? [] : context.joints;
+  if (bouncing.length > 0 || joints.length > 0) {
     const isHit = bouncing.some((contact) => isImpact(contact, context));
-    const losses = solveContactVelocities(bouncing, isHit);
+    const jointRows = startJointRows(joints, jointBodies ?? []);
+    const losses = solveContactVelocities(bouncing, isHit, () => solveJointVelocities(jointRows));
+    recordRopeTensions(joints, context.internalTimeStepSeconds);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing);
+    solveContactPositions(bouncing, () => solveJointPositions(joints, jointBodies ?? []));
   }
   afterSolve?.();
 
@@ -1748,6 +1759,7 @@ function advanceWorldSubstep(
         placeWeldMembers(cluster, dynamicBodies);
       }
     },
+    bodies,
   );
 
   // Keep only this substep's pushes; pairs that came apart are forgotten.
@@ -1807,6 +1819,7 @@ export function simulateTick(
   collisionEnergyLosses: CollisionEnergyLosses,
   weldClusters: WeldCluster[],
   sinusoidalForceWorkJoules: number,
+  joints: readonly JointState[],
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -1842,6 +1855,7 @@ export function simulateTick(
     tickWelds: [],
     weldLossJoules: collisionEnergyLosses.weldLossJoules,
     sinusoidalForceWorkJoules,
+    joints,
   };
 
   for (

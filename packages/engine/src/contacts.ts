@@ -405,7 +405,7 @@ export function resolveStaticContactVelocity(
 }
 
 // One side of a contact, in the form the impulse formulas read.
-interface ImpulseBody {
+export interface ImpulseBody {
   readonly inverseMassPerKilogram: number; // 1 / m, or 0 for a static body
   readonly inverseInertia: number; // 1 / I, or 0 for a static body
   readonly linearVelocity: Vector2; // v (m/s)
@@ -424,7 +424,7 @@ export function cross(a: Vector2, b: Vector2): number {
 }
 
 // How fast the contact point on this body is moving: v + ω × r.
-function contactPointVelocity(body: ImpulseBody): Vector2 {
+export function contactPointVelocity(body: ImpulseBody): Vector2 {
   return {
     x: body.linearVelocity.x - body.angularVelocity * body.offsetMeters.y,
     y: body.linearVelocity.y + body.angularVelocity * body.offsetMeters.x,
@@ -432,7 +432,7 @@ function contactPointVelocity(body: ImpulseBody): Vector2 {
 }
 
 // B's point speed minus A's, along a direction.
-function speedAlong(
+export function speedAlong(
   a: ImpulseBody,
   b: ImpulseBody,
   direction: Vector2,
@@ -443,7 +443,7 @@ function speedAlong(
 }
 
 // 1 / effective mass along a direction.
-function denominatorAlong(
+export function denominatorAlong(
   a: ImpulseBody,
   b: ImpulseBody,
   direction: Vector2,
@@ -464,7 +464,7 @@ export function mixFriction(a: number | undefined, b: number | undefined): numbe
 }
 
 // Describe one side of a contact for the impulse formula; a static body can't be moved, so its inverses are 0.
-function impulseBodyOf(
+export function impulseBodyOf(
   body: MutableBodyState,
   pointMeters: Vector2,
 ): ImpulseBody {
@@ -497,7 +497,7 @@ function impulseBodyOf(
 }
 
 // Change one body's motion by an impulse at a point: Δv = J/m and Δω = (r × J)/I; static bodies never move.
-function applyImpulseToBody(
+export function applyImpulseToBody(
   body: MutableBodyState,
   pointMeters: Vector2,
   impulse: Vector2,
@@ -613,15 +613,18 @@ export interface ContactLosses {
 }
 
 // Sequential impulses: correct every contact a little, many times over, so contacts that share bodies settle together.
+// solveJoints runs the joint rows once per pass, before the contacts.
 export function solveContactVelocities(
   contacts: readonly SolverContact[],
   isHit: boolean,
+  solveJoints?: () => void,
 ): ContactLosses {
   const bodies = bodiesOf(contacts);
   const before = bodies.map(velocityOf);
   applyWarmStart(contacts);
 
   for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJoints?.();
     for (const contact of contacts) {
       const a = impulseBodyOf(contact.bodyA, contact.pointMeters);
       const b = impulseBodyOf(contact.bodyB, contact.pointMeters);
@@ -853,7 +856,7 @@ function currentSeparation(contact: SolverContact): number {
 }
 
 // Move one body: Δx = P/m, Δθ = (r × P)/I. Static bodies stay put.
-function moveBody(
+export function moveBody(
   body: MutableBodyState,
   pointMeters: Vector2,
   correction: Vector2,
@@ -871,8 +874,10 @@ function moveBody(
 // Push overlapping bodies apart a little at a time. Only positions change, never speed.
 export function solveContactPositions(
   contacts: readonly SolverContact[],
+  solveJoints?: () => void,
 ): void {
   for (let pass = 0; pass < POSITION_ITERATIONS; pass += 1) {
+    solveJoints?.();
     // Measure every contact first, so the order of contacts can't tilt anything.
     const pushes = contacts.map((contact) => {
       // Fix part of the overlap beyond the allowed amount, between -0.2 m and 0.

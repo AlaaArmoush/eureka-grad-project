@@ -41,7 +41,7 @@ import {
   validateCommand,
   validateScene,
 } from "./validation.js";
-import { breakWeldsWith, type WeldCluster } from "./constraints.js";
+import { breakWeldsWith, createJointStates, observeRopes, restartJointsWith, type JointState, type WeldCluster } from "./constraints.js";
 export interface CommandAcceptance {
   readonly sequence: number;
 }
@@ -78,6 +78,7 @@ interface WorldState {
   warmStarts: Map<string, WarmStartImpulse>; // last substep's contact pushes
   weldClusters: WeldCluster[];
   sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes from the scene
+  joints: JointState[];
 }
 
 // Most a tick's substeps are multiplied for a fast box; bounds the work per tick.
@@ -107,6 +108,7 @@ function makeSnapshot(
   welds: readonly WeldObservation[],
   weldClusters: readonly WeldCluster[],
   sinusoidalForceWorkJoules: number,
+  joints: readonly JointState[],
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -143,6 +145,11 @@ function makeSnapshot(
       "collisionEnergyLosses",
       `Tick ${tick} would expose a nonfinite collision energy loss.`,
     );
+  }
+
+  const ropes = observeRopes(joints);
+  if (!ropes.every((rope) => Number.isFinite(rope.tensionANewtons) && Number.isFinite(rope.tensionBNewtons))) {
+    return failure("NONFINITE_STATE", "ropes", `Tick ${tick} would expose a nonfinite rope tension.`);
   }
 
   for (const body of bodies) {
@@ -248,6 +255,7 @@ function makeSnapshot(
           }),
         ),
       diagnostics: [],
+      ropes,
     },
   };
 }
@@ -288,6 +296,7 @@ function createWorld(scene: SceneDefinition): WorldState {
     weldClusters: [],
     // force records never change so sharing them is safe
     sinusoidalForces: [...(scene.sinusoidalForces ?? [])],
+    joints: createJointStates(scene.joints ?? [], bodies),
   };
 }
 
@@ -663,6 +672,7 @@ class EngineInstance implements Engine {
           this.#collisionEnergyLosses,
           draft.weldClusters,
           this.#sinusoidalForceWorkJoules,
+          draft.joints,
         );
         if (step.ok || step.diagnostics[0]?.path !== "numericalProfile.substeps" || split >= MAXIMUM_SUBSTEP_SPLIT) {
           break;
@@ -686,6 +696,7 @@ class EngineInstance implements Engine {
         step.value.welds,
         draft.weldClusters,
         step.value.sinusoidalForceWorkJoules,
+        draft.joints,
       );
 
       if (!nextSnapshot.ok) {
@@ -740,6 +751,7 @@ class EngineInstance implements Engine {
         this.#currentWelds,
         this.#world.weldClusters,
         this.#sinusoidalForceWorkJoules,
+        this.#world.joints,
       );
 
       if (!snapshot.ok) {
@@ -781,6 +793,7 @@ class EngineInstance implements Engine {
         environment: copyEnvironment(this.#world.environment),
         bodies: this.#world.bodies.map(describeBody),
         triggers: this.#world.targets.map(copyTarget),
+        ...(this.#world.joints.length === 0 ? {} : { joints: this.#world.joints.map((state) => structuredClone(state.joint)) }),
       },
     };
   }
@@ -859,6 +872,7 @@ class EngineInstance implements Engine {
     this.#world.insideTargetPairs.clear();
     this.#world.warmStarts.clear();
     this.#world.weldClusters = [];
+    this.#world.joints = [];
     this.#acceptedCommandIds.clear();
     this.#currentEvents = [];
     this.#currentContacts = [];
@@ -894,6 +908,7 @@ class EngineInstance implements Engine {
       warmStarts: new Map(this.#world.warmStarts),
       weldClusters: structuredClone(this.#world.weldClusters),
       sinusoidalForces: [...this.#world.sinusoidalForces],
+      joints: structuredClone(this.#world.joints),
     };
   }
 
@@ -962,12 +977,14 @@ class EngineInstance implements Engine {
       if (payload.kind === "editBody" || payload.kind === "launchBody") {
         forgetWarmStarts(world.warmStarts, payload.bodyId);
         world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
+        world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
       } else if (payload.kind === "removeEntity") {
         forgetWarmStarts(world.warmStarts, payload.entityId);
         world.weldClusters = breakWeldsWith(
           world.weldClusters,
           payload.entityId,
         );
+        world.joints = restartJointsWith(world.joints, world.bodies, payload.entityId);
       }
     }
 
