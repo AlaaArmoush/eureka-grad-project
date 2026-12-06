@@ -1,0 +1,375 @@
+// How a user command changes a world. Each command is first checked against the world it will act on (the body
+// exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls and
+// environment changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
+// is queued and to apply the due commands at the start of every tick.
+import type { Command, CommandPayload } from "@eureka/contracts";
+import { createMutableBody, describeBody } from "./body-state.js";
+import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
+import { refreshTargetMembership } from "./targets.js";
+import { forgetWarmStarts } from "./contact-solve.js";
+import { validateBodyPlacements } from "./validation.js";
+import { breakWeldsWith, restartJointsWith } from "./constraints.js";
+import { type WorldState, copyTarget, copyEnvironment } from "./world.js";
+
+interface AppliedChanges {
+  readonly placed: Set<string>;
+  readonly membership: Set<string>;
+  readonly removed: Set<string>;
+}
+
+// The existing entity a command acts on, if any.
+export function referencedEntityId(payload: CommandPayload): string | undefined {
+  switch (payload.kind) {
+    case "editBody":
+    case "launchBody":
+    case "setForceInteraction":
+      return payload.bodyId;
+    case "editTarget":
+      return payload.targetId;
+    case "removeEntity":
+      return payload.entityId;
+    default:
+      return undefined;
+  }
+}
+
+function hasEntity(world: WorldState, id: string): boolean {
+  return (
+    world.bodies.some((body) => body.id === id) ||
+    world.targets.some((target) => target.id === id)
+  );
+}
+
+// Check a command's references against a world without changing it.
+export function findReferenceFailure(
+  payload: CommandPayload,
+  world: WorldState,
+  defaultForceUsable: boolean,
+): EngineFailure | undefined {
+  switch (payload.kind) {
+    case "endForceInteraction":
+    case "setEnvironment":
+      return undefined;
+
+    case "addEntity":
+      return hasEntity(world, payload.entity.id)
+        ? failure(
+            "DUPLICATE_ENTITY_ID",
+            "payload.entity.id",
+            `Entity ID "${payload.entity.id}" already exists.`,
+            payload.entity.id,
+          )
+        : undefined;
+
+    case "removeEntity":
+      return hasEntity(world, payload.entityId)
+        ? undefined
+        : failure(
+            "UNKNOWN_ENTITY_ID",
+            "payload.entityId",
+            `Entity "${payload.entityId}" does not exist.`,
+            payload.entityId,
+          );
+
+    case "editTarget":
+      return world.targets.some((target) => target.id === payload.targetId)
+        ? undefined
+        : failure(
+            "UNKNOWN_ENTITY_ID",
+            "payload.targetId",
+            `Target "${payload.targetId}" does not exist.`,
+            payload.targetId,
+          );
+
+    default:
+      break;
+  }
+
+  const bodyId = payload.bodyId;
+  const targetBody = world.bodies.find((body) => body.id === bodyId);
+
+  if (targetBody === undefined) {
+    return failure(
+      "UNKNOWN_ENTITY_ID",
+      "payload.bodyId",
+      `Body "${bodyId}" does not exist.`,
+      bodyId,
+    );
+  }
+
+  if (
+    targetBody.kind === "static" &&
+    (payload.kind === "launchBody" ||
+      payload.kind === "setForceInteraction" ||
+      (payload.kind === "editBody" &&
+        (payload.changes.massKilograms !== undefined ||
+          payload.changes.velocity !== undefined)))
+  ) {
+    return failure(
+      "INVALID_BODY_KIND",
+      "payload.bodyId",
+      "This command requires a dynamic body.",
+      targetBody.id,
+    );
+  }
+
+  if (
+    payload.kind === "editBody" &&
+    payload.changes.shape !== undefined &&
+    payload.changes.shape.kind !== targetBody.shape.kind
+  ) {
+    return failure(
+      "INVALID_BODY_KIND",
+      "payload.changes.shape",
+      "The shape must match the body's kind.",
+      targetBody.id,
+    );
+  }
+
+  if (
+    payload.kind === "setForceInteraction" &&
+    payload.maximumForceNewtons === undefined &&
+    !defaultForceUsable
+  ) {
+    return failure(
+      "OUT_OF_RANGE",
+      "payload.maximumForceNewtons",
+      "The scene-scale default is not positive and finite; supply an explicit force limit.",
+      bodyId,
+    );
+  }
+
+  return undefined;
+}
+
+function applyBodyCommand(
+  command: Command,
+  world: WorldState,
+  changes: AppliedChanges,
+): void {
+  const payload = command.payload;
+
+  if (payload.kind !== "editBody" && payload.kind !== "launchBody") {
+    return;
+  }
+
+  const body = world.bodies.find(
+    (candidate) => candidate.id === payload.bodyId,
+  );
+
+  if (body === undefined) {
+    return;
+  }
+
+  if (payload.kind === "launchBody") {
+    body.pose.positionMeters = { ...payload.positionMeters };
+    body.velocity = {
+      linearMetersPerSecond: { ...payload.velocity.linearMetersPerSecond },
+      angularRadiansPerSecond: payload.velocity.angularRadiansPerSecond,
+    };
+    // An explicit launch starts a new measurement interval.
+    if (body.kind === "dynamic") {
+      body.flight = {
+        launchTick: command.targetTick,
+        launchPositionXMeters: payload.positionMeters.x,
+        firstContactTimeSeconds: undefined,
+      };
+    }
+    changes.placed.add(body.id);
+    return;
+  }
+
+  if (payload.changes.massKilograms !== undefined && body.kind === "dynamic") {
+    body.massKilograms = payload.changes.massKilograms;
+  }
+
+  if (payload.changes.material !== undefined) {
+    body.material = { ...payload.changes.material };
+  }
+
+  if (payload.changes.pose !== undefined) {
+    body.pose = {
+      positionMeters: { ...payload.changes.pose.positionMeters },
+      angleRadians: payload.changes.pose.angleRadians,
+    };
+    changes.placed.add(body.id);
+  }
+
+  if (payload.changes.velocity !== undefined) {
+    body.velocity = {
+      linearMetersPerSecond: {
+        ...payload.changes.velocity.linearMetersPerSecond,
+      },
+      angularRadiansPerSecond: payload.changes.velocity.angularRadiansPerSecond,
+    };
+  }
+
+  const shape = payload.changes.shape;
+
+  if (shape !== undefined) {
+    if (body.kind === "dynamic") {
+      body.shape = { ...shape };
+    } else if (shape.kind === "box") {
+      //static
+      body.shape = { ...shape };
+    }
+    changes.placed.add(body.id);
+    changes.membership.add(body.id);
+  }
+}
+
+export function defaultForceUsable(defaultMaximumForceNewtons: number): boolean {
+  return (
+    Number.isFinite(defaultMaximumForceNewtons) &&
+    defaultMaximumForceNewtons > 0
+  );
+}
+
+// Apply commands in order to a draft world; returns the removed IDs, or the first failure.
+export function applyCommands(
+  world: WorldState,
+  commands: readonly Command[],
+  defaultMaximumForceNewtons: number,
+): EngineResult<ReadonlySet<string>> {
+  const changes: AppliedChanges = {
+    placed: new Set(),
+    membership: new Set(),
+    removed: new Set(),
+  };
+
+  for (const command of commands) {
+    const referenceFailure = findReferenceFailure(
+      command.payload,
+      world,
+      defaultForceUsable(defaultMaximumForceNewtons),
+    );
+
+    if (referenceFailure !== undefined) {
+      return referenceFailure;
+    }
+
+    applyCommand(command, world, changes, defaultMaximumForceNewtons);
+
+    // An edited, launched or removed body starts its contacts fresh.
+    const payload = command.payload;
+    // An edited launched or removed body also leaves its weld group
+    if (payload.kind === "editBody" || payload.kind === "launchBody") {
+      forgetWarmStarts(world.warmStarts, payload.bodyId);
+      world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
+      world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
+    } else if (payload.kind === "removeEntity") {
+      forgetWarmStarts(world.warmStarts, payload.entityId);
+      world.weldClusters = breakWeldsWith(
+        world.weldClusters,
+        payload.entityId,
+      );
+      world.joints = restartJointsWith(world.joints, world.bodies, payload.entityId);
+    }
+  }
+
+  if (changes.placed.size > 0) {
+    const placementFailure = validateBodyPlacements(
+      world.bodies.map(describeBody), //reads public scene bodies
+      changes.placed,
+    );
+
+    if (placementFailure !== undefined) {
+      return placementFailure;
+    }
+  }
+
+  if (changes.membership.size > 0) {
+    refreshTargetMembership(
+      world.insideTargetPairs,
+      world.bodies,
+      world.targets,
+      changes.membership,
+    );
+  }
+
+  return { ok: true, value: changes.removed };
+}
+
+function applyCommand(
+  command: Command,
+  world: WorldState,
+  changes: AppliedChanges,
+  defaultMaximumForceNewtons: number,
+): void {
+  const payload = command.payload;
+
+  switch (payload.kind) {
+    case "setForceInteraction":
+      world.interactions.set(payload.interactionId, {
+        ...payload,
+        maximumForceNewtons:
+          payload.maximumForceNewtons ?? defaultMaximumForceNewtons,
+      });
+      return;
+
+    case "endForceInteraction":
+      world.interactions.delete(payload.interactionId);
+      return;
+
+    case "setEnvironment":
+      world.environment = copyEnvironment(payload.environment);
+      return;
+
+    case "addEntity": {
+      const entity = payload.entity;
+
+      if (entity.kind === "target") {
+        world.targets.push(copyTarget(entity));
+      } else {
+        world.bodies.push(createMutableBody(entity, command.targetTick));
+        changes.placed.add(entity.id);
+      }
+
+      changes.membership.add(entity.id);
+      return;
+    }
+
+    case "removeEntity": {
+      const id = payload.entityId;
+      world.bodies = world.bodies.filter((body) => body.id !== id);
+      world.targets = world.targets.filter((target) => target.id !== id);
+      // a removed body takes its scheduled pushes with it
+      world.sinusoidalForces = world.sinusoidalForces.filter(
+        (force) => force.bodyId !== id,
+      );
+
+      for (const [interactionId, interaction] of world.interactions) {
+        if (interaction.bodyId === id) {
+          world.interactions.delete(interactionId);
+        }
+      }
+
+      changes.membership.add(id);
+      changes.removed.add(id);
+      return;
+    }
+
+    case "editTarget": {
+      const index = world.targets.findIndex(
+        (target) => target.id === payload.targetId,
+      );
+      const current = world.targets[index];
+
+      if (current === undefined) {
+        return;
+      }
+
+      world.targets[index] = copyTarget({
+        ...current,
+        pose: payload.changes.pose ?? current.pose,
+        shape: payload.changes.shape ?? current.shape,
+      });
+      changes.membership.add(current.id);
+      return;
+    }
+
+    default:
+      applyBodyCommand(command, world, changes);
+  }
+}
