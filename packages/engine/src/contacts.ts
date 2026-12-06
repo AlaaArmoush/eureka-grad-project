@@ -459,7 +459,7 @@ function denominatorAlong(
 }
 
 // √(μA·μB); missing means 0.
-function mixFriction(a: number | undefined, b: number | undefined): number {
+export function mixFriction(a: number | undefined, b: number | undefined): number {
   return Math.sqrt((a ?? 0) * (b ?? 0));
 }
 

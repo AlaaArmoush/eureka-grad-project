@@ -29,6 +29,7 @@ import {
   type CircleContactCandidate,
   findTargetEntryCandidate,
   isCircleInsideTarget,
+  mixFriction,
   resolveStaticContactVelocity,
   surfaceContactGeometry,
   type MovingCircleState,
@@ -47,6 +48,7 @@ import {
 } from "./diagnostics.js";
 import {
   integrateSmoothMotion,
+  momentOfInertia,
   sinusoidalImpulse,
   type ForceInteraction,
 } from "./mechanics.js";
@@ -201,6 +203,8 @@ function smoothMotion(
     linearDragKilogramsPerSecond: settings.linearDragKilogramsPerSecond,
     timeStepSeconds,
     angleRadians: body.pose.angleRadians,
+    angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
+    momentOfInertiaKilogramMetersSquared: momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared),
     interactions,
   });
 }
@@ -214,8 +218,11 @@ function isFiniteMotion(
     Number.isFinite(motion.positionMeters.y) &&
     Number.isFinite(motion.velocityMetersPerSecond.x) &&
     Number.isFinite(motion.velocityMetersPerSecond.y) &&
+    Number.isFinite(motion.angleRadians) &&
+    Number.isFinite(motion.angularRadiansPerSecond) &&
     Number.isFinite(motion.interactionForceNewtons.x) &&
-    Number.isFinite(motion.interactionForceNewtons.y)
+    Number.isFinite(motion.interactionForceNewtons.y) &&
+    Number.isFinite(motion.interactionTorqueNewtonMeters)
   );
 }
 
@@ -419,28 +426,24 @@ function applyStaticContact(
   body.velocity.linearMetersPerSecond.y = resolvedVelocity.y;
 
   // Push the wall gave the ball along the wall-to-ball normal: J = m × (v_after − v_before) · n.
-  const ballAfter = copyVelocity(body);
   const wallToBall = candidate.normal;
-  const changeX =
-    ballAfter.linearMetersPerSecond.x - ballBefore.linearMetersPerSecond.x;
-  const changeY =
-    ballAfter.linearMetersPerSecond.y - ballBefore.linearMetersPerSecond.y;
+  const changeX = resolvedVelocity.x - ballBefore.linearMetersPerSecond.x;
+  const changeY = resolvedVelocity.y - ballBefore.linearMetersPerSecond.y;
   const normalImpulse =
     body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
+  const tangentImpulse = applyCircleSurfaceFriction(body, surface, wallToBall, normalImpulse, context);
+  const ballAfter = copyVelocity(body);
 
-  // A real hit loses ½m(v_before² − v_after²); a resting ball's touch is numerical.
+  // A real hit loses ½m(vn_before² − vn_after²); a resting ball's touch is numerical.
   const start = context.substepStartVelocities.get(body.id)
     ?.linearMetersPerSecond ?? { x: 0, y: 0 };
   if (
     start.x * wallToBall.x + start.y * wallToBall.y <
     -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
   ) {
-    const vBefore = ballBefore.linearMetersPerSecond;
-    const vAfter = ballAfter.linearMetersPerSecond;
-    context.restitutionLossJoules +=
-      0.5 *
-      body.massKilograms *
-      (vBefore.x ** 2 + vBefore.y ** 2 - vAfter.x ** 2 - vAfter.y ** 2);
+    const normalBefore = ballBefore.linearMetersPerSecond.x * wallToBall.x + ballBefore.linearMetersPerSecond.y * wallToBall.y;
+    const normalAfter = normalBefore + normalImpulse / body.massKilograms;
+    context.restitutionLossJoules += 0.5 * body.massKilograms * (normalBefore ** 2 - normalAfter ** 2);
   }
 
   // A is the name that sorts first; the normal must point from A to B.
@@ -471,7 +474,8 @@ function applyStaticContact(
     pointMeters: { ...candidate.pointMeters },
     normal,
     normalImpulseNewtonSeconds: normalImpulse,
-    tangentImpulseNewtonSeconds: 0, // Topic 1 walls are frictionless
+    // Flipping n also flips t, so the push on B along t has the same sign either way.
+    tangentImpulseNewtonSeconds: tangentImpulse,
     bodyAVelocityBefore: aBefore,
     bodyBVelocityBefore: bBefore,
     bodyAVelocityAfter: aAfter,
@@ -479,11 +483,47 @@ function applyStaticContact(
   });
 }
 
+// Coulomb friction for one ball–surface touch, given the normal push it just took: stick under μs·Jn, else slide with μk·Jn.
+// Returns the friction push along t = n turned 90°.
+function applyCircleSurfaceFriction(
+  body: MutableDynamicBody,
+  surface: MutableStaticBody,
+  normal: Vector2,
+  normalImpulse: number,
+  context: TickContext,
+): number {
+  const staticFriction = mixFriction(body.material.staticFrictionCoefficient, surface.material.staticFrictionCoefficient);
+  if (body.shape.kind !== "circle" || normalImpulse <= 0 || staticFriction === 0) {
+    return 0;
+  }
+  const kineticFriction = mixFriction(body.material.kineticFrictionCoefficient, surface.material.kineticFrictionCoefficient);
+  const radius = body.shape.radiusMeters;
+  const inertia = momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+  const tangent = { x: -normal.y, y: normal.x };
+  const velocity = body.velocity.linearMetersPerSecond;
+  const spinBefore = body.velocity.angularRadiansPerSecond;
+  const speedBefore = { x: velocity.x, y: velocity.y };
+
+  // Contact point r = −R·n, so its slip along t is v·t − ω·R and r × t = −R.
+  const slip = velocity.x * tangent.x + velocity.y * tangent.y - spinBefore * radius;
+  const wanted = -slip / (1 / body.massKilograms + radius ** 2 / inertia);
+  const impulse = Math.abs(wanted) <= staticFriction * normalImpulse ? wanted : Math.sign(wanted) * kineticFriction * normalImpulse;
+
+  velocity.x += (impulse * tangent.x) / body.massKilograms;
+  velocity.y += (impulse * tangent.y) / body.massKilograms;
+  body.velocity.angularRadiansPerSecond -= (radius * impulse) / inertia;
+  context.frictionLossJoules +=
+    0.5 * body.massKilograms * (speedBefore.x ** 2 + speedBefore.y ** 2 - velocity.x ** 2 - velocity.y ** 2) +
+    0.5 * inertia * (spinBefore ** 2 - body.velocity.angularRadiansPerSecond ** 2);
+  return impulse;
+}
+
 // Keep previously handled supports from accumulating penetration.
 function maintainHandledSupports(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
   handledSurfaceIds: ReadonlySet<string>,
+  context: TickContext,
 ): void {
   if (body.shape.kind !== "circle") return;
   for (const surface of staticSurfaces) {
@@ -508,6 +548,7 @@ function maintainHandledSupports(
           inwardSpeed * geometry.normal.x;
         body.velocity.linearMetersPerSecond.y -=
           inwardSpeed * geometry.normal.y;
+        applyCircleSurfaceFriction(body, surface, geometry.normal, -inwardSpeed * body.massKilograms, context);
       }
     }
   }
@@ -876,15 +917,16 @@ function advanceBodySegment(
     );
   }
 
-  //  Move the body: new position, velocity and angle (θ_new = θ_old + ω · Δt).
+  //  Move the body: new position, velocity, angle and spin.
   const previousX = body.pose.positionMeters.x;
   const previousY = body.pose.positionMeters.y;
+  const previousAngle = body.pose.angleRadians;
   body.pose.positionMeters.x = nextMotion.positionMeters.x;
   body.pose.positionMeters.y = nextMotion.positionMeters.y;
   body.velocity.linearMetersPerSecond.x = nextMotion.velocityMetersPerSecond.x;
   body.velocity.linearMetersPerSecond.y = nextMotion.velocityMetersPerSecond.y;
-  body.pose.angleRadians +=
-    body.velocity.angularRadiansPerSecond * segment.segmentDurationSeconds;
+  body.pose.angleRadians = nextMotion.angleRadians;
+  body.velocity.angularRadiansPerSecond = nextMotion.angularRadiansPerSecond;
 
   //  This body's wall hit (Topic 1 bounce), or keep it from sinking into walls it already rests on.
   if (staticContact !== undefined) {
@@ -897,7 +939,7 @@ function advanceBodySegment(
     mover.handledSurfaceIds.add(staticContact.surface.id);
     mover.eventAdvanceCount += 1;
   } else {
-    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds);
+    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, context);
   }
 
   //  Work done by the user's drag force over the accepted movement (gravity and drag are not user work).
@@ -905,7 +947,8 @@ function advanceBodySegment(
     const force = nextMotion.interactionForceNewtons;
     context.userInteractionWorkJoules +=
       force.x * (body.pose.positionMeters.x - previousX) +
-      force.y * (body.pose.positionMeters.y - previousY);
+      force.y * (body.pose.positionMeters.y - previousY) +
+      nextMotion.interactionTorqueNewtonMeters * (body.pose.angleRadians - previousAngle);
 
     if (!Number.isFinite(context.userInteractionWorkJoules)) {
       return failure(
@@ -1410,17 +1453,19 @@ function findWeldedContacts(
   return contacts;
 }
 
-// Give each free body its scheduled push for this substep and add the work it does
+// Free bodies take half their scheduled push before the drift and half after (kick-drift-kick).
+// Bodies touching something take it all after the drift, just before the contact solve, so friction can hold against it.
 function applyScheduledPushes(
   bodies: readonly MutableBodyState[],
   welded: ReadonlySet<string>,
   fromSeconds: number,
   toSeconds: number,
+  beforeDrift: boolean,
   context: TickContext,
 ): EngineFailure | undefined {
   for (const force of context.settings.sinusoidalForces) {
-    const impulse = sinusoidalImpulse(force, fromSeconds, toSeconds);
-    if (impulse.x === 0 && impulse.y === 0) {
+    const fullImpulse = sinusoidalImpulse(force, fromSeconds, toSeconds);
+    if (fullImpulse.x === 0 && fullImpulse.y === 0) {
       continue;
     }
 
@@ -1438,18 +1483,25 @@ function applyScheduledPushes(
     if (body === undefined || body.kind !== "dynamic") {
       continue;
     }
+    const touching = bodies.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
+    const share = touching ? (beforeDrift ? 0 : 1) : 0.5;
+    const impulse = { x: share * fullImpulse.x, y: share * fullImpulse.y };
 
-    // the push changes velocity by J / m and its work is the kinetic energy it adds
+    // Δv = J / m, Δω = (r × J) / I; the work is the kinetic energy it adds
     const before = body.velocity.linearMetersPerSecond;
     const after = {
       x: before.x + impulse.x / body.massKilograms,
       y: before.y + impulse.y / body.massKilograms,
     };
+    const offset = force.applicationOffsetMeters ?? { x: 0, y: 0 };
+    const inertia = momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+    const spinBefore = body.velocity.angularRadiansPerSecond;
+    const spinAfter = spinBefore + (offset.x * impulse.y - offset.y * impulse.x) / inertia;
     body.velocity.linearMetersPerSecond = after;
+    body.velocity.angularRadiansPerSecond = spinAfter;
     context.sinusoidalForceWorkJoules +=
-      0.5 *
-      body.massKilograms *
-      (after.x ** 2 + after.y ** 2 - before.x ** 2 - before.y ** 2);
+      0.5 * body.massKilograms * (after.x ** 2 + after.y ** 2 - before.x ** 2 - before.y ** 2) +
+      0.5 * inertia * (spinAfter ** 2 - spinBefore ** 2);
   }
 
   return undefined;
@@ -1472,6 +1524,17 @@ function advanceWorldSubstep(
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
+  const firstPushFailure = applyScheduledPushes(
+    bodies.filter((body) => !weldedAtStart.has(body.id)),
+    weldedAtStart,
+    tick * settings.fixedTimeStepSeconds + substepIndex * internalTimeStepSeconds,
+    tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds,
+    true,
+    context,
+  );
+  if (firstPushFailure !== undefined) {
+    return firstPushFailure;
+  }
   const movingBodies: MutableDynamicBody[] = [];
   for (const body of bodies) {
     if (body.kind === "dynamic" && !weldedAtStart.has(body.id)) {
@@ -1651,6 +1714,7 @@ function advanceWorldSubstep(
     weldedNow,
     substepStartSeconds,
     substepEndSeconds,
+    false,
     context,
   );
   if (pushFailure !== undefined) {

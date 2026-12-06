@@ -118,6 +118,7 @@ function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string,
     checkId(force.id, `${path}.id`) ??
     checkId(force.bodyId, `${path}.bodyId`) ??
     validateVector(force.amplitudeNewtons, `${path}.amplitudeNewtons`) ??
+    (force.applicationOffsetMeters === undefined ? undefined : validateVector(force.applicationOffsetMeters, `${path}.applicationOffsetMeters`)) ??
     checkNonnegative(force.angularFrequencyRadiansPerSecond, `${path}.angularFrequencyRadiansPerSecond`) ??
     checkNonnegative(force.startTimeSeconds, `${path}.startTimeSeconds`) ??
     checkFinite(force.endTimeSeconds, `${path}.endTimeSeconds`);
