@@ -1,0 +1,430 @@
+// Finds what a ball hits first within a substep, so stepping can stop the world at that moment instead of
+// letting a fast ball pass through a wall or another ball. A ball hitting a fixed surface is answered here
+// straight away (bounce, friction, the ground-contact event and its record); a ball-on-ball hit is handed to
+// contact-solve.
+import type { Vector2 } from "@eureka/contracts";
+import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
+import { CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { mixFriction, resolveStaticContactVelocity } from "./solver.js";
+import { momentOfInertia } from "./mechanics.js";
+import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
+
+// Choose the earliest unhandled contact, retaining the existing time and ID rules.
+function findEarliestContact(
+  body: MutableDynamicBody,
+  staticSurfaces: readonly MutableStaticBody[],
+  handledSurfaceIds: ReadonlySet<string>,
+  remainingTimeSeconds: number,
+  positionAtTime: (timeSeconds: number) => Vector2,
+  maximumSpeedMetersPerSecond: number,
+): SelectedStaticContact | undefined {
+  const circle = movingCircleState(body);
+  const velocity = body.velocity.linearMetersPerSecond;
+  let earliestContact: SelectedStaticContact | undefined;
+
+  for (const surface of staticSurfaces) {
+    const candidate = findStaticContactCandidate(
+      circle,
+      surface,
+      remainingTimeSeconds,
+      positionAtTime,
+      maximumSpeedMetersPerSecond,
+    );
+    // A wall already hit this substep and still touching now is a resting support, not a new hit.
+    if (
+      candidate !== undefined &&
+      candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
+      handledSurfaceIds.has(surface.id)
+    ) {
+      continue;
+    }
+
+    if (
+      candidate !== undefined &&
+      candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
+      velocity.x * candidate.normal.x + velocity.y * candidate.normal.y > 0
+    ) {
+      continue;
+    }
+
+    if (
+      candidate !== undefined &&
+      (earliestContact === undefined ||
+        candidate.timeOffsetSeconds <
+          earliestContact.candidate.timeOffsetSeconds ||
+        (Math.abs(
+          candidate.timeOffsetSeconds -
+            earliestContact.candidate.timeOffsetSeconds,
+        ) <= EVENT_TIME_TOLERANCE_SECONDS &&
+          candidate.surfaceBodyId < earliestContact.candidate.surfaceBodyId))
+    ) {
+      earliestContact = { candidate, surface };
+    }
+  }
+
+  return earliestContact;
+}
+
+// Apply the existing contact response and append its event to the draft.
+export function applyStaticContact(
+  body: MutableDynamicBody,
+  earliestContact: SelectedStaticContact,
+  segmentStartTimeSeconds: number,
+  context: TickContext,
+): void {
+  const { tick, tickEvents } = context;
+
+  const { candidate, surface } = earliestContact;
+  const ballBefore = copyVelocity(body);
+
+  // Preserve the first impact time until another explicit launch occurs.
+  const contactTimeSeconds =
+    segmentStartTimeSeconds + candidate.timeOffsetSeconds;
+
+  if (body.flight.firstContactTimeSeconds === undefined) {
+    body.flight = {
+      ...body.flight,
+      firstContactTimeSeconds: contactTimeSeconds,
+    };
+  }
+
+  // Snap roundoff-sized localization error to exact tangency.
+  body.pose.positionMeters.x =
+    candidate.pointMeters.x + candidate.normal.x * circleRadiusMeters(body);
+  body.pose.positionMeters.y =
+    candidate.pointMeters.y + candidate.normal.y * circleRadiusMeters(body);
+
+  tickEvents.push({
+    id:
+      `groundContact:${tick + 1}:${tickEvents.length}:` +
+      `${candidate.bodyId}:${candidate.surfaceBodyId}`,
+    kind: "groundContact",
+    tick: tick + 1,
+    timeSeconds: contactTimeSeconds,
+    bodyId: candidate.bodyId,
+    surfaceBodyId: candidate.surfaceBodyId,
+    pointMeters: { ...candidate.pointMeters },
+    normal: { ...candidate.normal },
+  });
+
+  const resolvedVelocity = resolveStaticContactVelocity(
+    body.velocity.linearMetersPerSecond,
+    candidate.normal,
+    body.material.restitution,
+    surface.material.restitution,
+  );
+  body.velocity.linearMetersPerSecond.x = resolvedVelocity.x;
+  body.velocity.linearMetersPerSecond.y = resolvedVelocity.y;
+
+  // Push the wall gave the ball along the wall-to-ball normal: J = m × (v_after − v_before) · n.
+  const wallToBall = candidate.normal;
+  const changeX = resolvedVelocity.x - ballBefore.linearMetersPerSecond.x;
+  const changeY = resolvedVelocity.y - ballBefore.linearMetersPerSecond.y;
+  const normalImpulse =
+    body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
+  const tangentImpulse = applyCircleSurfaceFriction(body, surface, wallToBall, normalImpulse, context);
+  const ballAfter = copyVelocity(body);
+
+  // A real hit loses ½m(vn_before² − vn_after²); a resting ball's touch is numerical.
+  const start = context.substepStartVelocities.get(body.id)
+    ?.linearMetersPerSecond ?? { x: 0, y: 0 };
+  if (
+    start.x * wallToBall.x + start.y * wallToBall.y <
+    -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
+  ) {
+    const normalBefore = ballBefore.linearMetersPerSecond.x * wallToBall.x + ballBefore.linearMetersPerSecond.y * wallToBall.y;
+    const normalAfter = normalBefore + normalImpulse / body.massKilograms;
+    context.restitutionLossJoules += 0.5 * body.massKilograms * (normalBefore ** 2 - normalAfter ** 2);
+  }
+
+  // A is the name that sorts first; the normal must point from A to B.
+  const ballIsA = body.id.localeCompare(candidate.surfaceBodyId) < 0;
+  let bodyAId = candidate.surfaceBodyId;
+  let bodyBId = body.id;
+  let normal = { x: wallToBall.x, y: wallToBall.y };
+  let aBefore = STILL_VELOCITY;
+  let bBefore = ballBefore;
+  let aAfter = STILL_VELOCITY;
+  let bAfter = ballAfter;
+  if (ballIsA) {
+    bodyAId = body.id;
+    bodyBId = candidate.surfaceBodyId;
+    normal = { x: -wallToBall.x, y: -wallToBall.y };
+    aBefore = ballBefore;
+    bBefore = STILL_VELOCITY;
+    aAfter = ballAfter;
+    bAfter = STILL_VELOCITY;
+  }
+
+  context.tickContacts.push({
+    id: contactId(tick + 1, context.tickContacts.length, bodyAId, bodyBId),
+    tick: tick + 1,
+    timeSeconds: contactTimeSeconds,
+    bodyAId,
+    bodyBId,
+    pointMeters: { ...candidate.pointMeters },
+    normal,
+    normalImpulseNewtonSeconds: normalImpulse,
+    // Flipping n also flips t, so the push on B along t has the same sign either way.
+    tangentImpulseNewtonSeconds: tangentImpulse,
+    bodyAVelocityBefore: aBefore,
+    bodyBVelocityBefore: bBefore,
+    bodyAVelocityAfter: aAfter,
+    bodyBVelocityAfter: bAfter,
+  });
+}
+
+// Coulomb friction for one ball–surface touch, given the normal push it just took: stick under μs·Jn, else slide with μk·Jn.
+// Returns the friction push along t = n turned 90°.
+function applyCircleSurfaceFriction(
+  body: MutableDynamicBody,
+  surface: MutableStaticBody,
+  normal: Vector2,
+  normalImpulse: number,
+  context: TickContext,
+): number {
+  const staticFriction = mixFriction(body.material.staticFrictionCoefficient, surface.material.staticFrictionCoefficient);
+  if (body.shape.kind !== "circle" || normalImpulse <= 0 || staticFriction === 0) {
+    return 0;
+  }
+  const kineticFriction = mixFriction(body.material.kineticFrictionCoefficient, surface.material.kineticFrictionCoefficient);
+  const radius = body.shape.radiusMeters;
+  const inertia = momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+  const tangent = { x: -normal.y, y: normal.x };
+  const velocity = body.velocity.linearMetersPerSecond;
+  const spinBefore = body.velocity.angularRadiansPerSecond;
+  const speedBefore = { x: velocity.x, y: velocity.y };
+
+  // Contact point r = −R·n, so its slip along t is v·t − ω·R and r × t = −R.
+  const slip = velocity.x * tangent.x + velocity.y * tangent.y - spinBefore * radius;
+  const wanted = -slip / (1 / body.massKilograms + radius ** 2 / inertia);
+  const impulse = Math.abs(wanted) <= staticFriction * normalImpulse ? wanted : Math.sign(wanted) * kineticFriction * normalImpulse;
+
+  velocity.x += (impulse * tangent.x) / body.massKilograms;
+  velocity.y += (impulse * tangent.y) / body.massKilograms;
+  body.velocity.angularRadiansPerSecond -= (radius * impulse) / inertia;
+  context.frictionLossJoules +=
+    0.5 * body.massKilograms * (speedBefore.x ** 2 + speedBefore.y ** 2 - velocity.x ** 2 - velocity.y ** 2) +
+    0.5 * inertia * (spinBefore ** 2 - body.velocity.angularRadiansPerSecond ** 2);
+  return impulse;
+}
+
+// Keep previously handled supports from accumulating penetration.
+export function maintainHandledSupports(
+  body: MutableDynamicBody,
+  staticSurfaces: readonly MutableStaticBody[],
+  handledSurfaceIds: ReadonlySet<string>,
+  context: TickContext,
+): void {
+  if (body.shape.kind !== "circle") return;
+  for (const surface of staticSurfaces) {
+    if (!handledSurfaceIds.has(surface.id)) {
+      continue;
+    }
+
+    const geometry = surfaceContactGeometry(movingCircleState(body), surface);
+
+    if (geometry.clearanceMeters < 0) {
+      body.pose.positionMeters.x -=
+        geometry.clearanceMeters * geometry.normal.x;
+      body.pose.positionMeters.y -=
+        geometry.clearanceMeters * geometry.normal.y;
+
+      const inwardSpeed =
+        body.velocity.linearMetersPerSecond.x * geometry.normal.x +
+        body.velocity.linearMetersPerSecond.y * geometry.normal.y;
+
+      if (inwardSpeed < 0) {
+        body.velocity.linearMetersPerSecond.x -=
+          inwardSpeed * geometry.normal.x;
+        body.velocity.linearMetersPerSecond.y -=
+          inwardSpeed * geometry.normal.y;
+        applyCircleSurfaceFriction(body, surface, geometry.normal, -inwardSpeed * body.massKilograms, context);
+      }
+    }
+  }
+}
+
+// per moving body for the whole substep: the body, its forces, its current plan, and its hits so far.
+export interface PlannedBody {
+  readonly body: MutableDynamicBody;
+  readonly forces: BodyForces;
+  readonly handledSurfaceIds: Set<string>;
+  plan: BodyMotionPlan; // updated after every hit
+  eventAdvanceCount: number; // hits so far this substep
+}
+
+// A ball hits a wall or floor.
+interface SurfaceEvent {
+  readonly kind: "surface";
+  readonly timeOffsetSeconds: number; // when (from the start of what's left of the substep)
+  readonly bodyAId: string; // first name alphabetically
+  readonly bodyBId: string; // second name alphabetically
+  readonly body: MutableDynamicBody; // the ball
+  readonly contact: SelectedStaticContact; // the wall and the hit details
+}
+
+// Two balls touch.
+export interface CirclePairEvent {
+  readonly kind: "circlePair";
+  readonly timeOffsetSeconds: number;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly bodyA: MutableDynamicBody;
+  readonly bodyB: MutableDynamicBody;
+  readonly candidate: CircleContactCandidate; // when/where/which way
+}
+
+type WorldEvent = SurfaceEvent | CirclePairEvent;
+
+// Should `candidate` replace `current` as the earliest event so far
+function isEarlierEvent(
+  candidate: WorldEvent,
+  current: WorldEvent | undefined,
+): boolean {
+  // Nothing chosen yet: take the candidate.
+  if (current === undefined) {
+    return true;
+  }
+
+  // Clearly different times: the smaller time wins.
+  const timeGap = candidate.timeOffsetSeconds - current.timeOffsetSeconds;
+  if (Math.abs(timeGap) > EVENT_TIME_TOLERANCE_SECONDS) {
+    return timeGap < 0;
+  }
+
+  // Same moment: the pair whose names sort first wins (same answer every run).
+  const compareA = candidate.bodyAId.localeCompare(current.bodyAId);
+  if (compareA !== 0) {
+    return compareA < 0;
+  }
+  return candidate.bodyBId.localeCompare(current.bodyBId) < 0;
+}
+
+//  search which wall this ball hits first, and package it as a SurfaceEvent.
+function findSurfaceEvent(
+  item: PlannedBody,
+  staticSurfaces: readonly MutableStaticBody[],
+  remainingTimeSeconds: number,
+): SurfaceEvent | undefined {
+  if (item.body.shape.kind !== "circle") return undefined;
+  const contact = findEarliestContact(
+    item.body,
+    staticSurfaces,
+    item.handledSurfaceIds,
+    remainingTimeSeconds,
+    item.plan.positionAtTime,
+    item.plan.maximumSpeedMetersPerSecond,
+  );
+
+  if (contact === undefined) {
+    return undefined;
+  }
+
+  const pair = orderedPair(item.body.id, contact.surface.id);
+
+  return {
+    kind: "surface",
+    timeOffsetSeconds: contact.candidate.timeOffsetSeconds,
+    bodyAId: pair[0]!,
+    bodyBId: pair[1]!,
+    body: item.body,
+    contact: contact,
+  };
+}
+
+// when these two balls touch, and package it as a CirclePairEvent.
+function findCirclePairEvent(
+  first: PlannedBody,
+  second: PlannedBody,
+  handledPairs: ReadonlySet<string>,
+  remainingTimeSeconds: number,
+): CirclePairEvent | undefined {
+  if (first.body.shape.kind !== "circle" || second.body.shape.kind !== "circle")
+    return undefined;
+  // Already handled this pair earlier in this substep.
+  if (handledPairs.has(bodyPairKey(first.body.id, second.body.id))) {
+    return undefined;
+  }
+
+  //  When do they touch?
+  const candidate = findCircleContactCandidate(
+    movingCircleState(first.body),
+    movingCircleState(second.body),
+    remainingTimeSeconds,
+    first.plan.positionAtTime,
+    second.plan.positionAtTime,
+    first.plan.maximumSpeedMetersPerSecond,
+    second.plan.maximumSpeedMetersPerSecond,
+  );
+  if (candidate === undefined) {
+    return undefined;
+  }
+
+  // 3. Touching right now but flying apart: not a new hit.
+  const velocityA = first.body.velocity.linearMetersPerSecond;
+  const velocityB = second.body.velocity.linearMetersPerSecond;
+  const separatingSpeed =
+    (velocityB.x - velocityA.x) * candidate.normal.x +
+    (velocityB.y - velocityA.y) * candidate.normal.y;
+  const touchingNow =
+    candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS;
+  if (touchingNow && separatingSpeed > 0) {
+    return undefined;
+  }
+
+  return {
+    kind: "circlePair",
+    timeOffsetSeconds: candidate.timeOffsetSeconds,
+    bodyAId: first.body.id,
+    bodyBId: second.body.id,
+    bodyA: first.body,
+    bodyB: second.body,
+    candidate: candidate,
+  };
+}
+
+export function findEarliestWorldEvent(
+  planned: readonly PlannedBody[],
+  staticSurfaces: readonly MutableStaticBody[],
+  handledPairs: ReadonlySet<string>,
+  remainingTimeSeconds: number,
+  movingBodiesCollide: boolean,
+): WorldEvent | undefined {
+  let earliest: WorldEvent | undefined = undefined;
+
+  // every ball against the walls.
+  for (const item of planned) {
+    const event = findSurfaceEvent(item, staticSurfaces, remainingTimeSeconds);
+    if (event !== undefined && isEarlierEvent(event, earliest)) {
+      earliest = event;
+    }
+  }
+
+  if (!movingBodiesCollide) {
+    return earliest;
+  }
+
+  // every pair of balls, once each.
+  for (let i = 0; i < planned.length; i += 1) {
+    for (let j = i + 1; j < planned.length; j += 1) {
+      const first = planned[i];
+      const second = planned[j];
+      if (first === undefined || second === undefined) {
+        continue;
+      }
+
+      const event = findCirclePairEvent(
+        first,
+        second,
+        handledPairs,
+        remainingTimeSeconds,
+      );
+      if (event !== undefined && isEarlierEvent(event, earliest)) {
+        earliest = event;
+      }
+    }
+  }
+
+  return earliest;
+}

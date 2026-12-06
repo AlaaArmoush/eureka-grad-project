@@ -1,3 +1,7 @@
+// The engine the app talks to. It holds the committed state of a run and the queue of user commands (edits,
+// launches, pulls), and advances time one tick at a time: apply the commands due now to a copy, let stepping.ts
+// simulate it, build the snapshot the renderer reads, and keep the result only if every step succeeded, so a
+// failure never leaves a half-updated world.
 import type {
   CollisionEnergyLosses,
   Command,
@@ -27,14 +31,10 @@ import {
   type EngineResult,
   type EngineStatus,
 } from "./diagnostics.js";
-import {
-  collectInsideTargetPairs,
-  forgetWarmStarts,
-  refreshTargetMembership,
-  simulateTick,
-  type StepSettings,
-  type WarmStartImpulse,
-} from "./stepping.js";
+import { simulateTick } from "./stepping.js";
+import type { StepSettings, WarmStartImpulse } from "./tick-context.js";
+import { collectInsideTargetPairs, refreshTargetMembership } from "./targets.js";
+import { forgetWarmStarts } from "./contact-solve.js";
 import type { ForceInteraction } from "./mechanics.js";
 import {
   validateBodyPlacements,

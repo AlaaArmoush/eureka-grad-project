@@ -1,0 +1,141 @@
+// What one tick carries around while it runs: the settings it was started with, the running totals and records
+// it builds up (events, contacts, losses, welds, joints), and small helpers for reading a body the same way
+// everywhere. It exists so stepping, targets, hits and contact-solve can share one context without importing
+// each other.
+import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
+import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
+import { type JointState, type WeldCluster } from "./constraints.js";
+import { type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
+
+export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
+
+export interface StepSettings {
+  readonly fixedTimeStepSeconds: number;
+  readonly substepCount: number;
+  readonly gravityMetersPerSecondSquared: Vector2;
+  readonly linearDragKilogramsPerSecond: number;
+  readonly movingBodiesCollide: boolean; // D56
+  readonly targets: readonly TargetTrigger[];
+  readonly restitutionSpeedThresholdMetersPerSecond: number;
+  readonly sinusoidalForces: readonly SinusoidalForceDefinition[]; // scheduled pushes
+}
+
+// The pushes one contact gave in the last substep.
+export interface WarmStartImpulse {
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly normalImpulse: number;
+  readonly tangentImpulse: number;
+}
+
+export interface TickContext {
+  readonly tick: number;
+  readonly settings: StepSettings;
+  readonly internalTimeStepSeconds: number;
+  readonly staticSurfaces: readonly MutableStaticBody[];
+  readonly nextInsideTargetPairs: Set<string>;
+  readonly tickEvents: SnapshotEvent[];
+  readonly tickContacts: ContactObservation[];
+  readonly interactions: readonly ForceInteraction[];
+  userInteractionWorkJoules: number;
+  warmStarts: ReadonlyMap<string, WarmStartImpulse>; // saved last substep
+  nextWarmStarts: Map<string, WarmStartImpulse>; // saved this substep
+  substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
+  restitutionLossJoules: number;
+  frictionLossJoules: number;
+  readonly weldClusters: WeldCluster[];
+  readonly tickWelds: WeldObservation[];
+  weldLossJoules: number;
+  sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
+  readonly joints: readonly JointState[];
+}
+
+export interface SelectedStaticContact {
+  readonly candidate: StaticContactCandidate;
+  readonly surface: MutableStaticBody;
+}
+
+export interface MotionSegment {
+  readonly segmentDurationSeconds: number;
+  readonly segmentStartTimeSeconds: number;
+  readonly positionAtTime: (timeSeconds: number) => Vector2;
+  readonly maximumSpeedMetersPerSecond: number;
+}
+
+export function circleRadiusMeters(body: MutableDynamicBody): number {
+  if (body.shape.kind !== "circle")
+    throw new Error(
+      "Internal error: a moving box reached circle-only contact code.",
+    );
+  return body.shape.radiusMeters;
+}
+
+// Give contact geometry only the projectile fields it needs.
+export function movingCircleState(body: MutableDynamicBody): MovingCircleState {
+  return {
+    id: body.id,
+    radiusMeters: circleRadiusMeters(body),
+    positionMeters: body.pose.positionMeters,
+  };
+}
+
+// A wall never moves, so its velocity in a contact record is always zero.
+export const STILL_VELOCITY: Velocity = {
+  linearMetersPerSecond: { x: 0, y: 0 },
+  angularRadiansPerSecond: 0,
+};
+
+// A copy of a moving body's velocity right now (a copy, so later changes don't alter the record).
+export function copyVelocity(body: MutableDynamicBody): Velocity {
+  return {
+    linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
+    angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
+  };
+}
+
+// The velocity to write in a record: moving bodies copy theirs, walls are still.
+export function recordedVelocity(body: MutableBodyState): Velocity {
+  return body.kind === "dynamic" ? copyVelocity(body) : STILL_VELOCITY;
+}
+
+// One readable, unique ID per contact record in a tick.
+export function contactId(
+  tickNumber: number,
+  index: number,
+  bodyAId: string,
+  bodyBId: string,
+): string {
+  return `contact:${tickNumber}:${index}:${bodyAId}:${bodyBId}`;
+}
+
+// Return the two names in alphabetical order, so A is always the one that sorts first
+export function orderedPair(firstId: string, secondId: string): string[] {
+  if (
+    firstId.localeCompare(secondId) <= 0
+  ) // negative means firstId before secondId
+  {
+    return [firstId, secondId];
+  } else {
+    return [secondId, firstId];
+  }
+}
+
+export function bodyPairKey(firstId: string, secondId: string): string {
+  return JSON.stringify(orderedPair(firstId, secondId));
+}
+
+// The user forces that push one body during this substep, collected once.
+export interface BodyForces {
+  readonly interactions: ForceInteraction[];
+  readonly maximumInteractionAcceleration: number;
+  readonly interactionDampingRate: number;
+}
+
+// How one body would move over the remaining time if nothing hit it.
+export interface BodyMotionPlan {
+  //WHERE it ends up (and its speed there) at the END of the remaining time
+  readonly fullMotion: ReturnType<typeof integrateSmoothMotion>;
+  readonly positionAtTime: (timeSeconds: number) => Vector2;
+  readonly maximumSpeedMetersPerSecond: number;
+}

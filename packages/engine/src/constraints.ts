@@ -1,7 +1,11 @@
+// Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds two bodies into one
+// rigid group that from then on moves as a single body. A pin holds a body to a fixed point while it turns, and a
+// rope pulls its ends together once stretched, optionally over a pulley whose inertia makes the two sides pull
+// differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree.
 import type { Joint, PinJoint, RopeJoint, RopeObservation, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { momentOfInertia } from "./mechanics.js";
-import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong } from "./contacts.js";
+import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong } from "./solver.js";
 
 export interface WeldResult {
   readonly centerOfMassMeters: Vector2;

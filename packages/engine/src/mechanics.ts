@@ -1,4 +1,6 @@
-// Reuse the portable vector shape without depending on engine lifecycle state.
+// How a single body moves when nothing touches it: under gravity, linear drag, the user's pull and scheduled
+// pushes. Stepping asks it where a body will be at any moment of a substep, which the hit searches rely on,
+// and it supplies each body's moment of inertia.
 import type {
   SetForceInteractionCommand,
   SinusoidalForceDefinition,

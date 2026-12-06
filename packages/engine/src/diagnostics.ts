@@ -1,3 +1,5 @@
+// Engine operations never throw; they return either a value or diagnostics saying what went wrong. This file
+// defines that result shape, the fixed set of error codes the app can react to, and the helper that builds a failure.
 export type EngineDiagnosticCode =
   | "DISPOSED_ENGINE"
   | "DUPLICATE_COMMAND_ID"

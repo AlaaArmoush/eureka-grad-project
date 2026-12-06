@@ -1,8 +1,9 @@
+// Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
+// reference points at something real. It checks whole scenes when an engine is created or restarted and each
+// command when it is queued, and reports exactly which field is wrong.
 import type { Body, BoxShape, CircleShape, Command, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
-
-// Contact geometry owns cross-body circle/static-box overlap checks.
-import { findInitialSurfaceOverlap } from "./contacts.js";
+import { findInitialSurfaceOverlap } from "./geometry.js";
 
 function checkId(value: string, path: string): EngineFailure | undefined {
   if (value.trim().length === 0) {

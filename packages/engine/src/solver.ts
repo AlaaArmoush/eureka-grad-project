@@ -1,0 +1,538 @@
+// Turns touching points and joints into pushes. Each substep, stepping hands it the contacts geometry.ts found;
+// it nudges the bodies' velocities over and over until nothing is moving into anything and friction either holds
+// or slides, then moves overlapping bodies apart. Pins and ropes from constraints.ts join the same passes, so a
+// block that rests on a slope and is pulled by a rope gets one answer that satisfies both.
+import type { Vector2, Pose, Velocity } from "@eureka/contracts";
+import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+import { momentOfInertia } from "./mechanics.js";
+
+// Apply a frictionless normal impulse against an immovable static body.
+export function resolveStaticContactVelocity(
+  velocityMetersPerSecond: Vector2,
+  normal: Vector2,
+  projectileRestitution: number,
+  surfaceRestitution: number,
+): Vector2 {
+  const normalSpeed =
+    velocityMetersPerSecond.x * normal.x + velocityMetersPerSecond.y * normal.y;
+
+  if (normalSpeed >= 0) {
+    return { ...velocityMetersPerSecond };
+  }
+
+  const restitution = Math.min(projectileRestitution, surfaceRestitution);
+  const normalSpeedChange = -(1 + restitution) * normalSpeed;
+
+  return {
+    x: velocityMetersPerSecond.x + normalSpeedChange * normal.x,
+    y: velocityMetersPerSecond.y + normalSpeedChange * normal.y,
+  };
+}
+
+// One side of a contact, in the form the impulse formulas read.
+export interface ImpulseBody {
+  readonly inverseMassPerKilogram: number; // 1 / m, or 0 for a static body
+  readonly inverseInertia: number; // 1 / I, or 0 for a static body
+  readonly linearVelocity: Vector2; // v (m/s)
+  readonly angularVelocity: number; // ω (rad/s)
+  readonly offsetMeters: Vector2; // r: from the body's centre to the contact point
+}
+
+// Dot product: how much of a points along b.
+function dot(a: Vector2, b: Vector2): number {
+  return a.x * b.x + a.y * b.y;
+}
+
+// 2D cross product: how much a turns toward b (a single number).
+export function cross(a: Vector2, b: Vector2): number {
+  return a.x * b.y - a.y * b.x;
+}
+
+// How fast the contact point on this body is moving: v + ω × r.
+export function contactPointVelocity(body: ImpulseBody): Vector2 {
+  return {
+    x: body.linearVelocity.x - body.angularVelocity * body.offsetMeters.y,
+    y: body.linearVelocity.y + body.angularVelocity * body.offsetMeters.x,
+  };
+}
+
+// B's point speed minus A's, along a direction.
+export function speedAlong(
+  a: ImpulseBody,
+  b: ImpulseBody,
+  direction: Vector2,
+): number {
+  const pointA = contactPointVelocity(a);
+  const pointB = contactPointVelocity(b);
+  return dot({ x: pointB.x - pointA.x, y: pointB.y - pointA.y }, direction);
+}
+
+// 1 / effective mass along a direction.
+export function denominatorAlong(
+  a: ImpulseBody,
+  b: ImpulseBody,
+  direction: Vector2,
+): number {
+  const rA = cross(a.offsetMeters, direction);
+  const rB = cross(b.offsetMeters, direction);
+  return (
+    a.inverseMassPerKilogram +
+    b.inverseMassPerKilogram +
+    rA * rA * a.inverseInertia +
+    rB * rB * b.inverseInertia
+  );
+}
+
+// √(μA·μB); missing means 0.
+export function mixFriction(a: number | undefined, b: number | undefined): number {
+  return Math.sqrt((a ?? 0) * (b ?? 0));
+}
+
+// Describe one side of a contact for the impulse formula; a static body can't be moved, so its inverses are 0.
+export function impulseBodyOf(
+  body: MutableBodyState,
+  pointMeters: Vector2,
+): ImpulseBody {
+  const offsetMeters = {
+    x: pointMeters.x - body.pose.positionMeters.x,
+    y: pointMeters.y - body.pose.positionMeters.y,
+  };
+  if (body.kind === "static") {
+    return {
+      inverseMassPerKilogram: 0,
+      inverseInertia: 0,
+      linearVelocity: { x: 0, y: 0 },
+      angularVelocity: 0,
+      offsetMeters,
+    };
+  }
+  return {
+    inverseMassPerKilogram: 1 / body.massKilograms,
+    inverseInertia:
+      1 /
+      momentOfInertia(
+        body.massKilograms,
+        body.shape,
+        body.declaredMomentOfInertiaKilogramMetersSquared,
+      ), // 1 / I
+    linearVelocity: { ...body.velocity.linearMetersPerSecond }, // a copy, so later pushes don't change this description
+    angularVelocity: body.velocity.angularRadiansPerSecond, // ω (rad/s)
+    offsetMeters,
+  };
+}
+
+// Change one body's motion by an impulse at a point: Δv = J/m and Δω = (r × J)/I; static bodies never move.
+export function applyImpulseToBody(
+  body: MutableBodyState,
+  pointMeters: Vector2,
+  impulse: Vector2,
+): void {
+  if (body.kind === "static") {
+    return;
+  }
+  const side = impulseBodyOf(body, pointMeters);
+  body.velocity.linearMetersPerSecond.x +=
+    impulse.x * side.inverseMassPerKilogram;
+  body.velocity.linearMetersPerSecond.y +=
+    impulse.y * side.inverseMassPerKilogram;
+  body.velocity.angularRadiansPerSecond +=
+    cross(side.offsetMeters, impulse) * side.inverseInertia;
+}
+
+// Fixed number of passes the solver makes over all contacts in one solve.
+export const VELOCITY_ITERATIONS = 20;
+
+// Fixed number of passes that push overlapping bodies apart.
+export const POSITION_ITERATIONS = 10;
+
+// Small overlap we allow, so resting bodies stay touching (m).
+const ALLOWED_PENETRATION_METERS = 1e-6;
+
+// Part of the overlap removed in one pass
+// 0.2 left a resting box 2.9e-4 m deep at 60 Hz so 0.4 keeps it near 3e-5 m
+const POSITION_CORRECTION_FRACTION = 0.4;
+
+// Biggest move in one pass, so bodies never jump (m).
+const MAXIMUM_POSITION_CORRECTION_METERS = 0.2;
+
+// One touching point the solver works on; A sorts first by name and n points from A to B.
+export interface SolverContact {
+  readonly bodyA: MutableBodyState;
+  readonly bodyB: MutableBodyState;
+  readonly feature: string; // which point of the pair: "circle", or a box corner like "a2"
+  readonly pointMeters: Vector2;
+  readonly normal: Vector2;
+  readonly targetNormalSpeed: number; // separation speed the bounce must reach
+  accumulatedNormalImpulse: number; // total push given so far
+  readonly staticFriction: number;
+  readonly kineticFriction: number;
+  accumulatedTangentImpulse: number; // total friction push on B along t
+  readonly startSeparationMeters: number; // gap at the start
+  readonly startPoseA: Pose;
+  readonly startPoseB: Pose;
+  // A welded side: the solver moves its whole group (bodyA/B), but records name this member.
+  readonly memberA?: MutableDynamicBody;
+  readonly memberB?: MutableDynamicBody;
+}
+
+// Prepare one touching point before solving; the bounce target comes from the speed at the moment of impact.
+export function createSolverContact(
+  bodyA: MutableBodyState,
+  bodyB: MutableBodyState,
+  pointMeters: Vector2,
+  normal: Vector2,
+  separationMeters: number,
+  restitutionSpeedThreshold: number,
+  feature: string,
+): SolverContact {
+  const speed = speedAlong(
+    impulseBodyOf(bodyA, pointMeters),
+    impulseBodyOf(bodyB, pointMeters),
+    normal,
+  );
+
+  // The less bouncy material decides; slow, resting and separating contacts get no bounce.
+  const restitution = Math.min(
+    bodyA.material.restitution,
+    bodyB.material.restitution,
+  );
+  let targetNormalSpeed = 0;
+  if (speed < 0 && -speed >= restitutionSpeedThreshold) {
+    targetNormalSpeed = -restitution * speed;
+  }
+
+  // Copy the poses, so later moves don't change the saved start.
+  return {
+    bodyA,
+    bodyB,
+    feature,
+    pointMeters: { ...pointMeters },
+    normal: { ...normal },
+    targetNormalSpeed,
+    accumulatedNormalImpulse: 0,
+    staticFriction: mixFriction(
+      bodyA.material.staticFrictionCoefficient,
+      bodyB.material.staticFrictionCoefficient,
+    ),
+    kineticFriction: mixFriction(
+      bodyA.material.kineticFrictionCoefficient,
+      bodyB.material.kineticFrictionCoefficient,
+    ),
+    accumulatedTangentImpulse: 0,
+    startSeparationMeters: separationMeters,
+    startPoseA: {
+      positionMeters: { ...bodyA.pose.positionMeters },
+      angleRadians: bodyA.pose.angleRadians,
+    },
+    startPoseB: {
+      positionMeters: { ...bodyB.pose.positionMeters },
+      angleRadians: bodyB.pose.angleRadians,
+    },
+  };
+}
+
+// Energy the contacts took out in one solve (J).
+export interface ContactLosses {
+  readonly restitutionJoules: number;
+  readonly frictionJoules: number;
+}
+
+// Sequential impulses: correct every contact a little, many times over, so contacts that share bodies settle together.
+// solveJoints runs the joint rows once per pass, before the contacts.
+export function solveContactVelocities(
+  contacts: readonly SolverContact[],
+  isHit: boolean,
+  solveJoints?: () => void,
+): ContactLosses {
+  const bodies = bodiesOf(contacts);
+  const before = bodies.map(velocityOf);
+  applyWarmStart(contacts);
+
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJoints?.();
+    for (const contact of contacts) {
+      const a = impulseBodyOf(contact.bodyA, contact.pointMeters);
+      const b = impulseBodyOf(contact.bodyB, contact.pointMeters);
+      const change =
+        (contact.targetNormalSpeed - speedAlong(a, b, contact.normal)) /
+        denominatorAlong(a, b, contact.normal);
+
+      // Clamp the running total, not the change: a contact may take back push it gave earlier, but may never pull.
+      const total = Math.max(contact.accumulatedNormalImpulse + change, 0);
+      const applied = total - contact.accumulatedNormalImpulse;
+      contact.accumulatedNormalImpulse = total;
+
+      // A is pushed backward along n and B forward by the same amount (Newton's third law).
+      applyImpulseToBody(contact.bodyA, contact.pointMeters, {
+        x: -applied * contact.normal.x,
+        y: -applied * contact.normal.y,
+      });
+      applyImpulseToBody(contact.bodyB, contact.pointMeters, {
+        x: applied * contact.normal.x,
+        y: applied * contact.normal.y,
+      });
+
+      // Friction along t (n turned 90°).
+      const tangent = { x: -contact.normal.y, y: contact.normal.x };
+      const aNow = impulseBodyOf(contact.bodyA, contact.pointMeters);
+      const bNow = impulseBodyOf(contact.bodyB, contact.pointMeters);
+      const wanted =
+        contact.accumulatedTangentImpulse -
+        speedAlong(aNow, bNow, tangent) / denominatorAlong(aNow, bNow, tangent);
+
+      // Stick under μs, else slide with μk.
+      const staticLimit =
+        contact.staticFriction * contact.accumulatedNormalImpulse;
+      const kineticLimit =
+        contact.kineticFriction * contact.accumulatedNormalImpulse;
+      const tangentTotal =
+        Math.abs(wanted) <= staticLimit
+          ? wanted
+          : Math.sign(wanted) * kineticLimit;
+      const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
+      contact.accumulatedTangentImpulse = tangentTotal;
+      applyImpulseToBody(contact.bodyA, contact.pointMeters, {
+        x: -tangentApplied * tangent.x,
+        y: -tangentApplied * tangent.y,
+      });
+      applyImpulseToBody(contact.bodyB, contact.pointMeters, {
+        x: tangentApplied * tangent.x,
+        y: tangentApplied * tangent.y,
+      });
+    }
+  }
+
+  return measureLosses(contacts, isHit, bodies, before);
+}
+
+// B's point speed minus A's along the normal and along the tangent
+function contactSpeeds(contact: SolverContact): {
+  normal: number;
+  tangent: number;
+} {
+  const a = impulseBodyOf(contact.bodyA, contact.pointMeters);
+  const b = impulseBodyOf(contact.bodyB, contact.pointMeters);
+  const tangent = { x: -contact.normal.y, y: contact.normal.x };
+  return {
+    normal: speedAlong(a, b, contact.normal),
+    tangent: speedAlong(a, b, tangent),
+  };
+}
+
+// Split the energy change by the work each push does: push × average point speed
+// The parts add up to the exact total so the order of normal and friction never matters
+// Without a hit normal pushes only undo this substep's own gravity kick so that part is residual not physical loss
+function measureLosses(
+  contacts: readonly SolverContact[],
+  isHit: boolean,
+  bodies: readonly MutableBodyState[],
+  before: readonly Velocity[],
+): ContactLosses {
+  const after = bodies.map(velocityOf);
+  setVelocities(bodies, before);
+  const speedsBefore = contacts.map(contactSpeeds);
+  setVelocities(bodies, after);
+  const speedsAfter = contacts.map(contactSpeeds);
+
+  let normalLoss = 0;
+  let frictionLoss = 0;
+  contacts.forEach((contact, index) => {
+    const start = speedsBefore[index];
+    const end = speedsAfter[index];
+    if (start === undefined || end === undefined) {
+      return;
+    }
+    // a push against the motion does negative work which is energy lost
+    normalLoss -=
+      contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
+    frictionLoss -=
+      contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
+  });
+
+  return {
+    restitutionJoules: isHit ? normalLoss : 0,
+    frictionJoules: frictionLoss,
+  };
+}
+
+// Each body in these contacts once, in first-seen order.
+function bodiesOf(contacts: readonly SolverContact[]): MutableBodyState[] {
+  const bodies: MutableBodyState[] = [];
+  for (const contact of contacts) {
+    for (const body of [contact.bodyA, contact.bodyB]) {
+      if (!bodies.includes(body)) {
+        bodies.push(body);
+      }
+    }
+  }
+  return bodies;
+}
+
+function velocityOf(body: MutableBodyState): Velocity {
+  return {
+    linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
+    angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
+  };
+}
+
+function setVelocities(
+  bodies: readonly MutableBodyState[],
+  velocities: readonly Velocity[],
+): void {
+  bodies.forEach((body, index) => {
+    const velocity = velocities[index];
+    if (velocity !== undefined) {
+      body.velocity = {
+        linearMetersPerSecond: { ...velocity.linearMetersPerSecond },
+        angularRadiansPerSecond: velocity.angularRadiansPerSecond,
+      };
+    }
+  });
+}
+
+// ½mv² + ½Iω² of the moving bodies.
+export function kineticEnergy(bodies: readonly MutableBodyState[]): number {
+  let total = 0;
+  for (const body of bodies) {
+    if (body.kind === "static") {
+      continue;
+    }
+    const { x, y } = body.velocity.linearMetersPerSecond;
+    const inertia = momentOfInertia(
+      body.massKilograms,
+      body.shape,
+      body.declaredMomentOfInertiaKilogramMetersSquared,
+    );
+    total +=
+      0.5 * body.massKilograms * (x * x + y * y) +
+      0.5 * inertia * body.velocity.angularRadiansPerSecond ** 2;
+  }
+  return total;
+}
+
+// Normal speed at this contact if A and B moved with these velocities.
+export function normalSpeedWith(
+  contact: SolverContact,
+  velocityA: Velocity,
+  velocityB: Velocity,
+): number {
+  const a = {
+    ...impulseBodyOf(contact.bodyA, contact.pointMeters),
+    linearVelocity: velocityA.linearMetersPerSecond,
+    angularVelocity: velocityA.angularRadiansPerSecond,
+  };
+  const b = {
+    ...impulseBodyOf(contact.bodyB, contact.pointMeters),
+    linearVelocity: velocityB.linearMetersPerSecond,
+    angularVelocity: velocityB.angularRadiansPerSecond,
+  };
+  return speedAlong(a, b, contact.normal);
+}
+
+// Give back last substep's pushes before solving.
+function applyWarmStart(contacts: readonly SolverContact[]): void {
+  for (const contact of contacts) {
+    const tangent = { x: -contact.normal.y, y: contact.normal.x };
+    const jn = contact.accumulatedNormalImpulse;
+    const jt = contact.accumulatedTangentImpulse;
+    const total = {
+      x: jn * contact.normal.x + jt * tangent.x,
+      y: jn * contact.normal.y + jt * tangent.y,
+    };
+    applyImpulseToBody(contact.bodyA, contact.pointMeters, {
+      x: -total.x,
+      y: -total.y,
+    });
+    applyImpulseToBody(contact.bodyB, contact.pointMeters, total);
+  }
+}
+
+// How far this body's contact point moved since the start: slide + turn × r.
+function pointMovement(
+  body: MutableBodyState,
+  startPose: Pose,
+  pointMeters: Vector2,
+): Vector2 {
+  const turn = body.pose.angleRadians - startPose.angleRadians;
+  const offsetX = pointMeters.x - startPose.positionMeters.x;
+  const offsetY = pointMeters.y - startPose.positionMeters.y;
+  return {
+    x: body.pose.positionMeters.x - startPose.positionMeters.x - turn * offsetY,
+    y: body.pose.positionMeters.y - startPose.positionMeters.y + turn * offsetX,
+  };
+}
+
+// The gap at this contact now; negative means overlap (m).
+function currentSeparation(contact: SolverContact): number {
+  const movedA = pointMovement(
+    contact.bodyA,
+    contact.startPoseA,
+    contact.pointMeters,
+  );
+  const movedB = pointMovement(
+    contact.bodyB,
+    contact.startPoseB,
+    contact.pointMeters,
+  );
+  return (
+    contact.startSeparationMeters +
+    dot({ x: movedB.x - movedA.x, y: movedB.y - movedA.y }, contact.normal)
+  );
+}
+
+// Move one body: Δx = P/m, Δθ = (r × P)/I. Static bodies stay put.
+export function moveBody(
+  body: MutableBodyState,
+  pointMeters: Vector2,
+  correction: Vector2,
+): void {
+  if (body.kind === "static") {
+    return;
+  }
+  const side = impulseBodyOf(body, pointMeters);
+  body.pose.positionMeters.x += correction.x * side.inverseMassPerKilogram;
+  body.pose.positionMeters.y += correction.y * side.inverseMassPerKilogram;
+  body.pose.angleRadians +=
+    cross(side.offsetMeters, correction) * side.inverseInertia;
+}
+
+// Push overlapping bodies apart a little at a time. Only positions change, never speed.
+export function solveContactPositions(
+  contacts: readonly SolverContact[],
+  solveJoints?: () => void,
+): void {
+  for (let pass = 0; pass < POSITION_ITERATIONS; pass += 1) {
+    solveJoints?.();
+    // Measure every contact first, so the order of contacts can't tilt anything.
+    const pushes = contacts.map((contact) => {
+      // Fix part of the overlap beyond the allowed amount, between -0.2 m and 0.
+      const overlapToFix =
+        currentSeparation(contact) + ALLOWED_PENETRATION_METERS;
+      const correction = Math.max(
+        -MAXIMUM_POSITION_CORRECTION_METERS,
+        Math.min(POSITION_CORRECTION_FRACTION * overlapToFix, 0),
+      );
+
+      // Lighter bodies move more.
+      const a = impulseBodyOf(contact.bodyA, contact.pointMeters);
+      const b = impulseBodyOf(contact.bodyB, contact.pointMeters);
+      return -correction / denominatorAlong(a, b, contact.normal);
+    });
+
+    // Then move the bodies: A goes back, B goes forward.
+    contacts.forEach((contact, index) => {
+      const size = pushes[index] ?? 0;
+      if (size === 0) {
+        return;
+      }
+      moveBody(contact.bodyA, contact.pointMeters, {
+        x: -size * contact.normal.x,
+        y: -size * contact.normal.y,
+      });
+      moveBody(contact.bodyB, contact.pointMeters, {
+        x: size * contact.normal.x,
+        y: size * contact.normal.y,
+      });
+    });
+  }
+}
