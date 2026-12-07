@@ -1,5 +1,6 @@
 // Local seed data: the setup account for fresh-clone checks, every challenge file in prisma/challenges and every demonstration file in prisma/demonstrations.
 import { readdir, readFile } from "node:fs/promises";
+import { basename } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { buildDemonstrationScene, findChallengeDefinitionProblems, findDemonstrationProblems, type ChallengeDefinition, type SavedDemonstration } from "@eureka/contracts";
@@ -163,7 +164,7 @@ async function readDemonstrationFile(fileName: string): Promise<{ readonly demon
 
   const demonstration = parsed as SavedDemonstration;
 
-  if (!fileName.endsWith(`/${demonstration.id}.json`) && fileName !== `${demonstration.id}.json`) {
+  if (basename(fileName) !== `${demonstration.id}.json`) {
     throw new Error(`${fileName}: the file must be named ${demonstration.id}.json after its id.`);
   }
 
