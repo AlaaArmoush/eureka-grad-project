@@ -24,6 +24,7 @@ import type { RecordedCollision } from "./collision-readings.js";
 import {
   placeEntityInScene,
   placementProblem,
+  jointBodyIds,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -914,6 +915,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
       publishReadout(true);
       return { ok: true, value: structuredClone(built.value) };
+    }
+
+    // The engine has no run command for pins and ropes, so they change only in the starting scene.
+    // A body removed mid-run may still take its own joints with it; the engine drops those itself.
+    const keptJoints = (base.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => nextScene.bodies.some((body) => body.id === id)));
+
+    if (!same(keptJoints, nextScene.joints ?? [])) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes and pulleys." }] };
     }
 
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);

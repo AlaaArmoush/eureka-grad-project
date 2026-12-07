@@ -18,7 +18,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
@@ -361,15 +361,26 @@ export function mountLabRenderer(
         return;
       }
 
-      labStore.getState().selectEntity(body.id, "Rope: now click the second body.");
+      labStore.getState().selectEntity(body.id, "Rope: click a pulley to go over, or the second body.");
       labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
       return;
+    }
+
+    // Between the two ends, a click on a pulley picks the pulley the rope runs over.
+    if (tool.entityKind === "rope" && tool.pulleyId === null) {
+      const body = findBodyAt(shownScene(), positionMeters);
+
+      if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
+        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
+        labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
+        return;
+      }
     }
 
     onPlacementRequested({ ...tool, positionMeters: { ...positionMeters } });
 
     if (tool.entityKind === "rope") {
-      labStore.getState().setActiveTool({ ...tool, firstBodyId: null });
+      labStore.getState().setActiveTool({ ...tool, firstBodyId: null, pulleyId: null });
     }
   }
 
@@ -704,6 +715,24 @@ export function mountLabRenderer(
 
         const a = worldToScreen(bodyA.positionMeters, viewport);
         const b = worldToScreen(bodyB.positionMeters, viewport);
+
+        if (joint.pulley !== undefined) {
+          const pulleyItem = renderItems.get(joint.pulley.bodyId);
+          const pulleyBody = shownScene().bodies.find((body) => body.id === joint.pulley?.bodyId);
+          const radius = pulleyBody?.shape.kind === "circle" ? pulleyBody.shape.radiusMeters : undefined;
+          const path = pulleyItem === undefined || radius === undefined ? undefined : ropeOverPulley(pulleyItem.positionMeters, radius, joint.pulley.wrap, bodyA.positionMeters, bodyB.positionMeters);
+
+          if (pulleyItem !== undefined && radius !== undefined && path !== undefined) {
+            const centre = worldToScreen(pulleyItem.positionMeters, viewport);
+            const tangentA = worldToScreen(path.tangentA, viewport);
+            // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
+            jointGraphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
+              .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, joint.pulley.wrap === "counterclockwise")
+              .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+          }
+          continue;
+        }
+
         const distanceMeters = Math.hypot(bodyB.positionMeters.x - bodyA.positionMeters.x, bodyB.positionMeters.y - bodyA.positionMeters.y);
         // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
         const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
@@ -712,8 +741,14 @@ export function mountLabRenderer(
         continue;
       }
 
-      const pivot = worldToScreen(joint.anchorMeters, viewport);
       const body = renderItems.get(joint.bodyId);
+      // While its body is dragged, the pin moves with the preview; the scene catches up on release.
+      const drag = dragState;
+      const anchor = drag !== null && drag.entityId === joint.bodyId && body !== undefined ? {
+        x: joint.anchorMeters.x + body.positionMeters.x - drag.acceptedPositionMeters.x,
+        y: joint.anchorMeters.y + body.positionMeters.y - drag.acceptedPositionMeters.y,
+      } : joint.anchorMeters;
+      const pivot = worldToScreen(anchor, viewport);
 
       if (body !== undefined) {
         const centre = worldToScreen(body.positionMeters, viewport);

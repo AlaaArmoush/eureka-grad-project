@@ -3,6 +3,7 @@ import {
   Box,
   Cable,
   Circle,
+  CircleDot,
   Pin,
   RectangleHorizontal,
   Search,
@@ -657,12 +658,31 @@ export function ObjectLibrary() {
               setPlatformMenuOpen(false);
               setRampMenuOpen(false);
               setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null });
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null });
             }}
           >
             <Cable size={16} />
             <strong>Rope</strong>
-            <span>Click two bodies to tie their centres. It pulls, never pushes.</span>
+            <span>Click two bodies to tie their centres; click a pulley between them to run it over the pulley.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Pulley wheel rope tension inertia", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pulley"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "pulley" });
+            }}
+          >
+            <CircleDot size={16} />
+            <strong>Pulley</strong>
+            <span>A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.</span>
           </button>
         </li>
         <li className="catalog-empty" role="status">No matching objects.</li>

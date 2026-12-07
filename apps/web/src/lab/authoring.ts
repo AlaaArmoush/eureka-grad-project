@@ -5,6 +5,7 @@ import type {
   DynamicBoxBody,
   DynamicCircleBody,
   Joint,
+  RopeJoint,
   SceneDefinition,
   StaticBody,
   TargetTrigger,
@@ -52,8 +53,9 @@ export type PlacementDefinition =
       readonly targetProperties: TargetPlacementProperties;
     }
   | { readonly entityKind: "pin" }
-  // A rope takes two clicks: the first picks body A, the second body B.
-  | { readonly entityKind: "rope"; readonly firstBodyId: string | null };
+  // A rope takes two clicks, body A then body B; clicking a pulley in between makes the rope go over it.
+  | { readonly entityKind: "rope"; readonly firstBodyId: string | null; readonly pulleyId: string | null }
+  | { readonly entityKind: "pulley" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
@@ -306,6 +308,10 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   sticky: false,
   ...FRICTIONLESS,
 };
+
+// A new pulley's wheel; the Inspector edits its mass, radius and shape like any ball.
+export const DEFAULT_PULLEY_PROPERTIES = { massKilograms: 1, radiusMeters: 0.3, ballShape: "solidDisk" } as const;
+
 function createProjectile(
   id: string,
   positionMeters: Vector2,
@@ -615,15 +621,29 @@ export function placeEntityInScene(
       break;
     }
     case "rope": {
-      // Joins both centres with a rope as long as they are apart now, so it starts just taut.
+      // Joins both centres with a rope as long as the path between them now, so it starts just taut.
       const bodyA = scene.bodies.find((body) => body.id === request.firstBodyId);
       const bodyB = findBodyAt(scene, request.positionMeters);
+      const pulley = scene.bodies.find((body) => body.id === request.pulleyId);
 
-      if (bodyA !== undefined && bodyB !== undefined && placementProblem(scene, request) === null) {
-        const lengthMeters = Math.hypot(bodyB.pose.positionMeters.x - bodyA.pose.positionMeters.x, bodyB.pose.positionMeters.y - bodyA.pose.positionMeters.y);
-        joints = [...(scene.joints ?? []), { kind: "rope", id, bodyAId: bodyA.id, bodyBId: bodyB.id, lengthMeters }];
-        entityId = bodyB.id;
+      if (bodyA === undefined || bodyB === undefined || placementProblem(scene, request) !== null) {
+        break;
       }
+
+      // Over a pulley the rope goes over the top: clockwise when A is left of the pulley.
+      const ends = pulley === undefined
+        ? { bodyAId: bodyA.id, bodyBId: bodyB.id }
+        : { bodyAId: bodyA.id, bodyBId: bodyB.id, pulley: { bodyId: pulley.id, wrap: bodyA.pose.positionMeters.x < pulley.pose.positionMeters.x ? "clockwise" as const : "counterclockwise" as const } };
+      joints = [...(scene.joints ?? []), { kind: "rope", id, ...ends, lengthMeters: ropeLengthMeters(scene.bodies, ends) ?? 0 }];
+      entityId = bodyB.id;
+      break;
+    }
+    case "pulley": {
+      // A light wheel pinned at its centre: a solid disk that turns but does not fall.
+      const pulley = createProjectile(id, request.positionMeters, { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_PULLEY_PROPERTIES, launchSpeedMetersPerSecond: 0 });
+      bodies = [...scene.bodies, pulley];
+      const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
+      joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
     default: {
@@ -661,7 +681,7 @@ export function placementProblem(scene: SceneDefinition, request: PlacementReque
     return "Click on a second body to tie the rope to.";
   }
 
-  if (body.id === first.id) {
+  if (body.id === first.id || body.id === request.pulleyId) {
     return "A rope needs two different bodies.";
   }
 
@@ -669,7 +689,98 @@ export function placementProblem(scene: SceneDefinition, request: PlacementReque
     return "At least one end of a rope must be a ball or box.";
   }
 
+  if (request.pulleyId !== null) {
+    const pulley = scene.bodies.find((candidate) => candidate.id === request.pulleyId);
+
+    if (pulley === undefined || pulley.shape.kind !== "circle") {
+      return "That pulley is gone. Start the rope again.";
+    }
+
+    const wrap = first.pose.positionMeters.x < pulley.pose.positionMeters.x ? "clockwise" : "counterclockwise";
+
+    if (ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, wrap, first.pose.positionMeters, body.pose.positionMeters) === undefined) {
+      return "Both rope ends must be outside the pulley.";
+    }
+  }
+
   return null;
+}
+
+// The length of rope that runs between its ends now, straight or over its pulley; undefined if a body is missing.
+export function ropeLengthMeters(bodies: readonly Body[], rope: Pick<RopeJoint, "bodyAId" | "bodyBId" | "pulley">): number | undefined {
+  const a = bodies.find((body) => body.id === rope.bodyAId)?.pose.positionMeters;
+  const b = bodies.find((body) => body.id === rope.bodyBId)?.pose.positionMeters;
+
+  if (a === undefined || b === undefined) {
+    return undefined;
+  }
+
+  if (rope.pulley === undefined) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  const pulleyId = rope.pulley.bodyId;
+  const pulley = bodies.find((body) => body.id === pulleyId);
+
+  if (pulley === undefined || pulley.shape.kind !== "circle") {
+    return undefined;
+  }
+
+  const path = ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, rope.pulley.wrap, a, b);
+  return path === undefined ? undefined : path.straightAMeters + path.wrapMeters + path.straightBMeters;
+}
+
+// A circle pinned at its own centre: it can turn but not move, so a rope can run over it.
+export function isPulley(scene: SceneDefinition, body: Body): boolean {
+  const centre = body.pose.positionMeters;
+
+  return body.kind === "dynamic" && body.shape.kind === "circle" && (scene.joints ?? []).some(
+    (joint) => joint.kind === "pin" && joint.bodyId === body.id && Math.hypot(joint.anchorMeters.x - centre.x, joint.anchorMeters.y - centre.y) < 1e-6,
+  );
+}
+
+export interface RopeOverPulley {
+  readonly tangentA: Vector2; // where the rope leaves the pulley toward A
+  readonly tangentB: Vector2; // ... and toward B
+  readonly angleA: number; // world angles of those points about the centre
+  readonly angleB: number;
+  readonly straightAMeters: number;
+  readonly straightBMeters: number;
+  readonly wrapMeters: number; // arc in contact with the pulley
+}
+
+// The same path the engine uses: straight from A to a tangent point, around the rim in the wrap direction, then straight to B.
+// Undefined when an end is inside the pulley.
+export function ropeOverPulley(centre: Vector2, radius: number, wrap: "clockwise" | "counterclockwise", pointA: Vector2, pointB: Vector2): RopeOverPulley | undefined {
+  const turn = wrap === "clockwise" ? -1 : 1;
+
+  // The tangent from an outside point touches the rim at acos(r/d) either side of the line to the centre.
+  function tangentAngle(point: Vector2, side: number): number | undefined {
+    const distance = Math.hypot(point.x - centre.x, point.y - centre.y);
+    return distance <= radius ? undefined : Math.atan2(point.y - centre.y, point.x - centre.x) + side * turn * Math.acos(radius / distance);
+  }
+
+  const angleA = tangentAngle(pointA, 1);
+  const angleB = tangentAngle(pointB, -1);
+
+  if (angleA === undefined || angleB === undefined) {
+    return undefined;
+  }
+
+  const tangentA = { x: centre.x + radius * Math.cos(angleA), y: centre.y + radius * Math.sin(angleA) };
+  const tangentB = { x: centre.x + radius * Math.cos(angleB), y: centre.y + radius * Math.sin(angleB) };
+  // The angle turned from A's tangent to B's in the wrap direction, kept between 0 and 2π.
+  const arc = (((turn * (angleB - angleA)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+
+  return {
+    tangentA,
+    tangentB,
+    angleA,
+    angleB,
+    straightAMeters: Math.hypot(pointA.x - tangentA.x, pointA.y - tangentA.y),
+    straightBMeters: Math.hypot(pointB.x - tangentB.x, pointB.y - tangentB.y),
+    wrapMeters: radius * arc,
+  };
 }
 
 // The top body (moving or fixed) whose shape contains the point, if any.
@@ -761,12 +872,28 @@ export function moveEntityInScene(
     };
   });
 
+  // A moved body carries its pins with it, and its ropes re-fit so they start just taut again.
+  const movedBody = scene.bodies.find((body) => body.id === entityId);
+  const shift = movedBody === undefined ? { x: 0, y: 0 } : { x: positionMeters.x - movedBody.pose.positionMeters.x, y: positionMeters.y - movedBody.pose.positionMeters.y };
+  const movedJoints = scene.joints?.map((joint) => {
+    if (!jointBodyIds(joint).includes(entityId)) {
+      return joint;
+    }
+
+    if (joint.kind === "pin") {
+      return { ...joint, anchorMeters: { x: joint.anchorMeters.x + shift.x, y: joint.anchorMeters.y + shift.y } };
+    }
+
+    return { ...joint, lengthMeters: ropeLengthMeters(movedBodies, joint) ?? joint.lengthMeters };
+  });
+
   return {
     scene: {
       ...scene,
       revision: scene.revision + 1,
       bodies: movedBodies,
       triggers: movedTriggers,
+      ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
   };
