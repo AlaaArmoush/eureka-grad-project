@@ -20,7 +20,8 @@ import {
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
-import { INCLINE_BLOCK_FREE_BODY, type FreeBodyForce } from "./mocks.js";
+import type { FreeBodyForce } from "./mocks.js";
+import { freeBodyFor } from "./free-body.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -40,8 +41,9 @@ export const VELOCITY_ARROW_SCALE = {
   pixelsPerNewtonSecond: 6,
 } as const;
 
-// Force arrows grow in proportion to the force, so their lengths can be compared: 10 N is 120 px.
-export const FORCE_ARROW_SCALE = { pixelsPerNewton: 12 } as const;
+// Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
+// so lengths compare within one body at any mass or zoom, and the labels give the sizes.
+export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
 
 // The symbol written at the tip of each free-body arrow.
 const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
@@ -776,7 +778,6 @@ export function mountLabRenderer(
   }
 
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
-  // Until the engine reports forces (T03-I), every body shows the hand-calculated incline sample.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
     forceGraphic.clear();
 
@@ -785,26 +786,30 @@ export function mountLabRenderer(
     }
 
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
-    const isMoving = shownScene().bodies.some((body) => body.id === selectedEntityId && body.kind === "dynamic");
+    const body = shownScene().bodies.find((candidate): candidate is DynamicBody => candidate.id === selectedEntityId && candidate.kind === "dynamic");
 
-    if (!overlayVisibility.forces || item === undefined || !isMoving) {
+    if (!overlayVisibility.forces || item === undefined || body === undefined) {
       return;
     }
 
     const centre = worldToScreen(item.positionMeters, viewport);
+    const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
 
-    for (const force of INCLINE_BLOCK_FREE_BODY.forces) {
+    const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
+    const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
+
+    for (const force of forces) {
       const size = Math.hypot(force.forceNewtons.x, force.forceNewtons.y);
 
-      // A zero force, such as tension with no rope, has no arrow.
-      if (size < 1e-9) {
+      // A force that would read 0.00 N, such as tension with no rope, has no arrow.
+      if (size < 0.005) {
         continue;
       }
 
       // Screen y points down, so the force's y is flipped.
       const tip = {
-        x: centre.x + force.forceNewtons.x * FORCE_ARROW_SCALE.pixelsPerNewton,
-        y: centre.y - force.forceNewtons.y * FORCE_ARROW_SCALE.pixelsPerNewton,
+        x: centre.x + force.forceNewtons.x * pixelsPerNewton,
+        y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
       showLabel(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, tip, force.forceNewtons.y < 0);

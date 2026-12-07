@@ -2,7 +2,7 @@
 // It supplies a sample scene and simulation results so we can check
 // how they appear on screen without running the physics engine.
 
-import type { Diagnostic, SavedDemonstration, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
+import type { Diagnostic, DynamicBody, SavedDemonstration, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import type { RecordedCollision } from "./collision-readings.js";
 
 export interface LabMock {
@@ -370,6 +370,12 @@ const BLOCK_KINETIC_FRICTION = 0.2;
 const BLOCK_WEIGHT_NEWTONS = BLOCK_MASS_KILOGRAMS * 9.81;
 const BLOCK_NORMAL_NEWTONS = BLOCK_WEIGHT_NEWTONS * Math.cos(SLOPE_ANGLE_RADIANS);
 const BLOCK_FRICTION_NEWTONS = BLOCK_KINETIC_FRICTION * BLOCK_NORMAL_NEWTONS;
+
+// The sample describes a 1 kg box turned 30° to lie on that slope; any other body has no sample forces yet.
+export function freeBodySampleApplies(body: DynamicBody): boolean {
+  const turnedDegrees = (((body.pose.angleRadians * 180) / Math.PI) % 360 + 360) % 360;
+  return body.shape.kind === "box" && body.massKilograms === BLOCK_MASS_KILOGRAMS && Math.abs(turnedDegrees - 30) < 0.5;
+}
 
 export const INCLINE_BLOCK_FREE_BODY = {
   forces: [

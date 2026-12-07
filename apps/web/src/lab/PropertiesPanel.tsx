@@ -7,7 +7,7 @@ import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
 import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
-import { INCLINE_BLOCK_FREE_BODY } from "./mocks.js";
+import { freeBodyFor, type FreeBodyReading } from "./free-body.js";
 import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -65,6 +65,12 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
   return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
 }
 
+const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
+  engine: "From the engine's last tick. A pulley shows the tension on each side.",
+  sample: "Sample values (1 kg block sliding down a 30° slope, μk = 0.2). Step or run to see the engine's values.",
+  none: "Step or run to see the forces.",
+};
+
 const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
 
 // "Inertia I" with its formula; a value the scene declared itself has no formula.
@@ -116,6 +122,8 @@ export function PropertiesPanel(props: {
     : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
 
   const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
+  // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
+  const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
   const selectedMovingSpeed =
     selectedMoving === undefined
@@ -460,22 +468,22 @@ export function PropertiesPanel(props: {
             <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
             <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
           </fieldset>
-          <fieldset className="property-group">
+          {freeBody !== undefined && <fieldset className="property-group">
             <legend>Forces</legend>
             <div className="property-readout">
               <span>Tension T</span>
-              <output>{INCLINE_BLOCK_FREE_BODY.tensionNewtons.toFixed(2)} N</output>
+              <output>{freeBody.tensionsNewtons === undefined ? "—" : freeBody.tensionsNewtons.length === 0 ? "0.00 N" : `${freeBody.tensionsNewtons.map((value) => value.toFixed(2)).join(" / ")} N`}</output>
             </div>
             <div className="property-readout">
               <span>Friction f</span>
-              <output>{INCLINE_BLOCK_FREE_BODY.frictionNewtons.toFixed(2)} N</output>
+              <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>
             </div>
             <div className="property-readout">
               <span>Angular accel. α</span>
-              <output>{INCLINE_BLOCK_FREE_BODY.angularAccelerationRadiansPerSecondSquared.toFixed(2)} rad/s²</output>
+              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${freeBody.angularAccelerationRadiansPerSecondSquared.toFixed(2)} rad/s²`}</output>
             </div>
-            <p className="property-note">Sample values (1 kg block sliding down a 30° slope, μk = 0.2) until the engine reports forces.</p>
-          </fieldset>
+            <p className="property-note">{FREE_BODY_NOTES[freeBody.source]}</p>
+          </fieldset>}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
