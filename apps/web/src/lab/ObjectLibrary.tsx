@@ -2,6 +2,7 @@ import { useState } from "react";
 import {
   Box,
   Circle,
+  Pin,
   RectangleHorizontal,
   Search,
   Target,
@@ -15,6 +16,8 @@ import {
   DEFAULT_RAMP_PROPERTIES,
   DEFAULT_TARGET_PROPERTIES,
   DEFAULT_FRICTION,
+  BALL_SHAPE_NAMES,
+  isBallShape,
 } from "./authoring.js";
 import { labStore } from "./store.js";
 import { NumberField } from "./NumberField.js";
@@ -62,7 +65,7 @@ export function ObjectLibrary() {
     <>
       <h2>Object library</h2>
       <label className="catalog-search"><Search size={14} /><span className="visually-hidden">Search object library</span><input type="search" placeholder="Search objects…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} /></label>
-      <label className="catalog-category"><span>Category</span><select aria-label="Object category" value={category} onChange={(event) => setCategory(event.currentTarget.value)}><option value="all">All objects</option><option value="bodies">Bodies</option><option value="surfaces">Surfaces</option><option value="sensors">Sensors</option></select></label>
+      <label className="catalog-category"><span>Category</span><select aria-label="Object category" value={category} onChange={(event) => setCategory(event.currentTarget.value)}><option value="all">All objects</option><option value="bodies">Bodies</option><option value="surfaces">Surfaces</option><option value="sensors">Sensors</option><option value="connectors">Connectors</option></select></label>
       <ul
         className="tools"
         onClick={(event) => {
@@ -169,12 +172,20 @@ export function ObjectLibrary() {
                   return;
                 }
 
+                const ballShape = read("shape");
+
+                if (!isBallShape(ballShape)) {
+                  setProjectileFormError("Choose a ball shape.");
+                  return;
+                }
+
                 labStore.getState().setActiveTool({
                   kind: "place",
                   entityKind: "projectile",
                   projectileProperties: {
                     massKilograms: mass,
                     radiusMeters: radius,
+                    ballShape,
                     launchSpeedMetersPerSecond: speed,
                     launchAngleDegrees: angle,
                     restitution,
@@ -189,6 +200,12 @@ export function ObjectLibrary() {
             >
               <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
               <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
+              <label>
+                <span>Shape</span>
+                <select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape}>
+                  {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
+                </select>
+              </label>
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
               <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
@@ -608,6 +625,25 @@ export function ObjectLibrary() {
               </div>
             </form>
           )}
+        </li>
+        <li hidden={!matchesFilter("Pin hinge pivot joint rotate", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pin"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "pin" });
+            }}
+          >
+            <Pin size={16} />
+            <strong>Pin</strong>
+            <span>Click a ball or box: that point stays fixed, the body can still turn.</span>
+          </button>
         </li>
         <li className="catalog-empty" role="status">No matching objects.</li>
       </ul>

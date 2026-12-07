@@ -23,6 +23,7 @@ import type { RecordedCollision } from "./collision-readings.js";
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
+  findDynamicBodyAt,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -256,7 +257,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   rememberIds(initialScene);
 
   function rememberIds(scene: SceneDefinition): void {
-    for (const entity of [...scene.bodies, ...scene.triggers]) {
+    for (const entity of [...scene.bodies, ...scene.triggers, ...(scene.joints ?? [])]) {
       usedIds.add(entity.id);
     }
   }
@@ -964,7 +965,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange> {
-    return applySceneEdit((base) => ({ ok: true, value: placeEntityInScene(base, request, usedIds) }));
+    return applySceneEdit((base) => {
+      if (request.entityKind === "pin" && findDynamicBodyAt(base, request.positionMeters) === undefined) {
+        return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "joints", message: "Click on a ball or box to pin it." }] };
+      }
+
+      return { ok: true, value: placeEntityInScene(base, request, usedIds) };
+    });
   }
 
   function updateProjectileProperties(

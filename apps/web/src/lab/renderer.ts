@@ -264,6 +264,7 @@ export function mountLabRenderer(
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
+  const jointGraphic = new Graphics({ label: "joints", eventMode: "none" });
   const vectorGraphic = new Graphics();
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
@@ -658,6 +659,28 @@ export function mountLabRenderer(
     }
   }
 
+  // Each pin is a fixed pivot ring, with a thin arm to the centre of the body it holds.
+  function redrawJoints(viewport: ViewportTransform): void {
+    jointGraphic.clear();
+
+    for (const joint of shownScene().joints ?? []) {
+      if (joint.kind !== "pin") {
+        continue;
+      }
+
+      const pivot = worldToScreen(joint.anchorMeters, viewport);
+      const body = renderItems.get(joint.bodyId);
+
+      if (body !== undefined) {
+        const centre = worldToScreen(body.positionMeters, viewport);
+        jointGraphic.moveTo(pivot.x, pivot.y).lineTo(centre.x, centre.y).stroke({ color: sceneColors.ink, width: 1.5, alpha: 0.6 });
+      }
+
+      jointGraphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
+      jointGraphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
+    }
+  }
+
   function showLabel(label: Text, text: string, at: Vector2, below = false): void {
     label.text = text;
     label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
@@ -728,6 +751,7 @@ export function mountLabRenderer(
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
     { graphic: pullGraphic, draw: redrawPull },
+    { graphic: jointGraphic, draw: redrawJoints },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
 
