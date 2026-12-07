@@ -322,17 +322,18 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .number-field-inline [role="alert"], .coordinate-error { display: block; margin: 4px 0; color: var(--red); font-size: 12px; line-height: 1.4; text-align: left; }
 .placement-submenu label, .property-editor-inline label { display: grid; gap: 6px; color: var(--text-2); font-size: 13px; font-weight: 400; }
 /* Value fields: a filled well that shows its edge on hover and focus. */
-.number-field-inline input, .placement-submenu input, .property-editor-inline input, .challenge-values input { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
-.placement-submenu input, .challenge-values input { height: var(--h-md); }
+.number-field-inline input, .placement-submenu :is(input, select), .property-editor-inline :is(input, select), .challenge-values input { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
+.placement-submenu :is(input, select), .challenge-values input { height: var(--h-md); }
 .number-field-inline input { width: 112px; text-align: right; }
 :is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) input:hover:enabled { border-color: var(--line-2); }
-:is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+:is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) :is(input, select):focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 .placement-submenu [role="alert"], .property-editor-inline [role="alert"] { margin: 0; color: var(--red); font-size: 12px; line-height: 1.5; }
 /* Inspector forms: one row per value, name left and a fixed-width field right, so every field lines up. */
 .property-editor-inline { display: block; margin: 0; }
 .property-editor-inline label:not(.property-check) { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 4px 10px; padding: 2px 0; }
 .property-editor-inline label:not(.property-check) input { text-align: right; }
-.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
+.property-editor-inline .property-readout { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 10px; padding: 2px 0; color: var(--text-2); font-size: 13px; }
+.property-readout output { padding: 0 8px; color: var(--text); font-weight: 500; text-align: right; }.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
 .property-editor-inline > [role="alert"] { margin-top: 10px; }
 /* The unit sits inside the right end of the field; the padding leaves room for its characters. */
 .number-field-box { position: relative; display: block; min-width: 0; }

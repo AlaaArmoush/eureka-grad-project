@@ -1,11 +1,12 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
-import type { SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { DynamicBody, SceneDefinition, Snapshot } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
-import type { FrictionProperties } from "./authoring.js";
+import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { momentOfInertia } from "./collision-readings.js";
 import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -61,6 +62,25 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
   }
 
   return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
+}
+
+const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
+
+// "Inertia I" with its formula; a value the scene declared itself has no formula.
+function inertiaLabel(body: DynamicBody): string {
+  if (body.shape.kind === "box") {
+    return "Inertia I = m(w² + h²)/12";
+  }
+
+  const m = body.massKilograms;
+  const r = body.shape.radiusMeters;
+  const shape = ballShapeOf(body.momentOfInertiaKilogramMetersSquared, m, r);
+
+  if (Math.abs(ballInertia(shape, m, r) - momentOfInertia(body)) > 1e-12) {
+    return "Inertia I";
+  }
+
+  return `Inertia I = ${BALL_FACTOR_TEXT[shape]}mR²`;
 }
 
 export function PropertiesPanel(props: {
@@ -358,9 +378,12 @@ export function PropertiesPanel(props: {
             // Mid-run, a body is relaunched from where it is only when its launch values were changed.
             const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput };
             const [first = 0, second = 0] = sizes;
+            // Only balls have a shape field; its options are always valid shapes.
+            const shapeText = read("edit-shape");
+            const ballShape: BallShape = isBallShape(shapeText) ? shapeText : "solidDisk";
             const editResult = selectedMoving.shape.kind === "box"
               ? controller.updateMovingBoxProperties(selectedMoving.id, { ...common, widthMeters: first, heightMeters: second }, options)
-              : controller.updateProjectileProperties(selectedMoving.id, { ...common, radiusMeters: first }, options);
+              : controller.updateProjectileProperties(selectedMoving.id, { ...common, radiusMeters: first, ballShape }, options);
 
             if (!editResult.ok) {
               rejectEdit(
@@ -404,8 +427,24 @@ export function PropertiesPanel(props: {
                 <NumberField label="Height" unit="m" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
               </>
             ) : (
-              <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+              <>
+                <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+                <label>
+                  <span>Shape</span>
+                  <select
+                    name="edit-shape"
+                    defaultValue={ballShapeOf(selectedMoving.momentOfInertiaKilogramMetersSquared, selectedMoving.massKilograms, selectedMoving.shape.radiusMeters)}
+                    onChange={(event) => event.currentTarget.form?.requestSubmit()}
+                  >
+                    {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
+                  </select>
+                </label>
+              </>
             )}
+            <div className="property-readout">
+              <span>{inertiaLabel(selectedMoving)}</span>
+              <output>{Number(momentOfInertia(selectedMoving).toPrecision(4))} kg·m²</output>
+            </div>
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Launch</legend>
