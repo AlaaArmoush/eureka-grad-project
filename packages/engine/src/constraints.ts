@@ -4,7 +4,9 @@
 // differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree.
 import type { Joint, PinJoint, RopeJoint, RopeObservation, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+import { failure, type EngineFailure } from "./diagnostics.js";
 import { momentOfInertia } from "./mechanics.js";
+import type { TickContext } from "./tick-context.js";
 import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong } from "./solver.js";
 
 export interface WeldResult {
@@ -225,6 +227,77 @@ export function placeWeldMembers(
     };
     body.velocity.angularRadiansPerSecond = spin;
   }
+}
+
+// IDs of every body already in a weld group
+export function weldedBodyIds(clusters: readonly WeldCluster[]): Set<string> {
+  const ids = new Set<string>();
+  for (const cluster of clusters) {
+    for (const member of cluster.members) {
+      ids.add(member.bodyId);
+    }
+  }
+  return ids;
+}
+
+// Move every group to the substep end and place its members; refuse what groups can't do yet
+export function advanceWeldClusters(
+  bodies: readonly MutableBodyState[],
+  endTimeSeconds: number,
+  context: TickContext,
+): EngineFailure | undefined {
+  if (context.weldClusters.length === 0) {
+    return undefined;
+  }
+  const welded = weldedBodyIds(context.weldClusters);
+
+  // groups feel only gravity for now
+  if (context.settings.linearDragKilogramsPerSecond !== 0) {
+    return failure(
+      "UNSUPPORTED_SCENE_FEATURE",
+      "environment.linearDragKilogramsPerSecond",
+      "Welded groups do not yet support linear drag.",
+    );
+  }
+  for (const interaction of context.interactions) {
+    if (welded.has(interaction.bodyId)) {
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        "",
+        `Welded body "${interaction.bodyId}" cannot take a force interaction yet.`,
+        interaction.bodyId,
+      );
+    }
+  }
+
+  const dynamicBodies = bodies.filter(
+    (body): body is MutableDynamicBody => body.kind === "dynamic",
+  );
+  for (const cluster of context.weldClusters) {
+    moveWeldCluster(
+      cluster,
+      endTimeSeconds,
+      context.settings.gravityMetersPerSecondSquared,
+    );
+    placeWeldMembers(cluster, dynamicBodies);
+  }
+
+  return undefined;
+}
+
+// A group stands in the solver as one rigid body at its centre of mass, so a push on any member moves and turns the whole group.
+export function clusterSolverBody(cluster: WeldCluster): MutableDynamicBody {
+  return {
+    id: cluster.id,
+    kind: "dynamic",
+    material: { restitution: 0 },
+    shape: { kind: "circle", radiusMeters: 0 },
+    massKilograms: cluster.massKilograms,
+    declaredMomentOfInertiaKilogramMetersSquared: cluster.inertiaKilogramMetersSquared,
+    pose: { positionMeters: { ...cluster.centerOfMassMeters }, angleRadians: cluster.angleRadians },
+    velocity: { linearMetersPerSecond: { ...cluster.centerVelocityMetersPerSecond }, angularRadiansPerSecond: cluster.angularRadiansPerSecond },
+    flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
+  };
 }
 
 // A pin or rope during a run; impulses carry over to start the next substep.

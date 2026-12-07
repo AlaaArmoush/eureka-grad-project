@@ -5,13 +5,13 @@
 // engine.ts decides whether the draft becomes the real state.
 import type { CollisionEnergyLosses, ContactObservation, SnapshotEvent, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { placeWeldMembers, type JointState, type WeldCluster } from "./constraints.js";
+import { advanceWeldClusters, clusterSolverBody, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
-import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, weldedBodyIds, advanceWeldClusters, clusterSolverBody, findWeldedContacts } from "./contact-solve.js";
+import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 

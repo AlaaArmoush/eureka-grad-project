@@ -1,12 +1,11 @@
 // Solves groups of touching bodies together and writes a record of each contact. It gathers the touching points
 // (balls that just met, and at each substep end every box contact), welds a pair when a sticky hit calls for it,
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
-// take part as single rigid bodies, moved and placed here.
+// take part as single rigid bodies, through the solver bodies constraints.ts gives them.
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
-import { createWeldCluster, moveWeldCluster, placeWeldMembers, recordRopeTensions, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
+import { createWeldCluster, recordRopeTensions, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import { createSolverContact, normalSpeedWith, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
-import { failure, type EngineFailure } from "./diagnostics.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
@@ -328,77 +327,6 @@ export function contactsBetween(
   // The geometry normal points from the box to the ball; flip it when the ball is A.
   const normal = ball === first ? { x: -geometry.normal.x, y: -geometry.normal.y } : geometry.normal;
   return [createSolverContact(first, second, geometry.pointMeters, normal, geometry.clearanceMeters, restitutionSpeedThreshold, "circle")];
-}
-
-// IDs of every body already in a weld group
-export function weldedBodyIds(clusters: readonly WeldCluster[]): Set<string> {
-  const ids = new Set<string>();
-  for (const cluster of clusters) {
-    for (const member of cluster.members) {
-      ids.add(member.bodyId);
-    }
-  }
-  return ids;
-}
-
-// Move every group to the substep end and place its members; refuse what groups can't do yet
-export function advanceWeldClusters(
-  bodies: readonly MutableBodyState[],
-  endTimeSeconds: number,
-  context: TickContext,
-): EngineFailure | undefined {
-  if (context.weldClusters.length === 0) {
-    return undefined;
-  }
-  const welded = weldedBodyIds(context.weldClusters);
-
-  // groups feel only gravity for now
-  if (context.settings.linearDragKilogramsPerSecond !== 0) {
-    return failure(
-      "UNSUPPORTED_SCENE_FEATURE",
-      "environment.linearDragKilogramsPerSecond",
-      "Welded groups do not yet support linear drag.",
-    );
-  }
-  for (const interaction of context.interactions) {
-    if (welded.has(interaction.bodyId)) {
-      return failure(
-        "UNSUPPORTED_SCENE_FEATURE",
-        "",
-        `Welded body "${interaction.bodyId}" cannot take a force interaction yet.`,
-        interaction.bodyId,
-      );
-    }
-  }
-
-  const dynamicBodies = bodies.filter(
-    (body): body is MutableDynamicBody => body.kind === "dynamic",
-  );
-  for (const cluster of context.weldClusters) {
-    moveWeldCluster(
-      cluster,
-      endTimeSeconds,
-      context.settings.gravityMetersPerSecondSquared,
-    );
-    placeWeldMembers(cluster, dynamicBodies);
-  }
-
-  return undefined;
-}
-
-// A group stands in the solver as one rigid body at its centre of mass, so a push on any member moves and turns the whole group.
-export function clusterSolverBody(cluster: WeldCluster): MutableDynamicBody {
-  return {
-    id: cluster.id,
-    kind: "dynamic",
-    material: { restitution: 0 },
-    shape: { kind: "circle", radiusMeters: 0 },
-    massKilograms: cluster.massKilograms,
-    declaredMomentOfInertiaKilogramMetersSquared: cluster.inertiaKilogramMetersSquared,
-    pose: { positionMeters: { ...cluster.centerOfMassMeters }, angleRadians: cluster.angleRadians },
-    velocity: { linearMetersPerSecond: { ...cluster.centerVelocityMetersPerSecond }, angularRadiansPerSecond: cluster.angularRadiansPerSecond },
-    flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
-  };
 }
 
 // Touching points between welded members and anything outside their group. Each is measured on the member
