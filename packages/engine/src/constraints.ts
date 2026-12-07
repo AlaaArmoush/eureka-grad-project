@@ -1,7 +1,13 @@
-import type { Vector2 } from "@eureka/contracts";
-import type { MutableDynamicBody } from "./body-state.js";
+// Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds two bodies into one
+// rigid group that from then on moves as a single body. A pin holds a body to a fixed point while it turns, and a
+// rope pulls its ends together once stretched, optionally over a pulley whose inertia makes the two sides pull
+// differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree.
+import type { Joint, PinJoint, RopeJoint, RopeObservation, Vector2 } from "@eureka/contracts";
+import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+import { failure, type EngineFailure } from "./diagnostics.js";
 import { momentOfInertia } from "./mechanics.js";
-import { cross, kineticEnergy } from "./contacts.js";
+import type { TickContext } from "./tick-context.js";
+import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong } from "./solver.js";
 
 export interface WeldResult {
   readonly centerOfMassMeters: Vector2;
@@ -221,4 +227,369 @@ export function placeWeldMembers(
     };
     body.velocity.angularRadiansPerSecond = spin;
   }
+}
+
+// IDs of every body already in a weld group
+export function weldedBodyIds(clusters: readonly WeldCluster[]): Set<string> {
+  const ids = new Set<string>();
+  for (const cluster of clusters) {
+    for (const member of cluster.members) {
+      ids.add(member.bodyId);
+    }
+  }
+  return ids;
+}
+
+// Move every group to the substep end and place its members; refuse what groups can't do yet
+export function advanceWeldClusters(
+  bodies: readonly MutableBodyState[],
+  endTimeSeconds: number,
+  context: TickContext,
+): EngineFailure | undefined {
+  if (context.weldClusters.length === 0) {
+    return undefined;
+  }
+  const welded = weldedBodyIds(context.weldClusters);
+
+  // groups feel only gravity for now
+  if (context.settings.linearDragKilogramsPerSecond !== 0) {
+    return failure(
+      "UNSUPPORTED_SCENE_FEATURE",
+      "environment.linearDragKilogramsPerSecond",
+      "Welded groups do not yet support linear drag.",
+    );
+  }
+  for (const interaction of context.interactions) {
+    if (welded.has(interaction.bodyId)) {
+      return failure(
+        "UNSUPPORTED_SCENE_FEATURE",
+        "",
+        `Welded body "${interaction.bodyId}" cannot take a force interaction yet.`,
+        interaction.bodyId,
+      );
+    }
+  }
+
+  const dynamicBodies = bodies.filter(
+    (body): body is MutableDynamicBody => body.kind === "dynamic",
+  );
+  for (const cluster of context.weldClusters) {
+    moveWeldCluster(
+      cluster,
+      endTimeSeconds,
+      context.settings.gravityMetersPerSecondSquared,
+    );
+    placeWeldMembers(cluster, dynamicBodies);
+  }
+
+  return undefined;
+}
+
+// A group stands in the solver as one rigid body at its centre of mass, so a push on any member moves and turns the whole group.
+export function clusterSolverBody(cluster: WeldCluster): MutableDynamicBody {
+  return {
+    id: cluster.id,
+    kind: "dynamic",
+    material: { restitution: 0 },
+    shape: { kind: "circle", radiusMeters: 0 },
+    massKilograms: cluster.massKilograms,
+    declaredMomentOfInertiaKilogramMetersSquared: cluster.inertiaKilogramMetersSquared,
+    pose: { positionMeters: { ...cluster.centerOfMassMeters }, angleRadians: cluster.angleRadians },
+    velocity: { linearMetersPerSecond: { ...cluster.centerVelocityMetersPerSecond }, angularRadiansPerSecond: cluster.angularRadiansPerSecond },
+    flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
+  };
+}
+
+// A pin or rope during a run; impulses carry over to start the next substep.
+export interface PinState {
+  readonly kind: "pin";
+  readonly joint: PinJoint;
+  readonly localAnchorMeters: Vector2; // the anchor in the body's own frame
+  impulse: Vector2;
+}
+
+export interface RopeState {
+  readonly kind: "rope";
+  readonly joint: RopeJoint;
+  // With a pulley: rope on A's side while the pulley is at its start angle.
+  readonly sideAStartMeters: number;
+  readonly pulleyStartAngleRadians: number;
+  pieceImpulses: number[]; // A's side first
+  tensionANewtons: number;
+  tensionBNewtons: number;
+}
+
+export type JointState = PinState | RopeState;
+
+type BodyLookup = ReadonlyMap<string, MutableBodyState>;
+
+// A straight run of rope that pulls point1 and point2 together once longer than restMeters.
+interface RopePiece {
+  readonly body1: MutableBodyState;
+  readonly point1: Vector2;
+  readonly body2: MutableBodyState;
+  readonly point2: Vector2;
+  readonly direction: Vector2; // unit, point1 to point2
+  readonly lengthMeters: number;
+  readonly restMeters: number;
+}
+
+interface PulleyGeometry {
+  readonly tangentA: Vector2;
+  readonly tangentB: Vector2;
+  readonly wrapMeters: number; // arc in contact with the pulley
+}
+
+// A rope shorter than this past its rest length still counts as taut.
+const ROPE_SLACK_TOLERANCE_METERS = 1e-6;
+
+function subtract(a: Vector2, b: Vector2): Vector2 {
+  return { x: a.x - b.x, y: a.y - b.y };
+}
+
+function scale(v: Vector2, factor: number): Vector2 {
+  return { x: v.x * factor, y: v.y * factor };
+}
+
+// Where the rope leaves the pulley toward A and toward B, and the arc between.
+function pulleyGeometry(pulley: MutableBodyState, radius: number, wrap: RopeJoint["pulley"], pointA: Vector2, pointB: Vector2): PulleyGeometry | undefined {
+  const centre = pulley.pose.positionMeters;
+  const turn = wrap?.wrap === "clockwise" ? -1 : 1;
+  const tangentAngle = (point: Vector2, side: number): number | undefined => {
+    const offset = subtract(point, centre);
+    const distance = Math.hypot(offset.x, offset.y);
+    return distance <= radius ? undefined : Math.atan2(offset.y, offset.x) + side * turn * Math.acos(radius / distance);
+  };
+  const angleA = tangentAngle(pointA, 1);
+  const angleB = tangentAngle(pointB, -1);
+  if (angleA === undefined || angleB === undefined) {
+    return undefined;
+  }
+  const at = (angle: number) => ({ x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) });
+  const arc = (((turn * (angleB - angleA)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+  return { tangentA: at(angleA), tangentB: at(angleB), wrapMeters: radius * arc };
+}
+
+function piece(body1: MutableBodyState, point1: Vector2, body2: MutableBodyState, point2: Vector2, restMeters: number): RopePiece | undefined {
+  const offset = subtract(point2, point1);
+  const lengthMeters = Math.hypot(offset.x, offset.y);
+  if (lengthMeters <= ROPE_SLACK_TOLERANCE_METERS) {
+    return undefined;
+  }
+  return { body1, point1, body2, point2, direction: scale(offset, 1 / lengthMeters), lengthMeters, restMeters };
+}
+
+function pulleyRadius(pulley: MutableBodyState): number {
+  return pulley.shape.kind === "circle" ? pulley.shape.radiusMeters : 0;
+}
+
+// The rope's straight pieces at the current poses: one, or one per side of a pulley.
+function ropePieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefined)[] {
+  const { joint } = state;
+  const bodyA = bodies.get(joint.bodyAId);
+  const bodyB = bodies.get(joint.bodyBId);
+  if (bodyA === undefined || bodyB === undefined) {
+    return [];
+  }
+  const pointA = bodyA.pose.positionMeters;
+  const pointB = bodyB.pose.positionMeters;
+  if (joint.pulley === undefined) {
+    return [piece(bodyA, pointA, bodyB, pointB, joint.lengthMeters)];
+  }
+
+  const pulley = bodies.get(joint.pulley.bodyId);
+  const geometry = pulley === undefined ? undefined : pulleyGeometry(pulley, pulleyRadius(pulley), joint.pulley, pointA, pointB);
+  if (pulley === undefined || geometry === undefined) {
+    return [];
+  }
+
+  // Turning the pulley feeds rope from one side to the other without slipping.
+  const centre = pulley.pose.positionMeters;
+  const sideA = piece(pulley, geometry.tangentA, bodyA, pointA, 0);
+  const fed = sideA === undefined ? 0 : cross(subtract(geometry.tangentA, centre), sideA.direction) * (pulley.pose.angleRadians - state.pulleyStartAngleRadians);
+  const restA = state.sideAStartMeters + fed;
+  const restB = joint.lengthMeters - geometry.wrapMeters - restA;
+  return [
+    sideA === undefined ? undefined : { ...sideA, restMeters: restA },
+    piece(pulley, geometry.tangentB, bodyB, pointB, restB),
+  ];
+}
+
+function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefined {
+  if (joint.kind === "pin") {
+    const body = bodies.get(joint.bodyId);
+    if (body === undefined) {
+      return undefined;
+    }
+    const offset = subtract(joint.anchorMeters, body.pose.positionMeters);
+    return { kind: "pin", joint, localAnchorMeters: rotate(offset, -body.pose.angleRadians), impulse: { x: 0, y: 0 } };
+  }
+
+  const ids = [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
+  if (!ids.every((id) => bodies.has(id))) {
+    return undefined;
+  }
+  const pulleyAngle = joint.pulley === undefined ? 0 : bodies.get(joint.pulley.bodyId)?.pose.angleRadians ?? 0;
+  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], tensionANewtons: 0, tensionBNewtons: 0 };
+  const [sideA, sideB] = ropePieces(state, bodies);
+  if (joint.pulley === undefined || sideA === undefined || sideB === undefined) {
+    return state;
+  }
+
+  // With side A's rest at zero, side B's rest is the rope left after the wrap; any slack is shared.
+  const slack = sideB.restMeters - sideA.lengthMeters - sideB.lengthMeters;
+  return { ...state, sideAStartMeters: sideA.lengthMeters + slack / 2 };
+}
+
+// Joint states for a run, from the current poses; joints whose bodies are gone are dropped.
+export function createJointStates(joints: readonly Joint[], bodies: readonly MutableBodyState[]): JointState[] {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  return joints.flatMap((joint) => createJointState(joint, lookup) ?? []);
+}
+
+function jointBodyIds(joint: Joint): string[] {
+  if (joint.kind === "pin") {
+    return [joint.bodyId];
+  }
+  return [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
+}
+
+// An edited, launched or removed body restarts its joints from the new poses.
+export function restartJointsWith(states: readonly JointState[], bodies: readonly MutableBodyState[], bodyId: string): JointState[] {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  return states.flatMap((state) => (jointBodyIds(state.joint).includes(bodyId) ? createJointState(state.joint, lookup) ?? [] : [state]));
+}
+
+// The rows one substep solves, with geometry fixed at the start of the velocity solve.
+export type JointRow =
+  | { readonly kind: "pin"; readonly state: PinState; readonly body: MutableBodyState; readonly pointMeters: Vector2 }
+  | { readonly kind: "rope"; readonly state: RopeState; readonly pieces: (RopePiece | undefined)[] };
+
+function pinPoint(state: PinState, body: MutableBodyState): Vector2 {
+  const arm = rotate(state.localAnchorMeters, body.pose.angleRadians);
+  return { x: body.pose.positionMeters.x + arm.x, y: body.pose.positionMeters.y + arm.y };
+}
+
+// A slack piece drops out and forgets its impulse.
+function tautPieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefined)[] {
+  return ropePieces(state, bodies).map((candidate, index) => {
+    if (candidate !== undefined && candidate.lengthMeters >= candidate.restMeters - ROPE_SLACK_TOLERANCE_METERS) {
+      return candidate;
+    }
+    state.pieceImpulses[index] = 0;
+    return undefined;
+  });
+}
+
+function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRow[] {
+  return states.flatMap((state): JointRow[] => {
+    if (state.kind === "pin") {
+      const body = bodies.get(state.joint.bodyId);
+      return body === undefined ? [] : [{ kind: "pin", state, body, pointMeters: pinPoint(state, body) }];
+    }
+    return [{ kind: "rope", state, pieces: tautPieces(state, bodies) }];
+  });
+}
+
+function pullPiece(rope: RopePiece, impulse: number): void {
+  applyImpulseToBody(rope.body1, rope.point1, scale(rope.direction, impulse));
+  applyImpulseToBody(rope.body2, rope.point2, scale(rope.direction, -impulse));
+}
+
+// Build the rows and give back last substep's impulses.
+export function startJointRows(states: readonly JointState[], bodies: readonly MutableBodyState[]): JointRow[] {
+  const rows = jointRowsOf(states, new Map(bodies.map((body) => [body.id, body])));
+  for (const row of rows) {
+    if (row.kind === "pin") {
+      applyImpulseToBody(row.body, row.pointMeters, row.state.impulse);
+    } else {
+      row.pieces.forEach((rope, index) => {
+        if (rope !== undefined) {
+          pullPiece(rope, row.state.pieceImpulses[index] ?? 0);
+        }
+      });
+    }
+  }
+  return rows;
+}
+
+// Inverse of the 2×2 effective mass at a point: K = (1/m)·1 + (1/I)·[ry², −rx·ry; −rx·ry, rx²].
+function solvePointMass(body: MutableBodyState, pointMeters: Vector2, target: Vector2): Vector2 {
+  const side = impulseBodyOf(body, pointMeters);
+  const { x: rx, y: ry } = side.offsetMeters;
+  const k11 = side.inverseMassPerKilogram + ry * ry * side.inverseInertia;
+  const k12 = -rx * ry * side.inverseInertia;
+  const k22 = side.inverseMassPerKilogram + rx * rx * side.inverseInertia;
+  const determinant = k11 * k22 - k12 * k12;
+  if (determinant <= 0) {
+    return { x: 0, y: 0 };
+  }
+  return { x: (k22 * target.x - k12 * target.y) / determinant, y: (k11 * target.y - k12 * target.x) / determinant };
+}
+
+// One pass: a pin stops its point moving; a taut rope stops stretching but never pushes.
+export function solveJointVelocities(rows: readonly JointRow[]): void {
+  for (const row of rows) {
+    if (row.kind === "pin") {
+      const pointVelocity = contactPointVelocity(impulseBodyOf(row.body, row.pointMeters));
+      const change = solvePointMass(row.body, row.pointMeters, scale(pointVelocity, -1));
+      row.state.impulse = { x: row.state.impulse.x + change.x, y: row.state.impulse.y + change.y };
+      applyImpulseToBody(row.body, row.pointMeters, change);
+      continue;
+    }
+    row.pieces.forEach((rope, index) => {
+      if (rope === undefined) {
+        return;
+      }
+      const one = impulseBodyOf(rope.body1, rope.point1);
+      const two = impulseBodyOf(rope.body2, rope.point2);
+      const stretchSpeed = speedAlong(one, two, rope.direction);
+      const previous = row.state.pieceImpulses[index] ?? 0;
+      const total = Math.max(previous + stretchSpeed / denominatorAlong(one, two, rope.direction), 0);
+      row.state.pieceImpulses[index] = total;
+      pullPiece(rope, total - previous);
+    });
+  }
+}
+
+// One pass: move pinned points back onto their anchors and pull overstretched ropes back to length.
+export function solveJointPositions(states: readonly JointState[], bodies: readonly MutableBodyState[]): void {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  for (const state of states) {
+    if (state.kind === "pin") {
+      const body = lookup.get(state.joint.bodyId);
+      if (body !== undefined) {
+        const point = pinPoint(state, body);
+        moveBody(body, point, solvePointMass(body, point, subtract(state.joint.anchorMeters, point)));
+      }
+      continue;
+    }
+    for (const rope of ropePieces(state, lookup)) {
+      const stretch = rope === undefined ? 0 : rope.lengthMeters - rope.restMeters;
+      if (rope === undefined || stretch <= 0) {
+        continue;
+      }
+      const size = stretch / denominatorAlong(impulseBodyOf(rope.body1, rope.point1), impulseBodyOf(rope.body2, rope.point2), rope.direction);
+      moveBody(rope.body1, rope.point1, scale(rope.direction, size));
+      moveBody(rope.body2, rope.point2, scale(rope.direction, -size));
+    }
+  }
+}
+
+// Tension = impulse ÷ substep time; without a pulley both ends feel the same pull.
+export function recordRopeTensions(states: readonly JointState[], substepSeconds: number): void {
+  for (const state of states) {
+    if (state.kind !== "rope") {
+      continue;
+    }
+    const [sideA = 0, sideB = 0] = state.pieceImpulses;
+    state.tensionANewtons = sideA / substepSeconds;
+    state.tensionBNewtons = (state.joint.pulley === undefined ? sideA : sideB) / substepSeconds;
+  }
+}
+
+export function observeRopes(states: readonly JointState[]): RopeObservation[] {
+  return states
+    .flatMap((state) => (state.kind === "rope" ? [{ ropeId: state.joint.id, tensionANewtons: state.tensionANewtons, tensionBNewtons: state.tensionBNewtons }] : []))
+    .sort((left, right) => left.ropeId.localeCompare(right.ropeId));
 }

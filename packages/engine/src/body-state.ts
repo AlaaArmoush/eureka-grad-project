@@ -1,4 +1,6 @@
-// Internal body data is shared by engine lifetime management and physical stepping.
+// The engine's own working copy of each body. Scene bodies are read-only public data; these records are what the
+// simulation changes. They are copied at the start of every tick so a failed tick can be thrown away, and turned
+// back into scene bodies when the scene is saved.
 import type { Body, Material, BoxShape, CircleShape } from "@eureka/contracts";
 
 interface MutableBodyBase {

@@ -96,11 +96,37 @@ export interface SinusoidalForceDefinition {
 
   // World-space force amplitude in newtons.
   readonly amplitudeNewtons: Vector2; // force
+  // World-frame offset from the body centre where the force acts; missing = centre.
+  readonly applicationOffsetMeters?: Vector2;
   readonly angularFrequencyRadiansPerSecond: number; // How quickly the cosine phase change
   // The cosine starts at its amplitude at start time
   readonly startTimeSeconds: number;
   readonly endTimeSeconds: number;
 }
+// The body turns freely about a fixed world point.
+export interface PinJoint {
+  readonly kind: "pin";
+  readonly id: string;
+  readonly bodyId: string;
+  readonly anchorMeters: Vector2;
+}
+
+// Joins two body centres; pulls only when stretched to its length, never pushes.
+export interface RopeJoint {
+  readonly kind: "rope";
+  readonly id: string;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly lengthMeters: number;
+  // A pinned circle the rope wraps without slipping, turning in this direction from A to B.
+  readonly pulley?: {
+    readonly bodyId: string;
+    readonly wrap: "clockwise" | "counterclockwise";
+  };
+}
+
+export type Joint = PinJoint | RopeJoint;
+
 export interface SceneDefinition {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -116,6 +142,7 @@ export interface SceneDefinition {
   readonly bodies: readonly Body[];
   readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
   readonly triggers: readonly TargetTrigger[];
+  readonly joints?: readonly Joint[];
 }
 
 export interface Diagnostic {
@@ -191,6 +218,13 @@ export interface ContactObservation {
   readonly bodyBVelocityAfter: Velocity;
 }
 // the joint body after collision
+// Tension on each side; the sides differ only across a pulley with inertia.
+export interface RopeObservation {
+  readonly ropeId: string;
+  readonly tensionANewtons: number;
+  readonly tensionBNewtons: number;
+}
+
 export interface WeldClusterObservation {
   readonly id: string;
 
@@ -237,6 +271,8 @@ export interface Snapshot {
 
   // Missing means unavailable; supported runs start/reset at zero
   readonly sinusoidalForceWorkJoules?: number;
+  // Missing means unavailable
+  readonly ropes?: readonly RopeObservation[];
 }
 
 export interface EditBodyCommand {

@@ -1,4 +1,6 @@
-// Reuse the portable vector shape without depending on engine lifecycle state.
+// How a single body moves when nothing touches it: under gravity, linear drag, the user's pull and scheduled
+// pushes. Stepping asks it where a body will be at any moment of a substep, which the hit searches rely on,
+// and it supplies each body's moment of inertia.
 import type {
   SetForceInteractionCommand,
   SinusoidalForceDefinition,
@@ -20,13 +22,18 @@ interface SmoothMotionStepInput {
   readonly linearDragKilogramsPerSecond: number;
   readonly timeStepSeconds: number;
   readonly angleRadians: number;
+  readonly angularRadiansPerSecond: number;
+  readonly momentOfInertiaKilogramMetersSquared: number;
   readonly interactions: readonly ForceInteraction[];
 }
 
 interface SmoothMotionStepResult {
   readonly positionMeters: Vector2;
   readonly velocityMetersPerSecond: Vector2;
+  readonly angleRadians: number;
+  readonly angularRadiansPerSecond: number;
   readonly interactionForceNewtons: Vector2;
+  readonly interactionTorqueNewtonMeters: number;
 }
 // Resistance to spinning about the centre=
 export function momentOfInertia(
@@ -77,34 +84,36 @@ export function sinusoidalImpulse(
   };
 }
 
-// Topic 1 treats the circle as a translating projectile. Rotate its grab offset
-// into world coordinates; torque and angular dynamics belong to Topic 3.
+// Spring-damper at each grab point: F = k(target − p) − c·v_p, τ = r × F.
 function interactionForce(
   input: SmoothMotionStepInput,
   position: Vector2,
+  angle: number,
   velocity: Vector2,
-): Vector2 {
+  spin: number,
+): { x: number; y: number; torque: number } {
   let totalX = 0;
   let totalY = 0;
-  const cosine = Math.cos(input.angleRadians);
-  const sine = Math.sin(input.angleRadians);
+  let totalTorque = 0;
+  const cosine = Math.cos(angle);
+  const sine = Math.sin(angle);
 
   for (const interaction of input.interactions) {
     const anchor = interaction.localAnchorMeters;
-    const anchorX = position.x + cosine * anchor.x - sine * anchor.y;
-    const anchorY = position.y + sine * anchor.x + cosine * anchor.y;
+    const offsetX = cosine * anchor.x - sine * anchor.y;
+    const offsetY = sine * anchor.x + cosine * anchor.y;
     let forceX =
       interaction.stiffnessNewtonsPerMeter *
-        (interaction.targetPositionMeters.x - anchorX) -
-      interaction.dampingKilogramsPerSecond * velocity.x;
+        (interaction.targetPositionMeters.x - position.x - offsetX) -
+      interaction.dampingKilogramsPerSecond * (velocity.x - spin * offsetY);
     let forceY =
       interaction.stiffnessNewtonsPerMeter *
-        (interaction.targetPositionMeters.y - anchorY) -
-      interaction.dampingKilogramsPerSecond * velocity.y;
+        (interaction.targetPositionMeters.y - position.y - offsetY) -
+      interaction.dampingKilogramsPerSecond * (velocity.y + spin * offsetX);
 
     // Overflow is a failed physical step, never a reason to hide a bad raw force.
     if (!Number.isFinite(forceX) || !Number.isFinite(forceY)) {
-      return { x: Number.NaN, y: Number.NaN };
+      return { x: Number.NaN, y: Number.NaN, torque: Number.NaN };
     }
 
     // Normalize before measuring length so large finite components cannot overflow.
@@ -123,9 +132,10 @@ function interactionForce(
 
     totalX += forceX;
     totalY += forceY;
+    totalTorque += offsetX * forceY - offsetY * forceX;
   }
 
-  return { x: totalX, y: totalY };
+  return { x: totalX, y: totalY, torque: totalTorque };
 }
 
 // Update position and velocity for one physics step
@@ -153,10 +163,13 @@ export function integrateSmoothMotion(
     velocityAfterFirstDragY *= dragMultiplierForHalfStep;
   }
 
-  const firstForce = interactionForce(input, input.positionMeters, {
+  const firstForce = interactionForce(input, input.positionMeters, input.angleRadians, {
     x: velocityAfterFirstDragX,
     y: velocityAfterFirstDragY,
-  });
+  }, input.angularRadiansPerSecond);
+  const angularAcceleration = firstForce.torque / input.momentOfInertiaKilogramMetersSquared;
+  const midpointSpin = input.angularRadiansPerSecond + angularAcceleration * halfTimeStepSeconds;
+  const nextAngle = input.angleRadians + midpointSpin * input.timeStepSeconds;
   const accelerationX =
     input.gravityMetersPerSecondSquared.x + firstForce.x / input.massKilograms;
   const accelerationY =
@@ -179,10 +192,12 @@ export function integrateSmoothMotion(
   const lastForce = interactionForce(
     input,
     { x: nextPositionX, y: nextPositionY },
+    nextAngle,
     {
       x: velocityAfterFirstDragX + accelerationX * input.timeStepSeconds,
       y: velocityAfterFirstDragY + accelerationY * input.timeStepSeconds,
     },
+    input.angularRadiansPerSecond + angularAcceleration * input.timeStepSeconds,
   );
   const finalAccelerationX =
     input.gravityMetersPerSecondSquared.x + lastForce.x / input.massKilograms;
@@ -212,9 +227,12 @@ export function integrateSmoothMotion(
       x: nextVelocityX,
       y: nextVelocityY,
     },
+    angleRadians: nextAngle,
+    angularRadiansPerSecond: midpointSpin + (lastForce.torque / input.momentOfInertiaKilogramMetersSquared) * halfTimeStepSeconds,
     interactionForceNewtons: {
       x: 0.5 * firstForce.x + 0.5 * lastForce.x,
       y: 0.5 * firstForce.y + 0.5 * lastForce.y,
     },
+    interactionTorqueNewtonMeters: 0.5 * firstForce.torque + 0.5 * lastForce.torque,
   };
 }
