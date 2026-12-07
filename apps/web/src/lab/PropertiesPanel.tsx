@@ -7,6 +7,7 @@ import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
 import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
+import { INCLINE_BLOCK_FREE_BODY } from "./mocks.js";
 import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -458,6 +459,22 @@ export function PropertiesPanel(props: {
             <legend>Rotation</legend>
             <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
             <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
+          </fieldset>
+          <fieldset className="property-group">
+            <legend>Forces</legend>
+            <div className="property-readout">
+              <span>Tension T</span>
+              <output>{INCLINE_BLOCK_FREE_BODY.tensionNewtons.toFixed(2)} N</output>
+            </div>
+            <div className="property-readout">
+              <span>Friction f</span>
+              <output>{INCLINE_BLOCK_FREE_BODY.frictionNewtons.toFixed(2)} N</output>
+            </div>
+            <div className="property-readout">
+              <span>Angular accel. α</span>
+              <output>{INCLINE_BLOCK_FREE_BODY.angularAccelerationRadiansPerSecondSquared.toFixed(2)} rad/s²</output>
+            </div>
+            <p className="property-note">Sample values (1 kg block sliding down a 30° slope, μk = 0.2) until the engine reports forces.</p>
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
