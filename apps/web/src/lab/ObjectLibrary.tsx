@@ -192,6 +192,8 @@ export function ObjectLibrary() {
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
+                    bodyAngleDegrees: 0,
+                    spinRadiansPerSecond: 0,
                     ...DEFAULT_FRICTION,
                   },
                 });
@@ -258,7 +260,7 @@ export function ObjectLibrary() {
                 event.preventDefault();
 
                 const form = new FormData(event.currentTarget);
-                const texts = ["mass", "width", "height", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+                const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
 
                 if (texts.some((text) => text === "")) {
                   setBoxFormError("Every field is required.");
@@ -270,7 +272,7 @@ export function ObjectLibrary() {
                   return;
                 }
 
-                const [mass = 0, width = 0, height = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
+                const [mass = 0, width = 0, height = 0, bodyAngle = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
 
                 if (mass <= 0 || width <= 0 || height <= 0 || speed < 0) {
                   setBoxFormError("Mass, width and height must be more than 0, and speed can't be negative.");
@@ -293,6 +295,8 @@ export function ObjectLibrary() {
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
+                    bodyAngleDegrees: bodyAngle,
+                    spinRadiansPerSecond: 0,
                     ...DEFAULT_FRICTION,
                   },
                 });
@@ -304,6 +308,7 @@ export function ObjectLibrary() {
               <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
               <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
               <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+              <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
               <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />

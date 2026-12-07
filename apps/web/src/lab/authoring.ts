@@ -126,6 +126,9 @@ export interface MovingBodyProperties extends FrictionProperties {
   readonly launchAngleDegrees: number;
   readonly restitution: number;
   readonly sticky: boolean;
+  // How the body is turned (degrees, anticlockwise) and its starting spin ω (rad/s, anticlockwise positive).
+  readonly bodyAngleDegrees: number;
+  readonly spinRadiansPerSecond: number;
 }
 
 function movingBodyMaterial(
@@ -139,10 +142,11 @@ function movingBodyMaterial(
   };
 }
 
-// Launch speed and direction (degrees from +x) as a velocity; moving objects start without spin.
+// Launch speed and direction (degrees from +x) plus the starting spin, as a velocity.
 function launchVelocity(
   speedMetersPerSecond: number,
   angleDegrees: number,
+  spinRadiansPerSecond: number,
 ): DynamicBody["velocity"] {
   const angleRadians = (angleDegrees * Math.PI) / 180;
 
@@ -151,8 +155,12 @@ function launchVelocity(
       x: speedMetersPerSecond * Math.cos(angleRadians),
       y: speedMetersPerSecond * Math.sin(angleRadians),
     },
-    angularRadiansPerSecond: 0,
+    angularRadiansPerSecond: spinRadiansPerSecond,
   };
+}
+
+function degreesToRadians(degrees: number): number {
+  return (degrees * Math.PI) / 180;
 }
 
 //RAMPS
@@ -306,6 +314,8 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   launchAngleDegrees: 30,
   restitution: 0,
   sticky: false,
+  bodyAngleDegrees: 0,
+  spinRadiansPerSecond: 0,
   ...FRICTIONLESS,
 };
 
@@ -333,11 +343,12 @@ function createProjectile(
     material: movingBodyMaterial(properties),
     pose: {
       positionMeters: { ...positionMeters },
-      angleRadians: 0,
+      angleRadians: degreesToRadians(properties.bodyAngleDegrees),
     },
     velocity: launchVelocity(
       properties.launchSpeedMetersPerSecond,
       properties.launchAngleDegrees,
+      properties.spinRadiansPerSecond,
     ),
   };
 }
@@ -347,9 +358,10 @@ export function updateProjectileInScene(
   projectileId: string,
   properties: ProjectilePlacementProperties,
 ): SceneDraftChange {
-  const { linearMetersPerSecond } = launchVelocity(
+  const velocity = launchVelocity(
     properties.launchSpeedMetersPerSecond,
     properties.launchAngleDegrees,
+    properties.spinRadiansPerSecond,
   );
   const staticSurfaces = scene.bodies.filter(
     (body): body is StaticBody => body.kind === "static",
@@ -390,7 +402,7 @@ export function updateProjectileInScene(
 
     return {
       ...body,
-      pose: { ...body.pose, positionMeters },
+      pose: { positionMeters, angleRadians: degreesToRadians(properties.bodyAngleDegrees) },
       shape: {
         kind: "circle",
         radiusMeters: properties.radiusMeters,
@@ -402,7 +414,7 @@ export function updateProjectileInScene(
         properties.radiusMeters,
       ),
       material: movingBodyMaterial(properties),
-      velocity: { ...body.velocity, linearMetersPerSecond },
+      velocity,
     };
   });
 
@@ -429,6 +441,8 @@ export const DEFAULT_MOVING_BOX_PROPERTIES: MovingBoxPlacementProperties = {
   launchAngleDegrees: 0,
   restitution: 0,
   sticky: false,
+  bodyAngleDegrees: 0,
+  spinRadiansPerSecond: 0,
   ...FRICTIONLESS,
 };
 function createMovingBox(
@@ -448,11 +462,12 @@ function createMovingBox(
     material: movingBodyMaterial(properties),
     pose: {
       positionMeters: { ...positionMeters },
-      angleRadians: 0,
+      angleRadians: degreesToRadians(properties.bodyAngleDegrees),
     },
     velocity: launchVelocity(
       properties.launchSpeedMetersPerSecond,
       properties.launchAngleDegrees,
+      properties.spinRadiansPerSecond,
     ),
   };
 }
@@ -462,9 +477,10 @@ export function updateMovingBoxInScene(
   boxId: string,
   properties: MovingBoxPlacementProperties,
 ): SceneDraftChange {
-  const { linearMetersPerSecond } = launchVelocity(
+  const velocity = launchVelocity(
     properties.launchSpeedMetersPerSecond,
     properties.launchAngleDegrees,
+    properties.spinRadiansPerSecond,
   );
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
@@ -486,7 +502,7 @@ export function updateMovingBoxInScene(
 
     return {
       ...body,
-      pose: { ...body.pose, positionMeters },
+      pose: { positionMeters, angleRadians: degreesToRadians(properties.bodyAngleDegrees) },
       shape: {
         kind: "box",
         widthMeters: properties.widthMeters,
@@ -494,7 +510,7 @@ export function updateMovingBoxInScene(
       },
       massKilograms: properties.massKilograms,
       material: movingBodyMaterial(properties),
-      velocity: { ...body.velocity, linearMetersPerSecond },
+      velocity,
     };
   });
 

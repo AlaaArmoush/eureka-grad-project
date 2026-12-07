@@ -372,6 +372,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .overlay-key-prediction { display: inline-block; border-top-style: dashed; color: #c1402c; }
 .overlay-key-velocity, .overlay-key-components { display: inline-block; color: #2466da; }
 .overlay-key-momentum { display: inline-block; border-top-width: 4px; color: #c26a12; }
+.overlay-key-forces { display: inline-block; border-top-width: 3px; color: #354b53; }
 .overlay-key-events { display: inline-block; width: 8px; height: 8px; border: 1.5px solid #087c56; border-radius: 50%; }
 /* The "try it" bubble: shown once above its field, centred, then fades out on its own. */
 .field-guide { position: fixed; z-index: 1000; width: max-content; max-width: 220px; padding: 8px 12px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 500; line-height: 1.4; text-align: center; box-shadow: var(--shadow-pop); pointer-events: none; transform: translate(-50%, -100%); animation: field-guide-life 5s ease forwards; }

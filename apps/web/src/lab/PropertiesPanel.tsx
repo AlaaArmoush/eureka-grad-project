@@ -319,7 +319,7 @@ export function PropertiesPanel(props: {
             };
 
             const sizeNames = selectedMoving.shape.kind === "box" ? ["edit-width", "edit-height"] : ["edit-radius"];
-            const texts = ["edit-mass", ...sizeNames, "edit-speed", "edit-angle", "edit-restitution"].map(read);
+            const texts = ["edit-mass", ...sizeNames, "edit-speed", "edit-angle", "edit-body-angle", "edit-spin", "edit-restitution"].map(read);
 
             if (texts.some((text) => text === "")) {
               rejectEdit("Every field is required.");
@@ -373,10 +373,13 @@ export function PropertiesPanel(props: {
               launchAngleDegrees: angle,
               restitution,
               sticky: form.get("edit-sticky") === "on",
+              bodyAngleDegrees: Number(read("edit-body-angle")),
+              spinRadiansPerSecond: Number(read("edit-spin")),
               ...frictionReading.friction,
             };
-            // Mid-run, a body is relaunched from where it is only when its launch values were changed.
-            const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput };
+            // Mid-run, a body is relaunched from where it is only when its launch values or spin were changed.
+            const spinChanged = common.spinRadiansPerSecond !== selectedMoving.velocity.angularRadiansPerSecond;
+            const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput || spinChanged };
             const [first = 0, second = 0] = sizes;
             // Only balls have a shape field; its options are always valid shapes.
             const shapeText = read("edit-shape");
@@ -450,6 +453,11 @@ export function PropertiesPanel(props: {
             <legend>Launch</legend>
             <NumberField label="Speed" unit="m/s" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
             <NumberField label="Direction" unit="°" name="edit-angle" defaultValue={launchAngleInput} />
+          </fieldset>
+          <fieldset className="property-group" disabled={props.playing === true}>
+            <legend>Rotation</legend>
+            <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
+            <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>

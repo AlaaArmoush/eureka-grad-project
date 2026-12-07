@@ -20,6 +20,7 @@ import {
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
+import { INCLINE_BLOCK_FREE_BODY, type FreeBodyForce } from "./mocks.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -38,6 +39,12 @@ export const VELOCITY_ARROW_SCALE = {
   maximumLengthPixels: 144,
   pixelsPerNewtonSecond: 6,
 } as const;
+
+// Force arrows grow in proportion to the force, so their lengths can be compared: 10 N is 120 px.
+export const FORCE_ARROW_SCALE = { pixelsPerNewton: 12 } as const;
+
+// The symbol written at the tip of each free-body arrow.
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -281,6 +288,14 @@ export function mountLabRenderer(
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
   const normalLabel = notebookLabel("", sceneColors.normal, 14);
   const vectorOverlay = new Container({ eventMode: "none", children: [vectorGraphic, momentumLabel, spinLabel, normalLabel] });
+  const forceGraphic = new Graphics();
+  const forceLabels: Record<FreeBodyForce["kind"], Text> = {
+    gravity: notebookLabel("", sceneColors.gravity, 14),
+    normal: notebookLabel("", sceneColors.normal, 14),
+    friction: notebookLabel("", sceneColors.friction, 14),
+    tension: notebookLabel("", sceneColors.tension, 14),
+  };
+  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, ...Object.values(forceLabels)] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
   let panState: PanState | null = null;
@@ -760,6 +775,42 @@ export function mountLabRenderer(
     }
   }
 
+  // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
+  // Until the engine reports forces (T03-I), every body shows the hand-calculated incline sample.
+  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
+    forceGraphic.clear();
+
+    for (const label of Object.values(forceLabels)) {
+      label.visible = false;
+    }
+
+    const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
+    const isMoving = shownScene().bodies.some((body) => body.id === selectedEntityId && body.kind === "dynamic");
+
+    if (!overlayVisibility.forces || item === undefined || !isMoving) {
+      return;
+    }
+
+    const centre = worldToScreen(item.positionMeters, viewport);
+
+    for (const force of INCLINE_BLOCK_FREE_BODY.forces) {
+      const size = Math.hypot(force.forceNewtons.x, force.forceNewtons.y);
+
+      // A zero force, such as tension with no rope, has no arrow.
+      if (size < 1e-9) {
+        continue;
+      }
+
+      // Screen y points down, so the force's y is flipped.
+      const tip = {
+        x: centre.x + force.forceNewtons.x * FORCE_ARROW_SCALE.pixelsPerNewton,
+        y: centre.y - force.forceNewtons.y * FORCE_ARROW_SCALE.pixelsPerNewton,
+      };
+      drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
+      showLabel(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, tip, force.forceNewtons.y < 0);
+    }
+  }
+
   // The pin ring or rope line under a screen point, checked in pixels so it is easy to hit at any zoom.
   function jointAt(pointPixels: Vector2, viewport: ViewportTransform): string | undefined {
     const joints = shownScene().joints ?? [];
@@ -858,6 +909,7 @@ export function mountLabRenderer(
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
     { graphic: pullGraphic, draw: redrawPull },
     { graphic: jointGraphic, draw: redrawJoints },
+    { graphic: forceLayer, draw: redrawForces },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
 

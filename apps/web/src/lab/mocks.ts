@@ -2,7 +2,7 @@
 // It supplies a sample scene and simulation results so we can check
 // how they appear on screen without running the physics engine.
 
-import type { Diagnostic, SavedDemonstration, SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { Diagnostic, SavedDemonstration, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import type { RecordedCollision } from "./collision-readings.js";
 
 export interface LabMock {
@@ -346,3 +346,41 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   ],
   framing: { flight: { kind: "fixed", widthMeters: 8, heightMeters: 1 }, marginsMeters: { left: 1, right: 1, bottom: 1, top: 1 }, pixelsPerMeter: 40 },
 } as const satisfies SavedDemonstration;
+
+// One labelled force arrow on a body, in world axes (x right, y up).
+export interface FreeBodyForce {
+  readonly kind: "gravity" | "normal" | "friction" | "tension";
+  readonly forceNewtons: Vector2;
+}
+
+// The forces on one body and its Inspector readouts, until the engine reports them (T03-I).
+export interface FreeBodySample {
+  readonly forces: readonly FreeBodyForce[];
+  readonly tensionNewtons: number;
+  readonly frictionNewtons: number;
+  readonly angularAccelerationRadiansPerSecondSquared: number;
+}
+
+// A 1 kg block sliding down a 30° slope that rises to the right, μk = 0.2, g = 9.81 m/s².
+// N = mg cos θ ≈ 8.50 N, f = μk N ≈ 1.70 N up the slope, a = g(sin θ − μk cos θ) ≈ 3.20 m/s².
+// No rope, so the tension is 0; the block slides without turning, so α = 0.
+const BLOCK_MASS_KILOGRAMS = 1;
+const SLOPE_ANGLE_RADIANS = Math.PI / 6;
+const BLOCK_KINETIC_FRICTION = 0.2;
+const BLOCK_WEIGHT_NEWTONS = BLOCK_MASS_KILOGRAMS * 9.81;
+const BLOCK_NORMAL_NEWTONS = BLOCK_WEIGHT_NEWTONS * Math.cos(SLOPE_ANGLE_RADIANS);
+const BLOCK_FRICTION_NEWTONS = BLOCK_KINETIC_FRICTION * BLOCK_NORMAL_NEWTONS;
+
+export const INCLINE_BLOCK_FREE_BODY = {
+  forces: [
+    { kind: "gravity", forceNewtons: { x: 0, y: -BLOCK_WEIGHT_NEWTONS } },
+    // Out of the slope surface.
+    { kind: "normal", forceNewtons: { x: -BLOCK_NORMAL_NEWTONS * Math.sin(SLOPE_ANGLE_RADIANS), y: BLOCK_NORMAL_NEWTONS * Math.cos(SLOPE_ANGLE_RADIANS) } },
+    // Up the slope, against the sliding.
+    { kind: "friction", forceNewtons: { x: BLOCK_FRICTION_NEWTONS * Math.cos(SLOPE_ANGLE_RADIANS), y: BLOCK_FRICTION_NEWTONS * Math.sin(SLOPE_ANGLE_RADIANS) } },
+    { kind: "tension", forceNewtons: { x: 0, y: 0 } },
+  ],
+  tensionNewtons: 0,
+  frictionNewtons: BLOCK_FRICTION_NEWTONS,
+  angularAccelerationRadiansPerSecondSquared: 0,
+} as const satisfies FreeBodySample;
