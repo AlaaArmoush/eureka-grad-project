@@ -248,14 +248,13 @@ export function solveContactVelocities(
   const before = bodies.map(velocityOf);
   applyWarmStart(contacts);
 
+  // Positions don't change during the velocity passes, so each contact's arms and masses are worked out once.
+  const prepared = contacts.map(prepareContact);
+
   for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
     solveJoints?.();
-    for (const contact of contacts) {
-      const a = impulseBodyOf(contact.bodyA, contact.pointMeters);
-      const b = impulseBodyOf(contact.bodyB, contact.pointMeters);
-      const change =
-        (contact.targetNormalSpeed - speedAlong(a, b, contact.normal)) /
-        denominatorAlong(a, b, contact.normal);
+    for (const { contact, a, b, tangent, normalDenominator, tangentDenominator } of prepared) {
+      const change = (contact.targetNormalSpeed - relativeSpeed(a, b, contact.normal)) / normalDenominator;
 
       // Clamp the running total, not the change: a contact may take back push it gave earlier, but may never pull.
       const total = Math.max(contact.accumulatedNormalImpulse + change, 0);
@@ -263,22 +262,11 @@ export function solveContactVelocities(
       contact.accumulatedNormalImpulse = total;
 
       // A is pushed backward along n and B forward by the same amount (Newton's third law).
-      applyImpulseToBody(contact.bodyA, contact.pointMeters, {
-        x: -applied * contact.normal.x,
-        y: -applied * contact.normal.y,
-      });
-      applyImpulseToBody(contact.bodyB, contact.pointMeters, {
-        x: applied * contact.normal.x,
-        y: applied * contact.normal.y,
-      });
+      pushSide(a, -applied * contact.normal.x, -applied * contact.normal.y);
+      pushSide(b, applied * contact.normal.x, applied * contact.normal.y);
 
       // Friction along t (n turned 90°).
-      const tangent = { x: -contact.normal.y, y: contact.normal.x };
-      const aNow = impulseBodyOf(contact.bodyA, contact.pointMeters);
-      const bNow = impulseBodyOf(contact.bodyB, contact.pointMeters);
-      const wanted =
-        contact.accumulatedTangentImpulse -
-        speedAlong(aNow, bNow, tangent) / denominatorAlong(aNow, bNow, tangent);
+      const wanted = contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangent) / tangentDenominator;
 
       // Stick under μs, else slide with μk.
       const staticLimit =
@@ -291,18 +279,69 @@ export function solveContactVelocities(
           : Math.sign(wanted) * kineticLimit;
       const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
       contact.accumulatedTangentImpulse = tangentTotal;
-      applyImpulseToBody(contact.bodyA, contact.pointMeters, {
-        x: -tangentApplied * tangent.x,
-        y: -tangentApplied * tangent.y,
-      });
-      applyImpulseToBody(contact.bodyB, contact.pointMeters, {
-        x: tangentApplied * tangent.x,
-        y: tangentApplied * tangent.y,
-      });
+      pushSide(a, -tangentApplied * tangent.x, -tangentApplied * tangent.y);
+      pushSide(b, tangentApplied * tangent.x, tangentApplied * tangent.y);
     }
   }
 
   return measureLosses(contacts, isHit, bodies, before);
+}
+
+// One side of a contact with its fixed arm and inverse masses; velocities are read live from the body.
+interface PreparedSide {
+  readonly body: MutableBodyState;
+  readonly inverseMassPerKilogram: number;
+  readonly inverseInertia: number;
+  readonly offsetMeters: Vector2;
+}
+
+interface PreparedContact {
+  readonly contact: SolverContact;
+  readonly a: PreparedSide;
+  readonly b: PreparedSide;
+  readonly tangent: Vector2;
+  readonly normalDenominator: number;
+  readonly tangentDenominator: number;
+}
+
+function prepareContact(contact: SolverContact): PreparedContact {
+  const sideA = impulseBodyOf(contact.bodyA, contact.pointMeters);
+  const sideB = impulseBodyOf(contact.bodyB, contact.pointMeters);
+  const tangent = { x: -contact.normal.y, y: contact.normal.x };
+  const prepared = (body: MutableBodyState, side: ImpulseBody): PreparedSide => ({ body, inverseMassPerKilogram: side.inverseMassPerKilogram, inverseInertia: side.inverseInertia, offsetMeters: side.offsetMeters });
+  return {
+    contact,
+    a: prepared(contact.bodyA, sideA),
+    b: prepared(contact.bodyB, sideB),
+    tangent,
+    normalDenominator: denominatorAlong(sideA, sideB, contact.normal),
+    tangentDenominator: denominatorAlong(sideA, sideB, tangent),
+  };
+}
+
+// B's point speed minus A's along a direction, from the bodies' current velocities (static bodies are still).
+function relativeSpeed(a: PreparedSide, b: PreparedSide, direction: Vector2): number {
+  const pointA = sideVelocity(a);
+  const pointB = sideVelocity(b);
+  return (pointB.x - pointA.x) * direction.x + (pointB.y - pointA.y) * direction.y;
+}
+
+function sideVelocity(side: PreparedSide): Vector2 {
+  if (side.body.kind === "static") {
+    return { x: 0, y: 0 };
+  }
+  const velocity = side.body.velocity.linearMetersPerSecond;
+  const spin = side.body.velocity.angularRadiansPerSecond;
+  return { x: velocity.x - spin * side.offsetMeters.y, y: velocity.y + spin * side.offsetMeters.x };
+}
+
+function pushSide(side: PreparedSide, impulseX: number, impulseY: number): void {
+  if (side.body.kind === "static") {
+    return;
+  }
+  side.body.velocity.linearMetersPerSecond.x += impulseX * side.inverseMassPerKilogram;
+  side.body.velocity.linearMetersPerSecond.y += impulseY * side.inverseMassPerKilogram;
+  side.body.velocity.angularRadiansPerSecond += (side.offsetMeters.x * impulseY - side.offsetMeters.y * impulseX) * side.inverseInertia;
 }
 
 // B's point speed minus A's along the normal and along the tangent

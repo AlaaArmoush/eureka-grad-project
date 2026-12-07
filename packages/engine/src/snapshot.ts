@@ -151,11 +151,11 @@ export function makeSnapshot(
       bodies: snapshotBodies,
       projectileReadouts,
       userInteractionWorkJoules,
-      events: structuredClone(events),
-      contacts: structuredClone(contacts),
+      events: [...events],
+      contacts: [...contacts],
       collisionEnergyLosses: { ...collisionEnergyLosses },
       sinusoidalForceWorkJoules,
-      welds: structuredClone(welds),
+      welds: [...welds],
       // only the group ID and original body IDs are public
       weldClusters: [...weldClusters]
         .sort((left, right) => left.id.localeCompare(right.id))
