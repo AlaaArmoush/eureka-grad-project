@@ -23,7 +23,7 @@ import type { RecordedCollision } from "./collision-readings.js";
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
-  findDynamicBodyAt,
+  placementProblem,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -966,8 +966,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   function placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange> {
     return applySceneEdit((base) => {
-      if (request.entityKind === "pin" && findDynamicBodyAt(base, request.positionMeters) === undefined) {
-        return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "joints", message: "Click on a ball or box to pin it." }] };
+      const problem = placementProblem(base, request);
+
+      if (problem !== null) {
+        return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "joints", message: problem }] };
       }
 
       return { ok: true, value: placeEntityInScene(base, request, usedIds) };
@@ -1044,7 +1046,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
-    return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId);
+    return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
 
   function moveEntityWhilePaused(entityId: string, positionMeters: Vector2): EngineResult<SceneDraftChange> {

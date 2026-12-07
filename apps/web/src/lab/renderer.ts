@@ -18,7 +18,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
+import { findBodyAt, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
@@ -180,6 +180,17 @@ function idealPositionMeters(scene: SceneDefinition, projectile: DynamicCircleBo
 }
 
 // Draw an open-headed arrow between two screen positions.
+// Shortest distance from a point to the segment a–b.
+function distanceToSegment(point: Vector2, a: Vector2, b: Vector2): number {
+  const abX = b.x - a.x;
+  const abY = b.y - a.y;
+  const lengthSquared = abX * abX + abY * abY;
+  // How far along a–b the closest point is, from 0 (at a) to 1 (at b).
+  const along = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * abX + (point.y - a.y) * abY) / lengthSquared));
+
+  return Math.hypot(point.x - (a.x + along * abX), point.y - (a.y + along * abY));
+}
+
 function drawVelocityArrow(graphic: Graphics, start: Vector2, tip: Vector2, widthPixels: number, color: number = sceneColors.velocity): void {
   const lengthPixels = Math.hypot(tip.x - start.x, tip.y - start.y);
 
@@ -341,7 +352,25 @@ export function mountLabRenderer(
       return;
     }
 
+    // A rope's first click only remembers body A; the second click places the rope.
+    if (tool.entityKind === "rope" && tool.firstBodyId === null) {
+      const body = findBodyAt(shownScene(), positionMeters);
+
+      if (body === undefined) {
+        labStore.getState().selectEntity(null, "Rope: click the first body to tie it to.");
+        return;
+      }
+
+      labStore.getState().selectEntity(body.id, "Rope: now click the second body.");
+      labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
+      return;
+    }
+
     onPlacementRequested({ ...tool, positionMeters: { ...positionMeters } });
+
+    if (tool.entityKind === "rope") {
+      labStore.getState().setActiveTool({ ...tool, firstBodyId: null });
+    }
   }
 
   function handleCanvasKey(event: KeyboardEvent): void {
@@ -659,12 +688,27 @@ export function mountLabRenderer(
     }
   }
 
-  // Each pin is a fixed pivot ring, with a thin arm to the centre of the body it holds.
+  // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
+  // straight while taut, sagging while shorter than its length.
   function redrawJoints(viewport: ViewportTransform): void {
     jointGraphic.clear();
 
     for (const joint of shownScene().joints ?? []) {
-      if (joint.kind !== "pin") {
+      if (joint.kind === "rope") {
+        const bodyA = renderItems.get(joint.bodyAId);
+        const bodyB = renderItems.get(joint.bodyBId);
+
+        if (bodyA === undefined || bodyB === undefined) {
+          continue;
+        }
+
+        const a = worldToScreen(bodyA.positionMeters, viewport);
+        const b = worldToScreen(bodyB.positionMeters, viewport);
+        const distanceMeters = Math.hypot(bodyB.positionMeters.x - bodyA.positionMeters.x, bodyB.positionMeters.y - bodyA.positionMeters.y);
+        // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
+        const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
+        // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
+        jointGraphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
         continue;
       }
 
@@ -679,6 +723,33 @@ export function mountLabRenderer(
       jointGraphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
       jointGraphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
     }
+  }
+
+  // The pin ring or rope line under a screen point, checked in pixels so it is easy to hit at any zoom.
+  function jointAt(pointPixels: Vector2, viewport: ViewportTransform): string | undefined {
+    const joints = shownScene().joints ?? [];
+
+    // Pins first: their rings sit on top of ropes and bodies.
+    for (const joint of joints) {
+      if (joint.kind === "pin") {
+        const pivot = worldToScreen(joint.anchorMeters, viewport);
+
+        if (Math.hypot(pointPixels.x - pivot.x, pointPixels.y - pivot.y) <= 9) {
+          return joint.id;
+        }
+      }
+    }
+
+    for (const joint of joints) {
+      const bodyA = joint.kind === "rope" ? renderItems.get(joint.bodyAId) : undefined;
+      const bodyB = joint.kind === "rope" ? renderItems.get(joint.bodyBId) : undefined;
+
+      if (bodyA !== undefined && bodyB !== undefined && distanceToSegment(pointPixels, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport)) <= 6) {
+        return joint.id;
+      }
+    }
+
+    return undefined;
   }
 
   function showLabel(label: Text, text: string, at: Vector2, below = false): void {
@@ -1438,6 +1509,17 @@ export function mountLabRenderer(
         background.cursor = "grabbing";
         event.preventDefault();
         event.stopImmediatePropagation();
+        return;
+      }
+
+      // A pin or rope under the Delete tool goes before the body beneath it.
+      if (event.button === 0 && activeTool.kind === "delete") {
+        const jointId = jointAt(event.global, getViewport());
+
+        if (jointId !== undefined) {
+          onDeleteRequested(jointId);
+          event.stopImmediatePropagation();
+        }
         return;
       }
 

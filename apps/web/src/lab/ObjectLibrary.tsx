@@ -1,6 +1,7 @@
 import { useState } from "react";
 import {
   Box,
+  Cable,
   Circle,
   Pin,
   RectangleHorizontal,
@@ -643,6 +644,25 @@ export function ObjectLibrary() {
             <Pin size={16} />
             <strong>Pin</strong>
             <span>Click a ball or box: that point stays fixed, the body can still turn.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Rope string cord tension joint", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rope"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null });
+            }}
+          >
+            <Cable size={16} />
+            <strong>Rope</strong>
+            <span>Click two bodies to tie their centres. It pulls, never pushes.</span>
           </button>
         </li>
         <li className="catalog-empty" role="status">No matching objects.</li>

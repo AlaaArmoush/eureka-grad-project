@@ -4,6 +4,7 @@ import type {
   DynamicBody,
   DynamicBoxBody,
   DynamicCircleBody,
+  Joint,
   SceneDefinition,
   StaticBody,
   TargetTrigger,
@@ -50,7 +51,9 @@ export type PlacementDefinition =
       readonly entityKind: "target";
       readonly targetProperties: TargetPlacementProperties;
     }
-  | { readonly entityKind: "pin" };
+  | { readonly entityKind: "pin" }
+  // A rope takes two clicks: the first picks body A, the second body B.
+  | { readonly entityKind: "rope"; readonly firstBodyId: string | null };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
@@ -603,11 +606,23 @@ export function placeEntityInScene(
       break;
     case "pin": {
       // Fixes the clicked point of the body under it; that body stays selected.
-      const body = findDynamicBodyAt(scene, request.positionMeters);
+      const body = findBodyAt(scene, request.positionMeters);
 
-      if (body !== undefined) {
+      if (body !== undefined && placementProblem(scene, request) === null) {
         joints = [...(scene.joints ?? []), { kind: "pin", id, bodyId: body.id, anchorMeters: { ...request.positionMeters } }];
         entityId = body.id;
+      }
+      break;
+    }
+    case "rope": {
+      // Joins both centres with a rope as long as they are apart now, so it starts just taut.
+      const bodyA = scene.bodies.find((body) => body.id === request.firstBodyId);
+      const bodyB = findBodyAt(scene, request.positionMeters);
+
+      if (bodyA !== undefined && bodyB !== undefined && placementProblem(scene, request) === null) {
+        const lengthMeters = Math.hypot(bodyB.pose.positionMeters.x - bodyA.pose.positionMeters.x, bodyB.pose.positionMeters.y - bodyA.pose.positionMeters.y);
+        joints = [...(scene.joints ?? []), { kind: "rope", id, bodyAId: bodyA.id, bodyBId: bodyB.id, lengthMeters }];
+        entityId = bodyB.id;
       }
       break;
     }
@@ -624,12 +639,45 @@ export function placeEntityInScene(
   };
 }
 
-// The top moving body whose shape contains the point, if any.
-export function findDynamicBodyAt(scene: SceneDefinition, pointMeters: Vector2): DynamicBody | undefined {
+// Why a pin or rope can't go at the clicked point, or null when it can. Other kinds are never refused here.
+export function placementProblem(scene: SceneDefinition, request: PlacementRequest): string | null {
+  const body = findBodyAt(scene, request.positionMeters);
+
+  if (request.entityKind === "pin") {
+    return body?.kind === "dynamic" ? null : "Click on a ball or box to pin it.";
+  }
+
+  if (request.entityKind !== "rope") {
+    return null;
+  }
+
+  const first = scene.bodies.find((candidate) => candidate.id === request.firstBodyId);
+
+  if (first === undefined) {
+    return "Click the first body for the rope again.";
+  }
+
+  if (body === undefined) {
+    return "Click on a second body to tie the rope to.";
+  }
+
+  if (body.id === first.id) {
+    return "A rope needs two different bodies.";
+  }
+
+  if (body.kind === "static" && first.kind === "static") {
+    return "At least one end of a rope must be a ball or box.";
+  }
+
+  return null;
+}
+
+// The top body (moving or fixed) whose shape contains the point, if any.
+export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body | undefined {
   for (let index = scene.bodies.length - 1; index >= 0; index -= 1) {
     const body = scene.bodies[index];
 
-    if (body === undefined || body.kind !== "dynamic") {
+    if (body === undefined) {
       continue;
     }
 
@@ -723,17 +771,30 @@ export function moveEntityInScene(
     entityId,
   };
 }
+// Removes a body, target, pin or rope. A removed body takes its pins and ropes with it, so no joint is left without an end.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
 ): SceneDraftChange {
+  const joints = scene.joints?.filter((joint) => joint.id !== entityId && !jointBodyIds(joint).includes(entityId));
+
   return {
     scene: {
       ...scene,
       revision: scene.revision + 1,
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
+      ...(joints === undefined ? {} : { joints }),
     },
     entityId,
   };
+}
+
+// Every body a joint holds: the pinned body, or both rope ends and any pulley.
+export function jointBodyIds(joint: Joint): string[] {
+  if (joint.kind === "pin") {
+    return [joint.bodyId];
+  }
+
+  return joint.pulley === undefined ? [joint.bodyAId, joint.bodyBId] : [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId];
 }
