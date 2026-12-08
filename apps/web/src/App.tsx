@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import type { MoveEntityRequest, PlacementRequest } from "./lab/authoring";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
@@ -219,6 +219,34 @@ export function App() {
     labStore.getState().setFieldGuide(null);
     setInspectorOpen(false);
     inspectorToggleRef.current?.focus();
+  }
+
+  // Dragging a divider sets the dock's width variable straight on the layout, so React does not re-render on every move.
+  function startDockResize(event: ReactPointerEvent<HTMLDivElement>, dock: "scene" | "inspector"): void {
+    const layout = viewportRef.current;
+    if (layout === null || event.button !== 0) return;
+    const handle = event.currentTarget;
+    const variable = dock === "scene" ? "--scene-width" : "--inspector-width";
+    // The narrowest widths the panels are designed for (App.css, max-width: 1250px); below them labels and fields overlap.
+    const minimumWidth = dock === "scene" ? 208 : 264;
+    const startX = event.clientX;
+    const startWidth = parseFloat(getComputedStyle(layout).getPropertyValue(variable));
+    handle.setPointerCapture(event.pointerId);
+    layout.classList.add("is-resizing");
+    const move = (moveEvent: PointerEvent): void => {
+      const dragged = moveEvent.clientX - startX;
+      const width = dock === "scene" ? startWidth + dragged : startWidth - dragged;
+      layout.style.setProperty(variable, `${Math.min(Math.max(width, minimumWidth), 480)}px`);
+    };
+    const stop = (): void => {
+      layout.classList.remove("is-resizing");
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
   }
 
   // Expand the whole editor so its existing panels and canvas remain interactive.
@@ -699,6 +727,8 @@ export function App() {
                 </div>
                 <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
               </aside>
+              {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startDockResize(event, "scene")} />}
+              {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startDockResize(event, "inspector")} />}
               <div className="workbench-column">
                 <div className="playback-bar">
                   <div className="transport-controls">
