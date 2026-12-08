@@ -249,7 +249,18 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .tools > li:nth-child(3) .object-tool-button > svg { color: #9b7a2a; }
 .tools > li:nth-child(4) .object-tool-button > svg { color: #4c8062; }
 .tools > li:nth-child(5) .object-tool-button > svg { color: #a2463c; }
-.placement-submenu { position: absolute; left: calc(100% + 10px); bottom: 12px; z-index: 8; display: grid; gap: 12px; width: 264px; max-height: min(570px, 75dvh); margin: 0; padding: 16px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); color: var(--text); box-shadow: var(--shadow-pop); }
+/* An open placement form takes the library's place: only its own row stays, as the heading, and the form fills the rest and scrolls. */
+.object-library:has(.placement-submenu) :is(.catalog-search, .catalog-category, .tools > li:not(:has(.placement-submenu))) { display: none; }
+.tools:has(.placement-submenu) { display: flex; flex-direction: column; overflow: hidden; }
+.tools > li:has(.placement-submenu) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.placement-submenu { display: grid; flex: 1; align-content: start; gap: 6px; min-height: 0; margin: 6px 0 0; padding: 10px 4px 0; overflow-y: auto; border-top: 1px solid var(--line); color: var(--text); }
+/* Rows like the inspector's: name on the left, value on the right, a message under both. The value column shrinks with the panel (208 px at its narrowest) so names keep room; a dropdown needs 112 px for its longest choice. */
+.object-library .placement-submenu label { grid-template-columns: minmax(0, 1fr) minmax(72px, 42%); align-items: center; gap: 4px 8px; }
+.object-library .placement-submenu label:has(select) { grid-template-columns: minmax(0, 1fr) 112px; }
+.placement-submenu label [role="alert"] { grid-column: 1 / -1; }
+.placement-submenu input { text-align: right; }
+/* Cancel and Place stay at the bottom of the panel while the fields scroll. */
+.placement-submenu .placement-submenu__actions { position: sticky; bottom: 0; margin-top: 6px; padding: 10px 0; background: var(--bg-2); }
 
 /* ── Playback bar ──────────────────────────────────────────────── */
 .playback-bar { flex-wrap: wrap; gap: 8px 14px; padding: 6px 10px; color: var(--text-3); font-size: 13px; }
@@ -343,7 +354,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .placement-submenu label, .property-editor-inline label { display: grid; gap: 6px; color: var(--text-2); font-size: 13px; font-weight: 400; }
 /* Value fields: a filled well that shows its edge on hover and focus. */
 .number-field-inline input, .placement-submenu :is(input, select), .property-editor-inline :is(input, select), .challenge-values input { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
-.placement-submenu :is(input, select), .challenge-values input { height: var(--h-md); }
+.challenge-values input { height: var(--h-md); }
 .number-field-inline input { width: 112px; text-align: right; }
 :is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) input:hover:enabled { border-color: var(--line-2); }
 :is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) :is(input, select):focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
@@ -610,8 +621,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .viewport-actions .tool-label { display: none; }
   .viewport-actions { padding-left: 6px; }
   .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
-  .scene-dock .placement-submenu { position: fixed; top: 90px; bottom: auto; left: 64px; width: min(280px, calc(100vw - 80px)); max-height: calc(100dvh - 120px); }
-  .lab-layout:fullscreen .scene-dock .placement-submenu { left: 12px; width: min(280px, calc(100vw - 24px)); }
   .canvas-heading { top: 10px; left: 10px; }
   .playback-bar { padding: 6px 8px; }
   .transport-readouts { order: 5; width: 100%; margin-left: 0; justify-content: space-between; }
