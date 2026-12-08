@@ -584,6 +584,8 @@ export function App() {
 
     reportLabResult("Couldn't place that", placementResult);
     labStore.getState().selectEntity(placementResult.value.entityId);
+    // Like most editors, one placement per pick: the next click selects instead of adding another object.
+    labStore.getState().setActiveTool({ kind: "select" });
   }, [reportLabResult, challengeActive]);
   const handleMoveRequested = useCallback(
     (request: MoveEntityRequest): boolean => {

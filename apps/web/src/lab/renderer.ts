@@ -396,7 +396,8 @@ export function mountLabRenderer(
 
     onPlacementRequested({ ...tool, positionMeters: { ...positionMeters } });
 
-    if (tool.entityKind === "rope") {
+    // A placed rope has already switched to Select; a refused one starts again from its first end.
+    if (tool.entityKind === "rope" && labStore.getState().activeTool.kind === "place") {
       labStore.getState().setActiveTool({ ...tool, firstBodyId: null, pulleyId: null });
     }
   }
