@@ -170,6 +170,12 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .lab-layout[data-resizing], .lab-layout[data-resizing] * { user-select: none; }
 .lab-layout[data-resizing="column"], .lab-layout[data-resizing="column"] * { cursor: col-resize !important; }
 .lab-layout[data-resizing="row"], .lab-layout[data-resizing="row"] * { cursor: row-resize !important; }
+/* Where a side divider meets the one above the measurements, one handle moves both. */
+.dock-resizer.resize-corner { top: auto; bottom: 0; z-index: 10; width: 14px; height: 14px; cursor: move; }
+.scene-resizer.resize-corner { translate: -50% 50%; }
+.inspector-resizer.resize-corner { translate: 50% 50%; }
+.resize-corner::after { content: none; }
+.lab-layout[data-resizing="corner"], .lab-layout[data-resizing="corner"] * { cursor: move !important; }
 /* The playback bar and the canvas; this column alone sets the row's height. */
 .workbench-column { grid-column: 2; grid-row: 1; position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; container: workbench / inline-size; }
 
@@ -559,7 +565,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .canvas { flex: 1 1 0; height: auto; min-height: 0; }
   .drawer-body { height: var(--drawer-height, clamp(232px, 28vh, 260px)); }
   /* Here the divider sizes the drawer, so it has nothing to move while the drawer is folded. */
-  .lab-layout:has(.measurement-drawer:not(.is-open)) .drawer-resizer { display: none; }
+  .lab-layout:has(.measurement-drawer:not(.is-open)) :is(.drawer-resizer, .resize-corner) { display: none; }
 }
 
 /* ── Responsive lab ────────────────────────────────────────────── */

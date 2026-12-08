@@ -746,6 +746,8 @@ export function App() {
               </aside>
               {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startResize(event, "scene", false)} />}
               {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startResize(event, "inspector", false)} />}
+              {sceneOutlineOpen && <div className="dock-resizer scene-resizer resize-corner" aria-hidden="true" onPointerDown={(event) => startResize(event, "scene", true)} />}
+              {inspectorOpen && <div className="dock-resizer inspector-resizer resize-corner" aria-hidden="true" onPointerDown={(event) => startResize(event, "inspector", true)} />}
               <div className="workbench-column">
                 <div className="playback-bar">
                   <div className="transport-controls">
