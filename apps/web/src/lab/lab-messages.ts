@@ -111,7 +111,7 @@ export function describeDiagnostic(diagnostic: Diagnostic): string {
 
   switch (diagnostic.code) {
     case "INVALID_INITIAL_OVERLAP":
-      return "A ball and a solid object can't overlap. Move it to an empty spot.";
+      return "A ball or box can't start inside a solid object. Move it to an empty spot.";
     case "NONFINITE_NUMBER":
       return `${field ?? "Each value"} must be a number.`;
     case "OUT_OF_RANGE":

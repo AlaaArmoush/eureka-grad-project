@@ -618,10 +618,10 @@ export function mountLabRenderer(
     strokePath(live, 0.9, 2);
   }
 
-  // The selected projectile's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
+  // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
   function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; speed: number } | undefined {
-    const selectedProjectile = getSelectedProjectile(state.selectedEntityId);
-    const snapshotBody = selectedProjectile === undefined ? undefined : previewScene !== null ? selectedProjectile : currentSnapshot.bodies.find((body) => body.id === selectedProjectile.id);
+    const selectedBody = shownScene().bodies.find((body): body is DynamicBody => body.id === state.selectedEntityId && body.kind === "dynamic");
+    const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
     if (snapshotBody === undefined) {
       return undefined;
