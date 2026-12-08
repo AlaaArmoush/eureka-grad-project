@@ -156,6 +156,26 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .scene-dock:not([hidden]) { opacity: 0; translate: -14px 0; }
   .inspector-dock:not([hidden]) { opacity: 0; translate: 14px 0; }
 }
+/* Draggable dividers on the dock edges and above the measurements; the accent line shows on hover and while dragging. */
+.dock-resizer { position: absolute; z-index: 3; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
+.scene-resizer { left: var(--scene-column); translate: -50% 0; }
+.inspector-resizer { right: var(--inspector-column); translate: 50% 0; }
+/* 8 px tall but takes no space: the negative margins centre it on the drawer's top border. */
+.drawer-resizer { position: relative; z-index: 3; flex: none; height: 8px; margin: -4px 0; cursor: row-resize; touch-action: none; }
+.dock-resizer::after, .drawer-resizer::after { content: ""; position: absolute; background: transparent; transition: background 150ms; }
+.dock-resizer::after { top: 0; bottom: 0; left: 3px; width: 2px; }
+.drawer-resizer::after { left: 0; right: 0; top: 3px; height: 2px; }
+:is(.dock-resizer, .drawer-resizer):is(:hover, :active)::after { background: var(--accent); }
+.lab-layout[data-resizing] :is(.lab-top, .drawer-body) { transition: none; }
+.lab-layout[data-resizing], .lab-layout[data-resizing] * { user-select: none; }
+.lab-layout[data-resizing="column"], .lab-layout[data-resizing="column"] * { cursor: col-resize !important; }
+.lab-layout[data-resizing="row"], .lab-layout[data-resizing="row"] * { cursor: row-resize !important; }
+/* Where a side divider meets the one above the measurements, one handle moves both. */
+.dock-resizer.resize-corner { top: auto; bottom: 0; z-index: 10; width: 14px; height: 14px; cursor: move; }
+.scene-resizer.resize-corner { translate: -50% 50%; }
+.inspector-resizer.resize-corner { translate: 50% 50%; }
+.resize-corner::after { content: none; }
+.lab-layout[data-resizing="corner"], .lab-layout[data-resizing="corner"] * { cursor: move !important; }
 /* The playback bar and the canvas; this column alone sets the row's height. */
 .workbench-column { grid-column: 2; grid-row: 1; position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; container: workbench / inline-size; }
 
@@ -229,7 +249,18 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .tools > li:nth-child(3) .object-tool-button > svg { color: #9b7a2a; }
 .tools > li:nth-child(4) .object-tool-button > svg { color: #4c8062; }
 .tools > li:nth-child(5) .object-tool-button > svg { color: #a2463c; }
-.placement-submenu { position: absolute; left: calc(100% + 10px); bottom: 12px; z-index: 8; display: grid; gap: 12px; width: 264px; max-height: min(570px, 75dvh); margin: 0; padding: 16px; overflow-y: auto; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); color: var(--text); box-shadow: var(--shadow-pop); }
+/* An open placement form takes the library's place: only its own row stays, as the heading, and the form fills the rest and scrolls. */
+.object-library:has(.placement-submenu) :is(.catalog-search, .catalog-category, .tools > li:not(:has(.placement-submenu))) { display: none; }
+.tools:has(.placement-submenu) { display: flex; flex-direction: column; overflow: hidden; }
+.tools > li:has(.placement-submenu) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
+.placement-submenu { display: grid; flex: 1; align-content: start; gap: 6px; min-height: 0; margin: 6px 0 0; padding: 10px 4px 0; overflow-y: auto; border-top: 1px solid var(--line); color: var(--text); }
+/* Rows like the inspector's: name on the left, value on the right, a message under both. The value column shrinks with the panel (208 px at its narrowest) so names keep room; a dropdown needs 112 px for its longest choice. */
+.object-library .placement-submenu label { grid-template-columns: minmax(0, 1fr) minmax(72px, 42%); align-items: center; gap: 4px 8px; }
+.object-library .placement-submenu label:has(select) { grid-template-columns: minmax(0, 1fr) 112px; }
+.placement-submenu label [role="alert"] { grid-column: 1 / -1; }
+.placement-submenu input { text-align: right; }
+/* Cancel and Place stay at the bottom of the panel while the fields scroll. */
+.placement-submenu .placement-submenu__actions { position: sticky; bottom: 0; margin-top: 6px; padding: 10px 0; background: var(--bg-2); }
 
 /* ── Playback bar ──────────────────────────────────────────────── */
 .playback-bar { flex-wrap: wrap; gap: 8px 14px; padding: 6px 10px; color: var(--text-3); font-size: 13px; }
@@ -322,17 +353,18 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .number-field-inline [role="alert"], .coordinate-error { display: block; margin: 4px 0; color: var(--red); font-size: 12px; line-height: 1.4; text-align: left; }
 .placement-submenu label, .property-editor-inline label { display: grid; gap: 6px; color: var(--text-2); font-size: 13px; font-weight: 400; }
 /* Value fields: a filled well that shows its edge on hover and focus. */
-.number-field-inline input, .placement-submenu input, .property-editor-inline input, .challenge-values input { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
-.placement-submenu input, .challenge-values input { height: var(--h-md); }
+.number-field-inline input, .placement-submenu :is(input, select), .property-editor-inline :is(input, select), .challenge-values input { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
+.challenge-values input { height: var(--h-md); }
 .number-field-inline input { width: 112px; text-align: right; }
 :is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) input:hover:enabled { border-color: var(--line-2); }
-:is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+:is(.number-field-inline, .placement-submenu, .property-editor-inline, .challenge-values) :is(input, select):focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 .placement-submenu [role="alert"], .property-editor-inline [role="alert"] { margin: 0; color: var(--red); font-size: 12px; line-height: 1.5; }
 /* Inspector forms: one row per value, name left and a fixed-width field right, so every field lines up. */
 .property-editor-inline { display: block; margin: 0; }
 .property-editor-inline label:not(.property-check) { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 4px 10px; padding: 2px 0; }
 .property-editor-inline label:not(.property-check) input { text-align: right; }
-.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
+.property-editor-inline .property-readout { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 10px; padding: 2px 0; color: var(--text-2); font-size: 13px; }
+.property-readout output { padding: 0 8px; color: var(--text); font-weight: 500; text-align: right; }.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
 .property-editor-inline > [role="alert"] { margin-top: 10px; }
 /* The unit sits inside the right end of the field; the padding leaves room for its characters. */
 .number-field-box { position: relative; display: block; min-width: 0; }
@@ -371,6 +403,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .overlay-key-prediction { display: inline-block; border-top-style: dashed; color: #c1402c; }
 .overlay-key-velocity, .overlay-key-components { display: inline-block; color: #2466da; }
 .overlay-key-momentum { display: inline-block; border-top-width: 4px; color: #c26a12; }
+.overlay-key-forces { display: inline-block; border-top-width: 3px; color: #354b53; }
 .overlay-key-events { display: inline-block; width: 8px; height: 8px; border: 1.5px solid #087c56; border-radius: 50%; }
 /* The "try it" bubble: shown once above its field, centred, then fades out on its own. */
 .field-guide { position: fixed; z-index: 1000; width: max-content; max-width: 220px; padding: 8px 12px; border-radius: var(--r-md); background: var(--accent); color: var(--on-accent); font-size: 13px; font-weight: 500; line-height: 1.4; text-align: center; box-shadow: var(--shadow-pop); pointer-events: none; transform: translate(-50%, -100%); animation: field-guide-life 5s ease forwards; }
@@ -388,7 +421,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .drawer-tabs .is-alert .count-badge { background: #f6e3de; color: var(--red); }
 .drawer-toggle { margin-left: auto; width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-3); }
 /* One fixed height for every tool, so the page never grows with a run: long lists scroll inside the drawer. */
-.drawer-body { height: clamp(220px, 34vh, 340px); overflow-y: auto; }
+.drawer-body { height: var(--drawer-height, clamp(220px, 34vh, 340px)); overflow-y: auto; }
 /* Opening and closing slide the drawer's height, like the side docks; in the fitted lab the canvas grows and shrinks with it. */
 /* Closing keeps the panel displayed while it shrinks (Firefox cannot animate display: none); it is hidden once the slide ends. */
 .drawer-body { transition: height 260ms var(--ease-out), opacity 200ms var(--ease-out); }
@@ -541,7 +574,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .lab-top { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
   .workbench-column { min-height: 0; }
   .canvas { flex: 1 1 0; height: auto; min-height: 0; }
-  .drawer-body { height: clamp(232px, 28vh, 260px); }
+  .drawer-body { height: var(--drawer-height, clamp(232px, 28vh, 260px)); }
+  /* Here the divider sizes the drawer, so it has nothing to move while the drawer is folded. */
+  .lab-layout:has(.measurement-drawer:not(.is-open)) :is(.drawer-resizer, .resize-corner) { display: none; }
 }
 
 /* ── Responsive lab ────────────────────────────────────────────── */
@@ -558,7 +593,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
 @media (max-width: 1100px) {
   .lab-layout.scene-open { --scene-column: 0px; }
-  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: 232px; box-shadow: var(--shadow-pop); }
+  /* The floating dock keeps its divider on its own edge, above the dock. */
+  .lab-layout { --scene-width: 232px; }
+  .scene-resizer { left: min(var(--scene-width), 100%); z-index: 9; }
+  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
 }
 @media (max-width: 900px) {
   .eureka-app.navigation-open { grid-template-columns: 60px minmax(0, 1fr); }
@@ -567,22 +605,22 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .navigation-backdrop { position: fixed; inset: 0; z-index: 20; display: block; border: 0; background: #21343166; animation: fade-in 220ms var(--ease-out); }
   .navigation-open .site-rail { animation: slide-in-left 240ms var(--ease-out); }
   .lab-layout, .lab-layout.scene-open { --scene-column: 0px; --inspector-column: 0px; }
-  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(300px, 100%); box-shadow: var(--shadow-pop); }
+  .lab-layout { --inspector-width: 300px; }
+  .inspector-resizer { right: min(var(--inspector-width), 100%); z-index: 9; }
+  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(var(--inspector-width), 100%); box-shadow: var(--shadow-pop); }
   .scene-inspector { max-width: 100%; }
 }
 @media (max-width: 700px) {
   .eureka-app, .eureka-app.navigation-open { grid-template-columns: 48px minmax(0, 1fr); }
   .lab-shell { padding: 0 8px 20px; }
-  .lab-layout { --canvas-height: max(430px, 57dvh); }
+  .lab-layout { --canvas-height: max(430px, 57dvh); --scene-width: 248px; }
   .site-rail nav { padding: 14px 5px; gap: 12px; }
   .workspace-topbar { padding: 0 12px; }
   .workspace-breadcrumb { margin-left: auto; font-size: 12px; }
   .workspace-breadcrumb > span, .workspace-breadcrumb > svg { display: none; }
   .viewport-actions .tool-label { display: none; }
   .viewport-actions { padding-left: 6px; }
-  .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(248px, 100%); box-shadow: var(--shadow-pop); }
-  .scene-dock .placement-submenu { position: fixed; top: 90px; bottom: auto; left: 64px; width: min(280px, calc(100vw - 80px)); max-height: calc(100dvh - 120px); }
-  .lab-layout:fullscreen .scene-dock .placement-submenu { left: 12px; width: min(280px, calc(100vw - 24px)); }
+  .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
   .canvas-heading { top: 10px; left: 10px; }
   .playback-bar { padding: 6px 8px; }
   .transport-readouts { order: 5; width: 100%; margin-left: 0; justify-content: space-between; }

@@ -1,7 +1,10 @@
 import { useState } from "react";
 import {
   Box,
+  Cable,
   Circle,
+  CircleDot,
+  Pin,
   RectangleHorizontal,
   Search,
   Target,
@@ -15,6 +18,8 @@ import {
   DEFAULT_RAMP_PROPERTIES,
   DEFAULT_TARGET_PROPERTIES,
   DEFAULT_FRICTION,
+  BALL_SHAPE_NAMES,
+  isBallShape,
 } from "./authoring.js";
 import { labStore } from "./store.js";
 import { NumberField } from "./NumberField.js";
@@ -62,7 +67,7 @@ export function ObjectLibrary() {
     <>
       <h2>Object library</h2>
       <label className="catalog-search"><Search size={14} /><span className="visually-hidden">Search object library</span><input type="search" placeholder="Search objects…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} /></label>
-      <label className="catalog-category"><span>Category</span><select aria-label="Object category" value={category} onChange={(event) => setCategory(event.currentTarget.value)}><option value="all">All objects</option><option value="bodies">Bodies</option><option value="surfaces">Surfaces</option><option value="sensors">Sensors</option></select></label>
+      <label className="catalog-category"><span>Category</span><select aria-label="Object category" value={category} onChange={(event) => setCategory(event.currentTarget.value)}><option value="all">All objects</option><option value="bodies">Bodies</option><option value="surfaces">Surfaces</option><option value="sensors">Sensors</option><option value="connectors">Connectors</option></select></label>
       <ul
         className="tools"
         onClick={(event) => {
@@ -169,16 +174,26 @@ export function ObjectLibrary() {
                   return;
                 }
 
+                const ballShape = read("shape");
+
+                if (!isBallShape(ballShape)) {
+                  setProjectileFormError("Choose a ball shape.");
+                  return;
+                }
+
                 labStore.getState().setActiveTool({
                   kind: "place",
                   entityKind: "projectile",
                   projectileProperties: {
                     massKilograms: mass,
                     radiusMeters: radius,
+                    ballShape,
                     launchSpeedMetersPerSecond: speed,
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
+                    bodyAngleDegrees: 0,
+                    spinRadiansPerSecond: 0,
                     ...DEFAULT_FRICTION,
                   },
                 });
@@ -189,6 +204,12 @@ export function ObjectLibrary() {
             >
               <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
               <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
+              <label>
+                <span>Shape</span>
+                <select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape}>
+                  {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
+                </select>
+              </label>
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
               <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
@@ -239,7 +260,7 @@ export function ObjectLibrary() {
                 event.preventDefault();
 
                 const form = new FormData(event.currentTarget);
-                const texts = ["mass", "width", "height", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+                const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
 
                 if (texts.some((text) => text === "")) {
                   setBoxFormError("Every field is required.");
@@ -251,7 +272,7 @@ export function ObjectLibrary() {
                   return;
                 }
 
-                const [mass = 0, width = 0, height = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
+                const [mass = 0, width = 0, height = 0, bodyAngle = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
 
                 if (mass <= 0 || width <= 0 || height <= 0 || speed < 0) {
                   setBoxFormError("Mass, width and height must be more than 0, and speed can't be negative.");
@@ -274,6 +295,8 @@ export function ObjectLibrary() {
                     launchAngleDegrees: angle,
                     restitution,
                     sticky: false,
+                    bodyAngleDegrees: bodyAngle,
+                    spinRadiansPerSecond: 0,
                     ...DEFAULT_FRICTION,
                   },
                 });
@@ -285,6 +308,7 @@ export function ObjectLibrary() {
               <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
               <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
               <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+              <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
               <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
               <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
               <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
@@ -608,6 +632,63 @@ export function ObjectLibrary() {
               </div>
             </form>
           )}
+        </li>
+        <li hidden={!matchesFilter("Pin hinge pivot joint rotate", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pin"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "pin" });
+            }}
+          >
+            <Pin size={16} />
+            <strong>Pin</strong>
+            <span>Click a ball or box: that point stays fixed, the body can still turn.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Rope string cord tension joint", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rope"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null });
+            }}
+          >
+            <Cable size={16} />
+            <strong>Rope</strong>
+            <span>Click two bodies to tie their centres; click a pulley between them to run it over the pulley.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Pulley wheel rope tension inertia", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pulley"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "pulley" });
+            }}
+          >
+            <CircleDot size={16} />
+            <strong>Pulley</strong>
+            <span>A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.</span>
+          </button>
         </li>
         <li className="catalog-empty" role="status">No matching objects.</li>
       </ul>

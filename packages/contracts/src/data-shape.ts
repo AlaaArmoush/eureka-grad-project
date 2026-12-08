@@ -41,7 +41,7 @@ export const NUMERICAL_PROFILE = record({
   scales: record({ lengthMeters: NUMBER, massKilograms: NUMBER, timeSeconds: NUMBER }),
 });
 // The lab's display switches, in Inspector order. Adding a key here adds it to the store, the Inspector and saved records.
-export const OVERLAY_KEYS = ["trail", "velocity", "components", "momentum", "prediction", "events", "grid", "labels"] as const;
+export const OVERLAY_KEYS = ["trail", "velocity", "components", "momentum", "forces", "prediction", "events", "grid", "labels"] as const;
 export const OVERLAYS = record(Object.fromEntries(OVERLAY_KEYS.map((key) => [key, optional(FLAG)])));
 
 // Keep this in step with SceneDefinition in index.ts.

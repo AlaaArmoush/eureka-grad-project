@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import type { MoveEntityRequest, PlacementRequest } from "./lab/authoring";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
@@ -219,6 +219,51 @@ export function App() {
     labStore.getState().setFieldGuide(null);
     setInspectorOpen(false);
     inspectorToggleRef.current?.focus();
+  }
+
+  // Dragging a divider sets the size variables straight on the layout, so React does not re-render on every move.
+  // dock moves that dock's inner edge (null: none); bottom moves the edge above the measurements.
+  function startResize(event: ReactPointerEvent<HTMLDivElement>, dock: "scene" | "inspector" | null, bottom: boolean): void {
+    const layout = viewportRef.current;
+    if (layout === null || event.button !== 0) return;
+    const handle = event.currentTarget;
+    const variable = dock === "scene" ? "--scene-width" : "--inspector-width";
+    // The narrowest widths the panels are designed for (App.css, max-width: 1250px); below them labels and fields overlap.
+    const minimumWidth = dock === "scene" ? 208 : 264;
+    const startWidth = parseFloat(getComputedStyle(layout).getPropertyValue(variable));
+    // A window-fitted lab (same query as App.css) gives the canvas whatever the measurements leave; otherwise the canvas has its own height.
+    const fitted = window.matchMedia("(min-width: 701px) and (min-height: 720px)").matches;
+    const startCanvas = layout.querySelector(".canvas")?.getBoundingClientRect().height ?? 0;
+    const startDrawer = layout.querySelector(".drawer-body")?.getBoundingClientRect().height ?? 0;
+    const startX = event.clientX;
+    const startY = event.clientY;
+    handle.setPointerCapture(event.pointerId);
+    layout.dataset.resizing = dock === null ? "row" : bottom ? "corner" : "column";
+    const move = (moveEvent: PointerEvent): void => {
+      if (dock !== null) {
+        const draggedX = moveEvent.clientX - startX;
+        const width = dock === "scene" ? startWidth + draggedX : startWidth - draggedX;
+        layout.style.setProperty(variable, `${Math.min(Math.max(width, minimumWidth), 480)}px`);
+      }
+      if (bottom) {
+        const draggedY = moveEvent.clientY - startY;
+        if (fitted) {
+          // 232 px is the fitted drawer's designed minimum (App.css); the canvas keeps at least 320 px.
+          layout.style.setProperty("--drawer-height", `${Math.max(Math.min(startDrawer - draggedY, startDrawer + startCanvas - 320), 232)}px`);
+        } else {
+          layout.style.setProperty("--canvas-height", `${Math.min(Math.max(startCanvas + draggedY, 380), 1000)}px`);
+        }
+      }
+    };
+    const stop = (): void => {
+      delete layout.dataset.resizing;
+      handle.removeEventListener("pointermove", move);
+      handle.removeEventListener("pointerup", stop);
+      handle.removeEventListener("pointercancel", stop);
+    };
+    handle.addEventListener("pointermove", move);
+    handle.addEventListener("pointerup", stop);
+    handle.addEventListener("pointercancel", stop);
   }
 
   // Expand the whole editor so its existing panels and canvas remain interactive.
@@ -539,6 +584,8 @@ export function App() {
 
     reportLabResult("Couldn't place that", placementResult);
     labStore.getState().selectEntity(placementResult.value.entityId);
+    // Like most editors, one placement per pick: the next click selects instead of adding another object.
+    labStore.getState().setActiveTool({ kind: "select" });
   }, [reportLabResult, challengeActive]);
   const handleMoveRequested = useCallback(
     (request: MoveEntityRequest): boolean => {
@@ -699,6 +746,10 @@ export function App() {
                 </div>
                 <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
               </aside>
+              {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startResize(event, "scene", false)} />}
+              {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startResize(event, "inspector", false)} />}
+              {sceneOutlineOpen && <div className="dock-resizer scene-resizer resize-corner" aria-hidden="true" onPointerDown={(event) => startResize(event, "scene", true)} />}
+              {inspectorOpen && <div className="dock-resizer inspector-resizer resize-corner" aria-hidden="true" onPointerDown={(event) => startResize(event, "inspector", true)} />}
               <div className="workbench-column">
                 <div className="playback-bar">
                   <div className="transport-controls">
@@ -832,6 +883,7 @@ export function App() {
                   : <ChallengePanel session={challenge.session} playing={playbackState?.playing ?? false} canLaunch={playbackState !== null} onSetValue={challenge.setValue} onLaunch={() => handlePlaybackAction("play")} onRetry={challenge.retry} onShowSample={challenge.showSample} onExit={challenge.end} />}
               </div>
             </div>
+            <div className="drawer-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize measurements" onPointerDown={(event) => startResize(event, null, true)} />
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>

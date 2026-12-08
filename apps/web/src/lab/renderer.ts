@@ -18,8 +18,10 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
+import type { FreeBodyForce } from "./mocks.js";
+import { freeBodyFor } from "./free-body.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -38,6 +40,13 @@ export const VELOCITY_ARROW_SCALE = {
   maximumLengthPixels: 144,
   pixelsPerNewtonSecond: 6,
 } as const;
+
+// Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
+// so lengths compare within one body at any mass or zoom, and the labels give the sizes.
+export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
+
+// The symbol written at the tip of each free-body arrow.
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -180,6 +189,17 @@ function idealPositionMeters(scene: SceneDefinition, projectile: DynamicCircleBo
 }
 
 // Draw an open-headed arrow between two screen positions.
+// Shortest distance from a point to the segment a–b.
+function distanceToSegment(point: Vector2, a: Vector2, b: Vector2): number {
+  const abX = b.x - a.x;
+  const abY = b.y - a.y;
+  const lengthSquared = abX * abX + abY * abY;
+  // How far along a–b the closest point is, from 0 (at a) to 1 (at b).
+  const along = lengthSquared === 0 ? 0 : Math.max(0, Math.min(1, ((point.x - a.x) * abX + (point.y - a.y) * abY) / lengthSquared));
+
+  return Math.hypot(point.x - (a.x + along * abX), point.y - (a.y + along * abY));
+}
+
 function drawVelocityArrow(graphic: Graphics, start: Vector2, tip: Vector2, widthPixels: number, color: number = sceneColors.velocity): void {
   const lengthPixels = Math.hypot(tip.x - start.x, tip.y - start.y);
 
@@ -264,11 +284,20 @@ export function mountLabRenderer(
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
+  const jointGraphic = new Graphics({ label: "joints", eventMode: "none" });
   const vectorGraphic = new Graphics();
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
   const normalLabel = notebookLabel("", sceneColors.normal, 14);
   const vectorOverlay = new Container({ eventMode: "none", children: [vectorGraphic, momentumLabel, spinLabel, normalLabel] });
+  const forceGraphic = new Graphics();
+  const forceLabels: Record<FreeBodyForce["kind"], Text> = {
+    gravity: notebookLabel("", sceneColors.gravity, 14),
+    normal: notebookLabel("", sceneColors.normal, 14),
+    friction: notebookLabel("", sceneColors.friction, 14),
+    tension: notebookLabel("", sceneColors.tension, 14),
+  };
+  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, ...Object.values(forceLabels)] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
   let panState: PanState | null = null;
@@ -340,7 +369,37 @@ export function mountLabRenderer(
       return;
     }
 
+    // A rope's first click only remembers body A; the second click places the rope.
+    if (tool.entityKind === "rope" && tool.firstBodyId === null) {
+      const body = findBodyAt(shownScene(), positionMeters);
+
+      if (body === undefined) {
+        labStore.getState().selectEntity(null, "Rope: click the first body to tie it to.");
+        return;
+      }
+
+      labStore.getState().selectEntity(body.id, "Rope: click a pulley to go over, or the second body.");
+      labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
+      return;
+    }
+
+    // Between the two ends, a click on a pulley picks the pulley the rope runs over.
+    if (tool.entityKind === "rope" && tool.pulleyId === null) {
+      const body = findBodyAt(shownScene(), positionMeters);
+
+      if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
+        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
+        labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
+        return;
+      }
+    }
+
     onPlacementRequested({ ...tool, positionMeters: { ...positionMeters } });
+
+    // A placed rope has already switched to Select; a refused one starts again from its first end.
+    if (tool.entityKind === "rope" && labStore.getState().activeTool.kind === "place") {
+      labStore.getState().setActiveTool({ ...tool, firstBodyId: null, pulleyId: null });
+    }
   }
 
   function handleCanvasKey(event: KeyboardEvent): void {
@@ -560,10 +619,10 @@ export function mountLabRenderer(
     strokePath(live, 0.9, 2);
   }
 
-  // The selected projectile's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
+  // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
   function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; speed: number } | undefined {
-    const selectedProjectile = getSelectedProjectile(state.selectedEntityId);
-    const snapshotBody = selectedProjectile === undefined ? undefined : previewScene !== null ? selectedProjectile : currentSnapshot.bodies.find((body) => body.id === selectedProjectile.id);
+    const selectedBody = shownScene().bodies.find((body): body is DynamicBody => body.id === state.selectedEntityId && body.kind === "dynamic");
+    const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
     if (snapshotBody === undefined) {
       return undefined;
@@ -658,6 +717,133 @@ export function mountLabRenderer(
     }
   }
 
+  // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
+  // straight while taut, sagging while shorter than its length.
+  function redrawJoints(viewport: ViewportTransform): void {
+    jointGraphic.clear();
+
+    for (const joint of shownScene().joints ?? []) {
+      if (joint.kind === "rope") {
+        const bodyA = renderItems.get(joint.bodyAId);
+        const bodyB = renderItems.get(joint.bodyBId);
+
+        if (bodyA === undefined || bodyB === undefined) {
+          continue;
+        }
+
+        const a = worldToScreen(bodyA.positionMeters, viewport);
+        const b = worldToScreen(bodyB.positionMeters, viewport);
+
+        if (joint.pulley !== undefined) {
+          const pulleyItem = renderItems.get(joint.pulley.bodyId);
+          const pulleyBody = shownScene().bodies.find((body) => body.id === joint.pulley?.bodyId);
+          const radius = pulleyBody?.shape.kind === "circle" ? pulleyBody.shape.radiusMeters : undefined;
+          const path = pulleyItem === undefined || radius === undefined ? undefined : ropeOverPulley(pulleyItem.positionMeters, radius, joint.pulley.wrap, bodyA.positionMeters, bodyB.positionMeters);
+
+          if (pulleyItem !== undefined && radius !== undefined && path !== undefined) {
+            const centre = worldToScreen(pulleyItem.positionMeters, viewport);
+            const tangentA = worldToScreen(path.tangentA, viewport);
+            // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
+            jointGraphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
+              .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, joint.pulley.wrap === "counterclockwise")
+              .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+          }
+          continue;
+        }
+
+        const distanceMeters = Math.hypot(bodyB.positionMeters.x - bodyA.positionMeters.x, bodyB.positionMeters.y - bodyA.positionMeters.y);
+        // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
+        const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
+        // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
+        jointGraphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
+        continue;
+      }
+
+      const body = renderItems.get(joint.bodyId);
+      // While its body is dragged, the pin moves with the preview; the scene catches up on release.
+      const drag = dragState;
+      const anchor = drag !== null && drag.entityId === joint.bodyId && body !== undefined ? {
+        x: joint.anchorMeters.x + body.positionMeters.x - drag.acceptedPositionMeters.x,
+        y: joint.anchorMeters.y + body.positionMeters.y - drag.acceptedPositionMeters.y,
+      } : joint.anchorMeters;
+      const pivot = worldToScreen(anchor, viewport);
+
+      if (body !== undefined) {
+        const centre = worldToScreen(body.positionMeters, viewport);
+        jointGraphic.moveTo(pivot.x, pivot.y).lineTo(centre.x, centre.y).stroke({ color: sceneColors.ink, width: 1.5, alpha: 0.6 });
+      }
+
+      jointGraphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
+      jointGraphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
+    }
+  }
+
+  // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
+  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
+    forceGraphic.clear();
+
+    for (const label of Object.values(forceLabels)) {
+      label.visible = false;
+    }
+
+    const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
+    const body = shownScene().bodies.find((candidate): candidate is DynamicBody => candidate.id === selectedEntityId && candidate.kind === "dynamic");
+
+    if (!overlayVisibility.forces || item === undefined || body === undefined) {
+      return;
+    }
+
+    const centre = worldToScreen(item.positionMeters, viewport);
+    const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
+
+    const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
+    const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
+
+    for (const force of forces) {
+      const size = Math.hypot(force.forceNewtons.x, force.forceNewtons.y);
+
+      // A force that would read 0.00 N, such as tension with no rope, has no arrow.
+      if (size < 0.005) {
+        continue;
+      }
+
+      // Screen y points down, so the force's y is flipped.
+      const tip = {
+        x: centre.x + force.forceNewtons.x * pixelsPerNewton,
+        y: centre.y - force.forceNewtons.y * pixelsPerNewton,
+      };
+      drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
+      showLabel(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, tip, force.forceNewtons.y < 0);
+    }
+  }
+
+  // The pin ring or rope line under a screen point, checked in pixels so it is easy to hit at any zoom.
+  function jointAt(pointPixels: Vector2, viewport: ViewportTransform): string | undefined {
+    const joints = shownScene().joints ?? [];
+
+    // Pins first: their rings sit on top of ropes and bodies.
+    for (const joint of joints) {
+      if (joint.kind === "pin") {
+        const pivot = worldToScreen(joint.anchorMeters, viewport);
+
+        if (Math.hypot(pointPixels.x - pivot.x, pointPixels.y - pivot.y) <= 9) {
+          return joint.id;
+        }
+      }
+    }
+
+    for (const joint of joints) {
+      const bodyA = joint.kind === "rope" ? renderItems.get(joint.bodyAId) : undefined;
+      const bodyB = joint.kind === "rope" ? renderItems.get(joint.bodyBId) : undefined;
+
+      if (bodyA !== undefined && bodyB !== undefined && distanceToSegment(pointPixels, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport)) <= 6) {
+        return joint.id;
+      }
+    }
+
+    return undefined;
+  }
+
   function showLabel(label: Text, text: string, at: Vector2, below = false): void {
     label.text = text;
     label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
@@ -728,6 +914,8 @@ export function mountLabRenderer(
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
     { graphic: pullGraphic, draw: redrawPull },
+    { graphic: jointGraphic, draw: redrawJoints },
+    { graphic: forceLayer, draw: redrawForces },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
 
@@ -1414,6 +1602,17 @@ export function mountLabRenderer(
         background.cursor = "grabbing";
         event.preventDefault();
         event.stopImmediatePropagation();
+        return;
+      }
+
+      // A pin or rope under the Delete tool goes before the body beneath it.
+      if (event.button === 0 && activeTool.kind === "delete") {
+        const jointId = jointAt(event.global, getViewport());
+
+        if (jointId !== undefined) {
+          onDeleteRequested(jointId);
+          event.stopImmediatePropagation();
+        }
         return;
       }
 

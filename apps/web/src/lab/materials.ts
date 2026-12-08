@@ -28,6 +28,9 @@ export const sceneColors = {
   ramp: 0x965d06,
   platform: 0x08758d,
   normal: 0x8f639a,
+  gravity: 0x207949,
+  friction: 0xc1402c,
+  tension: 0x08758d,
 } as const;
 
 // One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.

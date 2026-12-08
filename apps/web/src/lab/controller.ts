@@ -23,6 +23,8 @@ import type { RecordedCollision } from "./collision-readings.js";
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
+  placementProblem,
+  jointBodyIds,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -256,7 +258,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   rememberIds(initialScene);
 
   function rememberIds(scene: SceneDefinition): void {
-    for (const entity of [...scene.bodies, ...scene.triggers]) {
+    for (const entity of [...scene.bodies, ...scene.triggers, ...(scene.joints ?? [])]) {
       usedIds.add(entity.id);
     }
   }
@@ -915,6 +917,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: true, value: structuredClone(built.value) };
     }
 
+    // The engine has no run command for pins and ropes, so they change only in the starting scene.
+    // A body removed mid-run may still take its own joints with it; the engine drops those itself.
+    const keptJoints = (base.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => nextScene.bodies.some((body) => body.id === id)));
+
+    if (!same(keptJoints, nextScene.joints ?? [])) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes and pulleys." }] };
+    }
+
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
 
     for (const payload of payloads) {
@@ -964,7 +974,15 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange> {
-    return applySceneEdit((base) => ({ ok: true, value: placeEntityInScene(base, request, usedIds) }));
+    return applySceneEdit((base) => {
+      const problem = placementProblem(base, request);
+
+      if (problem !== null) {
+        return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "joints", message: problem }] };
+      }
+
+      return { ok: true, value: placeEntityInScene(base, request, usedIds) };
+    });
   }
 
   function updateProjectileProperties(
@@ -1037,7 +1055,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
-    return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId);
+    return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
 
   function moveEntityWhilePaused(entityId: string, positionMeters: Vector2): EngineResult<SceneDraftChange> {

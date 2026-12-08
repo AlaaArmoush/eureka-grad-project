@@ -4,6 +4,8 @@ import type {
   DynamicBody,
   DynamicBoxBody,
   DynamicCircleBody,
+  Joint,
+  RopeJoint,
   SceneDefinition,
   StaticBody,
   TargetTrigger,
@@ -17,7 +19,10 @@ import { surfaceContactGeometry } from "@eureka/engine";
 const SUPPORT_CONTACT_TOLERANCE_METERS = 1e-6;
 
 // Build starting conditions without changing any scene object's identity.
-export function updateEnvironmentInScene(scene: SceneDefinition, environment: SceneDefinition["environment"]): SceneDefinition {
+export function updateEnvironmentInScene(
+  scene: SceneDefinition,
+  environment: SceneDefinition["environment"],
+): SceneDefinition {
   return {
     ...scene,
     revision: scene.revision + 1,
@@ -27,15 +32,36 @@ export function updateEnvironmentInScene(scene: SceneDefinition, environment: Sc
 
 // Each kind carries only its own properties.
 export type PlacementDefinition =
-  | { readonly entityKind: "projectile"; readonly projectileProperties: ProjectilePlacementProperties }
-  | { readonly entityKind: "box"; readonly boxProperties: MovingBoxPlacementProperties }
-  | { readonly entityKind: "platform"; readonly platformProperties: PlatformPlacementProperties }
-  | { readonly entityKind: "ramp"; readonly rampProperties: RampPlacementProperties }
-  | { readonly entityKind: "target"; readonly targetProperties: TargetPlacementProperties };
+  | {
+      readonly entityKind: "projectile";
+      readonly projectileProperties: ProjectilePlacementProperties;
+    }
+  | {
+      readonly entityKind: "box";
+      readonly boxProperties: MovingBoxPlacementProperties;
+    }
+  | {
+      readonly entityKind: "platform";
+      readonly platformProperties: PlatformPlacementProperties;
+    }
+  | {
+      readonly entityKind: "ramp";
+      readonly rampProperties: RampPlacementProperties;
+    }
+  | {
+      readonly entityKind: "target";
+      readonly targetProperties: TargetPlacementProperties;
+    }
+  | { readonly entityKind: "pin" }
+  // A rope takes two clicks, body A then body B; clicking a pulley in between makes the rope go over it.
+  | { readonly entityKind: "rope"; readonly firstBodyId: string | null; readonly pulleyId: string | null }
+  | { readonly entityKind: "pulley" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
-export type PlacementRequest = PlacementDefinition & { readonly positionMeters: Vector2 };
+export type PlacementRequest = PlacementDefinition & {
+  readonly positionMeters: Vector2;
+};
 
 export interface MoveEntityRequest {
   readonly entityId: string;
@@ -55,6 +81,10 @@ export function createUniqueEntityId(
 
   for (const sceneTrigger of scene.triggers) {
     existingIds.add(sceneTrigger.id);
+  }
+
+  for (const joint of scene.joints ?? []) {
+    existingIds.add(joint.id);
   }
 
   let suffix = 1;
@@ -78,10 +108,16 @@ export interface FrictionProperties {
 }
 
 // A missing coefficient means 0 in the contract.
-export const FRICTIONLESS: FrictionProperties = { staticFrictionCoefficient: 0, kineticFrictionCoefficient: 0 };
+export const FRICTIONLESS: FrictionProperties = {
+  staticFrictionCoefficient: 0,
+  kineticFrictionCoefficient: 0,
+};
 
 // Ordinary dry surfaces. Friction is √(μA·μB), so it acts only when both bodies have some.
-export const DEFAULT_FRICTION: FrictionProperties = { staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 };
+export const DEFAULT_FRICTION: FrictionProperties = {
+  staticFrictionCoefficient: 0.5,
+  kineticFrictionCoefficient: 0.4,
+};
 
 // What every moving body's form edits besides its size.
 export interface MovingBodyProperties extends FrictionProperties {
@@ -90,9 +126,14 @@ export interface MovingBodyProperties extends FrictionProperties {
   readonly launchAngleDegrees: number;
   readonly restitution: number;
   readonly sticky: boolean;
+  // How the body is turned (degrees, anticlockwise) and its starting spin ω (rad/s, anticlockwise positive).
+  readonly bodyAngleDegrees: number;
+  readonly spinRadiansPerSecond: number;
 }
 
-function movingBodyMaterial(properties: MovingBodyProperties): DynamicBody["material"] {
+function movingBodyMaterial(
+  properties: MovingBodyProperties,
+): DynamicBody["material"] {
   return {
     restitution: properties.restitution,
     staticFrictionCoefficient: properties.staticFrictionCoefficient,
@@ -101,14 +142,25 @@ function movingBodyMaterial(properties: MovingBodyProperties): DynamicBody["mate
   };
 }
 
-// Launch speed and direction (degrees from +x) as a velocity; moving objects start without spin.
-function launchVelocity(speedMetersPerSecond: number, angleDegrees: number): DynamicBody["velocity"] {
+// Launch speed and direction (degrees from +x) plus the starting spin, as a velocity.
+function launchVelocity(
+  speedMetersPerSecond: number,
+  angleDegrees: number,
+  spinRadiansPerSecond: number,
+): DynamicBody["velocity"] {
   const angleRadians = (angleDegrees * Math.PI) / 180;
 
   return {
-    linearMetersPerSecond: { x: speedMetersPerSecond * Math.cos(angleRadians), y: speedMetersPerSecond * Math.sin(angleRadians) },
-    angularRadiansPerSecond: 0,
+    linearMetersPerSecond: {
+      x: speedMetersPerSecond * Math.cos(angleRadians),
+      y: speedMetersPerSecond * Math.sin(angleRadians),
+    },
+    angularRadiansPerSecond: spinRadiansPerSecond,
   };
+}
+
+function degreesToRadians(degrees: number): number {
+  return (degrees * Math.PI) / 180;
 }
 
 //RAMPS
@@ -197,19 +249,79 @@ export function updateStaticBodyInScene(
   };
 }
 // Dynamic Ball
+// How the ball's mass is spread, which sets I = β·m·R².
+export type BallShape = "solidDisk" | "solidSphere" | "hollow";
+
+export const BALL_SHAPE_FACTORS: Record<BallShape, number> = {
+  solidDisk: 0.5,
+  solidSphere: 0.4,
+  hollow: 1,
+};
+
+// Dropdown text for each shape, in menu order.
+export const BALL_SHAPE_NAMES: Record<BallShape, string> = {
+  solidDisk: "Solid disk",
+  solidSphere: "Solid sphere",
+  hollow: "Hollow",
+};
+
+// True when a form's text is one of the shapes.
+export function isBallShape(text: string): text is BallShape {
+  return text in BALL_SHAPE_FACTORS;
+}
+
+export function ballInertia(
+  shape: BallShape,
+  massKilograms: number,
+  radiusMeters: number,
+): number {
+  return (
+    BALL_SHAPE_FACTORS[shape] * massKilograms * radiusMeters * radiusMeters
+  );
+}
+
+// Reads the shape back from a ball's inertia; a missing value is the engine's solid-disk default.
+export function ballShapeOf(
+  inertia: number | undefined,
+  massKilograms: number,
+  radiusMeters: number,
+): BallShape {
+  if (inertia === undefined) {
+    return "solidDisk";
+  }
+
+  const factor = inertia / (massKilograms * radiusMeters * radiusMeters);
+
+  for (const shape of ["solidSphere", "hollow"] as const) {
+    if (Math.abs(factor - BALL_SHAPE_FACTORS[shape]) < 1e-9) {
+      return shape;
+    }
+  }
+
+  return "solidDisk";
+}
+
 export interface ProjectilePlacementProperties extends MovingBodyProperties {
   readonly radiusMeters: number;
+  readonly ballShape: BallShape;
 }
 
 export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   massKilograms: 1,
   radiusMeters: 0.5,
+  ballShape: "solidDisk",
   launchSpeedMetersPerSecond: 20,
   launchAngleDegrees: 30,
   restitution: 0,
   sticky: false,
+  bodyAngleDegrees: 0,
+  spinRadiansPerSecond: 0,
   ...FRICTIONLESS,
 };
+
+// A new pulley's wheel; the Inspector edits its mass, radius and shape like any ball.
+export const DEFAULT_PULLEY_PROPERTIES = { massKilograms: 1, radiusMeters: 0.3, ballShape: "solidDisk" } as const;
+
 function createProjectile(
   id: string,
   positionMeters: Vector2,
@@ -223,12 +335,21 @@ function createProjectile(
       radiusMeters: properties.radiusMeters,
     },
     massKilograms: properties.massKilograms,
+    momentOfInertiaKilogramMetersSquared: ballInertia(
+      properties.ballShape,
+      properties.massKilograms,
+      properties.radiusMeters,
+    ),
     material: movingBodyMaterial(properties),
     pose: {
       positionMeters: { ...positionMeters },
-      angleRadians: 0,
+      angleRadians: degreesToRadians(properties.bodyAngleDegrees),
     },
-    velocity: launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees),
+    velocity: launchVelocity(
+      properties.launchSpeedMetersPerSecond,
+      properties.launchAngleDegrees,
+      properties.spinRadiansPerSecond,
+    ),
   };
 }
 
@@ -237,11 +358,21 @@ export function updateProjectileInScene(
   projectileId: string,
   properties: ProjectilePlacementProperties,
 ): SceneDraftChange {
-  const { linearMetersPerSecond } = launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees);
-  const staticSurfaces = scene.bodies.filter((body): body is StaticBody => body.kind === "static");
+  const velocity = launchVelocity(
+    properties.launchSpeedMetersPerSecond,
+    properties.launchAngleDegrees,
+    properties.spinRadiansPerSecond,
+  );
+  const staticSurfaces = scene.bodies.filter(
+    (body): body is StaticBody => body.kind === "static",
+  );
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
-    if (body.id !== projectileId || body.kind !== "dynamic" || body.shape.kind !== "circle") {
+    if (
+      body.id !== projectileId ||
+      body.kind !== "dynamic" ||
+      body.shape.kind !== "circle"
+    ) {
       return body;
     }
 
@@ -251,11 +382,17 @@ export function updateProjectileInScene(
 
     for (const surface of staticSurfaces) {
       const contact = surfaceContactGeometry(
-        { id: body.id, radiusMeters: body.shape.radiusMeters, positionMeters: body.pose.positionMeters },
+        {
+          id: body.id,
+          radiusMeters: body.shape.radiusMeters,
+          positionMeters: body.pose.positionMeters,
+        },
         surface,
       );
 
-      if (Math.abs(contact.clearanceMeters) <= SUPPORT_CONTACT_TOLERANCE_METERS) {
+      if (
+        Math.abs(contact.clearanceMeters) <= SUPPORT_CONTACT_TOLERANCE_METERS
+      ) {
         positionMeters = {
           x: positionMeters.x + contact.normal.x * radiusChange,
           y: positionMeters.y + contact.normal.y * radiusChange,
@@ -265,14 +402,19 @@ export function updateProjectileInScene(
 
     return {
       ...body,
-      pose: { ...body.pose, positionMeters },
+      pose: { positionMeters, angleRadians: degreesToRadians(properties.bodyAngleDegrees) },
       shape: {
         kind: "circle",
         radiusMeters: properties.radiusMeters,
       },
       massKilograms: properties.massKilograms,
+      momentOfInertiaKilogramMetersSquared: ballInertia(
+        properties.ballShape,
+        properties.massKilograms,
+        properties.radiusMeters,
+      ),
       material: movingBodyMaterial(properties),
-      velocity: { ...body.velocity, linearMetersPerSecond },
+      velocity,
     };
   });
 
@@ -299,6 +441,8 @@ export const DEFAULT_MOVING_BOX_PROPERTIES: MovingBoxPlacementProperties = {
   launchAngleDegrees: 0,
   restitution: 0,
   sticky: false,
+  bodyAngleDegrees: 0,
+  spinRadiansPerSecond: 0,
   ...FRICTIONLESS,
 };
 function createMovingBox(
@@ -309,14 +453,22 @@ function createMovingBox(
   return {
     id,
     kind: "dynamic",
-    shape: { kind: "box", widthMeters: properties.widthMeters, heightMeters: properties.heightMeters },
+    shape: {
+      kind: "box",
+      widthMeters: properties.widthMeters,
+      heightMeters: properties.heightMeters,
+    },
     massKilograms: properties.massKilograms,
     material: movingBodyMaterial(properties),
     pose: {
       positionMeters: { ...positionMeters },
-      angleRadians: 0,
+      angleRadians: degreesToRadians(properties.bodyAngleDegrees),
     },
-    velocity: launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees),
+    velocity: launchVelocity(
+      properties.launchSpeedMetersPerSecond,
+      properties.launchAngleDegrees,
+      properties.spinRadiansPerSecond,
+    ),
   };
 }
 
@@ -325,10 +477,18 @@ export function updateMovingBoxInScene(
   boxId: string,
   properties: MovingBoxPlacementProperties,
 ): SceneDraftChange {
-  const { linearMetersPerSecond } = launchVelocity(properties.launchSpeedMetersPerSecond, properties.launchAngleDegrees);
+  const velocity = launchVelocity(
+    properties.launchSpeedMetersPerSecond,
+    properties.launchAngleDegrees,
+    properties.spinRadiansPerSecond,
+  );
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
-    if (body.id !== boxId || body.kind !== "dynamic" || body.shape.kind !== "box") {
+    if (
+      body.id !== boxId ||
+      body.kind !== "dynamic" ||
+      body.shape.kind !== "box"
+    ) {
       return body;
     }
 
@@ -336,17 +496,21 @@ export function updateMovingBoxInScene(
     const heightChange = properties.heightMeters - body.shape.heightMeters;
     const angle = body.pose.angleRadians;
     const positionMeters = {
-      x: body.pose.positionMeters.x - Math.sin(angle) * heightChange / 2,
-      y: body.pose.positionMeters.y + Math.cos(angle) * heightChange / 2,
+      x: body.pose.positionMeters.x - (Math.sin(angle) * heightChange) / 2,
+      y: body.pose.positionMeters.y + (Math.cos(angle) * heightChange) / 2,
     };
 
     return {
       ...body,
-      pose: { ...body.pose, positionMeters },
-      shape: { kind: "box", widthMeters: properties.widthMeters, heightMeters: properties.heightMeters },
+      pose: { positionMeters, angleRadians: degreesToRadians(properties.bodyAngleDegrees) },
+      shape: {
+        kind: "box",
+        widthMeters: properties.widthMeters,
+        heightMeters: properties.heightMeters,
+      },
       massKilograms: properties.massKilograms,
       material: movingBodyMaterial(properties),
-      velocity: { ...body.velocity, linearMetersPerSecond },
+      velocity,
     };
   });
 
@@ -416,27 +580,88 @@ function createTarget(
     },
   };
 }
-export function placeEntityInScene(scene: SceneDefinition, request: PlacementRequest, reservedIds?: ReadonlySet<string>): SceneDraftChange {
+export function placeEntityInScene(
+  scene: SceneDefinition,
+  request: PlacementRequest,
+  reservedIds?: ReadonlySet<string>,
+): SceneDraftChange {
   const id = createUniqueEntityId(request.entityKind, scene, reservedIds);
   let bodies = scene.bodies;
   let triggers = scene.triggers;
+  let joints = scene.joints;
+  let entityId = id;
 
   switch (request.entityKind) {
     case "projectile":
-      bodies = [...scene.bodies, createProjectile(id, request.positionMeters, request.projectileProperties)];
+      bodies = [
+        ...scene.bodies,
+        createProjectile(
+          id,
+          request.positionMeters,
+          request.projectileProperties,
+        ),
+      ];
       break;
     case "box":
-      bodies = [...scene.bodies, createMovingBox(id, request.positionMeters, request.boxProperties)];
+      bodies = [
+        ...scene.bodies,
+        createMovingBox(id, request.positionMeters, request.boxProperties),
+      ];
       break;
     case "platform":
-      bodies = [...scene.bodies, createPlatform(id, request.positionMeters, request.platformProperties)];
+      bodies = [
+        ...scene.bodies,
+        createPlatform(id, request.positionMeters, request.platformProperties),
+      ];
       break;
     case "ramp":
-      bodies = [...scene.bodies, createRamp(id, request.positionMeters, request.rampProperties)];
+      bodies = [
+        ...scene.bodies,
+        createRamp(id, request.positionMeters, request.rampProperties),
+      ];
       break;
     case "target":
-      triggers = [...scene.triggers, createTarget(id, request.positionMeters, request.targetProperties)];
+      triggers = [
+        ...scene.triggers,
+        createTarget(id, request.positionMeters, request.targetProperties),
+      ];
       break;
+    case "pin": {
+      // Fixes the clicked point of the body under it; that body stays selected.
+      const body = findBodyAt(scene, request.positionMeters);
+
+      if (body !== undefined && placementProblem(scene, request) === null) {
+        joints = [...(scene.joints ?? []), { kind: "pin", id, bodyId: body.id, anchorMeters: { ...request.positionMeters } }];
+        entityId = body.id;
+      }
+      break;
+    }
+    case "rope": {
+      // Joins both centres with a rope as long as the path between them now, so it starts just taut.
+      const bodyA = scene.bodies.find((body) => body.id === request.firstBodyId);
+      const bodyB = findBodyAt(scene, request.positionMeters);
+      const pulley = scene.bodies.find((body) => body.id === request.pulleyId);
+
+      if (bodyA === undefined || bodyB === undefined || placementProblem(scene, request) !== null) {
+        break;
+      }
+
+      // Over a pulley the rope goes over the top: clockwise when A is left of the pulley.
+      const ends = pulley === undefined
+        ? { bodyAId: bodyA.id, bodyBId: bodyB.id }
+        : { bodyAId: bodyA.id, bodyBId: bodyB.id, pulley: { bodyId: pulley.id, wrap: bodyA.pose.positionMeters.x < pulley.pose.positionMeters.x ? "clockwise" as const : "counterclockwise" as const } };
+      joints = [...(scene.joints ?? []), { kind: "rope", id, ...ends, lengthMeters: ropeLengthMeters(scene.bodies, ends) ?? 0 }];
+      entityId = bodyB.id;
+      break;
+    }
+    case "pulley": {
+      // A light wheel pinned at its centre: a solid disk that turns but does not fall.
+      const pulley = createProjectile(id, request.positionMeters, { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_PULLEY_PROPERTIES, launchSpeedMetersPerSecond: 0 });
+      bodies = [...scene.bodies, pulley];
+      const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
+      joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
+      break;
+    }
     default: {
       // Compile error here means a placement kind has no case.
       const unplacedRequest: never = request;
@@ -445,9 +670,162 @@ export function placeEntityInScene(scene: SceneDefinition, request: PlacementReq
   }
 
   return {
-    scene: { ...scene, revision: scene.revision + 1, bodies, triggers },
-    entityId: id,
+    scene: { ...scene, revision: scene.revision + 1, bodies, triggers, ...(joints === undefined ? {} : { joints }) },
+    entityId,
   };
+}
+
+// Why a pin or rope can't go at the clicked point, or null when it can. Other kinds are never refused here.
+export function placementProblem(scene: SceneDefinition, request: PlacementRequest): string | null {
+  const body = findBodyAt(scene, request.positionMeters);
+
+  if (request.entityKind === "pin") {
+    return body?.kind === "dynamic" ? null : "Click on a ball or box to pin it.";
+  }
+
+  if (request.entityKind !== "rope") {
+    return null;
+  }
+
+  const first = scene.bodies.find((candidate) => candidate.id === request.firstBodyId);
+
+  if (first === undefined) {
+    return "Click the first body for the rope again.";
+  }
+
+  if (body === undefined) {
+    return "Click on a second body to tie the rope to.";
+  }
+
+  if (body.id === first.id || body.id === request.pulleyId) {
+    return "A rope needs two different bodies.";
+  }
+
+  if (body.kind === "static" && first.kind === "static") {
+    return "At least one end of a rope must be a ball or box.";
+  }
+
+  if (request.pulleyId !== null) {
+    const pulley = scene.bodies.find((candidate) => candidate.id === request.pulleyId);
+
+    if (pulley === undefined || pulley.shape.kind !== "circle") {
+      return "That pulley is gone. Start the rope again.";
+    }
+
+    const wrap = first.pose.positionMeters.x < pulley.pose.positionMeters.x ? "clockwise" : "counterclockwise";
+
+    if (ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, wrap, first.pose.positionMeters, body.pose.positionMeters) === undefined) {
+      return "Both rope ends must be outside the pulley.";
+    }
+  }
+
+  return null;
+}
+
+// The length of rope that runs between its ends now, straight or over its pulley; undefined if a body is missing.
+export function ropeLengthMeters(bodies: readonly Body[], rope: Pick<RopeJoint, "bodyAId" | "bodyBId" | "pulley">): number | undefined {
+  const a = bodies.find((body) => body.id === rope.bodyAId)?.pose.positionMeters;
+  const b = bodies.find((body) => body.id === rope.bodyBId)?.pose.positionMeters;
+
+  if (a === undefined || b === undefined) {
+    return undefined;
+  }
+
+  if (rope.pulley === undefined) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+
+  const pulleyId = rope.pulley.bodyId;
+  const pulley = bodies.find((body) => body.id === pulleyId);
+
+  if (pulley === undefined || pulley.shape.kind !== "circle") {
+    return undefined;
+  }
+
+  const path = ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, rope.pulley.wrap, a, b);
+  return path === undefined ? undefined : path.straightAMeters + path.wrapMeters + path.straightBMeters;
+}
+
+// A circle pinned at its own centre: it can turn but not move, so a rope can run over it.
+export function isPulley(scene: SceneDefinition, body: Body): boolean {
+  const centre = body.pose.positionMeters;
+
+  return body.kind === "dynamic" && body.shape.kind === "circle" && (scene.joints ?? []).some(
+    (joint) => joint.kind === "pin" && joint.bodyId === body.id && Math.hypot(joint.anchorMeters.x - centre.x, joint.anchorMeters.y - centre.y) < 1e-6,
+  );
+}
+
+export interface RopeOverPulley {
+  readonly tangentA: Vector2; // where the rope leaves the pulley toward A
+  readonly tangentB: Vector2; // ... and toward B
+  readonly angleA: number; // world angles of those points about the centre
+  readonly angleB: number;
+  readonly straightAMeters: number;
+  readonly straightBMeters: number;
+  readonly wrapMeters: number; // arc in contact with the pulley
+}
+
+// The same path the engine uses: straight from A to a tangent point, around the rim in the wrap direction, then straight to B.
+// Undefined when an end is inside the pulley.
+export function ropeOverPulley(centre: Vector2, radius: number, wrap: "clockwise" | "counterclockwise", pointA: Vector2, pointB: Vector2): RopeOverPulley | undefined {
+  const turn = wrap === "clockwise" ? -1 : 1;
+
+  // The tangent from an outside point touches the rim at acos(r/d) either side of the line to the centre.
+  function tangentAngle(point: Vector2, side: number): number | undefined {
+    const distance = Math.hypot(point.x - centre.x, point.y - centre.y);
+    return distance <= radius ? undefined : Math.atan2(point.y - centre.y, point.x - centre.x) + side * turn * Math.acos(radius / distance);
+  }
+
+  const angleA = tangentAngle(pointA, 1);
+  const angleB = tangentAngle(pointB, -1);
+
+  if (angleA === undefined || angleB === undefined) {
+    return undefined;
+  }
+
+  const tangentA = { x: centre.x + radius * Math.cos(angleA), y: centre.y + radius * Math.sin(angleA) };
+  const tangentB = { x: centre.x + radius * Math.cos(angleB), y: centre.y + radius * Math.sin(angleB) };
+  // The angle turned from A's tangent to B's in the wrap direction, kept between 0 and 2π.
+  const arc = (((turn * (angleB - angleA)) % (2 * Math.PI)) + 2 * Math.PI) % (2 * Math.PI);
+
+  return {
+    tangentA,
+    tangentB,
+    angleA,
+    angleB,
+    straightAMeters: Math.hypot(pointA.x - tangentA.x, pointA.y - tangentA.y),
+    straightBMeters: Math.hypot(pointB.x - tangentB.x, pointB.y - tangentB.y),
+    wrapMeters: radius * arc,
+  };
+}
+
+// The top body (moving or fixed) whose shape contains the point, if any.
+export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body | undefined {
+  for (let index = scene.bodies.length - 1; index >= 0; index -= 1) {
+    const body = scene.bodies[index];
+
+    if (body === undefined) {
+      continue;
+    }
+
+    // The point in the body's own frame: shift to its centre, then turn back by its angle.
+    const dx = pointMeters.x - body.pose.positionMeters.x;
+    const dy = pointMeters.y - body.pose.positionMeters.y;
+    const cos = Math.cos(body.pose.angleRadians);
+    const sin = Math.sin(body.pose.angleRadians);
+    const localX = dx * cos + dy * sin;
+    const localY = -dx * sin + dy * cos;
+
+    const inside = body.shape.kind === "circle"
+      ? localX * localX + localY * localY <= body.shape.radiusMeters * body.shape.radiusMeters
+      : Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2;
+
+    if (inside) {
+      return body;
+    }
+  }
+
+  return undefined;
 }
 export function updateTargetInScene(
   scene: SceneDefinition,
@@ -510,27 +888,56 @@ export function moveEntityInScene(
     };
   });
 
+  // A moved body carries its pins with it, and its ropes re-fit so they start just taut again.
+  const movedBody = scene.bodies.find((body) => body.id === entityId);
+  const shift = movedBody === undefined ? { x: 0, y: 0 } : { x: positionMeters.x - movedBody.pose.positionMeters.x, y: positionMeters.y - movedBody.pose.positionMeters.y };
+  const movedJoints = scene.joints?.map((joint) => {
+    if (!jointBodyIds(joint).includes(entityId)) {
+      return joint;
+    }
+
+    if (joint.kind === "pin") {
+      return { ...joint, anchorMeters: { x: joint.anchorMeters.x + shift.x, y: joint.anchorMeters.y + shift.y } };
+    }
+
+    return { ...joint, lengthMeters: ropeLengthMeters(movedBodies, joint) ?? joint.lengthMeters };
+  });
+
   return {
     scene: {
       ...scene,
       revision: scene.revision + 1,
       bodies: movedBodies,
       triggers: movedTriggers,
+      ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
   };
 }
+// Removes a body, target, pin or rope. A removed body takes its pins and ropes with it, so no joint is left without an end.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
 ): SceneDraftChange {
+  const joints = scene.joints?.filter((joint) => joint.id !== entityId && !jointBodyIds(joint).includes(entityId));
+
   return {
     scene: {
       ...scene,
       revision: scene.revision + 1,
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
+      ...(joints === undefined ? {} : { joints }),
     },
     entityId,
   };
+}
+
+// Every body a joint holds: the pinned body, or both rope ends and any pulley.
+export function jointBodyIds(joint: Joint): string[] {
+  if (joint.kind === "pin") {
+    return [joint.bodyId];
+  }
+
+  return joint.pulley === undefined ? [joint.bodyAId, joint.bodyBId] : [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId];
 }

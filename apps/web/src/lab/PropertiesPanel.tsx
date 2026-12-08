@@ -1,11 +1,13 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
-import type { SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { DynamicBody, SceneDefinition, Snapshot } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
-import type { FrictionProperties } from "./authoring.js";
+import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { momentOfInertia } from "./collision-readings.js";
+import { freeBodyFor, type FreeBodyReading } from "./free-body.js";
 import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -63,6 +65,31 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
   return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
 }
 
+const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
+  engine: "From the engine's last tick. A pulley shows the tension on each side.",
+  sample: "Sample values (1 kg block sliding down a 30° slope, μk = 0.2). Step or run to see the engine's values.",
+  none: "Step or run to see the forces.",
+};
+
+const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
+
+// "Inertia I" with its formula; a value the scene declared itself has no formula.
+function inertiaLabel(body: DynamicBody): string {
+  if (body.shape.kind === "box") {
+    return "Inertia I = m(w² + h²)/12";
+  }
+
+  const m = body.massKilograms;
+  const r = body.shape.radiusMeters;
+  const shape = ballShapeOf(body.momentOfInertiaKilogramMetersSquared, m, r);
+
+  if (Math.abs(ballInertia(shape, m, r) - momentOfInertia(body)) > 1e-12) {
+    return "Inertia I";
+  }
+
+  return `Inertia I = ${BALL_FACTOR_TEXT[shape]}mR²`;
+}
+
 export function PropertiesPanel(props: {
   controllerRef: RefObject<LabController | null>;
   displayedSnapshot: Snapshot;
@@ -95,6 +122,8 @@ export function PropertiesPanel(props: {
     : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
 
   const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
+  // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
+  const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
   const selectedMovingSpeed =
     selectedMoving === undefined
@@ -268,7 +297,8 @@ export function PropertiesPanel(props: {
                       }
                     }}
                   >
-                    <NumberField key={displayedSnapshot.tick} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
+                    {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
+                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
                     <span className="coordinate-unit">m</span>
                   </form>
                 )}
@@ -299,7 +329,7 @@ export function PropertiesPanel(props: {
             };
 
             const sizeNames = selectedMoving.shape.kind === "box" ? ["edit-width", "edit-height"] : ["edit-radius"];
-            const texts = ["edit-mass", ...sizeNames, "edit-speed", "edit-angle", "edit-restitution"].map(read);
+            const texts = ["edit-mass", ...sizeNames, "edit-speed", "edit-angle", "edit-body-angle", "edit-spin", "edit-restitution"].map(read);
 
             if (texts.some((text) => text === "")) {
               rejectEdit("Every field is required.");
@@ -353,14 +383,20 @@ export function PropertiesPanel(props: {
               launchAngleDegrees: angle,
               restitution,
               sticky: form.get("edit-sticky") === "on",
+              bodyAngleDegrees: Number(read("edit-body-angle")),
+              spinRadiansPerSecond: Number(read("edit-spin")),
               ...frictionReading.friction,
             };
-            // Mid-run, a body is relaunched from where it is only when its launch values were changed.
-            const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput };
+            // Mid-run, a body is relaunched from where it is only when its launch values or spin were changed.
+            const spinChanged = common.spinRadiansPerSecond !== selectedMoving.velocity.angularRadiansPerSecond;
+            const options = { relaunch: speedText !== launchSpeedInput || angleText !== launchAngleInput || spinChanged };
             const [first = 0, second = 0] = sizes;
+            // Only balls have a shape field; its options are always valid shapes.
+            const shapeText = read("edit-shape");
+            const ballShape: BallShape = isBallShape(shapeText) ? shapeText : "solidDisk";
             const editResult = selectedMoving.shape.kind === "box"
               ? controller.updateMovingBoxProperties(selectedMoving.id, { ...common, widthMeters: first, heightMeters: second }, options)
-              : controller.updateProjectileProperties(selectedMoving.id, { ...common, radiusMeters: first }, options);
+              : controller.updateProjectileProperties(selectedMoving.id, { ...common, radiusMeters: first, ballShape }, options);
 
             if (!editResult.ok) {
               rejectEdit(
@@ -404,14 +440,51 @@ export function PropertiesPanel(props: {
                 <NumberField label="Height" unit="m" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
               </>
             ) : (
-              <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+              <>
+                <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+                <label>
+                  <span>Shape</span>
+                  <select
+                    name="edit-shape"
+                    defaultValue={ballShapeOf(selectedMoving.momentOfInertiaKilogramMetersSquared, selectedMoving.massKilograms, selectedMoving.shape.radiusMeters)}
+                    onChange={(event) => event.currentTarget.form?.requestSubmit()}
+                  >
+                    {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
+                  </select>
+                </label>
+              </>
             )}
+            <div className="property-readout">
+              <span>{inertiaLabel(selectedMoving)}</span>
+              <output>{Number(momentOfInertia(selectedMoving).toPrecision(4))} kg·m²</output>
+            </div>
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Launch</legend>
             <NumberField label="Speed" unit="m/s" name="edit-speed" defaultValue={launchSpeedInput} rule="nonnegative" />
             <NumberField label="Direction" unit="°" name="edit-angle" defaultValue={launchAngleInput} />
           </fieldset>
+          <fieldset className="property-group" disabled={props.playing === true}>
+            <legend>Rotation</legend>
+            <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
+            <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
+          </fieldset>
+          {freeBody !== undefined && <fieldset className="property-group">
+            <legend>Forces</legend>
+            <div className="property-readout">
+              <span>Tension T</span>
+              <output>{freeBody.tensionsNewtons === undefined ? "—" : freeBody.tensionsNewtons.length === 0 ? "0.00 N" : `${freeBody.tensionsNewtons.map((value) => value.toFixed(2)).join(" / ")} N`}</output>
+            </div>
+            <div className="property-readout">
+              <span>Friction f</span>
+              <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>
+            </div>
+            <div className="property-readout">
+              <span>Angular accel. α</span>
+              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${freeBody.angularAccelerationRadiansPerSecondSquared.toFixed(2)} rad/s²`}</output>
+            </div>
+            <p className="property-note">{FREE_BODY_NOTES[freeBody.source]}</p>
+          </fieldset>}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
