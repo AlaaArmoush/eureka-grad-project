@@ -156,14 +156,20 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .scene-dock:not([hidden]) { opacity: 0; translate: -14px 0; }
   .inspector-dock:not([hidden]) { opacity: 0; translate: 14px 0; }
 }
-/* Draggable dividers on the dock edges; the accent line shows on hover and while dragging. */
+/* Draggable dividers on the dock edges and above the measurements; the accent line shows on hover and while dragging. */
 .dock-resizer { position: absolute; z-index: 3; top: 0; bottom: 0; width: 8px; cursor: col-resize; touch-action: none; }
 .scene-resizer { left: var(--scene-column); translate: -50% 0; }
 .inspector-resizer { right: var(--inspector-column); translate: 50% 0; }
-.dock-resizer::after { content: ""; position: absolute; top: 0; bottom: 0; left: 3px; width: 2px; background: transparent; transition: background 150ms; }
-.dock-resizer:hover::after, .dock-resizer:active::after { background: var(--accent); }
-.lab-layout.is-resizing .lab-top { transition: none; }
-.lab-layout.is-resizing, .lab-layout.is-resizing * { cursor: col-resize !important; user-select: none; }
+/* 8 px tall but takes no space: the negative margins centre it on the drawer's top border. */
+.drawer-resizer { position: relative; z-index: 3; flex: none; height: 8px; margin: -4px 0; cursor: row-resize; touch-action: none; }
+.dock-resizer::after, .drawer-resizer::after { content: ""; position: absolute; background: transparent; transition: background 150ms; }
+.dock-resizer::after { top: 0; bottom: 0; left: 3px; width: 2px; }
+.drawer-resizer::after { left: 0; right: 0; top: 3px; height: 2px; }
+:is(.dock-resizer, .drawer-resizer):is(:hover, :active)::after { background: var(--accent); }
+.lab-layout[data-resizing] :is(.lab-top, .drawer-body) { transition: none; }
+.lab-layout[data-resizing], .lab-layout[data-resizing] * { user-select: none; }
+.lab-layout[data-resizing="column"], .lab-layout[data-resizing="column"] * { cursor: col-resize !important; }
+.lab-layout[data-resizing="row"], .lab-layout[data-resizing="row"] * { cursor: row-resize !important; }
 /* The playback bar and the canvas; this column alone sets the row's height. */
 .workbench-column { grid-column: 2; grid-row: 1; position: relative; z-index: 1; display: flex; flex-direction: column; min-width: 0; container: workbench / inline-size; }
 
@@ -398,7 +404,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .drawer-tabs .is-alert .count-badge { background: #f6e3de; color: var(--red); }
 .drawer-toggle { margin-left: auto; width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-3); }
 /* One fixed height for every tool, so the page never grows with a run: long lists scroll inside the drawer. */
-.drawer-body { height: clamp(220px, 34vh, 340px); overflow-y: auto; }
+.drawer-body { height: var(--drawer-height, clamp(220px, 34vh, 340px)); overflow-y: auto; }
 /* Opening and closing slide the drawer's height, like the side docks; in the fitted lab the canvas grows and shrinks with it. */
 /* Closing keeps the panel displayed while it shrinks (Firefox cannot animate display: none); it is hidden once the slide ends. */
 .drawer-body { transition: height 260ms var(--ease-out), opacity 200ms var(--ease-out); }
@@ -551,7 +557,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .lab-top { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
   .workbench-column { min-height: 0; }
   .canvas { flex: 1 1 0; height: auto; min-height: 0; }
-  .drawer-body { height: clamp(232px, 28vh, 260px); }
+  .drawer-body { height: var(--drawer-height, clamp(232px, 28vh, 260px)); }
+  /* Here the divider sizes the drawer, so it has nothing to move while the drawer is folded. */
+  .lab-layout:has(.measurement-drawer:not(.is-open)) .drawer-resizer { display: none; }
 }
 
 /* ── Responsive lab ────────────────────────────────────────────── */
@@ -568,8 +576,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
 @media (max-width: 1100px) {
   .lab-layout.scene-open { --scene-column: 0px; }
-  .scene-resizer { display: none; }
-  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: 232px; box-shadow: var(--shadow-pop); }
+  /* The floating dock keeps its divider on its own edge, above the dock. */
+  .lab-layout { --scene-width: 232px; }
+  .scene-resizer { left: min(var(--scene-width), 100%); z-index: 9; }
+  .scene-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
 }
 @media (max-width: 900px) {
   .eureka-app.navigation-open { grid-template-columns: 60px minmax(0, 1fr); }
@@ -578,21 +588,22 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .navigation-backdrop { position: fixed; inset: 0; z-index: 20; display: block; border: 0; background: #21343166; animation: fade-in 220ms var(--ease-out); }
   .navigation-open .site-rail { animation: slide-in-left 240ms var(--ease-out); }
   .lab-layout, .lab-layout.scene-open { --scene-column: 0px; --inspector-column: 0px; }
-  .inspector-resizer { display: none; }
-  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(300px, 100%); box-shadow: var(--shadow-pop); }
+  .lab-layout { --inspector-width: 300px; }
+  .inspector-resizer { right: min(var(--inspector-width), 100%); z-index: 9; }
+  .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(var(--inspector-width), 100%); box-shadow: var(--shadow-pop); }
   .scene-inspector { max-width: 100%; }
 }
 @media (max-width: 700px) {
   .eureka-app, .eureka-app.navigation-open { grid-template-columns: 48px minmax(0, 1fr); }
   .lab-shell { padding: 0 8px 20px; }
-  .lab-layout { --canvas-height: max(430px, 57dvh); }
+  .lab-layout { --canvas-height: max(430px, 57dvh); --scene-width: 248px; }
   .site-rail nav { padding: 14px 5px; gap: 12px; }
   .workspace-topbar { padding: 0 12px; }
   .workspace-breadcrumb { margin-left: auto; font-size: 12px; }
   .workspace-breadcrumb > span, .workspace-breadcrumb > svg { display: none; }
   .viewport-actions .tool-label { display: none; }
   .viewport-actions { padding-left: 6px; }
-  .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(248px, 100%); box-shadow: var(--shadow-pop); }
+  .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
   .scene-dock .placement-submenu { position: fixed; top: 90px; bottom: auto; left: 64px; width: min(280px, calc(100vw - 80px)); max-height: calc(100dvh - 120px); }
   .lab-layout:fullscreen .scene-dock .placement-submenu { left: 12px; width: min(280px, calc(100vw - 24px)); }
   .canvas-heading { top: 10px; left: 10px; }
