@@ -297,7 +297,8 @@ export function PropertiesPanel(props: {
                       }
                     }}
                   >
-                    <NumberField key={displayedSnapshot.tick} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
+                    {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
+                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
                     <span className="coordinate-unit">m</span>
                   </form>
                 )}
