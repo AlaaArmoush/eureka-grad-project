@@ -18,7 +18,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
@@ -509,8 +509,11 @@ export function mountLabRenderer(
     return previewScene !== null || entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
+  // Only a free ball flies as a projectile: one held by a pin or rope (a pulley, a pendulum) has no ideal flight.
   function getSelectedProjectile(selectedEntityId: string | null) {
-    return shownScene().bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
+    const scene = shownScene();
+    const tied = (scene.joints ?? []).some((joint) => selectedEntityId !== null && jointBodyIds(joint).includes(selectedEntityId));
+    return tied ? undefined : scene.bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
   }
 
   // Ideal flight from the starting conditions, up to the formula landing time.
