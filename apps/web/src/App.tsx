@@ -24,6 +24,8 @@ import {
   Pause,
   StepForward,
   RotateCcw,
+  Undo2,
+  Redo2,
   PanelLeft,
   Expand,
   Shrink,
@@ -159,10 +161,12 @@ export function App() {
     controllerRef.current?.setStartingScene(scene);
   }, []);
   const challenge = useChallengeSession(applyChallengeScene, controllerRef);
+  const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const handleSceneView = useCallback((view: LabSceneView): void => {
     startEditedRef.current = view.startEdited;
     setEditableScene(view.preview ?? view.scene);
     setQueuedForTick(view.queuedForTick);
+    setHistory({ canUndo: view.canUndo, canRedo: view.canRedo });
   }, []);
   const reportEngineFailure = challenge.onEngineFailure;
   const challengeActive = challenge.session !== null;
@@ -320,6 +324,8 @@ export function App() {
 
   // Any mounted controller can run its scene on the real engine.
   const playbackReady = playbackState !== null;
+  // Undo and Redo change the setup, so only before a run starts and outside a challenge.
+  const historyAvailable = playbackReady && !playbackState.playing && displayedSnapshot.tick === 0 && !challengeActive;
 
   // Keep the imperative handle and clear toolbar availability when it is released.
   const setActiveController = useCallback((controller: LabController | null) => {
@@ -489,11 +495,49 @@ export function App() {
     reportLabResult(context, controller[action]());
   }
 
-  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets. Typing in a field is never intercepted.
+  // Undo or redo a setup edit; a challenge's values are not part of that history.
+  function handleHistory(direction: "undo" | "redo"): void {
+    const controller = controllerRef.current;
+
+    if (controller === null || challengeActive) {
+      return;
+    }
+
+    const result = controller[direction]();
+    reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
+
+    // Undoing a placement removes the object, so it can no longer stay selected.
+    const selectedId = labStore.getState().selectedEntityId;
+
+    if (result.ok && selectedId !== null && ![...result.value.bodies, ...result.value.triggers].some((entity) => entity.id === selectedId)) {
+      labStore.getState().selectEntity(null);
+    }
+  }
+
+  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Typing in a field is never intercepted, so a field keeps its own text undo.
   function handleLabShortcut(event: ReactKeyboardEvent<HTMLElement>): void {
     const target = event.target as HTMLElement;
 
-    if (playbackState === null || event.altKey || event.ctrlKey || event.metaKey || target.closest("input, textarea, select, [contenteditable='true']") !== null) {
+    if (playbackState === null || event.altKey || target.closest("input, textarea, select, [contenteditable='true']") !== null) {
+      return;
+    }
+
+    // Ctrl on Windows and Linux, Cmd on a Mac.
+    if (event.ctrlKey || event.metaKey) {
+      const key = event.key.toLowerCase();
+      const redo = key === "y" || (key === "z" && event.shiftKey);
+
+      if (key !== "z" && key !== "y") {
+        return;
+      }
+
+      event.preventDefault();
+
+      // With nothing to step to, the key does nothing, as in other editors; during a run the lab says to press Reset.
+      if (redo ? history.canRedo : history.canUndo) {
+        handleHistory(redo ? "redo" : "undo");
+      }
+
       return;
     }
 
@@ -779,6 +823,18 @@ export function App() {
                         onClick={() => handlePlaybackAction("reset")}
                       >
                         <RotateCcw size={14} />
+                      </button>
+                    </span>
+                    <span className="transport-divider" />
+                    {/* Setup edits only: during a run, Reset is the way back. */}
+                    <span className="playback-action" title="Undo (Ctrl+Z)">
+                      <button aria-label="Undo" type="button" disabled={!history.canUndo || !historyAvailable} onClick={() => handleHistory("undo")}>
+                        <Undo2 size={14} />
+                      </button>
+                    </span>
+                    <span className="playback-action" title="Redo (Ctrl+Y)">
+                      <button aria-label="Redo" type="button" disabled={!history.canRedo || !historyAvailable} onClick={() => handleHistory("redo")}>
+                        <Redo2 size={14} />
                       </button>
                     </span>
                     <span className="transport-divider" />

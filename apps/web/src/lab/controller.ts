@@ -54,6 +54,8 @@ const PULL_ANGULAR_FREQUENCY_RADIANS_PER_SECOND = 10;
 // Largest pull per kilogram, about ten times g.
 const PULL_MAXIMUM_ACCELERATION_METERS_PER_SECOND_SQUARED = 100;
 const POINTER_PULL_INTERACTION_ID = "pointer-pull";
+// How many setup edits Undo can go back.
+const HISTORY_LIMIT = 100;
 
 // Fixed when a pull starts; moving the pointer only changes the target.
 interface PullSettings {
@@ -91,6 +93,9 @@ export interface LabSceneView {
   readonly preview: SceneDefinition | null;
   readonly queuedForTick: number | null;
   readonly startEdited: boolean;
+  // Whether Undo and Redo have a starting scene to go back or forward to.
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
 }
 
 export interface LabController {
@@ -139,6 +144,9 @@ export interface LabController {
     positionMeters: Vector2,
   ): EngineResult<SceneDraftChange>;
   deleteEntity(entityId: string): EngineResult<SceneDraftChange>;
+  // Step the starting scene back or forward through its tick-0 edits.
+  undo(): EngineResult<SceneDefinition>;
+  redo(): EngineResult<SceneDefinition>;
 }
 
 export type SnapshotConsumer = (snapshot: Snapshot) => void;
@@ -253,6 +261,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let queuedForTick: number | null = null;
   let startEdited = false;
   let scenePublishDue = false;
+  // Starting scenes before each tick-0 edit (newest last), and the ones Undo stepped back from.
+  const undoScenes: SceneDefinition[] = [];
+  const redoScenes: SceneDefinition[] = [];
   // Every ID this engine has held, so a new object never takes a removed object's ID.
   const usedIds = new Set<string>();
   rememberIds(initialScene);
@@ -264,7 +275,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function sceneView(): LabSceneView {
-    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited });
+    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, canUndo: undoScenes.length > 0, canRedo: redoScenes.length > 0 });
   }
 
   const initialSnapshot = currentEngine.getSnapshot();
@@ -896,25 +907,17 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const nextScene = built.value.scene;
 
     if (tick === 0) {
-      const result = currentEngine.setInitialScene(nextScene);
+      // A real change records the old start for Undo and drops the undone ones; every edit raises the revision, so it is left out.
+      const result = replaceStart(nextScene, () => {
+        if (same({ ...start, revision: 0 }, { ...nextScene, revision: 0 })) {
+          return;
+        }
 
-      if (!result.ok) {
-        return result;
-      }
-
-      start = structuredClone(nextScene);
-      world = structuredClone(nextScene);
-      startEdited = true;
-      rememberIds(nextScene);
-      scenePublishDue = true;
-      const publishStatus = publishCurrentSnapshot();
-
-      if (!publishStatus.ok) {
-        return publishStatus;
-      }
-
-      publishReadout(true);
-      return { ok: true, value: structuredClone(built.value) };
+        undoScenes.push(start);
+        undoScenes.splice(0, undoScenes.length - HISTORY_LIMIT);
+        redoScenes.length = 0;
+      });
+      return result.ok ? { ok: true, value: structuredClone(built.value) } : result;
     }
 
     // The engine has no run command for pins and ropes, so they change only in the starting scene.
@@ -945,6 +948,64 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     return { ok: true, value: structuredClone(built.value) };
+  }
+
+  // Make nextScene the start at tick 0; recordHistory runs once the engine has accepted it, before the scene is published.
+  function replaceStart(nextScene: SceneDefinition, recordHistory: () => void): EngineStatus {
+    const result = currentEngine.setInitialScene(nextScene);
+
+    if (!result.ok) {
+      return result;
+    }
+
+    recordHistory();
+    start = structuredClone(nextScene);
+    world = structuredClone(nextScene);
+    startEdited = true;
+    rememberIds(nextScene);
+    scenePublishDue = true;
+    const publishStatus = publishCurrentSnapshot();
+
+    if (!publishStatus.ok) {
+      return publishStatus;
+    }
+
+    publishReadout(true);
+    return { ok: true };
+  }
+
+  // Undo moves a start from undoScenes to the current one (the current going to redoScenes); Redo the other way.
+  function stepHistory(from: SceneDefinition[], to: SceneDefinition[], nothingLeft: string): EngineResult<SceneDefinition> {
+    const status = pausedAuthoringStatus();
+
+    if (!status.ok) {
+      return status;
+    }
+
+    const snapshotResult = currentEngine.getSnapshot();
+
+    if (!snapshotResult.ok) {
+      return snapshotResult;
+    }
+
+    // Only the setup has a history; a run's edits are undone by Reset.
+    if (snapshotResult.value.tick > 0) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "history", message: "Press Reset to undo or redo setup changes." }] };
+    }
+
+    const saved = from.at(-1);
+
+    if (saved === undefined) {
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "history", message: nothingLeft }] };
+    }
+
+    // The revision keeps counting up, so every restored start is new to the views keyed by it.
+    const restored = { ...saved, revision: start.revision + 1 };
+    const result = replaceStart(restored, () => {
+      from.pop();
+      to.push(start);
+    });
+    return result.ok ? { ok: true, value: structuredClone(restored) } : result;
   }
 
   function setStartingScene(scene: SceneDefinition): EngineResult<SceneDefinition> {
@@ -1110,6 +1171,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateTargetProperties,
       moveEntityWhilePaused,
       deleteEntity,
+      undo: () => stepHistory(undoScenes, redoScenes, "There is nothing to undo."),
+      redo: () => stepHistory(redoScenes, undoScenes, "There is nothing to redo."),
     },
   };
 }
