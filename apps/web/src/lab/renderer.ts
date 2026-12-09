@@ -60,6 +60,8 @@ const TRAIL_AFTER_CONTACT_SECONDS = 3;
 // Memory bound for very long runs: keep at most this many recorded ticks (one minute at 60 Hz).
 const MAXIMUM_TRAIL_SAMPLES = 3600;
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
+// A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
+const PULLEY_TRAIL_SECONDS = 1.5;
 // Also frees each child's drawing data and caption style.
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
@@ -562,7 +564,20 @@ export function mountLabRenderer(
     trailScale = scale;
     trailGraphic.clear();
     const waitTicks = Math.round(TRAIL_AFTER_CONTACT_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
+    const pulleyTailTicks = Math.round(PULLEY_TRAIL_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
     const firstTick = firstKeptTick();
+    // Bodies tied by a rope that runs over a pulley or ends at one.
+    const onPulleyRope = new Set((currentScene.joints ?? []).flatMap((joint) => {
+      if (joint.kind !== "rope") {
+        return [];
+      }
+
+      const pulleyEnd = [joint.bodyAId, joint.bodyBId].some((id) => {
+        const body = currentScene.bodies.find((candidate) => candidate.id === id);
+        return body !== undefined && isPulley(currentScene, body);
+      });
+      return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
+    }));
 
     for (const ball of currentScene.bodies) {
       const points = trails.get(ball.id);
@@ -573,7 +588,8 @@ export function mountLabRenderer(
 
       // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
       const contactTick = runEvents.find((event) => event.kind === "groundContact" && event.bodyId === ball.id)?.tick;
-      const oldestTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
+      const erasedTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
+      const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
       const after = points.findIndex((point) => point.tick > oldestTick);
       const [first, ...rest] = points.slice(after === -1 ? points.length - 1 : Math.max(0, after - 1));
