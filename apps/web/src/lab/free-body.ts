@@ -50,6 +50,7 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
 
   const positionOf = (id: string): Vector2 | undefined => snapshot.bodies.find((candidate) => candidate.id === id)?.pose.positionMeters;
   const centre = positionOf(body.id) ?? body.pose.positionMeters;
+  const velocity = snapshot.bodies.find((candidate) => candidate.id === body.id)?.velocity.linearMetersPerSecond ?? { x: 0, y: 0 };
   const tickSeconds = scene.numericalProfile.fixedTimeStepSeconds;
   let normal = { x: 0, y: 0 };
   let friction = { x: 0, y: 0 };
@@ -70,7 +71,9 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
     const frictionPart = scale(along, (sign * contact.tangentImpulseNewtonSeconds) / tickSeconds);
     normal = add(normal, normalPart);
     friction = add(friction, frictionPart);
-    turning += torque(centre, contact.pointMeters, add(normalPart, frictionPart));
+    // The contact happened at an earlier substep: measure its lever arm from where the centre was then.
+    const centreThen = add(centre, scale(velocity, contact.timeSeconds - snapshot.simulationTimeSeconds));
+    turning += torque(centreThen, contact.pointMeters, add(normalPart, frictionPart));
   }
 
   // A rope pulls each end toward the rope's next point, and pulls a pulley's rim toward each end.
