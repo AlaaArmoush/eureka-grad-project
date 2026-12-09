@@ -297,7 +297,7 @@ export function mountLabRenderer(
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const velocityGraphic = new Graphics({ label: "selected-projectile-velocity" });
   const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
-  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic, velocityLabel] });
+  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic] });
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
@@ -314,7 +314,11 @@ export function mountLabRenderer(
     friction: notebookLabel("", sceneColors.friction, 14),
     tension: notebookLabel("", sceneColors.tension, 14),
   };
-  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, ...Object.values(forceLabels)] });
+  // Paper patches behind the force and velocity labels. They and the labels sit in the top layer, so an arrow
+  // that crosses a label passes behind its text.
+  const forcePatches = new Graphics();
+  const velocityPatch = new Graphics();
+  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
   let panState: PanState | null = null;
@@ -702,12 +706,13 @@ export function mountLabRenderer(
 
   function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
     velocityGraphic.clear();
+    velocityPatch.clear();
     velocityLabel.visible = false;
     const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
-      showLabelPastTip(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport));
+      showLabelPastTip(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport), velocityPatch);
     }
   }
 
@@ -854,6 +859,7 @@ export function mountLabRenderer(
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
     forceGraphic.clear();
+    forcePatches.clear();
 
     for (const label of Object.values(forceLabels)) {
       label.visible = false;
@@ -887,7 +893,7 @@ export function mountLabRenderer(
         y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
-      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach);
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches);
     }
   }
 
@@ -938,7 +944,7 @@ export function mountLabRenderer(
 
   // Puts a label just past an arrow's tip, in the arrow's direction and outside the body, so labels of
   // arrows pointing different ways fan out instead of piling up on a small body.
-  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number): void {
+  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics): void {
     const length = Math.hypot(tip.x - start.x, tip.y - start.y);
     const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
     label.text = text;
@@ -948,6 +954,7 @@ export function mountLabRenderer(
     const distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
     label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
     label.visible = true;
+    patch.roundRect(label.x - label.width / 2 - 3, label.y - label.height / 2, label.width + 6, label.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
   }
 
   function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact }: LabEditorState): void {
