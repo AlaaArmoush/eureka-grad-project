@@ -67,7 +67,6 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
 
 const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
   engine: "From the engine's last tick. A pulley shows the tension on each side.",
-  sample: "Sample values (1 kg block sliding down a 30° slope, μk = 0.2). Step or run to see the engine's values.",
   none: "Step or run to see the forces.",
 };
 
@@ -481,7 +480,7 @@ export function PropertiesPanel(props: {
             </div>
             <div className="property-readout">
               <span>Angular accel. α</span>
-              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${freeBody.angularAccelerationRadiansPerSecondSquared.toFixed(2)} rad/s²`}</output>
+              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared).toFixed(2)} rad/s²`}</output>
             </div>
             <p className="property-note">{FREE_BODY_NOTES[freeBody.source]}</p>
           </fieldset>}

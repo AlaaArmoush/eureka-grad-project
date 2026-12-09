@@ -20,8 +20,7 @@ import {
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
-import type { FreeBodyForce } from "./mocks.js";
-import { freeBodyFor } from "./free-body.js";
+import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 

@@ -1,10 +1,15 @@
 // The forces on one moving body for its free-body diagram and Inspector readouts, from the engine's latest tick.
 // Contact pushes and rope tensions come from the snapshot; weight is m·g. Before the first tick there is no engine
-// data, so the hand-calculated slope sample stands in for the body it describes. No React, Pixi or engine.
+// data, so only the weight is known. No React, Pixi or engine.
 import type { DynamicBody, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
-import { freeBodySampleApplies, INCLINE_BLOCK_FREE_BODY, type FreeBodyForce } from "./mocks.js";
+
+// One labelled force arrow on a body, in world axes (x right, y up).
+export interface FreeBodyForce {
+  readonly kind: "gravity" | "normal" | "friction" | "tension";
+  readonly forceNewtons: Vector2;
+}
 
 export interface FreeBodyReading {
   readonly forces: readonly FreeBodyForce[];
@@ -12,7 +17,7 @@ export interface FreeBodyReading {
   readonly tensionsNewtons: readonly number[] | undefined;
   readonly frictionNewtons: number | undefined;
   readonly angularAccelerationRadiansPerSecondSquared: number | undefined;
-  readonly source: "engine" | "sample" | "none";
+  readonly source: "engine" | "none";
 }
 
 function add(a: Vector2, b: Vector2): Vector2 {
@@ -40,16 +45,6 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
   const weight: FreeBodyForce = { kind: "gravity", forceNewtons: scale(gravity, body.massKilograms) };
 
   if (!engineCurrent || snapshot.tick === 0) {
-    if (freeBodySampleApplies(body)) {
-      return {
-        forces: [weight, ...INCLINE_BLOCK_FREE_BODY.forces.filter((force) => force.kind !== "gravity")],
-        tensionsNewtons: [INCLINE_BLOCK_FREE_BODY.tensionNewtons],
-        frictionNewtons: INCLINE_BLOCK_FREE_BODY.frictionNewtons,
-        angularAccelerationRadiansPerSecondSquared: INCLINE_BLOCK_FREE_BODY.angularAccelerationRadiansPerSecondSquared,
-        source: "sample",
-      };
-    }
-
     return { forces: [weight], tensionsNewtons: undefined, frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
   }
 
