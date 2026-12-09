@@ -43,6 +43,8 @@ export const VELOCITY_ARROW_SCALE = {
 // Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
 // so lengths compare within one body at any mass or zoom, and the labels give the sizes.
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
+// Space between an arrow's tip (or the body's edge) and its label.
+const LABEL_GAP_PIXELS = 4;
 
 // The symbol written at the tip of each free-body arrow.
 const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
@@ -702,7 +704,7 @@ export function mountLabRenderer(
 
     if (arrow !== undefined) {
       drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
-      showLabel(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.tip);
+      showLabelPastTip(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport));
     }
   }
 
@@ -863,6 +865,7 @@ export function mountLabRenderer(
 
     const centre = worldToScreen(item.positionMeters, viewport);
     const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
+    const bodyReach = bodyReachPixels(body.id, viewport);
 
     const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
     const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
@@ -881,7 +884,7 @@ export function mountLabRenderer(
         y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
-      showLabel(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, tip, force.forceNewtons.y < 0);
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach);
     }
   }
 
@@ -915,6 +918,32 @@ export function mountLabRenderer(
   function showLabel(label: Text, text: string, at: Vector2, below = false): void {
     label.text = text;
     label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
+    label.visible = true;
+  }
+
+  // How far a body reaches from its centre, in pixels: its radius, or half a box's diagonal.
+  function bodyReachPixels(entityId: string | null, viewport: ViewportTransform): number {
+    const shape = shownScene().bodies.find((body) => body.id === entityId)?.shape;
+
+    if (shape === undefined) {
+      return 0;
+    }
+
+    const reachMeters = shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    return reachMeters * viewport.pixelsPerMeter;
+  }
+
+  // Puts a label just past an arrow's tip, in the arrow's direction and outside the body, so labels of
+  // arrows pointing different ways fan out instead of piling up on a small body.
+  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number): void {
+    const length = Math.hypot(tip.x - start.x, tip.y - start.y);
+    const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
+    label.text = text;
+    label.anchor.set(0.5);
+    // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
+    const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
+    const distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
+    label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
     label.visible = true;
   }
 
