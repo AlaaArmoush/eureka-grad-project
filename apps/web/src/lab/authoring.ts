@@ -69,7 +69,7 @@ export interface MoveEntityRequest {
 }
 // reservedIds holds IDs used earlier in this run, so a removed object's ID is never given to a new one.
 export function createUniqueEntityId(
-  prefix: PlaceableEntityKind,
+  prefix: string,
   scene: SceneDefinition,
   reservedIds: ReadonlySet<string> = new Set(),
 ): string {
@@ -673,6 +673,39 @@ export function placeEntityInScene(
     scene: { ...scene, revision: scene.revision + 1, bodies, triggers, ...(joints === undefined ? {} : { joints }) },
     entityId,
   };
+}
+
+// What Copy keeps: the object, and whether it is a pulley, so a pasted pulley gets its own centre pin.
+export interface CopiedEntity {
+  readonly entity: Body | TargetTrigger;
+  readonly pulley: boolean;
+}
+
+export function copyEntity(scene: SceneDefinition, entityId: string): CopiedEntity | undefined {
+  const entity = [...scene.bodies, ...scene.triggers].find((candidate) => candidate.id === entityId);
+  return entity === undefined ? undefined : { entity: structuredClone(entity), pulley: entity.kind !== "target" && isPulley(scene, entity) };
+}
+
+// A copy with a new ID at positionMeters, keeping its size, material, angle and velocity. Ropes and pins stay with the original, except a pulley's own centre pin.
+export function pasteEntityInScene(scene: SceneDefinition, copied: CopiedEntity, positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneDraftChange {
+  // "ramp" or "ramp-2" gives the next free "ramp-N": the name is kept, because the drawing reads "ramp" and "ground" from it.
+  const id = createUniqueEntityId(copied.entity.id.replace(/-\d+$/, ""), scene, reservedIds);
+  const pose = { ...copied.entity.pose, positionMeters: { ...positionMeters } };
+  const revision = scene.revision + 1;
+
+  if (copied.entity.kind === "target") {
+    return { scene: { ...scene, revision, triggers: [...scene.triggers, { ...structuredClone(copied.entity), id, pose }] }, entityId: id };
+  }
+
+  const bodies = [...scene.bodies, { ...structuredClone(copied.entity), id, pose }];
+
+  if (!copied.pulley) {
+    return { scene: { ...scene, revision, bodies }, entityId: id };
+  }
+
+  const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
+  const joints: Joint[] = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...positionMeters } }];
+  return { scene: { ...scene, revision, bodies, joints }, entityId: id };
 }
 
 // Why a pin or rope can't go at the clicked point, or null when it can. Other kinds are never refused here.

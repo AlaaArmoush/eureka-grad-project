@@ -91,6 +91,14 @@ interface PullState {
 }
 
 // Implemented by LabCanvas; the renderer only reports pointer positions.
+// A right-click on the canvas: the object under the pointer (null on empty paper), where to open the menu, and the point in metres.
+export interface ContextMenuRequest {
+  readonly entityId: string | null;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly positionMeters: Vector2;
+}
+
 export interface PullHandlers {
   // "notRunning" means the Move tool should move the starting position as before.
   start(bodyId: string, localAnchorMeters: Vector2, targetMeters: Vector2): "started" | "notRunning" | "rejected";
@@ -251,6 +259,7 @@ export function mountLabRenderer(
   onMoveRequested: (request: MoveEntityRequest) => boolean,
   onDeleteRequested: (entityId: string) => boolean,
   pullHandlers: PullHandlers,
+  onContextMenuRequested: (request: ContextMenuRequest) => void,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -407,6 +416,27 @@ export function mountLabRenderer(
     if (tool.entityKind === "rope" && labStore.getState().activeTool.kind === "place") {
       labStore.getState().setActiveTool({ ...tool, firstBodyId: null, pulleyId: null });
     }
+  }
+
+  // Right-click selects the object under the pointer and asks for its menu instead of the browser's.
+  function handleContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+
+    if (!initialized || panState !== null || dragState !== null) {
+      return;
+    }
+
+    const bounds = application.canvas.getBoundingClientRect();
+    const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    // Pixi's own hit test, so a rotated box or a ring hidden under another object is found the same way a click finds it.
+    const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
+    const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
+
+    if (item !== undefined) {
+      labStore.getState().selectEntity(item.entityId);
+    }
+
+    onContextMenuRequested({ entityId: item?.entityId ?? null, clientX: event.clientX, clientY: event.clientY, positionMeters: screenToWorld(point, getViewport()) });
   }
 
   function handleCanvasKey(event: KeyboardEvent): void {
@@ -1779,6 +1809,7 @@ export function mountLabRenderer(
     host.addEventListener("auxclick", preventMiddleMouseDefault);
     host.addEventListener("keydown", handleCanvasKey);
     host.addEventListener("pointerleave", hidePlacementPreview);
+    host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
       if (state.cameraFitRequest !== previousState.cameraFitRequest) {
@@ -1847,6 +1878,7 @@ export function mountLabRenderer(
     host.removeEventListener("auxclick", preventMiddleMouseDefault);
     host.removeEventListener("keydown", handleCanvasKey);
     host.removeEventListener("pointerleave", hidePlacementPreview);
+    host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
     stopPan();
     dragState = null;

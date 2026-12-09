@@ -1,6 +1,8 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
-import type { MoveEntityRequest, PlacementRequest } from "./lab/authoring";
+import { copyEntity, type CopiedEntity, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
+import type { ContextMenuRequest } from "./lab/renderer";
+import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
 import {
   Atom,
@@ -36,7 +38,7 @@ import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackSt
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition } from "@eureka/contracts";
+import type { ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -685,6 +687,48 @@ export function App() {
     labStore.getState().selectEntity(null);
     return true;
   }, [reportLabResult, challengeActive]);
+
+  // The canvas right-click menu, and the object Copy or Cut last kept (one at a time, for this page visit).
+  const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
+  const [clipboard, setClipboard] = useState<CopiedEntity | null>(null);
+  const closeObjectMenu = useCallback(() => setObjectMenu(null), []);
+
+  function pasteCopy(copied: CopiedEntity, positionMeters: Vector2): void {
+    const controller = controllerRef.current;
+
+    if (controller === null) {
+      setLabError(LAB_NOT_READY);
+      return;
+    }
+
+    const result = controller.pasteEntity(copied, positionMeters);
+    reportLabResult("Couldn't paste that", result);
+
+    if (result.ok) {
+      labStore.getState().selectEntity(result.value.entityId);
+    }
+  }
+
+  function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
+    const copied = menu.entityId === null ? undefined : copyEntity(editableScene, menu.entityId);
+    // Copy works at any time; changes need a paused or unstarted run outside a challenge, like every other edit.
+    const canEdit = playbackReady && !playbackState.playing && !challengeActive;
+
+    return [
+      { label: "Cut", shortcut: "Ctrl+X", disabled: copied === undefined || !canEdit, run: () => {
+        if (copied !== undefined && handleDeleteRequested(copied.entity.id)) {
+          setClipboard(copied);
+        }
+      } },
+      { label: "Copy", shortcut: "Ctrl+C", disabled: copied === undefined, run: () => setClipboard(copied ?? null) },
+      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !canEdit, run: () => {
+        if (clipboard !== null) {
+          pasteCopy(clipboard, menu.positionMeters);
+        }
+      } },
+    ];
+  }
+
   return (
     <div className={`eureka-app${navigationOpen ? " navigation-open" : ""}`}>
       <aside id="eureka-navigation" className="site-rail" aria-label="Eureka">
@@ -904,6 +948,7 @@ export function App() {
                       onOperationResult={reportLabResult}
                       onPlacementRequested={handlePlacementRequested}
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested}
+                      onContextMenuRequested={setObjectMenu}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper. */}
                     {editableScene.bodies.length + editableScene.triggers.length === 0 && (
@@ -941,6 +986,8 @@ export function App() {
             </div>
             <div className="drawer-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize measurements" onPointerDown={(event) => startResize(event, null, true)} />
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
+            {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
+            {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>

@@ -9,7 +9,7 @@ import type { RecordedCollision } from "./collision-readings.js";
 // Creates and types the lab lifetime coordinator.
 import { createLabController, type LabController, type LabSceneView, type PlaybackBrowser, type PlaybackState } from "./controller.js";
 // Owns the mounted renderer.
-import { mountLabRenderer, type LabRenderer, type PullHandlers } from "./renderer.js";
+import { mountLabRenderer, type ContextMenuRequest, type LabRenderer, type PullHandlers } from "./renderer.js";
 // Names a failed tick so App can tell it apart from other rejected actions.
 import { PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
 
@@ -50,6 +50,7 @@ interface LabCanvasProps {
   onPlacementRequested(request: PlacementRequest): void;
   onMoveRequested(request: MoveEntityRequest): boolean;
   onDeleteRequested(entityId: string): boolean;
+  onContextMenuRequested(request: ContextMenuRequest): void;
   onTick?(snapshot: Snapshot): void;
 }
 
@@ -143,6 +144,7 @@ export function LabCanvas(props: LabCanvasProps) {
       (request) => latest.current.onMoveRequested(request),
       (entityId) => latest.current.onDeleteRequested(entityId),
       pullHandlers,
+      (request) => latest.current.onContextMenuRequested(request),
     );
 
     rendererRef.current = renderer;

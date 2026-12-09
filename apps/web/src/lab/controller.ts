@@ -23,8 +23,10 @@ import type { RecordedCollision } from "./collision-readings.js";
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
+  pasteEntityInScene,
   placementProblem,
   jointBodyIds,
+  type CopiedEntity,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -123,6 +125,8 @@ export interface LabController {
   updateEnvironment(environment: SceneDefinition["environment"]): EngineResult<SceneDefinition>;
 
   placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange>;
+  // Add a copy of an object at positionMeters, with a new ID.
+  pasteEntity(copied: CopiedEntity, positionMeters: Vector2): EngineResult<SceneDraftChange>;
   updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
@@ -1046,6 +1050,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
     });
   }
 
+  function pasteEntity(copied: CopiedEntity, positionMeters: Vector2): EngineResult<SceneDraftChange> {
+    return applySceneEdit((base) => ({ ok: true, value: pasteEntityInScene(base, copied, positionMeters, usedIds) }));
+  }
+
   function updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
@@ -1171,6 +1179,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateTargetProperties,
       moveEntityWhilePaused,
       deleteEntity,
+      pasteEntity,
       undo: () => stepHistory(undoScenes, redoScenes, "There is nothing to undo."),
       redo: () => stepHistory(redoScenes, undoScenes, "There is nothing to redo."),
     },
