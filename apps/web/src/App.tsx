@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
-import { copyEntity, type CopiedEntity, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
+import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
@@ -38,7 +38,7 @@ import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackSt
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { Body, ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -726,6 +726,36 @@ export function App() {
           pasteCopy(clipboard, menu.positionMeters);
         }
       } },
+      { label: "Delete", shortcut: "Del", danger: true, disabled: copied === undefined || !canEdit, run: () => {
+        if (copied !== undefined) {
+          handleDeleteRequested(copied.entity.id);
+        }
+      } },
+      ...transformLines(copied?.entity, canEdit),
+    ];
+  }
+
+  // A target zone is a round sensor with no angle, so it cannot be turned.
+  function transformLines(entity: Body | TargetTrigger | undefined, canEdit: boolean): MenuAction[] {
+    const body = entity?.kind === "target" ? undefined : entity;
+    const line = (label: string, transform: EntityTransform, extra = false): MenuAction => ({
+      label,
+      disabled: body === undefined || !canEdit || extra,
+      groupStart: transform === "rotateClockwise",
+      run: () => {
+        const controller = controllerRef.current;
+
+        if (body !== undefined && controller !== null) {
+          reportLabResult("Couldn't turn that", controller.transformEntity(body.id, transform));
+        }
+      },
+    });
+
+    return [
+      line("Rotate 90° CW", "rotateClockwise"),
+      line("Rotate 90° CCW", "rotateCounterclockwise"),
+      line("Reset angle to 0°", "resetAngle", body?.pose.angleRadians === 0),
+      line("Flip horizontally", "flipHorizontal"),
     ];
   }
 

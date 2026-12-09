@@ -8,6 +8,8 @@ export interface MenuAction {
   readonly run: () => void;
   // Draw a divider above this line, to start a new group.
   readonly groupStart?: boolean;
+  // A line that removes something is shown in red.
+  readonly danger?: boolean;
 }
 
 interface ObjectMenuProps {
@@ -84,6 +86,7 @@ export function ObjectMenu({ x, y, actions, onClose }: ObjectMenuProps) {
           <button
             type="button"
             role="menuitem"
+            className={action.danger === true ? "is-danger" : undefined}
             disabled={action.disabled}
             onClick={() => {
               onClose();

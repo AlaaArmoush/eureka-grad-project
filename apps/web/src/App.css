@@ -328,6 +328,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .object-menu button { display: flex; align-items: center; justify-content: space-between; gap: 24px; height: var(--h-sm); padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font-size: 13px; text-align: left; }
 .object-menu button:is(:hover, :focus-visible):enabled { outline: none; background: var(--bg-3); }
 .object-menu button:disabled { color: var(--text-3); opacity: .55; }
+.object-menu button.is-danger:enabled { color: var(--red); }
 .object-menu kbd { color: var(--text-3); font-family: inherit; font-size: 12px; }
 .object-menu-divider { height: 1px; margin: 4px 6px; background: var(--line); }
 /* Expanded, the canvas fills the screen and the measurements are one scroll below it. */

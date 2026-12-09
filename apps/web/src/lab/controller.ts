@@ -24,9 +24,11 @@ import type { RecordedCollision } from "./collision-readings.js";
 import {
   placeEntityInScene,
   pasteEntityInScene,
+  transformEntityInScene,
   placementProblem,
   jointBodyIds,
   type CopiedEntity,
+  type EntityTransform,
   type PlacementRequest,
   type SceneDraftChange,
   type MovingBoxPlacementProperties,
@@ -127,6 +129,8 @@ export interface LabController {
   placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange>;
   // Add a copy of an object at positionMeters, with a new ID.
   pasteEntity(copied: CopiedEntity, positionMeters: Vector2): EngineResult<SceneDraftChange>;
+  // Rotate a body a quarter turn, level it, or mirror it left-right.
+  transformEntity(entityId: string, transform: EntityTransform): EngineResult<SceneDraftChange>;
   updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
@@ -1054,6 +1058,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return applySceneEdit((base) => ({ ok: true, value: pasteEntityInScene(base, copied, positionMeters, usedIds) }));
   }
 
+  // Mid-run, a flip's mirrored velocity reaches the engine only as a relaunch from where the body is.
+  function transformEntity(entityId: string, transform: EntityTransform): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === entityId)
+      ? { ok: true, value: transformEntityInScene(base, entityId, transform) }
+      : missingEntity("entityId", entityId), transform === "flipHorizontal" ? entityId : undefined);
+  }
+
   function updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
@@ -1180,6 +1191,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       moveEntityWhilePaused,
       deleteEntity,
       pasteEntity,
+      transformEntity,
       undo: () => stepHistory(undoScenes, redoScenes, "There is nothing to undo."),
       redo: () => stepHistory(redoScenes, undoScenes, "There is nothing to redo."),
     },
