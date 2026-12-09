@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
 import type { ContextMenuRequest } from "./lab/renderer";
+import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
 import {
@@ -516,7 +517,7 @@ export function App() {
     }
   }
 
-  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Typing in a field is never intercepted, so a field keeps its own text undo.
+  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets, Ctrl+C/X/V copy, cut and paste the selected object, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Typing in a field is never intercepted, so a field keeps its own text undo.
   function handleLabShortcut(event: ReactKeyboardEvent<HTMLElement>): void {
     const target = event.target as HTMLElement;
 
@@ -528,6 +529,11 @@ export function App() {
     if (event.ctrlKey || event.metaKey) {
       const key = event.key.toLowerCase();
       const redo = key === "y" || (key === "z" && event.shiftKey);
+
+      if (key === "c" || key === "x" || key === "v") {
+        handleClipboardKey(key, event);
+        return;
+      }
 
       if (key !== "z" && key !== "y") {
         return;
@@ -709,6 +715,52 @@ export function App() {
     }
   }
 
+  function cutEntity(copied: CopiedEntity): void {
+    if (handleDeleteRequested(copied.entity.id)) {
+      setClipboard(copied);
+    }
+  }
+
+  // The mouse's last spot over the canvas, in window pixels; null once it leaves.
+  const canvasPointerRef = useRef<Vector2 | null>(null);
+  const canvasPageRef = useRef<HTMLDivElement>(null);
+
+  // Where Ctrl+V puts a copy: under the mouse on the canvas, otherwise beside the original (its width plus 0.5 m to the right), so the two do not overlap.
+  function keyboardPasteMeters(copied: CopiedEntity): Vector2 {
+    const pointer = canvasPointerRef.current;
+    const canvas = canvasPageRef.current?.querySelector("canvas");
+
+    if (pointer !== null && canvas !== null && canvas !== undefined) {
+      const bounds = canvas.getBoundingClientRect();
+      const { pixelsPerMeter, cameraCenterWorldMeters } = labStore.getState();
+      return screenToWorld({ x: pointer.x - bounds.left, y: pointer.y - bounds.top }, { widthPixels: bounds.width, heightPixels: bounds.height, pixelsPerMeter, centerWorldMeters: cameraCenterWorldMeters });
+    }
+
+    const { shape, pose } = copied.entity;
+    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters);
+    return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
+  }
+
+  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected object; the controller explains a refused change, such as one during a run.
+  function handleClipboardKey(key: "c" | "x" | "v", event: ReactKeyboardEvent<HTMLElement>): void {
+    // Text the learner has highlighted keeps the browser's own copy and cut.
+    if (key !== "v" && (window.getSelection()?.toString() ?? "") !== "") {
+      return;
+    }
+
+    event.preventDefault();
+    const selectedId = labStore.getState().selectedEntityId;
+    const copied = selectedId === null ? undefined : copyEntity(editableScene, selectedId);
+
+    if (key === "c" && copied !== undefined) {
+      setClipboard(copied);
+    } else if (key === "x" && copied !== undefined) {
+      cutEntity(copied);
+    } else if (key === "v" && clipboard !== null && !challengeActive) {
+      pasteCopy(clipboard, keyboardPasteMeters(clipboard));
+    }
+  }
+
   function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
     const copied = menu.entityId === null ? undefined : copyEntity(editableScene, menu.entityId);
     // Copy works at any time; changes need a paused or unstarted run outside a challenge, like every other edit.
@@ -716,8 +768,8 @@ export function App() {
 
     return [
       { label: "Cut", shortcut: "Ctrl+X", disabled: copied === undefined || !canEdit, run: () => {
-        if (copied !== undefined && handleDeleteRequested(copied.entity.id)) {
-          setClipboard(copied);
+        if (copied !== undefined) {
+          cutEntity(copied);
         }
       } },
       { label: "Copy", shortcut: "Ctrl+C", disabled: copied === undefined, run: () => setClipboard(copied ?? null) },
@@ -965,7 +1017,7 @@ export function App() {
                 </div>
                 {/* The canvas takes all the height the playback bar and the measurement drawer leave. */}
                 <section className="canvas" aria-label="Scene viewport">
-                  <div className="canvas-page">
+                  <div ref={canvasPageRef} className="canvas-page" onPointerMove={(event) => { canvasPointerRef.current = { x: event.clientX, y: event.clientY }; }} onPointerLeave={() => { canvasPointerRef.current = null; }}>
                     <div className="canvas-heading">
                       <CanvasTools />
                     </div>
