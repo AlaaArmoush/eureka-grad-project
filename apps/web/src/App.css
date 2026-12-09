@@ -323,6 +323,14 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 @keyframes notice-in { from { opacity: 0; transform: translateY(6px); } to { opacity: 1; transform: none; } }
 .canvas-notice button { flex: none; display: inline-flex; padding: 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; opacity: .7; }
 .canvas-notice button:hover { opacity: 1; background: var(--bg-3); }
+/* The canvas right-click menu: the toolbar's surface, one line per action with its shortcut on the right. */
+.object-menu { position: fixed; z-index: 30; display: grid; min-width: 200px; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); box-shadow: var(--shadow-pop); animation: fade-in 120ms var(--ease-out); }
+.object-menu button { display: flex; align-items: center; justify-content: space-between; gap: 24px; height: var(--h-sm); padding: 0 10px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); font-size: 13px; text-align: left; }
+.object-menu button:is(:hover, :focus-visible):enabled { outline: none; background: var(--bg-3); }
+.object-menu button:disabled { color: var(--text-3); opacity: .55; }
+.object-menu button.is-danger:enabled { color: var(--red); }
+.object-menu kbd { color: var(--text-3); font-family: inherit; font-size: 12px; }
+.object-menu-divider { height: 1px; margin: 4px 6px; background: var(--line); }
 /* Expanded, the canvas fills the screen and the measurements are one scroll below it. */
 .lab-layout:fullscreen { --canvas-height: max(340px, calc(100dvh - 90px)); width: 100%; height: 100%; overflow-y: auto; border: 0; border-radius: 0; }
 .lab-layout::backdrop { background: var(--bg-1); }

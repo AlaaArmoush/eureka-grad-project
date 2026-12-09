@@ -69,7 +69,7 @@ export interface MoveEntityRequest {
 }
 // reservedIds holds IDs used earlier in this run, so a removed object's ID is never given to a new one.
 export function createUniqueEntityId(
-  prefix: PlaceableEntityKind,
+  prefix: string,
   scene: SceneDefinition,
   reservedIds: ReadonlySet<string> = new Set(),
 ): string {
@@ -671,6 +671,84 @@ export function placeEntityInScene(
 
   return {
     scene: { ...scene, revision: scene.revision + 1, bodies, triggers, ...(joints === undefined ? {} : { joints }) },
+    entityId,
+  };
+}
+
+// What Copy keeps: the object, and whether it is a pulley, so a pasted pulley gets its own centre pin.
+export interface CopiedEntity {
+  readonly entity: Body | TargetTrigger;
+  readonly pulley: boolean;
+}
+
+export function copyEntity(scene: SceneDefinition, entityId: string): CopiedEntity | undefined {
+  const entity = [...scene.bodies, ...scene.triggers].find((candidate) => candidate.id === entityId);
+  return entity === undefined ? undefined : { entity: structuredClone(entity), pulley: entity.kind !== "target" && isPulley(scene, entity) };
+}
+
+// A copy with a new ID at positionMeters, keeping its size, material, angle and velocity. Ropes and pins stay with the original, except a pulley's own centre pin.
+export function pasteEntityInScene(scene: SceneDefinition, copied: CopiedEntity, positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneDraftChange {
+  // "ramp" or "ramp-2" gives the next free "ramp-N": the name is kept, because the drawing reads "ramp" and "ground" from it.
+  const id = createUniqueEntityId(copied.entity.id.replace(/-\d+$/, ""), scene, reservedIds);
+  const pose = { ...copied.entity.pose, positionMeters: { ...positionMeters } };
+  const revision = scene.revision + 1;
+
+  if (copied.entity.kind === "target") {
+    return { scene: { ...scene, revision, triggers: [...scene.triggers, { ...structuredClone(copied.entity), id, pose }] }, entityId: id };
+  }
+
+  const bodies = [...scene.bodies, { ...structuredClone(copied.entity), id, pose }];
+
+  if (!copied.pulley) {
+    return { scene: { ...scene, revision, bodies }, entityId: id };
+  }
+
+  const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
+  const joints: Joint[] = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...positionMeters } }];
+  return { scene: { ...scene, revision, bodies, joints }, entityId: id };
+}
+
+export type EntityTransform = "rotateClockwise" | "rotateCounterclockwise" | "resetAngle" | "flipHorizontal";
+
+// Turn or mirror a body about its centre. Its pins turn with it, as a move carries them; a flip also mirrors its velocity and spin.
+export function transformEntityInScene(scene: SceneDefinition, entityId: string, transform: EntityTransform): SceneDraftChange {
+  const body = scene.bodies.find((candidate) => candidate.id === entityId);
+
+  if (body === undefined) {
+    return { scene, entityId };
+  }
+
+  const angle = body.pose.angleRadians;
+  // Worked in degrees, rounded, and stored as the Inspector stores a typed angle, so it reads back as -40, not -40.0000000000154.
+  const degrees = Math.round((angle * 180) / Math.PI * 1e9) / 1e9;
+  // A rectangle mirrored left-right lies at 180° − θ: a 30° ramp becomes 150°. Clockwise is negative, as the y axis points up.
+  const targetDegrees = transform === "rotateClockwise" ? degrees - 90 : transform === "rotateCounterclockwise" ? degrees + 90 : transform === "resetAngle" ? 0 : 180 - degrees;
+  // Kept in (−180°, 180°].
+  const wrappedDegrees = targetDegrees - 360 * Math.ceil((targetDegrees - 180) / 360);
+  const nextAngle = (wrappedDegrees * Math.PI) / 180;
+  const turn = nextAngle - angle;
+  const centre = body.pose.positionMeters;
+
+  function carry(point: Vector2): Vector2 {
+    const dx = point.x - centre.x;
+    const dy = point.y - centre.y;
+
+    if (transform === "flipHorizontal") {
+      return { x: centre.x - dx, y: point.y };
+    }
+
+    return { x: centre.x + dx * Math.cos(turn) - dy * Math.sin(turn), y: centre.y + dx * Math.sin(turn) + dy * Math.cos(turn) };
+  }
+
+  const pose = { ...body.pose, angleRadians: nextAngle };
+  const flipped = transform === "flipHorizontal";
+  const nextBody: Body = body.kind === "dynamic" && flipped
+    ? { ...body, pose, velocity: { linearMetersPerSecond: { x: -body.velocity.linearMetersPerSecond.x, y: body.velocity.linearMetersPerSecond.y }, angularRadiansPerSecond: -body.velocity.angularRadiansPerSecond } }
+    : { ...body, pose };
+  const joints = scene.joints?.map((joint) => joint.kind === "pin" && joint.bodyId === entityId ? { ...joint, anchorMeters: carry(joint.anchorMeters) } : joint);
+
+  return {
+    scene: { ...scene, revision: scene.revision + 1, bodies: scene.bodies.map((candidate) => candidate.id === entityId ? nextBody : candidate), ...(joints === undefined ? {} : { joints }) },
     entityId,
   };
 }

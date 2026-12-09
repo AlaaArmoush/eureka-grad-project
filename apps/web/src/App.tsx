@@ -1,6 +1,9 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
-import type { MoveEntityRequest, PlacementRequest } from "./lab/authoring";
+import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
+import type { ContextMenuRequest } from "./lab/renderer";
+import { screenToWorld } from "./lab/coordinates";
+import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
 import {
   Atom,
@@ -24,6 +27,8 @@ import {
   Pause,
   StepForward,
   RotateCcw,
+  Undo2,
+  Redo2,
   PanelLeft,
   Expand,
   Shrink,
@@ -34,7 +39,7 @@ import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackSt
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition } from "@eureka/contracts";
+import type { Body, ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -159,10 +164,12 @@ export function App() {
     controllerRef.current?.setStartingScene(scene);
   }, []);
   const challenge = useChallengeSession(applyChallengeScene, controllerRef);
+  const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const handleSceneView = useCallback((view: LabSceneView): void => {
     startEditedRef.current = view.startEdited;
     setEditableScene(view.preview ?? view.scene);
     setQueuedForTick(view.queuedForTick);
+    setHistory({ canUndo: view.canUndo, canRedo: view.canRedo });
   }, []);
   const reportEngineFailure = challenge.onEngineFailure;
   const challengeActive = challenge.session !== null;
@@ -320,6 +327,8 @@ export function App() {
 
   // Any mounted controller can run its scene on the real engine.
   const playbackReady = playbackState !== null;
+  // Undo and Redo change the setup, so only before a run starts and outside a challenge.
+  const historyAvailable = playbackReady && !playbackState.playing && displayedSnapshot.tick === 0 && !challengeActive;
 
   // Keep the imperative handle and clear toolbar availability when it is released.
   const setActiveController = useCallback((controller: LabController | null) => {
@@ -489,11 +498,54 @@ export function App() {
     reportLabResult(context, controller[action]());
   }
 
-  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets. Typing in a field is never intercepted.
+  // Undo or redo a setup edit; a challenge's values are not part of that history.
+  function handleHistory(direction: "undo" | "redo"): void {
+    const controller = controllerRef.current;
+
+    if (controller === null || challengeActive) {
+      return;
+    }
+
+    const result = controller[direction]();
+    reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
+
+    // Undoing a placement removes the object, so it can no longer stay selected.
+    const selectedId = labStore.getState().selectedEntityId;
+
+    if (result.ok && selectedId !== null && ![...result.value.bodies, ...result.value.triggers].some((entity) => entity.id === selectedId)) {
+      labStore.getState().selectEntity(null);
+    }
+  }
+
+  // Lab shortcuts: Space runs or pauses, "." steps one tick, R resets, Ctrl+C/X/V copy, cut and paste the selected object, Ctrl+Z undoes, Ctrl+Y or Ctrl+Shift+Z redoes. Typing in a field is never intercepted, so a field keeps its own text undo.
   function handleLabShortcut(event: ReactKeyboardEvent<HTMLElement>): void {
     const target = event.target as HTMLElement;
 
-    if (playbackState === null || event.altKey || event.ctrlKey || event.metaKey || target.closest("input, textarea, select, [contenteditable='true']") !== null) {
+    if (playbackState === null || event.altKey || target.closest("input, textarea, select, [contenteditable='true']") !== null) {
+      return;
+    }
+
+    // Ctrl on Windows and Linux, Cmd on a Mac.
+    if (event.ctrlKey || event.metaKey) {
+      const key = event.key.toLowerCase();
+      const redo = key === "y" || (key === "z" && event.shiftKey);
+
+      if (key === "c" || key === "x" || key === "v") {
+        handleClipboardKey(key, event);
+        return;
+      }
+
+      if (key !== "z" && key !== "y") {
+        return;
+      }
+
+      event.preventDefault();
+
+      // With nothing to step to, the key does nothing, as in other editors; during a run the lab says to press Reset.
+      if (redo ? history.canRedo : history.canUndo) {
+        handleHistory(redo ? "redo" : "undo");
+      }
+
       return;
     }
 
@@ -641,6 +693,124 @@ export function App() {
     labStore.getState().selectEntity(null);
     return true;
   }, [reportLabResult, challengeActive]);
+
+  // The canvas right-click menu, and the object Copy or Cut last kept (one at a time, for this page visit).
+  const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
+  const [clipboard, setClipboard] = useState<CopiedEntity | null>(null);
+  const closeObjectMenu = useCallback(() => setObjectMenu(null), []);
+
+  function pasteCopy(copied: CopiedEntity, positionMeters: Vector2): void {
+    const controller = controllerRef.current;
+
+    if (controller === null) {
+      setLabError(LAB_NOT_READY);
+      return;
+    }
+
+    const result = controller.pasteEntity(copied, positionMeters);
+    reportLabResult("Couldn't paste that", result);
+
+    if (result.ok) {
+      labStore.getState().selectEntity(result.value.entityId);
+    }
+  }
+
+  function cutEntity(copied: CopiedEntity): void {
+    if (handleDeleteRequested(copied.entity.id)) {
+      setClipboard(copied);
+    }
+  }
+
+  // The mouse's last spot over the canvas, in window pixels; null once it leaves.
+  const canvasPointerRef = useRef<Vector2 | null>(null);
+  const canvasPageRef = useRef<HTMLDivElement>(null);
+
+  // Where Ctrl+V puts a copy: under the mouse on the canvas, otherwise beside the original (its width plus 0.5 m to the right), so the two do not overlap.
+  function keyboardPasteMeters(copied: CopiedEntity): Vector2 {
+    const pointer = canvasPointerRef.current;
+    const canvas = canvasPageRef.current?.querySelector("canvas");
+
+    if (pointer !== null && canvas !== null && canvas !== undefined) {
+      const bounds = canvas.getBoundingClientRect();
+      const { pixelsPerMeter, cameraCenterWorldMeters } = labStore.getState();
+      return screenToWorld({ x: pointer.x - bounds.left, y: pointer.y - bounds.top }, { widthPixels: bounds.width, heightPixels: bounds.height, pixelsPerMeter, centerWorldMeters: cameraCenterWorldMeters });
+    }
+
+    const { shape, pose } = copied.entity;
+    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters);
+    return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
+  }
+
+  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected object; the controller explains a refused change, such as one during a run.
+  function handleClipboardKey(key: "c" | "x" | "v", event: ReactKeyboardEvent<HTMLElement>): void {
+    // Text the learner has highlighted keeps the browser's own copy and cut.
+    if (key !== "v" && (window.getSelection()?.toString() ?? "") !== "") {
+      return;
+    }
+
+    event.preventDefault();
+    const selectedId = labStore.getState().selectedEntityId;
+    const copied = selectedId === null ? undefined : copyEntity(editableScene, selectedId);
+
+    if (key === "c" && copied !== undefined) {
+      setClipboard(copied);
+    } else if (key === "x" && copied !== undefined) {
+      cutEntity(copied);
+    } else if (key === "v" && clipboard !== null && !challengeActive) {
+      pasteCopy(clipboard, keyboardPasteMeters(clipboard));
+    }
+  }
+
+  function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
+    const copied = menu.entityId === null ? undefined : copyEntity(editableScene, menu.entityId);
+    // Copy works at any time; changes need a paused or unstarted run outside a challenge, like every other edit.
+    const canEdit = playbackReady && !playbackState.playing && !challengeActive;
+
+    return [
+      { label: "Cut", shortcut: "Ctrl+X", disabled: copied === undefined || !canEdit, run: () => {
+        if (copied !== undefined) {
+          cutEntity(copied);
+        }
+      } },
+      { label: "Copy", shortcut: "Ctrl+C", disabled: copied === undefined, run: () => setClipboard(copied ?? null) },
+      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !canEdit, run: () => {
+        if (clipboard !== null) {
+          pasteCopy(clipboard, menu.positionMeters);
+        }
+      } },
+      { label: "Delete", shortcut: "Del", danger: true, disabled: copied === undefined || !canEdit, run: () => {
+        if (copied !== undefined) {
+          handleDeleteRequested(copied.entity.id);
+        }
+      } },
+      ...transformLines(copied?.entity, canEdit),
+    ];
+  }
+
+  // A target zone is a round sensor with no angle, so it cannot be turned.
+  function transformLines(entity: Body | TargetTrigger | undefined, canEdit: boolean): MenuAction[] {
+    const body = entity?.kind === "target" ? undefined : entity;
+    const line = (label: string, transform: EntityTransform, extra = false): MenuAction => ({
+      label,
+      disabled: body === undefined || !canEdit || extra,
+      groupStart: transform === "rotateClockwise",
+      run: () => {
+        const controller = controllerRef.current;
+
+        if (body !== undefined && controller !== null) {
+          reportLabResult("Couldn't turn that", controller.transformEntity(body.id, transform));
+        }
+      },
+    });
+
+    return [
+      line("Rotate 90° CW", "rotateClockwise"),
+      line("Rotate 90° CCW", "rotateCounterclockwise"),
+      line("Reset angle to 0°", "resetAngle", body?.pose.angleRadians === 0),
+      line("Flip horizontally", "flipHorizontal"),
+    ];
+  }
+
   return (
     <div className={`eureka-app${navigationOpen ? " navigation-open" : ""}`}>
       <aside id="eureka-navigation" className="site-rail" aria-label="Eureka">
@@ -782,6 +952,18 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
+                    {/* Setup edits only: during a run, Reset is the way back. */}
+                    <span className="playback-action" title="Undo (Ctrl+Z)">
+                      <button aria-label="Undo" type="button" disabled={!history.canUndo || !historyAvailable} onClick={() => handleHistory("undo")}>
+                        <Undo2 size={14} />
+                      </button>
+                    </span>
+                    <span className="playback-action" title="Redo (Ctrl+Y)">
+                      <button aria-label="Redo" type="button" disabled={!history.canRedo || !historyAvailable} onClick={() => handleHistory("redo")}>
+                        <Redo2 size={14} />
+                      </button>
+                    </span>
+                    <span className="transport-divider" />
                     <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
                     <select
                       id="simulation-speed" name="speed"
@@ -835,7 +1017,7 @@ export function App() {
                 </div>
                 {/* The canvas takes all the height the playback bar and the measurement drawer leave. */}
                 <section className="canvas" aria-label="Scene viewport">
-                  <div className="canvas-page">
+                  <div ref={canvasPageRef} className="canvas-page" onPointerMove={(event) => { canvasPointerRef.current = { x: event.clientX, y: event.clientY }; }} onPointerLeave={() => { canvasPointerRef.current = null; }}>
                     <div className="canvas-heading">
                       <CanvasTools />
                     </div>
@@ -848,6 +1030,7 @@ export function App() {
                       onOperationResult={reportLabResult}
                       onPlacementRequested={handlePlacementRequested}
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested}
+                      onContextMenuRequested={setObjectMenu}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper. */}
                     {editableScene.bodies.length + editableScene.triggers.length === 0 && (
@@ -885,6 +1068,8 @@ export function App() {
             </div>
             <div className="drawer-resizer" role="separator" aria-orientation="horizontal" aria-label="Resize measurements" onPointerDown={(event) => startResize(event, null, true)} />
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
+            {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
+            {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>

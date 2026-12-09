@@ -248,6 +248,28 @@ function paintBall(g: Graphics, radius: number, pigment: BallPigment): void {
   g.arc(-radius * .03, -radius * .03, radius * .7, Math.PI * 1.04, Math.PI * 1.48).stroke({ color: 0xffdfae, width: 1.2, alpha: .7, cap: "round" });
 }
 
+// A grey wheel with a groove for the rope, a hub and spokes; the spokes turn with the body, so its spin shows.
+function paintPulley(g: Graphics, radius: number): void {
+  const metal = 0xd6d0c2;
+  if (radius < 5) {
+    g.circle(0, 0, radius).fill(metal).stroke({ color: sceneColors.ink, width: Math.min(.8, radius * .4) });
+    return;
+  }
+  g.ellipse(1, radius + 2, radius * 1.05, Math.max(1, radius * .22)).fill({ color: 0x7b6550, alpha: .06 });
+  g.circle(0, 0, radius).fill(metal);
+  g.circle(0, 0, radius * .78).fill({ color: 0xbfb8a8, alpha: .6 });
+  for (let index = 0; index < 3; index++) {
+    const angle = index * Math.PI / 3;
+    const x = Math.cos(angle) * radius * .78;
+    const y = Math.sin(angle) * radius * .78;
+    pencilLine(g, -x, -y, x, y, sceneColors.ink, 1.1, .7);
+  }
+  g.circle(0, 0, radius * .28).fill(metal);
+  pencilEllipse(g, 0, 0, radius * .28, radius * .28, sceneColors.ink, 1);
+  pencilEllipse(g, 0, 0, radius * .78, radius * .78, sceneColors.ink, 1);
+  pencilEllipse(g, 0, 0, radius, radius, sceneColors.ink, 1.3);
+}
+
 function paintGround(g: Graphics, width: number, height: number, visible?: PaintBounds): void {
   g.rect(-width / 2, -height / 2 + 3, width, height).fill({ color: 0x74654a, alpha: .04 });
   g.rect(-width / 2, -height / 2, width, height).fill({ color: 0x66bd7d, alpha: .95 });
@@ -286,12 +308,13 @@ function paintMovingBox(g: Graphics, width: number, height: number, pigment: Bal
   g.rect(-width / 2, -height / 2, width, height).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
 }
 
-export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT): void {
+export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT, pulley = false): void {
   g.clear();
   const shape = entity.shape;
   if (shape.kind === "circle") {
     const radius = shape.radiusMeters * pixelsPerMeter;
     if (entity.kind === "target") paintTarget(g, radius, targetPaint);
+    else if (pulley) paintPulley(g, radius);
     else paintBall(g, radius, pigment);
     return;
   }

@@ -5,16 +5,16 @@ import { notebookLabel } from "./sketchbook.js";
 import { ballPigment, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type PaintBounds } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 
-// ballIndex is this ball's place among the scene's balls; it picks the ball's colour.
-export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0) {
+// ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
+export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, pulley = false) {
   const pigment = ballPigment(ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
   const selection = new Graphics({ eventMode: "none" });
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
-  const name = entity.kind === "target" ? "Target zone" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
-  const color = objectColor(entity, ballIndex);
+  const name = entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
+  const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
   graphic.addChild(selection, geometry, caption);
   let paintKey = "";
@@ -52,7 +52,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0) 
     const selectionWash = selectionColor;
     if (key !== paintKey) {
       paintKey = key;
-      paintEntity(geometry, entity, scale, entered, visible, targetPaint, pigment);
+      paintEntity(geometry, entity, scale, entered, visible, targetPaint, pigment, pulley);
       selection.clear();
       if (selected && shape.kind === "circle") {
         const radius = shape.radiusMeters * scale + 8;

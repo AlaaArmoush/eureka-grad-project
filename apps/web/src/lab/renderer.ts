@@ -18,7 +18,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import type { FreeBodyForce } from "./mocks.js";
 import { freeBodyFor } from "./free-body.js";
@@ -60,6 +60,8 @@ const TRAIL_AFTER_CONTACT_SECONDS = 3;
 // Memory bound for very long runs: keep at most this many recorded ticks (one minute at 60 Hz).
 const MAXIMUM_TRAIL_SAMPLES = 3600;
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
+// A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
+const PULLEY_TRAIL_SECONDS = 1.5;
 // Also frees each child's drawing data and caption style.
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
@@ -89,6 +91,14 @@ interface PullState {
 }
 
 // Implemented by LabCanvas; the renderer only reports pointer positions.
+// A right-click on the canvas: the object under the pointer (null on empty paper), where to open the menu, and the point in metres.
+export interface ContextMenuRequest {
+  readonly entityId: string | null;
+  readonly clientX: number;
+  readonly clientY: number;
+  readonly positionMeters: Vector2;
+}
+
 export interface PullHandlers {
   // "notRunning" means the Move tool should move the starting position as before.
   start(bodyId: string, localAnchorMeters: Vector2, targetMeters: Vector2): "started" | "notRunning" | "rejected";
@@ -124,17 +134,22 @@ interface TrailPoint {
   readonly tick: number;
   readonly positionMeters: Vector2;
 }
-function visualKey(entity: Body | TargetTrigger, colourIndex: number): string {
+function visualKey(entity: Body | TargetTrigger, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.shape, entity.massKilograms, entity.material, colourIndex]
+    ? [entity.kind, entity.shape, entity.massKilograms, entity.material, colourIndex, pulley]
     : entity.kind === "static" ? [entity.kind, entity.shape, entity.material] : [entity.kind, entity.shape]);
 }
 
-function createRenderItem(entity: Body | TargetTrigger, pose: Body["pose"], colourIndex: number): RenderItem {
-  const visual = createEntityVisual(entity, colourIndex);
+// A ball pinned at its centre is drawn as a pulley, as the rope tool treats it.
+function isPulleyEntity(scene: SceneDefinition, entity: Body | TargetTrigger): boolean {
+  return entity.kind !== "target" && isPulley(scene, entity);
+}
+
+function createRenderItem(entity: Body | TargetTrigger, pose: Body["pose"], colourIndex: number, pulley: boolean): RenderItem {
+  const visual = createEntityVisual(entity, colourIndex, pulley);
   return {
     kind: entity.kind === "target" ? "target" : "body",
-    visualKey: visualKey(entity, colourIndex),
+    visualKey: visualKey(entity, colourIndex, pulley),
     graphic: visual.graphic,
     positionMeters: { ...pose.positionMeters },
     angleRadians: pose.angleRadians,
@@ -244,6 +259,7 @@ export function mountLabRenderer(
   onMoveRequested: (request: MoveEntityRequest) => boolean,
   onDeleteRequested: (entityId: string) => boolean,
   pullHandlers: PullHandlers,
+  onContextMenuRequested: (request: ContextMenuRequest) => void,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -402,6 +418,27 @@ export function mountLabRenderer(
     }
   }
 
+  // Right-click selects the object under the pointer and asks for its menu instead of the browser's.
+  function handleContextMenu(event: MouseEvent): void {
+    event.preventDefault();
+
+    if (!initialized || panState !== null || dragState !== null) {
+      return;
+    }
+
+    const bounds = application.canvas.getBoundingClientRect();
+    const point = { x: event.clientX - bounds.left, y: event.clientY - bounds.top };
+    // Pixi's own hit test, so a rotated box or a ring hidden under another object is found the same way a click finds it.
+    const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
+    const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
+
+    if (item !== undefined) {
+      labStore.getState().selectEntity(item.entityId);
+    }
+
+    onContextMenuRequested({ entityId: item?.entityId ?? null, clientX: event.clientX, clientY: event.clientY, positionMeters: screenToWorld(point, getViewport()) });
+  }
+
   function handleCanvasKey(event: KeyboardEvent): void {
     if (event.altKey || event.ctrlKey || event.metaKey || disposed) {
       return;
@@ -557,7 +594,20 @@ export function mountLabRenderer(
     trailScale = scale;
     trailGraphic.clear();
     const waitTicks = Math.round(TRAIL_AFTER_CONTACT_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
+    const pulleyTailTicks = Math.round(PULLEY_TRAIL_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
     const firstTick = firstKeptTick();
+    // Bodies tied by a rope that runs over a pulley or ends at one.
+    const onPulleyRope = new Set((currentScene.joints ?? []).flatMap((joint) => {
+      if (joint.kind !== "rope") {
+        return [];
+      }
+
+      const pulleyEnd = [joint.bodyAId, joint.bodyBId].some((id) => {
+        const body = currentScene.bodies.find((candidate) => candidate.id === id);
+        return body !== undefined && isPulley(currentScene, body);
+      });
+      return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
+    }));
 
     for (const ball of currentScene.bodies) {
       const points = trails.get(ball.id);
@@ -568,7 +618,8 @@ export function mountLabRenderer(
 
       // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
       const contactTick = runEvents.find((event) => event.kind === "groundContact" && event.bodyId === ball.id)?.tick;
-      const oldestTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
+      const erasedTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
+      const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
       const after = points.findIndex((point) => point.tick > oldestTick);
       const [first, ...rest] = points.slice(after === -1 ? points.length - 1 : Math.max(0, after - 1));
@@ -735,19 +786,7 @@ export function mountLabRenderer(
         const b = worldToScreen(bodyB.positionMeters, viewport);
 
         if (joint.pulley !== undefined) {
-          const pulleyItem = renderItems.get(joint.pulley.bodyId);
-          const pulleyBody = shownScene().bodies.find((body) => body.id === joint.pulley?.bodyId);
-          const radius = pulleyBody?.shape.kind === "circle" ? pulleyBody.shape.radiusMeters : undefined;
-          const path = pulleyItem === undefined || radius === undefined ? undefined : ropeOverPulley(pulleyItem.positionMeters, radius, joint.pulley.wrap, bodyA.positionMeters, bodyB.positionMeters);
-
-          if (pulleyItem !== undefined && radius !== undefined && path !== undefined) {
-            const centre = worldToScreen(pulleyItem.positionMeters, viewport);
-            const tangentA = worldToScreen(path.tangentA, viewport);
-            // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
-            jointGraphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
-              .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, joint.pulley.wrap === "counterclockwise")
-              .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
-          }
+          strokeRopeOverPulley(jointGraphic, bodyA.positionMeters, bodyB.positionMeters, joint.pulley.bodyId, joint.pulley.wrap, viewport);
           continue;
         }
 
@@ -773,9 +812,39 @@ export function mountLabRenderer(
         jointGraphic.moveTo(pivot.x, pivot.y).lineTo(centre.x, centre.y).stroke({ color: sceneColors.ink, width: 1.5, alpha: 0.6 });
       }
 
-      jointGraphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
-      jointGraphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
+      drawPinRing(jointGraphic, pivot);
     }
+  }
+
+  // A rope from A up to the pulley, round its rim and down to B; nothing when the pulley is gone or a point is inside it.
+  function strokeRopeOverPulley(graphic: Graphics, aMeters: Vector2, bMeters: Vector2, pulleyId: string, wrap: "clockwise" | "counterclockwise", viewport: ViewportTransform): void {
+    const pulleyItem = renderItems.get(pulleyId);
+    const pulleyBody = shownScene().bodies.find((body) => body.id === pulleyId);
+
+    if (pulleyItem === undefined || pulleyBody?.shape.kind !== "circle") {
+      return;
+    }
+
+    const radius = pulleyBody.shape.radiusMeters;
+    const path = ropeOverPulley(pulleyItem.positionMeters, radius, wrap, aMeters, bMeters);
+
+    if (path === undefined) {
+      return;
+    }
+
+    const a = worldToScreen(aMeters, viewport);
+    const b = worldToScreen(bMeters, viewport);
+    const centre = worldToScreen(pulleyItem.positionMeters, viewport);
+    const tangentA = worldToScreen(path.tangentA, viewport);
+    // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
+    graphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
+      .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, wrap === "counterclockwise")
+      .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+  }
+
+  function drawPinRing(graphic: Graphics, pivot: Vector2): void {
+    graphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
+    graphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
   }
 
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
@@ -902,6 +971,83 @@ export function mountLabRenderer(
     }
   }
 
+  // The object the Place tool would add, drawn faintly under the pointer before the click.
+  const placementPreview = new Container({ label: "placement-preview", alpha: 0.45, eventMode: "none" });
+  let previewPointerPixels: Vector2 | null = null;
+  let previewTool: LabEditorState["activeTool"] | null = null;
+  let previewVisual: ReturnType<typeof createEntityVisual> | null = null;
+  let previewAngle = 0;
+  // A pulley comes with a pin at its centre; the preview shows that ring too.
+  let previewPin: Graphics | null = null;
+
+  function redrawPlacementPreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
+    // Pins and ropes join bodies already in the scene, so there is no new object to show.
+    if (activeTool.kind !== "place" || activeTool.entityKind === "pin" || activeTool.entityKind === "rope" || previewPointerPixels === null || panState !== null) {
+      placementPreview.visible = false;
+      return;
+    }
+
+    // Build the visual once per armed tool, from the same placement the click will make.
+    if (activeTool !== previewTool) {
+      previewTool = activeTool;
+      const placed = placeEntityInScene(shownScene(), { ...activeTool, positionMeters: screenToWorld(previewPointerPixels, viewport) });
+      const entity = [...placed.scene.bodies, ...placed.scene.triggers].find((candidate) => candidate.id === placed.entityId);
+      placementPreview.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
+      // A new ball takes the next ball colour, as colourIndex will give it once placed.
+      previewVisual = entity === undefined ? null : createEntityVisual(entity, ballColours.size, isPulleyEntity(placed.scene, entity));
+      previewAngle = entity?.pose.angleRadians ?? 0;
+      const pinned = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) ?? false;
+      previewPin = pinned ? new Graphics() : null;
+
+      if (previewVisual !== null) {
+        placementPreview.addChild(previewVisual.graphic);
+      }
+      if (previewPin !== null) {
+        placementPreview.addChild(previewPin);
+      }
+    }
+
+    placementPreview.visible = previewVisual !== null;
+    previewVisual?.update(viewport.pixelsPerMeter, previewAngle, false, false, false, previewPointerPixels, viewport.widthPixels, viewport.heightPixels, false);
+
+    if (previewPin !== null) {
+      drawPinRing(previewPin.clear(), previewPointerPixels);
+    }
+  }
+
+  // After the rope's first click, a faint rope from that body (over the chosen pulley) to the pointer.
+  const ropePreview = new Graphics({ label: "rope-preview", alpha: 0.45, eventMode: "none" });
+
+  function redrawRopePreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
+    ropePreview.clear();
+
+    if (activeTool.kind !== "place" || activeTool.entityKind !== "rope" || activeTool.firstBodyId === null || previewPointerPixels === null || panState !== null) {
+      return;
+    }
+
+    const bodyA = renderItems.get(activeTool.firstBodyId);
+
+    if (bodyA === undefined) {
+      return;
+    }
+
+    if (activeTool.pulleyId !== null) {
+      // The same wrap rule the placement uses: clockwise when A is left of the pulley.
+      const pulleyX = renderItems.get(activeTool.pulleyId)?.positionMeters.x ?? 0;
+      const wrap = bodyA.positionMeters.x < pulleyX ? "clockwise" : "counterclockwise";
+      strokeRopeOverPulley(ropePreview, bodyA.positionMeters, screenToWorld(previewPointerPixels, viewport), activeTool.pulleyId, wrap, viewport);
+      return;
+    }
+
+    const a = worldToScreen(bodyA.positionMeters, viewport);
+    ropePreview.moveTo(a.x, a.y).lineTo(previewPointerPixels.x, previewPointerPixels.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
+  }
+
+  function hidePlacementPreview(): void {
+    previewPointerPixels = null;
+    requestRender();
+  }
+
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
     { graphic: trailGraphic, draw: redrawTrails },
@@ -910,6 +1056,8 @@ export function mountLabRenderer(
     { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];
   const arrowOverlays: readonly Overlay[] = [
+    { graphic: placementPreview, draw: redrawPlacementPreview },
+    { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
@@ -1403,13 +1551,14 @@ export function mountLabRenderer(
     for (const entity of entities) {
       const existing = renderItems.get(entity.id);
       const colour = entity.kind === "dynamic" ? colourIndex(entity.id) : 0;
+      const pulley = isPulleyEntity(shownScene(), entity);
       const pose = shownPose(entity);
 
       if (pose === undefined) {
         throw new Error(`Snapshot omitted scene body "${entity.id}".`);
       }
 
-      if (existing !== undefined && existing.visualKey === visualKey(entity, colour)) {
+      if (existing !== undefined && existing.visualKey === visualKey(entity, colour, pulley)) {
         existing.positionMeters = { ...pose.positionMeters };
         existing.angleRadians = pose.angleRadians;
         continue;
@@ -1419,7 +1568,7 @@ export function mountLabRenderer(
         removeItem(existing);
       }
 
-      addItem(createRenderItem(entity, pose, colour));
+      addItem(createRenderItem(entity, pose, colour, pulley));
     }
 
     raiseSelected();
@@ -1626,6 +1775,11 @@ export function mountLabRenderer(
       event.stopImmediatePropagation();
     });
     application.stage.on("globalpointermove", (event) => {
+      if (labStore.getState().activeTool.kind === "place") {
+        previewPointerPixels = { x: event.global.x, y: event.global.y };
+        requestRender();
+      }
+
       if (panState === null || panState.pointerId !== event.pointerId) {
         return;
       }
@@ -1654,6 +1808,8 @@ export function mountLabRenderer(
     host.addEventListener("mousedown", preventMiddleMouseDefault);
     host.addEventListener("auxclick", preventMiddleMouseDefault);
     host.addEventListener("keydown", handleCanvasKey);
+    host.addEventListener("pointerleave", hidePlacementPreview);
+    host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
       if (state.cameraFitRequest !== previousState.cameraFitRequest) {
@@ -1721,6 +1877,8 @@ export function mountLabRenderer(
     host.removeEventListener("mousedown", preventMiddleMouseDefault);
     host.removeEventListener("auxclick", preventMiddleMouseDefault);
     host.removeEventListener("keydown", handleCanvasKey);
+    host.removeEventListener("pointerleave", hidePlacementPreview);
+    host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
     stopPan();
     dragState = null;
