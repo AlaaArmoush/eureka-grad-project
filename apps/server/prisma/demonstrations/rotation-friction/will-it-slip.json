@@ -1,0 +1,184 @@
+{
+  "schemaVersion": 1,
+  "id": "will-it-slip",
+  "revision": 1,
+  "topic": "rotationFriction",
+  "order": 2,
+  "title": "Will it slip?",
+  "question": "How rough must a slope be to hold a block?",
+  "summary": "A 1 kg block is set down at rest on a 30° slope. Only the static friction coefficient μs of the block and the slope changes; sliding friction stays μk = 0.2.",
+  "prediction": {
+    "prompt": "With the starting setups (A: μs = 0.5, B: μs = 0.7), which block slides down the slope?",
+    "choices": [
+      "Only A (μs = 0.5)",
+      "Only B (μs = 0.7)",
+      "Both slide",
+      "Neither slides"
+    ],
+    "answerIndex": 0,
+    "reason": "A block at rest slips when the slope is steeper than its friction angle: tan θ > μs. Here tan 30° ≈ 0.577. With μs = 0.5 friction can give at most μs·mg cos θ ≈ 4.25 N, less than the 4.91 N pull down the slope, so A slides (a = g(sin θ − μk cos θ) ≈ 3.21 m/s²). With μs = 0.7 friction can give up to 5.95 N, so it supplies just the 4.91 N needed and B stays put."
+  },
+  "scenarioReference": "T03-F 2 (block on an incline)",
+  "primary": {
+    "key": "grip",
+    "label": "Static friction μs",
+    "options": [
+      {
+        "value": "0.4",
+        "label": "0.4"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5"
+      },
+      {
+        "value": "0.6",
+        "label": "0.6"
+      },
+      {
+        "value": "0.7",
+        "label": "0.7"
+      }
+    ]
+  },
+  "reference": "0.5",
+  "comparison": "0.7",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "will-it-slip-us{grip}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 6.348076211353316,
+            "y": 4.183012701892219
+          },
+          "angleRadians": 0.5235987755982988
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "slope",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 8,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 4,
+            "y": 2.25
+          },
+          "angleRadians": 0.5235987755982988
+        }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.25
+          },
+          "angleRadians": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "grip",
+      "path": "bodies.0.material.staticFrictionCoefficient",
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "grip",
+      "path": "bodies.1.material.staticFrictionCoefficient",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 4.5
+    },
+    "marginsMeters": {
+      "left": 0.5,
+      "right": 0.5,
+      "bottom": 0.5,
+      "top": 1
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 1.5,
+    "layout": "sideBySide"
+  }
+}

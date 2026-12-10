@@ -1,0 +1,158 @@
+{
+  "schemaVersion": 1,
+  "id": "rougher-floor",
+  "revision": 1,
+  "topic": "rotationFriction",
+  "order": 3,
+  "scene": {
+    "schemaVersion": 1,
+    "id": "rougher-floor-uk{rough}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0.25
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 5,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.25
+          },
+          "angleRadians": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "title": "Rougher floor",
+  "question": "How much shorter does a block slide on a rougher floor?",
+  "summary": "A 1 kg block is launched at 5 m/s along level ground and slides to a stop. Only the sliding friction coefficient μk of the block and the floor changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: μk = 0.2, B: μk = 0.4), how far does B slide compared with A?",
+    "choices": [
+      "Half as far",
+      "A little less far",
+      "A quarter as far",
+      "The same distance"
+    ],
+    "answerIndex": 0,
+    "reason": "Sliding friction μk·mg is the only sideways force, so the block slows at a = μk·g and stops after d = v²/(2μk·g). Doubling μk doubles the slowing, so the distance halves: 6.37 m for μk = 0.2 and 3.19 m for μk = 0.4. The mass cancels again."
+  },
+  "scenarioReference": "T03 formulas (sliding friction)",
+  "primary": {
+    "key": "rough",
+    "label": "Sliding friction μk",
+    "options": [
+      {
+        "value": "0.2",
+        "label": "0.2"
+      },
+      {
+        "value": "0.3",
+        "label": "0.3"
+      },
+      {
+        "value": "0.4",
+        "label": "0.4"
+      }
+    ]
+  },
+  "reference": "0.2",
+  "comparison": "0.4",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "bindings": [
+    {
+      "setting": "rough",
+      "path": "bodies.0.material.kineticFrictionCoefficient",
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "rough",
+      "path": "bodies.1.material.kineticFrictionCoefficient",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 1
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1,
+      "bottom": 0.5,
+      "top": 1
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 3
+  }
+}

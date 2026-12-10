@@ -720,6 +720,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-tick { fill: var(--text-3); font: 500 15px var(--font-sans); }
 .preview-ground { fill: #ddd8c6; stroke: #8f8a6d; stroke-width: 1.5; }
 .preview-solid { fill: #d6ddd5; stroke: #6f8078; stroke-width: 1.5; }
+.preview-rope { stroke: #4b5a54; stroke-width: 1.5; }
+.preview-pin { fill: none; stroke: #4b5a54; stroke-width: 1.5; }
 .preview-ball { fill: var(--series); stroke: #fff; stroke-width: 2; }
 .preview-trail { fill: none; stroke: var(--series); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
 .preview-trail.is-wide { stroke-width: 9; opacity: .35; }
@@ -737,7 +739,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-landing .preview-apex-label { font: 500 13.5px var(--font-sans); }
 .preview-landing text { fill: var(--series); font: 600 15px var(--font-sans); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 @keyframes reveal-landing { to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .preview-landing { animation: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .demo-preview:not([data-requested]) .preview-landing { animation: none; opacity: 1; } }
 
 /* The setup bar under the picture: each setup's control, then the settings both share. */
 .setup-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; overflow: hidden; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-0); }
@@ -910,6 +912,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-grid { stroke: #26322d; }
 [data-theme="dark"] .preview-ground { fill: #3a3627; stroke: #7d7759; }
 [data-theme="dark"] .preview-solid { fill: #2c3833; stroke: #6a7d74; }
+[data-theme="dark"] .preview-rope, [data-theme="dark"] .preview-pin { stroke: #b9c7bf; }
 [data-theme="dark"] .collision-diagram { border-color: #3d4c46; filter: brightness(.86); }
 [data-theme="dark"] .diagram-push { stroke: #20302c; }
 [data-theme="dark"] .diagram-point { fill: #20302c; }

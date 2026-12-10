@@ -1,0 +1,173 @@
+{
+  "schemaVersion": 1,
+  "id": "heavy-or-light-slope",
+  "revision": 2,
+  "topic": "rotationFriction",
+  "order": 1,
+  "title": "Heavy or light on a slope",
+  "question": "Does a heavier block slide down a slope faster?",
+  "summary": "A block starts at rest on a 30° slope and slides down against sliding friction (μk = 0.2). Only the block's mass changes.",
+  "prediction": {
+    "prompt": "After 1.5 s, which block has slid farther down the slope, the 1 kg or the 5 kg block?",
+    "choices": [
+      "The 5 kg block",
+      "The 1 kg block",
+      "Both the same distance"
+    ],
+    "answerIndex": 2,
+    "reason": "Gravity along the slope (mg sin θ) and sliding friction (μk·mg cos θ) both grow with the mass, so a = g(sin θ − μk cos θ) ≈ 3.21 m/s² for any mass, just as a heavy and a light ball fly the same path. After 1.5 s both have slid ½at² ≈ 3.61 m."
+  },
+  "scenarioReference": "T03-F 2 (block on an incline)",
+  "primary": {
+    "key": "mass",
+    "label": "Block mass",
+    "options": [
+      {
+        "value": "1",
+        "label": "1 kg"
+      },
+      {
+        "value": "2",
+        "label": "2 kg"
+      },
+      {
+        "value": "5",
+        "label": "5 kg"
+      }
+    ]
+  },
+  "reference": "1",
+  "comparison": "5",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "heavy-or-light-slope-m{mass}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 6.348076211353316,
+            "y": 4.183012701892219
+          },
+          "angleRadians": 0.5235987755982988
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "slope",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 8,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 4,
+            "y": 2.25
+          },
+          "angleRadians": 0.5235987755982988
+        }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.25
+          },
+          "angleRadians": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    {
+      "setting": "mass",
+      "path": "bodies.0.massKilograms",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 4.5
+    },
+    "marginsMeters": {
+      "left": 0.5,
+      "right": 0.5,
+      "bottom": 0.5,
+      "top": 1
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 1.5,
+    "layout": "sideBySide"
+  }
+}

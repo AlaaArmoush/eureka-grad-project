@@ -18,10 +18,9 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
-import type { FreeBodyForce } from "./mocks.js";
-import { freeBodyFor } from "./free-body.js";
+import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -44,6 +43,8 @@ export const VELOCITY_ARROW_SCALE = {
 // Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
 // so lengths compare within one body at any mass or zoom, and the labels give the sizes.
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
+// Space between an arrow's tip (or the body's edge) and its label.
+const LABEL_GAP_PIXELS = 4;
 
 // The symbol written at the tip of each free-body arrow.
 const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
@@ -296,7 +297,7 @@ export function mountLabRenderer(
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const velocityGraphic = new Graphics({ label: "selected-projectile-velocity" });
   const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
-  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic, velocityLabel] });
+  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic] });
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
@@ -313,7 +314,11 @@ export function mountLabRenderer(
     friction: notebookLabel("", sceneColors.friction, 14),
     tension: notebookLabel("", sceneColors.tension, 14),
   };
-  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, ...Object.values(forceLabels)] });
+  // Paper patches behind the force and velocity labels. They and the labels sit in the top layer, so an arrow
+  // that crosses a label passes behind its text.
+  const forcePatches = new Graphics();
+  const velocityPatch = new Graphics();
+  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
   let panState: PanState | null = null;
@@ -508,8 +513,11 @@ export function mountLabRenderer(
     return previewScene !== null || entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
+  // Only a free ball flies as a projectile: one held by a pin or rope (a pulley, a pendulum) has no ideal flight.
   function getSelectedProjectile(selectedEntityId: string | null) {
-    return shownScene().bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
+    const scene = shownScene();
+    const tied = (scene.joints ?? []).some((joint) => selectedEntityId !== null && jointBodyIds(joint).includes(selectedEntityId));
+    return tied ? undefined : scene.bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
   }
 
   // Ideal flight from the starting conditions, up to the formula landing time.
@@ -698,12 +706,13 @@ export function mountLabRenderer(
 
   function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
     velocityGraphic.clear();
+    velocityPatch.clear();
     velocityLabel.visible = false;
     const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
-      showLabel(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.tip);
+      showLabelPastTip(velocityLabel, `v ${arrow.speed.toFixed(2)} m/s`, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport), velocityPatch);
     }
   }
 
@@ -850,6 +859,7 @@ export function mountLabRenderer(
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
     forceGraphic.clear();
+    forcePatches.clear();
 
     for (const label of Object.values(forceLabels)) {
       label.visible = false;
@@ -864,6 +874,7 @@ export function mountLabRenderer(
 
     const centre = worldToScreen(item.positionMeters, viewport);
     const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
+    const bodyReach = bodyReachPixels(body.id, viewport);
 
     const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
     const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
@@ -882,7 +893,7 @@ export function mountLabRenderer(
         y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
-      showLabel(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, tip, force.forceNewtons.y < 0);
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches);
     }
   }
 
@@ -917,6 +928,33 @@ export function mountLabRenderer(
     label.text = text;
     label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
     label.visible = true;
+  }
+
+  // How far a body reaches from its centre, in pixels: its radius, or half a box's diagonal.
+  function bodyReachPixels(entityId: string | null, viewport: ViewportTransform): number {
+    const shape = shownScene().bodies.find((body) => body.id === entityId)?.shape;
+
+    if (shape === undefined) {
+      return 0;
+    }
+
+    const reachMeters = shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    return reachMeters * viewport.pixelsPerMeter;
+  }
+
+  // Puts a label just past an arrow's tip, in the arrow's direction and outside the body, so labels of
+  // arrows pointing different ways fan out instead of piling up on a small body.
+  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics): void {
+    const length = Math.hypot(tip.x - start.x, tip.y - start.y);
+    const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
+    label.text = text;
+    label.anchor.set(0.5);
+    // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
+    const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
+    const distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
+    label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
+    label.visible = true;
+    patch.roundRect(label.x - label.width / 2 - 3, label.y - label.height / 2, label.width + 6, label.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
   }
 
   function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact }: LabEditorState): void {

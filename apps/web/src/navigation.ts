@@ -1,7 +1,7 @@
 export type WorkspacePage = "laboratory" | "curriculum" | TopicPage | "challenges";
 
 // Each Curriculum topic has its own page, named by its demonstrations' topic.
-export const TOPIC_TITLES = { projectiles: "Projectiles", collisions: "Collisions" } as const;
+export const TOPIC_TITLES = { projectiles: "Projectiles", collisions: "Collisions", rotationFriction: "Rotation and friction" } as const;
 export type TopicPage = keyof typeof TOPIC_TITLES;
 export const isTopicPage = (page: string): page is TopicPage => Object.hasOwn(TOPIC_TITLES, page);
 
@@ -10,6 +10,7 @@ const pageHashes: Readonly<Record<WorkspacePage, string>> = {
   curriculum: "#/curriculum",
   projectiles: "#/curriculum/projectiles",
   collisions: "#/curriculum/collisions",
+  rotationFriction: "#/curriculum/rotation-friction",
   challenges: "#/challenges"
 };
 
@@ -27,6 +28,7 @@ export function createWorkspaceNavigation(browser: NavigationBrowser) {
     const hash = browser.location.hash.replace(/\/$/, "");
     if (hash === pageHashes.projectiles) return "projectiles";
     if (hash === pageHashes.collisions) return "collisions";
+    if (hash === pageHashes.rotationFriction) return "rotationFriction";
     if (hash === pageHashes.challenges) return "challenges";
     if (hash === pageHashes.curriculum) return "curriculum";
     return "laboratory";

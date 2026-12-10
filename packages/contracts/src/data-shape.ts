@@ -75,6 +75,27 @@ export const SCENE = record({
     }),
   })),
   triggers: listOf(record({ id: TEXT, kind: exactly("target"), shape: record({ kind: exactly("circle"), radiusMeters: NUMBER }), pose: POSE })),
+  sinusoidalForces: optional(listOf(record({
+    forceVersion: exactly(1),
+    id: TEXT,
+    bodyId: TEXT,
+    amplitudeNewtons: VECTOR,
+    applicationOffsetMeters: optional(VECTOR),
+    angularFrequencyRadiansPerSecond: NUMBER,
+    startTimeSeconds: NUMBER,
+    endTimeSeconds: NUMBER,
+  }))),
+  joints: optional(listOf(variants("kind", {
+    pin: record({ kind: exactly("pin"), id: TEXT, bodyId: TEXT, anchorMeters: VECTOR }),
+    rope: record({
+      kind: exactly("rope"),
+      id: TEXT,
+      bodyAId: TEXT,
+      bodyBId: TEXT,
+      lengthMeters: NUMBER,
+      pulley: optional(record({ bodyId: TEXT, wrap: oneOf("clockwise", "counterclockwise") })),
+    }),
+  }))),
 });
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

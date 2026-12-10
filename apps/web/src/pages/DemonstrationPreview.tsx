@@ -1,4 +1,5 @@
-import type { Body, SceneDefinition } from "@eureka/contracts";
+import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
+import { ropeOverPulley } from "../lab/authoring.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 
@@ -126,6 +127,58 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   );
 }
 
+// A pin as a small ring at its anchor; a rope as straight pieces from body A to body B, over the top of its pulley,
+// moving with the paths the run recorded for both ends.
+function PreviewJoint({ joint, setup, toX, toY, run }: {
+  readonly joint: Joint;
+  readonly setup: PreviewSetup;
+  toX(x: number): number;
+  toY(y: number): number;
+  // The timing of the rope's first body; missing before a run.
+  readonly run: { readonly duration: number; readonly animate: boolean } | undefined;
+}) {
+  if (joint.kind === "pin") {
+    return <circle className="preview-pin" cx={toX(joint.anchorMeters.x)} cy={toY(joint.anchorMeters.y)} r={3} />;
+  }
+
+  const startA = setup.scene.bodies.find((body) => body.id === joint.bodyAId)?.pose.positionMeters;
+  const startB = setup.scene.bodies.find((body) => body.id === joint.bodyBId)?.pose.positionMeters;
+  const pulley = setup.scene.bodies.find((body) => body.id === joint.pulley?.bodyId);
+
+  if (startA === undefined || startB === undefined) {
+    return null;
+  }
+
+  const trailA = setup.balls?.find((ball) => ball.id === joint.bodyAId)?.trail ?? [];
+  const trailB = setup.balls?.find((ball) => ball.id === joint.bodyBId)?.trail ?? [];
+  // Each frame's straight pieces: A to B, or A to the pulley and the pulley to B.
+  const frames = Array.from({ length: Math.max(trailA.length, trailB.length, 1) }, (_, index): Vector2[][] => {
+    const a = trailA[Math.min(index, trailA.length - 1)] ?? startA;
+    const b = trailB[Math.min(index, trailB.length - 1)] ?? startB;
+
+    if (joint.pulley === undefined || pulley?.shape.kind !== "circle") {
+      return [[a, b]];
+    }
+
+    const path = ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, joint.pulley.wrap, a, b);
+    return path === undefined ? [[a, b], [a, b]] : [[a, path.tangentA], [path.tangentB, b]];
+  });
+  const shown = run === undefined || run.animate ? frames[0] : frames[frames.length - 1];
+  const pixel = (point: Vector2 | undefined, attribute: "x1" | "y1" | "x2" | "y2"): number => attribute.startsWith("x") ? toX(point?.x ?? 0) : toY(point?.y ?? 0);
+
+  return (
+    <g>
+      {shown?.map((piece, index) => (
+        <line key={index} className="preview-rope" x1={pixel(piece[0], "x1")} y1={pixel(piece[0], "y1")} x2={pixel(piece[1], "x2")} y2={pixel(piece[1], "y2")}>
+          {run?.animate === true && (["x1", "y1", "x2", "y2"] as const).map((attribute) => (
+            <animate key={attribute} attributeName={attribute} values={frames.map((frame) => pixel(frame[index]?.[attribute.endsWith("1") ? 0 : 1], attribute).toFixed(1)).join(";")} dur={`${run.duration}s`} fill="freeze" />
+          ))}
+        </line>
+      ))}
+    </g>
+  );
+}
+
 // Whether the viewer asked for less motion; false when rendered on a server.
 function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -133,8 +186,9 @@ function prefersReducedMotion(): boolean {
 
 // One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
 // with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
-function PreviewPicture({ setups, view, label, runId, width, still = false }: {
+function PreviewPicture({ setups, view, label, runId, width, still = false, requested = false }: {
   readonly still?: boolean;
+  readonly requested?: boolean;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string | undefined;
@@ -151,7 +205,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
   const toY = (y: number): number => (yMax - y) * scale;
   const step = gridStep(shown.widthMeters, width);
   const firstScene = setups[0]?.scene;
-  const reducedMotion = prefersReducedMotion();
+  const reducedMotion = !requested && prefersReducedMotion();
   // Each run ball's path in picture pixels. The engine records one position per tick, so evenly spaced animation values keep real time.
   const motions = new Map(setups.flatMap((setup) => (setup.balls ?? []).filter((ball) => ball.trail.length > 1).map((ball) => [`${setup.key}-${ball.id}`, {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
@@ -169,7 +223,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
 
   return (
     // A new run gets a new picture, so its animations start from the beginning of the new picture's own timeline.
-    <svg key={runId} className="demo-preview" viewBox={`0 0 ${width} ${height}`} role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined ? true : undefined} preserveAspectRatio="xMidYMid meet">
+    <svg key={runId} className="demo-preview" data-requested={requested ? "" : undefined} viewBox={`0 0 ${width} ${height}`} role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined ? true : undefined} preserveAspectRatio="xMidYMid meet">
       <rect className="preview-sky" width={width} height={height} />
       {verticalLines.map((x) => (
         <line key={`x${x}`} className="preview-grid" x1={toX(x)} x2={toX(x)} y1={0} y2={height} />
@@ -221,6 +275,9 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
         );
       }))}
       {/* Launched objects last, on top of the paths: waiting at their start before a run, travelling their engine path after it. */}
+      {setups.map((setup) => (setup.scene.joints ?? []).map((joint) => (
+        <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={motions.get(`${setup.key}-${joint.kind === "rope" ? joint.bodyAId : joint.bodyId}`)} />
+      )))}
       {[...setups].reverse().map((setup) => setup.scene.bodies.filter((body) => body.kind === "dynamic").map((body) => (
         <PreviewObject key={`${setup.key}-${body.id}`} body={body} setupKey={setup.key} scale={scale} toX={toX} toY={toY} motion={motions.get(`${setup.key}-${body.id}`)} />
       )))}
@@ -288,9 +345,11 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
 
 
 // The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
-export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false }: {
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false, requested = false }: {
   // Draws the finished run without playing it.
   readonly still?: boolean | undefined;
+  // The viewer pressed Run, so the run plays even when the system asks for reduced motion: here the motion is the lesson.
+  readonly requested?: boolean | undefined;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string;
@@ -299,7 +358,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
   readonly layout?: "overlay" | "sideBySide" | undefined;
 }) {
   if (layout === "overlay") {
-    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} />;
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} requested={requested} />;
   }
 
   return (
@@ -307,7 +366,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
       {setups.map((setup) => (
         <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
           <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
-          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} />
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} requested={requested} />
         </div>
       ))}
     </div>

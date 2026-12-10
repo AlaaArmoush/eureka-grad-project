@@ -1,0 +1,255 @@
+{
+  "schemaVersion": 1,
+  "id": "heavy-pulley",
+  "revision": 1,
+  "topic": "rotationFriction",
+  "order": 6,
+  "title": "Heavy pulley",
+  "question": "Does the mass of a pulley change how fast things move?",
+  "summary": "A 1 kg hanging box pulls a 1 kg block up a 30° slope (μk = 0.2) with a rope over a pulley of radius 0.1 m. Only the pulley's mass changes; it is a solid disk, so I = ½mR².",
+  "prediction": {
+    "prompt": "With the starting setups (A: 0.1 kg pulley, B: 4 kg pulley), how does B's block move compared with A's?",
+    "choices": [
+      "The same: the pulley only redirects the rope",
+      "Slower: the heavy pulley must be spun up too",
+      "Faster: a heavy pulley pulls harder"
+    ],
+    "answerIndex": 1,
+    "reason": "The hanging weight must speed up both boxes and also spin the pulley: a = [m₂g − m₁g sin θ − μk·m₁g cos θ]/[m₁ + m₂ + I/R²] ≈ 3.21 N/(2 kg + ½m). With a 0.1 kg pulley a ≈ 1.56 m/s²; with 4 kg only 0.80 m/s². A turning pulley needs a torque, so the two rope sides pull differently: with the 4 kg pulley about 7.41 N on the slope side and 9.01 N on the hanging side. Open it in the lab to read both tensions."
+  },
+  "scenarioReference": "T03-F 4 (massive pulley)",
+  "primary": {
+    "key": "pulley",
+    "label": "Pulley mass",
+    "options": [
+      {
+        "value": "0.1",
+        "label": "0.1 kg"
+      },
+      {
+        "value": "1",
+        "label": "1 kg"
+      },
+      {
+        "value": "4",
+        "label": "4 kg"
+      }
+    ]
+  },
+  "reference": "0.1",
+  "comparison": "4",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "heavy-pulley-m{pulley}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.25,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 2.883974596215561,
+            "y": 2.183012701892219
+          },
+          "angleRadians": 0.5235987755982988
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "hanging",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 7.883716857408417,
+            "y": 2.8964101615137743
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "pulley",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.1
+        },
+        "massKilograms": 0.1,
+        "momentOfInertiaKilogramMetersSquared": 0.0005,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 7.783716857408417,
+            "y": 4.896410161513774
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "slope",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 8,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.25,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 4,
+            "y": 2.25
+          },
+          "angleRadians": 0.5235987755982988
+        }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.25
+          },
+          "angleRadians": 0
+        }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "pin",
+        "id": "axle",
+        "bodyId": "pulley",
+        "anchorMeters": {
+          "x": 7.783716857408417,
+          "y": 4.896410161513774
+        }
+      },
+      {
+        "kind": "rope",
+        "id": "rope",
+        "bodyAId": "block",
+        "bodyBId": "hanging",
+        "lengthMeters": 7.8094395102393195,
+        "pulley": {
+          "bodyId": "pulley",
+          "wrap": "clockwise"
+        }
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "pulley",
+      "path": "bodies.2.massKilograms",
+      "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "pulley",
+      "path": "bodies.2.momentOfInertiaKilogramMetersSquared",
+      "scale": 0.005,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8.5,
+      "heightMeters": 5.5
+    },
+    "marginsMeters": {
+      "left": 0.5,
+      "right": 0.5,
+      "bottom": 0.5,
+      "top": 0.5
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 1.5,
+    "layout": "sideBySide"
+  }
+}
