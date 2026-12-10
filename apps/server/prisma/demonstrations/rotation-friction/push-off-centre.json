@@ -1,0 +1,147 @@
+{
+  "schemaVersion": 1,
+  "id": "push-off-centre",
+  "revision": 1,
+  "topic": "rotationFriction",
+  "order": 4,
+  "scene": {
+    "schemaVersion": 1,
+    "id": "push-off-centre-r{offset}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": 0
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "box",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1,
+          "heightMeters": 1
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": 0
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      }
+    ],
+    "triggers": [],
+    "sinusoidalForces": [
+      {
+        "forceVersion": 1,
+        "id": "push",
+        "bodyId": "box",
+        "amplitudeNewtons": {
+          "x": 2,
+          "y": 0
+        },
+        "applicationOffsetMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angularFrequencyRadiansPerSecond": 0,
+        "startTimeSeconds": 0,
+        "endTimeSeconds": 2
+      }
+    ]
+  },
+  "title": "Push off-centre",
+  "question": "Does a push away from the centre move a body less?",
+  "summary": "In zero gravity a 1 kg, 1 m square box is pushed to the right with a steady 2 N for 2 s, then drifts. Only where the push acts changes: at the centre, or above it.",
+  "prediction": {
+    "prompt": "With the starting setups (A: pushed at its centre, B: pushed 0.5 m above its centre), whose centre is moving faster when the push ends?",
+    "choices": [
+      "A, because part of B's push goes into spinning",
+      "B, because the push also turns it",
+      "Both centres move at the same speed"
+    ],
+    "answerIndex": 2,
+    "reason": "The centre obeys F = ma wherever the force acts: a = 2 N / 1 kg = 2 m/s², so both reach 4 m/s after 2 s. The off-centre push also gives a torque τ = r × F = 0.5 m × 2 N = 1 N·m, and with I = m(w² + h²)/12 ≈ 0.167 kg·m² that is α = τ/I = 6 rad/s², so B also spins at 12 rad/s. The spin energy is extra work: B's push point moves farther than its centre."
+  },
+  "scenarioReference": "T03-F 1 (torque on a disk)",
+  "primary": {
+    "key": "offset",
+    "label": "Push point above centre",
+    "options": [
+      {
+        "value": "0",
+        "label": "0 m (centre)"
+      },
+      {
+        "value": "0.25",
+        "label": "0.25 m"
+      },
+      {
+        "value": "0.5",
+        "label": "0.5 m (edge)"
+      }
+    ]
+  },
+  "reference": "0",
+  "comparison": "0.5",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "bindings": [
+    {
+      "setting": "offset",
+      "path": "sinusoidalForces.0.applicationOffsetMeters.y",
+      "scale": 1,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 1,
+      "right": 1.5,
+      "bottom": 2,
+      "top": 2
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 3,
+    "layout": "sideBySide"
+  }
+}

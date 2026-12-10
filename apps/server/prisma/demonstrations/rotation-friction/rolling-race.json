@@ -1,0 +1,224 @@
+{
+  "schemaVersion": 1,
+  "id": "rolling-race",
+  "revision": 1,
+  "topic": "rotationFriction",
+  "order": 5,
+  "scene": {
+    "schemaVersion": 1,
+    "id": "rolling-race-b{shape}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "circle",
+          "radiusMeters": 0.5
+        },
+        "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 6.223076211353316,
+            "y": 4.399519052838329
+          },
+          "angleRadians": 0
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 0.5,
+          "heightMeters": 0.5
+        },
+        "massKilograms": 1,
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0,
+          "kineticFrictionCoefficient": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 6.348076211353316,
+            "y": 7.18301270189222
+          },
+          "angleRadians": 0.5235987755982988
+        },
+        "velocity": {
+          "linearMetersPerSecond": {
+            "x": 0,
+            "y": 0
+          },
+          "angularRadiansPerSecond": 0
+        }
+      },
+      {
+        "id": "lower-slope",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 8,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 4,
+            "y": 2.25
+          },
+          "angleRadians": 0.5235987755982988
+        }
+      },
+      {
+        "id": "upper-slope",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 8,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0,
+          "kineticFrictionCoefficient": 0
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 4,
+            "y": 5.25
+          },
+          "angleRadians": 0.5235987755982988
+        }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": {
+          "kind": "box",
+          "widthMeters": 1200,
+          "heightMeters": 0.5
+        },
+        "material": {
+          "restitution": 0,
+          "staticFrictionCoefficient": 0.5,
+          "kineticFrictionCoefficient": 0.2
+        },
+        "pose": {
+          "positionMeters": {
+            "x": 0,
+            "y": -0.25
+          },
+          "angleRadians": 0
+        }
+      }
+    ],
+    "triggers": []
+  },
+  "title": "Rolling race",
+  "question": "Which wins a race down a slope: a block, a sphere or a hollow cylinder?",
+  "summary": "On a 30° slope a 1 kg, 0.5 m radius ball rolls from rest while, on the slope above, a 1 kg block slides with no friction. Only the ball's shape, and so its moment of inertia I = β·mR², changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: solid sphere, B: hollow cylinder), what is the order down the slope after 1.5 s?",
+    "choices": [
+      "Block first, then the sphere, then the hollow cylinder",
+      "Block first; the sphere and the hollow cylinder tie",
+      "All three tie, since they have the same mass",
+      "The hollow cylinder first, then the sphere, then the block"
+    ],
+    "answerIndex": 0,
+    "reason": "The frictionless block does not spin, so all of gravity's pull goes into a = g sin θ ≈ 4.91 m/s². A rolling ball must also spin up: a = g sin θ/(1 + β), so 3.50 m/s² for a solid sphere (β = 0.4) and 2.45 m/s² for a hollow cylinder (β = 1), whose mass sits far from the axle. After 1.5 s: 5.52 m, 3.94 m and 2.76 m. Mass and radius cancel; only the shape factor β matters."
+  },
+  "scenarioReference": "T03-F 3 (rolling down an incline)",
+  "primary": {
+    "key": "shape",
+    "label": "Ball shape",
+    "options": [
+      {
+        "value": "0.4",
+        "label": "Solid sphere (⅖mR²)"
+      },
+      {
+        "value": "0.5",
+        "label": "Solid disk (½mR²)"
+      },
+      {
+        "value": "1",
+        "label": "Hollow cylinder (mR²)"
+      }
+    ]
+  },
+  "reference": "0.4",
+  "comparison": "1",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "bindings": [
+    {
+      "setting": "shape",
+      "path": "bodies.0.momentOfInertiaKilogramMetersSquared",
+      "scale": 0.25,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 8,
+      "heightMeters": 7.5
+    },
+    "marginsMeters": {
+      "left": 0.5,
+      "right": 0.5,
+      "bottom": 0.5,
+      "top": 1
+    },
+    "pixelsPerMeter": 40,
+    "runSeconds": 1.5,
+    "layout": "sideBySide"
+  }
+}
