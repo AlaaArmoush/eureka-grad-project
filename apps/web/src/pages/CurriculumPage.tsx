@@ -84,6 +84,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
           layout={definition.framing.layout}
           label={`${definition.title}: setup A and setup B, drawn to scale${hasRun ? ", with their flight paths" : ""}`}
           runId={`${state.runCount}-${sceneA.id}-${sceneB.id}`}
+          requested
         />
         <figcaption className="setup-legend">
           {([["A", state.reference, "reference"], ["B", state.comparison, "comparison"]] as const).map(([key, value, role]) => (
@@ -221,6 +222,7 @@ export function ProjectilesBrowser({ demonstrations, heading, label = "Projectil
 const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonly blurb: string; readonly previewId: string }>> = {
   projectiles: { kicker: "Topic 1 · Mechanics", blurb: "How things fly: launch angle and speed, gravity, mass and air resistance.", previewId: "angle-sweep" },
   collisions: { kicker: "Topic 2 · Mechanics", blurb: "What happens when things hit: momentum, elastic and inelastic collisions, and sticking together.", previewId: "glancing-blow" },
+  rotationFriction: { kicker: "Topic 3 · Mechanics", blurb: "Why things slide, grip, roll and turn: friction on slopes, pushes off-centre, rolling and pulleys.", previewId: "heavy-or-light-slope" },
 };
 
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
@@ -279,7 +281,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
   );
 }
 
-export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onShowTopics }: {
+export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -293,14 +295,17 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
   onReturnToLab(): void;
   onOpenProjectiles(): void;
   onOpenCollisions?: (() => void) | undefined;
+  onOpenRotationFriction?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const projectiles = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "projectiles") : [], [catalogue]);
   const collisions = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "collisions") : [], [catalogue]);
+  const rotationFriction = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "rotationFriction") : [], [catalogue]);
   const topics = [
     { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
     { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
+    { topic: "rotationFriction", demonstrations: rotationFriction, onOpenTopic: onOpenRotationFriction },
   ] as const;
 
   useEffect(() => {
@@ -329,7 +334,7 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
     </header>
   );
   // An open topic puts its heading above the question list, so the question itself starts at the top of the page.
-  const headingInColumn = topicOpen && (topic === "projectiles" ? projectiles : collisions).length > 0;
+  const headingInColumn = topicOpen && (topics.find((item) => item.topic === topic)?.demonstrations.length ?? 0) > 0;
 
   return (
     <main className={`curriculum-shell${headingInColumn ? " is-topic" : ""}`} hidden={!visible} aria-labelledby="curriculum-title">
@@ -342,7 +347,7 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
           <button className="tool-btn" type="button" onClick={onRetry}><RefreshCw size={13} />Try again</button>
         </div>
       )}
-      {catalogue.status === "ready" && projectiles.length + collisions.length === 0 && <p role="status">No questions are published yet.</p>}
+      {catalogue.status === "ready" && topics.every((item) => item.demonstrations.length === 0) && <p role="status">No questions are published yet.</p>}
       {/* Each topic's browser stays mounted while hidden, so its answers survive leaving the page. */}
       {topics.map((item) => item.demonstrations.length > 0 && (
         <div key={item.topic} hidden={!topicOpen || topic !== item.topic}>

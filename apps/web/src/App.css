@@ -737,7 +737,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-landing .preview-apex-label { font: 500 13.5px var(--font-sans); }
 .preview-landing text { fill: var(--series); font: 600 15px var(--font-sans); paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 @keyframes reveal-landing { to { opacity: 1; } }
-@media (prefers-reduced-motion: reduce) { .preview-landing { animation: none; opacity: 1; } }
+@media (prefers-reduced-motion: reduce) { .demo-preview:not([data-requested]) .preview-landing { animation: none; opacity: 1; } }
 
 /* The setup bar under the picture: each setup's control, then the settings both share. */
 .setup-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; overflow: hidden; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-0); }

@@ -133,8 +133,9 @@ function prefersReducedMotion(): boolean {
 
 // One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
 // with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
-function PreviewPicture({ setups, view, label, runId, width, still = false }: {
+function PreviewPicture({ setups, view, label, runId, width, still = false, requested = false }: {
   readonly still?: boolean;
+  readonly requested?: boolean;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string | undefined;
@@ -151,7 +152,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
   const toY = (y: number): number => (yMax - y) * scale;
   const step = gridStep(shown.widthMeters, width);
   const firstScene = setups[0]?.scene;
-  const reducedMotion = prefersReducedMotion();
+  const reducedMotion = !requested && prefersReducedMotion();
   // Each run ball's path in picture pixels. The engine records one position per tick, so evenly spaced animation values keep real time.
   const motions = new Map(setups.flatMap((setup) => (setup.balls ?? []).filter((ball) => ball.trail.length > 1).map((ball) => [`${setup.key}-${ball.id}`, {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
@@ -169,7 +170,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
 
   return (
     // A new run gets a new picture, so its animations start from the beginning of the new picture's own timeline.
-    <svg key={runId} className="demo-preview" viewBox={`0 0 ${width} ${height}`} role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined ? true : undefined} preserveAspectRatio="xMidYMid meet">
+    <svg key={runId} className="demo-preview" data-requested={requested ? "" : undefined} viewBox={`0 0 ${width} ${height}`} role={label === undefined ? undefined : "img"} aria-label={label} aria-hidden={label === undefined ? true : undefined} preserveAspectRatio="xMidYMid meet">
       <rect className="preview-sky" width={width} height={height} />
       {verticalLines.map((x) => (
         <line key={`x${x}`} className="preview-grid" x1={toX(x)} x2={toX(x)} y1={0} y2={height} />
@@ -288,9 +289,11 @@ function PreviewPicture({ setups, view, label, runId, width, still = false }: {
 
 
 // The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
-export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false }: {
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false, requested = false }: {
   // Draws the finished run without playing it.
   readonly still?: boolean | undefined;
+  // The viewer pressed Run, so the run plays even when the system asks for reduced motion: here the motion is the lesson.
+  readonly requested?: boolean | undefined;
   readonly setups: readonly PreviewSetup[];
   readonly view: CameraView;
   readonly label: string;
@@ -299,7 +302,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
   readonly layout?: "overlay" | "sideBySide" | undefined;
 }) {
   if (layout === "overlay") {
-    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} />;
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} requested={requested} />;
   }
 
   return (
@@ -307,7 +310,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
       {setups.map((setup) => (
         <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
           <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
-          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} />
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} requested={requested} />
         </div>
       ))}
     </div>

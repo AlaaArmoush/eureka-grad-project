@@ -891,6 +891,7 @@ export function App() {
           onRetry={demonstrationCatalogue.retry}
           onOpenProjectiles={() => navigateTo("projectiles")}
           onOpenCollisions={() => navigateTo("collisions")}
+          onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
