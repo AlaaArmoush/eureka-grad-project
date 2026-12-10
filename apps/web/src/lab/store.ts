@@ -39,6 +39,8 @@ export interface ChallengeOverlay {
   readonly zones: readonly ChallengeZoneView[];
   readonly live: readonly Vector2[];
   readonly ghosts: readonly (readonly Vector2[])[];
+  // A Curriculum question's setup A paths, shown dashed beside setup B; missing outside a question.
+  readonly references?: readonly (readonly Vector2[])[];
 }
 
 // The inspector's three panels; the store owns which one is showing so selection can bring the Object panel forward.
