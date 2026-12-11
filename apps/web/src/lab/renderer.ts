@@ -45,6 +45,9 @@ export const VELOCITY_ARROW_SCALE = {
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
 // Space between an arrow's tip (or the body's edge) and its label.
 const LABEL_GAP_PIXELS = 4;
+// Dash and gap lengths of a Curriculum question's setup A path.
+const REFERENCE_DASH_PIXELS = 8;
+const REFERENCE_GAP_PIXELS = 6;
 
 // The symbol written at the tip of each free-body arrow.
 const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
@@ -295,6 +298,9 @@ export function mountLabRenderer(
   const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
   const predictionGraphic = new Graphics({ label: "selected-projectile-ideal-prediction", eventMode: "none" });
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
+  const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
+  referenceLabel.anchor.set(0.5, 1);
+  const challengePathLayer = new Container({ eventMode: "none", children: [challengePathGraphic, referenceLabel] });
   const velocityGraphic = new Graphics({ label: "selected-projectile-velocity" });
   const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
   const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic] });
@@ -651,7 +657,8 @@ export function mountLabRenderer(
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
     challengePathGraphic.clear();
     challengePathGraphic.visible = state.overlayVisibility.trail;
-    const { live, ghosts } = state.challengeOverlay;
+    const { live, ghosts, references = [] } = state.challengeOverlay;
+    referenceLabel.visible = false;
 
     const strokePath = (points: readonly Vector2[], alpha: number, width: number): void => {
       const [first, ...rest] = points;
@@ -676,6 +683,56 @@ export function mountLabRenderer(
     }
 
     strokePath(live, 0.9, 2);
+
+    // Setup A's paths: dashed, so they never read as a trail of the run on screen.
+    for (const reference of references) {
+      let drawing = true;
+      let left = REFERENCE_DASH_PIXELS;
+
+      for (const [index, point] of reference.entries()) {
+        const previous = reference[index - 1];
+
+        if (previous === undefined) {
+          continue;
+        }
+
+        const from = worldToScreen(previous, viewport);
+        const to = worldToScreen(point, viewport);
+        const length = Math.hypot(to.x - from.x, to.y - from.y);
+        let done = 0;
+
+        while (done < length) {
+          const step = Math.min(left, length - done);
+          const at = (distance: number) => ({ x: from.x + (to.x - from.x) * distance / length, y: from.y + (to.y - from.y) * distance / length });
+
+          if (drawing) {
+            const start = at(done);
+            const end = at(done + step);
+            challengePathGraphic.moveTo(start.x, start.y).lineTo(end.x, end.y);
+          }
+
+          done += step;
+          left -= step;
+
+          if (left <= 0) {
+            drawing = !drawing;
+            left = drawing ? REFERENCE_DASH_PIXELS : REFERENCE_GAP_PIXELS;
+          }
+        }
+      }
+    }
+
+    if (references.length > 0) {
+      challengePathGraphic.stroke({ color: sceneColors.trail, width: 1.5, alpha: 0.6, cap: "round" });
+    }
+
+    const labelled = [...references].sort((a, b) => b.length - a.length)[0]?.at(-1);
+
+    if (labelled !== undefined && state.overlayVisibility.trail) {
+      const end = worldToScreen(labelled, viewport);
+      referenceLabel.position.set(end.x, end.y - 10);
+      referenceLabel.visible = true;
+    }
   }
 
   // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
@@ -1089,7 +1146,7 @@ export function mountLabRenderer(
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
     { graphic: trailGraphic, draw: redrawTrails },
-    { graphic: challengePathGraphic, draw: redrawChallengePaths },
+    { graphic: challengePathLayer, draw: redrawChallengePaths },
     { graphic: predictionGraphic, draw: redrawSelectedPrediction },
     { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];

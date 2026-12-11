@@ -424,8 +424,8 @@ export function App() {
     challenge.end();
     setActiveDemonstration(loaded.selection);
     applyLoad(loaded);
-    // The overlay's ghost paths also carry a demonstration's reference flight; a challenge or the next load replaces them.
-    labStore.getState().setChallengeOverlay({ zones: [], live: [], ghosts: loaded.referencePaths });
+    // Setup A's reference paths are drawn dashed and labelled; a challenge or the next load replaces them.
+    labStore.getState().setChallengeOverlay({ zones: [], live: [], ghosts: [], references: loaded.referencePaths });
 
     // For a question that asks the learner to change one setting: open the inspector on its tab and show a "try it" bubble.
     const field = DEMONSTRATION_GUIDE_FIELDS[loaded.selection.groupId];
