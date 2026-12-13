@@ -181,6 +181,9 @@ function validateJoint(joint: Joint, path: string, scene: SceneDefinition): Engi
     return validateVector(joint.anchorMeters, `${path}.anchorMeters`) ??
       (body.value.kind === "dynamic" ? undefined : failure("INVALID_BODY_KIND", `${path}.bodyId`, "A pin needs a dynamic body.", joint.bodyId));
   }
+  if (joint.kind === "spring") {
+    return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.kind`, "Springs are not supported yet.", joint.id);
+  }
 
   const bodyA = findJointBody(scene.bodies, joint.bodyAId, `${path}.bodyAId`);
   const bodyB = findJointBody(scene.bodies, joint.bodyBId, `${path}.bodyBId`);

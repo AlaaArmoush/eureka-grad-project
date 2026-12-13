@@ -978,6 +978,10 @@ export function moveEntityInScene(
       return { ...joint, anchorMeters: { x: joint.anchorMeters.x + shift.x, y: joint.anchorMeters.y + shift.y } };
     }
 
+    if (joint.kind === "spring") {
+      return joint;
+    }
+
     return { ...joint, lengthMeters: ropeLengthMeters(movedBodies, joint) ?? joint.lengthMeters };
   });
 
@@ -1017,5 +1021,5 @@ export function jointBodyIds(joint: Joint): string[] {
     return [joint.bodyId];
   }
 
-  return joint.pulley === undefined ? [joint.bodyAId, joint.bodyBId] : [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId];
+  return joint.kind === "rope" && joint.pulley !== undefined ? [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId] : [joint.bodyAId, joint.bodyBId];
 }

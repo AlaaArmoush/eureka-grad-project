@@ -141,6 +141,10 @@ function PreviewJoint({ joint, setup, toX, toY, run }: {
     return <circle className="preview-pin" cx={toX(joint.anchorMeters.x)} cy={toY(joint.anchorMeters.y)} r={3} />;
   }
 
+  if (joint.kind === "spring") {
+    return null;
+  }
+
   const startA = setup.scene.bodies.find((body) => body.id === joint.bodyAId)?.pose.positionMeters;
   const startB = setup.scene.bodies.find((body) => body.id === joint.bodyBId)?.pose.positionMeters;
   const pulley = setup.scene.bodies.find((body) => body.id === joint.pulley?.bodyId);
@@ -276,7 +280,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
       }))}
       {/* Launched objects last, on top of the paths: waiting at their start before a run, travelling their engine path after it. */}
       {setups.map((setup) => (setup.scene.joints ?? []).map((joint) => (
-        <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={motions.get(`${setup.key}-${joint.kind === "rope" ? joint.bodyAId : joint.bodyId}`)} />
+        <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={motions.get(`${setup.key}-${joint.kind === "pin" ? joint.bodyId : joint.bodyAId}`)} />
       )))}
       {[...setups].reverse().map((setup) => setup.scene.bodies.filter((body) => body.kind === "dynamic").map((body) => (
         <PreviewObject key={`${setup.key}-${body.id}`} body={body} setupKey={setup.key} scale={scale} toX={toX} toY={toY} motion={motions.get(`${setup.key}-${body.id}`)} />

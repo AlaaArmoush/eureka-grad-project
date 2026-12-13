@@ -424,6 +424,9 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     const offset = subtract(joint.anchorMeters, body.pose.positionMeters);
     return { kind: "pin", joint, localAnchorMeters: rotate(offset, -body.pose.angleRadians), impulse: { x: 0, y: 0 } };
   }
+  if (joint.kind === "spring") {
+    return undefined;
+  }
 
   const ids = [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
   if (!ids.every((id) => bodies.has(id))) {
@@ -451,7 +454,7 @@ function jointBodyIds(joint: Joint): string[] {
   if (joint.kind === "pin") {
     return [joint.bodyId];
   }
-  return [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
+  return [joint.bodyAId, joint.bodyBId, ...(joint.kind === "rope" && joint.pulley !== undefined ? [joint.pulley.bodyId] : [])];
 }
 
 // An edited, launched or removed body restarts its joints from the new poses.

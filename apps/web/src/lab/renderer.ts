@@ -864,6 +864,10 @@ export function mountLabRenderer(
         continue;
       }
 
+      if (joint.kind === "spring") {
+        continue;
+      }
+
       const body = renderItems.get(joint.bodyId);
       // While its body is dragged, the pin moves with the preview; the scene catches up on release.
       const drag = dragState;
