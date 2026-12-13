@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import type { SceneDefinition } from "@eureka/contracts";
+import type { Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { createEngine } from "../../src/index.js";
 import { unwrap } from "../test-support.js";
 
@@ -17,6 +17,24 @@ export function equilibriumHeightMeters(stiffness: number): number {
 
 // A 1 kg ball hung on a spring from a fixed support, released from rest at startOffsetMeters above equilibrium.
 export function makeSpringScene(id: string, stiffness: number, damping: number, startOffsetMeters: number): SceneDefinition {
+  return makeHangingScene(id, { x: 0, y: equilibriumHeightMeters(stiffness) + startOffsetMeters }, ballMassKilograms, {
+    kind: "spring",
+    id: "spring",
+    bodyAId: "support",
+    bodyBId: "ball",
+    restLengthMeters,
+    stiffnessNewtonsPerMeter: stiffness,
+    dampingNewtonSecondsPerMeter: damping,
+  });
+}
+
+// A ball on a rod of length L from the support's centre, released from rest at angle θ0 from vertical.
+export function makePendulumScene(id: string, lengthMeters: number, startAngleRadians: number, massKilograms = ballMassKilograms): SceneDefinition {
+  const start = { x: lengthMeters * Math.sin(startAngleRadians), y: supportCentreY - lengthMeters * Math.cos(startAngleRadians) };
+  return makeHangingScene(id, start, massKilograms, { kind: "rod", id: "rod", bodyAId: "support", bodyBId: "ball", lengthMeters });
+}
+
+function makeHangingScene(id: string, ballStartMeters: Vector2, massKilograms: number, joint: Joint): SceneDefinition {
   return {
     schemaVersion: 1,
     id,
@@ -44,27 +62,28 @@ export function makeSpringScene(id: string, stiffness: number, damping: number, 
         id: "ball",
         kind: "dynamic",
         shape: { kind: "circle", radiusMeters: 0.1 },
-        massKilograms: ballMassKilograms,
+        massKilograms,
         material: { restitution: 0 },
-        pose: { positionMeters: { x: 0, y: equilibriumHeightMeters(stiffness) + startOffsetMeters }, angleRadians: 0 },
+        pose: { positionMeters: ballStartMeters, angleRadians: 0 },
         velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
       },
     ],
     triggers: [],
-    joints: [{
-      kind: "spring",
-      id: "spring",
-      bodyAId: "support",
-      bodyBId: "ball",
-      restLengthMeters,
-      stiffnessNewtonsPerMeter: stiffness,
-      dampingNewtonSecondsPerMeter: damping,
-    }],
+    joints: [joint],
   };
 }
 
 // The ball's height above equilibrium at every tick, starting with tick 0.
 export function recordOffsets(scene: SceneDefinition, equilibriumY: number, ticks: number): number[] {
+  return recordBall(scene, ticks, (position) => position.y - equilibriumY);
+}
+
+// The pendulum angle θ from vertical at every tick, positive toward +x.
+export function recordAngles(scene: SceneDefinition, ticks: number): number[] {
+  return recordBall(scene, ticks, (position) => Math.atan2(position.x, supportCentreY - position.y));
+}
+
+function recordBall(scene: SceneDefinition, ticks: number, measure: (positionMeters: Vector2) => number): number[] {
   const engine = unwrap(createEngine(scene));
 
   try {
@@ -77,7 +96,7 @@ export function recordOffsets(scene: SceneDefinition, equilibriumY: number, tick
       if (ball === undefined) {
         throw new Error("Expected the ball in the snapshot.");
       }
-      offsets.push(ball.pose.positionMeters.y - equilibriumY);
+      offsets.push(measure(ball.pose.positionMeters));
     }
     return offsets;
   } finally {
