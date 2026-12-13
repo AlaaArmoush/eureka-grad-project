@@ -141,7 +141,7 @@ function PreviewJoint({ joint, setup, toX, toY, run }: {
     return <circle className="preview-pin" cx={toX(joint.anchorMeters.x)} cy={toY(joint.anchorMeters.y)} r={3} />;
   }
 
-  if (joint.kind === "spring") {
+  if (joint.kind === "spring" || joint.kind === "rod") {
     return null;
   }
 

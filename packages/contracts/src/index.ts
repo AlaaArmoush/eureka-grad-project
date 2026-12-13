@@ -136,7 +136,16 @@ export interface SpringJoint {
   readonly dampingNewtonSecondsPerMeter: number;
 }
 
-export type Joint = PinJoint | RopeJoint | SpringJoint;
+// Holds two body centres at a fixed distance: pulls when stretched and pushes when squeezed, unlike a rope.
+export interface RodJoint {
+  readonly kind: "rod";
+  readonly id: string;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly lengthMeters: number;
+}
+
+export type Joint = PinJoint | RopeJoint | SpringJoint | RodJoint;
 
 export interface SceneDefinition {
   readonly schemaVersion: 1;

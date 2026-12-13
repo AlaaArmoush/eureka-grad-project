@@ -864,7 +864,7 @@ export function mountLabRenderer(
         continue;
       }
 
-      if (joint.kind === "spring") {
+      if (joint.kind === "spring" || joint.kind === "rod") {
         continue;
       }
 

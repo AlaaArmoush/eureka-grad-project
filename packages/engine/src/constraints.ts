@@ -424,7 +424,7 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     const offset = subtract(joint.anchorMeters, body.pose.positionMeters);
     return { kind: "pin", joint, localAnchorMeters: rotate(offset, -body.pose.angleRadians), impulse: { x: 0, y: 0 } };
   }
-  if (joint.kind === "spring") {
+  if (joint.kind === "spring" || joint.kind === "rod") {
     return undefined;
   }
 

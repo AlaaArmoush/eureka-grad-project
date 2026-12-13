@@ -96,6 +96,7 @@ export const SCENE = record({
       pulley: optional(record({ bodyId: TEXT, wrap: oneOf("clockwise", "counterclockwise") })),
     }),
     spring: record({ kind: exactly("spring"), id: TEXT, bodyAId: TEXT, bodyBId: TEXT, restLengthMeters: NUMBER, stiffnessNewtonsPerMeter: NUMBER, dampingNewtonSecondsPerMeter: NUMBER }),
+    rod: record({ kind: exactly("rod"), id: TEXT, bodyAId: TEXT, bodyBId: TEXT, lengthMeters: NUMBER }),
   }))),
 });
 
