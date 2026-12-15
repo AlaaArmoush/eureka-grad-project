@@ -1,5 +1,5 @@
 import { expect } from "vitest";
-import type { Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { Joint, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { createEngine } from "../../src/index.js";
 import { unwrap } from "../test-support.js";
 
@@ -32,6 +32,36 @@ export function makeSpringScene(id: string, stiffness: number, damping: number, 
 export function makePendulumScene(id: string, lengthMeters: number, startAngleRadians: number, massKilograms = ballMassKilograms): SceneDefinition {
   const start = { x: lengthMeters * Math.sin(startAngleRadians), y: supportCentreY - lengthMeters * Math.cos(startAngleRadians) };
   return makeHangingScene(id, start, massKilograms, { kind: "rod", id: "rod", bodyAId: "support", bodyBId: "ball", lengthMeters });
+}
+
+// Zero gravity: a ball at rest at the end of a horizontal 3 m spring, driven along it by F0 cos(ωd t).
+// 3 m keeps the growing swing clear of the support.
+export const resonanceRestLengthMeters = 3;
+
+export function makeResonanceScene(id: string, stiffness: number, driveNewtons: number, driveRadiansPerSecond: number, driveSeconds: number): SceneDefinition {
+  const scene = makeHangingScene(id, { x: resonanceRestLengthMeters, y: supportCentreY }, ballMassKilograms, {
+    kind: "spring",
+    id: "spring",
+    bodyAId: "support",
+    bodyBId: "ball",
+    restLengthMeters: resonanceRestLengthMeters,
+    stiffnessNewtonsPerMeter: stiffness,
+    dampingNewtonSecondsPerMeter: 0,
+  });
+
+  return {
+    ...scene,
+    environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } },
+    sinusoidalForces: [{
+      forceVersion: 1,
+      id: "drive",
+      bodyId: "ball",
+      amplitudeNewtons: { x: driveNewtons, y: 0 },
+      angularFrequencyRadiansPerSecond: driveRadiansPerSecond,
+      startTimeSeconds: 0,
+      endTimeSeconds: driveSeconds,
+    }],
+  };
 }
 
 function makeHangingScene(id: string, ballStartMeters: Vector2, massKilograms: number, joint: Joint): SceneDefinition {
@@ -75,15 +105,16 @@ function makeHangingScene(id: string, ballStartMeters: Vector2, massKilograms: n
 
 // The ball's height above equilibrium at every tick, starting with tick 0.
 export function recordOffsets(scene: SceneDefinition, equilibriumY: number, ticks: number): number[] {
-  return recordBall(scene, ticks, (position) => position.y - equilibriumY);
+  return recordBall(scene, ticks, (ball) => ball.pose.positionMeters.y - equilibriumY);
 }
 
 // The pendulum angle θ from vertical at every tick, positive toward +x.
 export function recordAngles(scene: SceneDefinition, ticks: number): number[] {
-  return recordBall(scene, ticks, (position) => Math.atan2(position.x, supportCentreY - position.y));
+  return recordBall(scene, ticks, (ball) => Math.atan2(ball.pose.positionMeters.x, supportCentreY - ball.pose.positionMeters.y));
 }
 
-function recordBall(scene: SceneDefinition, ticks: number, measure: (positionMeters: Vector2) => number): number[] {
+// One measurement of the ball at every tick, starting with tick 0.
+export function recordBall(scene: SceneDefinition, ticks: number, measure: (ball: SnapshotBody) => number): number[] {
   const engine = unwrap(createEngine(scene));
 
   try {
@@ -96,7 +127,7 @@ function recordBall(scene: SceneDefinition, ticks: number, measure: (positionMet
       if (ball === undefined) {
         throw new Error("Expected the ball in the snapshot.");
       }
-      offsets.push(measure(ball.pose.positionMeters));
+      offsets.push(measure(ball));
     }
     return offsets;
   } finally {
