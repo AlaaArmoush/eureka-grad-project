@@ -3,9 +3,9 @@
 // handled, and the rest of the substep is replanned, so fast balls never pass through anything. Scheduled pushes
 // and springs land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
 // engine.ts decides whether the draft becomes the real state.
-import type { CollisionEnergyLosses, ContactObservation, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { advanceWeldClusters, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
+import { advanceWeldClusters, aimLengths, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
@@ -357,17 +357,18 @@ function applyScheduledPushes(
   return undefined;
 }
 
-// Refuse springs on welded groups, and ask for more substeps when a spring acts too fast for this one.
-function checkSprings(
+// Refuse springs and rods on welded groups, and ask for more substeps when a spring acts too fast for this one.
+function checkSpringsAndRods(
   springs: readonly SpringJoint[],
+  rods: readonly RodJoint[],
   bodies: readonly MutableBodyState[],
   welded: ReadonlySet<string>,
   substepSeconds: number,
   tick: number,
 ): EngineFailure | undefined {
-  const onGroup = springs.find((spring) => welded.has(spring.bodyAId) || welded.has(spring.bodyBId));
+  const onGroup = [...springs, ...rods].find((joint) => welded.has(joint.bodyAId) || welded.has(joint.bodyBId));
   if (onGroup !== undefined) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", "joints", `Spring "${onGroup.id}" cannot pull a welded body yet.`, onGroup.id);
+    return failure("UNSUPPORTED_SCENE_FEATURE", "joints", `The ${onGroup.kind} "${onGroup.id}" cannot hold a welded body yet.`, onGroup.id);
   }
   const phase = Math.sqrt(maximumSpringRate(springs, bodies, (spring) => spring.stiffnessNewtonsPerMeter)) * substepSeconds;
   const decay = maximumSpringRate(springs, bodies, (spring) => spring.dampingNewtonSecondsPerMeter) * substepSeconds;
@@ -396,14 +397,19 @@ function advanceWorldSubstep(
   const weldedAtStart = weldedBodyIds(context.weldClusters);
 
   const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
-  const springFailure = checkSprings(springs, bodies, weldedAtStart, internalTimeStepSeconds, tick);
-  if (springFailure !== undefined) {
-    return springFailure;
+  const rods = context.joints.flatMap((state) => (state.kind === "rod" ? [state.joint] : []));
+  const jointFailure = checkSpringsAndRods(springs, rods, bodies, weldedAtStart, internalTimeStepSeconds, tick);
+  if (jointFailure !== undefined) {
+    return jointFailure;
   }
-  // Like scheduled pushes, a spring on a touching body acts only after the drift, so friction can hold against it.
+  // Like scheduled pushes, a joint on a touching body acts only after the drift, so friction can hold against it.
   const touchable = settings.movingBodiesCollide ? bodies : staticSurfaces;
-  const lateSprings = springs.filter((spring) => bodies.some((body) => body.kind === "dynamic" && (body.id === spring.bodyAId || body.id === spring.bodyBId) && touchesAny(body, touchable)));
+  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => bodies.some((body) => body.kind === "dynamic" && (body.id === joint.bodyAId || body.id === joint.bodyBId) && touchesAny(body, touchable));
+  const lateSprings = springs.filter(onTouchingBody);
   const splitSprings = springs.filter((spring) => !lateSprings.includes(spring));
+  const freeLengths = context.joints
+    .flatMap((state) => (state.kind === "rod" || (state.kind === "rope" && state.joint.pulley === undefined) ? [state] : []))
+    .filter(({ joint }) => !weldedAtStart.has(joint.bodyAId) && !weldedAtStart.has(joint.bodyBId) && !onTouchingBody(joint));
   applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, true);
 
   const firstPushFailure = applyScheduledPushes(
@@ -424,6 +430,11 @@ function advanceWorldSubstep(
     }
   }
   movingBodies.sort((left, right) => left.id.localeCompare(right.id));
+
+  if (freeLengths.length > 0) {
+    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context).interactions).positionMeters]));
+    aimLengths(freeLengths, bodies, endPositions, internalTimeStepSeconds);
+  }
 
   //  Make one card per moving body, with its first plan.
   const cards: PlannedBody[] = [];
@@ -602,9 +613,9 @@ function advanceWorldSubstep(
   if (pushFailure !== undefined) {
     return pushFailure;
   }
-  const lateSpringFailure = checkSprings(springs, bodies, weldedNow, internalTimeStepSeconds, tick);
-  if (lateSpringFailure !== undefined) {
-    return lateSpringFailure;
+  const lateJointFailure = checkSpringsAndRods(springs, rods, bodies, weldedNow, internalTimeStepSeconds, tick);
+  if (lateJointFailure !== undefined) {
+    return lateJointFailure;
   }
   applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, false);
   applySprings(lateSprings, bodies, internalTimeStepSeconds, false);
