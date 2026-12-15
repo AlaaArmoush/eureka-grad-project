@@ -181,7 +181,7 @@ function validateJoint(joint: Joint, path: string, scene: SceneDefinition): Engi
     return validateVector(joint.anchorMeters, `${path}.anchorMeters`) ??
       (body.value.kind === "dynamic" ? undefined : failure("INVALID_BODY_KIND", `${path}.bodyId`, "A pin needs a dynamic body.", joint.bodyId));
   }
-  if (joint.kind === "spring" || joint.kind === "rod") {
+  if (joint.kind === "rod") {
     return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.kind`, `A ${joint.kind} is not supported yet.`, joint.id);
   }
 
@@ -193,17 +193,21 @@ function validateJoint(joint: Joint, path: string, scene: SceneDefinition): Engi
   if (!bodyB.ok) {
     return bodyB;
   }
-  const lengthFailure = checkPositive(joint.lengthMeters, `${path}.lengthMeters`);
-  if (lengthFailure !== undefined) {
-    return lengthFailure;
+  const sizeFailure = joint.kind === "spring"
+    ? checkPositive(joint.restLengthMeters, `${path}.restLengthMeters`) ??
+      checkPositive(joint.stiffnessNewtonsPerMeter, `${path}.stiffnessNewtonsPerMeter`) ??
+      checkNonnegative(joint.dampingNewtonSecondsPerMeter, `${path}.dampingNewtonSecondsPerMeter`)
+    : checkPositive(joint.lengthMeters, `${path}.lengthMeters`);
+  if (sizeFailure !== undefined) {
+    return sizeFailure;
   }
   if (joint.bodyAId === joint.bodyBId) {
-    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, "A rope joins two different bodies.", joint.bodyBId);
+    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, `A ${joint.kind} joins two different bodies.`, joint.bodyBId);
   }
   if (bodyA.value.kind === "static" && bodyB.value.kind === "static") {
-    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, "A rope needs at least one dynamic body.", joint.bodyBId);
+    return failure("INVALID_BODY_KIND", `${path}.bodyBId`, `A ${joint.kind} needs at least one dynamic body.`, joint.bodyBId);
   }
-  if (joint.pulley === undefined) {
+  if (joint.kind === "spring" || joint.pulley === undefined) {
     return undefined;
   }
 

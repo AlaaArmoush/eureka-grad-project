@@ -1,8 +1,9 @@
 // Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds two bodies into one
 // rigid group that from then on moves as a single body. A pin holds a body to a fixed point while it turns, and a
 // rope pulls its ends together once stretched, optionally over a pulley whose inertia makes the two sides pull
-// differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree.
-import type { Joint, PinJoint, RopeJoint, RopeObservation, Vector2 } from "@eureka/contracts";
+// differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree. A spring is a
+// force, not a rule: it pushes its ends before and after each drift.
+import type { Joint, PinJoint, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { failure, type EngineFailure } from "./diagnostics.js";
 import { momentOfInertia } from "./mechanics.js";
@@ -319,7 +320,12 @@ export interface RopeState {
   tensionBNewtons: number;
 }
 
-export type JointState = PinState | RopeState;
+export interface SpringState {
+  readonly kind: "spring";
+  readonly joint: SpringJoint;
+}
+
+export type JointState = PinState | RopeState | SpringState;
 
 type BodyLookup = ReadonlyMap<string, MutableBodyState>;
 
@@ -424,8 +430,11 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     const offset = subtract(joint.anchorMeters, body.pose.positionMeters);
     return { kind: "pin", joint, localAnchorMeters: rotate(offset, -body.pose.angleRadians), impulse: { x: 0, y: 0 } };
   }
-  if (joint.kind === "spring" || joint.kind === "rod") {
+  if (joint.kind === "rod") {
     return undefined;
+  }
+  if (joint.kind === "spring") {
+    return bodies.has(joint.bodyAId) && bodies.has(joint.bodyBId) ? { kind: "spring", joint } : undefined;
   }
 
   const ids = [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
@@ -490,7 +499,7 @@ function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRo
       const body = bodies.get(state.joint.bodyId);
       return body === undefined ? [] : [{ kind: "pin", state, body, pointMeters: pinPoint(state, body) }];
     }
-    return [{ kind: "rope", state, pieces: tautPieces(state, bodies) }];
+    return state.kind === "rope" ? [{ kind: "rope", state, pieces: tautPieces(state, bodies) }] : [];
   });
 }
 
@@ -567,6 +576,9 @@ export function solveJointPositions(states: readonly JointState[], bodies: reado
       }
       continue;
     }
+    if (state.kind === "spring") {
+      continue;
+    }
     for (const rope of ropePieces(state, lookup)) {
       const stretch = rope === undefined ? 0 : rope.lengthMeters - rope.restMeters;
       if (rope === undefined || stretch <= 0) {
@@ -576,6 +588,47 @@ export function solveJointPositions(states: readonly JointState[], bodies: reado
       moveBody(rope.body1, rope.point1, scale(rope.direction, size));
       moveBody(rope.body2, rope.point2, scale(rope.direction, -size));
     }
+  }
+}
+
+// The largest Σ/m at one end of a spring plus Σ/m at the other, over every spring on each end.
+// With stiffness it bounds the fastest vibration, ω²; with damping, the fastest decay rate.
+export function maximumSpringRate(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], strength: (spring: SpringJoint) => number): number {
+  const ratePerBody = new Map<string, number>();
+  for (const body of bodies) {
+    const inverseMass = body.kind === "dynamic" ? 1 / body.massKilograms : 0;
+    const total = springs.reduce((sum, spring) => sum + (spring.bodyAId === body.id || spring.bodyBId === body.id ? strength(spring) : 0), 0);
+    ratePerBody.set(body.id, total * inverseMass);
+  }
+  return Math.max(0, ...springs.map((spring) => (ratePerBody.get(spring.bodyAId) ?? 0) + (ratePerBody.get(spring.bodyBId) ?? 0)));
+}
+
+// Push both ends for part of a substep. Before the drift damping comes first, after it last, so the two halves mirror each other.
+export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean): void {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  const lines = springs.flatMap((spring) => {
+    const bodyA = lookup.get(spring.bodyAId);
+    const bodyB = lookup.get(spring.bodyBId);
+    const line = bodyA === undefined || bodyB === undefined ? undefined : piece(bodyA, bodyA.pose.positionMeters, bodyB, bodyB.pose.positionMeters, spring.restLengthMeters);
+    return line === undefined ? [] : [{ spring, line }];
+  });
+  // J = k(d − L0)·t
+  const pull = () => lines.forEach(({ spring, line }) => pullPiece(line, spring.stiffnessNewtonsPerMeter * (line.lengthMeters - line.restMeters) * seconds));
+
+  if (!beforeDrift) {
+    pull();
+    lines.reverse();
+  }
+  for (const { spring, line } of lines) {
+    const one = impulseBodyOf(line.body1, line.point1);
+    const two = impulseBodyOf(line.body2, line.point2);
+    const inverseMass = denominatorAlong(one, two, line.direction);
+    // Exact for damping alone: the stretch speed shrinks by e^(−c·t·(1/mA + 1/mB)).
+    const lostShare = -Math.expm1(-spring.dampingNewtonSecondsPerMeter * seconds * inverseMass);
+    pullPiece(line, speedAlong(one, two, line.direction) * lostShare / inverseMass);
+  }
+  if (beforeDrift) {
+    pull();
   }
 }
 

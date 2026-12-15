@@ -36,7 +36,7 @@ interface QueuedCommand {
   readonly sequence: number;
 }
 
-// Most a tick's substeps are multiplied for a fast box; bounds the work per tick.
+// Most a tick's substeps are multiplied for a fast box or a stiff spring; bounds the work per tick.
 const MAXIMUM_SUBSTEP_SPLIT = 64;
 
 const NO_LOSSES: CollisionEnergyLosses = {
@@ -192,7 +192,7 @@ class EngineInstance implements Engine {
     }
 
     for (let stepIndex = 0; stepIndex < tickCount; stepIndex += 1) {
-      // A box too fast for its substep reruns the tick from scratch with twice the substeps, up to 64×.
+      // A box too fast or a spring too stiff for its substep reruns the tick from scratch with twice the substeps, up to 64×.
       let split = 1;
       let draft: WorldState;
       let applied: EngineResult<ReadonlySet<string>>;

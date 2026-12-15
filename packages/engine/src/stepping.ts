@@ -1,11 +1,11 @@
 // Runs the physics for one tick on a draft copy of the world. The tick is cut into substeps; in each, every body
 // is planned to fly freely, the world is moved forward to the earliest hit (found by hits.ts), that hit is
 // handled, and the rest of the substep is replanned, so fast balls never pass through anything. Scheduled pushes
-// land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
+// and springs land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
 // engine.ts decides whether the draft becomes the real state.
-import type { CollisionEnergyLosses, ContactObservation, SnapshotEvent, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, ContactObservation, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { advanceWeldClusters, clusterSolverBody, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
+import { advanceWeldClusters, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
@@ -14,6 +14,11 @@ import { applyStaticContact, maintainHandledSupports, type PlannedBody, findEarl
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
+
+// Limits that keep a spring within about 0.5%: the period error is about (ω·h)²/24,
+// and the error of a strongly damped creep about (c·h/m)²/12.
+const MAXIMUM_SPRING_PHASE_PER_SUBSTEP = Math.sqrt(24 * 0.005);
+const MAXIMUM_SPRING_DECAY_PER_SUBSTEP = Math.sqrt(12 * 0.005);
 
 interface TickObservations {
   readonly insideTargetPairs: Set<string>;
@@ -294,6 +299,10 @@ function checkBoxMotionLimit(
   return undefined;
 }
 
+function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[]): boolean {
+  return others.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
+}
+
 // Free bodies take half their scheduled push before the drift and half after (kick-drift-kick).
 // Bodies touching something take it all after the drift, just before the contact solve, so friction can hold against it.
 function applyScheduledPushes(
@@ -324,7 +333,7 @@ function applyScheduledPushes(
     if (body === undefined || body.kind !== "dynamic") {
       continue;
     }
-    const touching = bodies.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
+    const touching = touchesAny(body, bodies);
     const share = touching ? (beforeDrift ? 0 : 1) : 0.5;
     const impulse = { x: share * fullImpulse.x, y: share * fullImpulse.y };
 
@@ -348,6 +357,26 @@ function applyScheduledPushes(
   return undefined;
 }
 
+// Refuse springs on welded groups, and ask for more substeps when a spring acts too fast for this one.
+function checkSprings(
+  springs: readonly SpringJoint[],
+  bodies: readonly MutableBodyState[],
+  welded: ReadonlySet<string>,
+  substepSeconds: number,
+  tick: number,
+): EngineFailure | undefined {
+  const onGroup = springs.find((spring) => welded.has(spring.bodyAId) || welded.has(spring.bodyBId));
+  if (onGroup !== undefined) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "joints", `Spring "${onGroup.id}" cannot pull a welded body yet.`, onGroup.id);
+  }
+  const phase = Math.sqrt(maximumSpringRate(springs, bodies, (spring) => spring.stiffnessNewtonsPerMeter)) * substepSeconds;
+  const decay = maximumSpringRate(springs, bodies, (spring) => spring.dampingNewtonSecondsPerMeter) * substepSeconds;
+  if (phase > MAXIMUM_SPRING_PHASE_PER_SUBSTEP || decay > MAXIMUM_SPRING_DECAY_PER_SUBSTEP) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "numericalProfile.substeps", `Advancing tick ${tick + 1}: a spring is too stiff or too strongly damped for its masses to follow accurately.`);
+  }
+  return undefined;
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
@@ -365,6 +394,18 @@ function advanceWorldSubstep(
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
+
+  const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
+  const springFailure = checkSprings(springs, bodies, weldedAtStart, internalTimeStepSeconds, tick);
+  if (springFailure !== undefined) {
+    return springFailure;
+  }
+  // Like scheduled pushes, a spring on a touching body acts only after the drift, so friction can hold against it.
+  const touchable = settings.movingBodiesCollide ? bodies : staticSurfaces;
+  const lateSprings = springs.filter((spring) => bodies.some((body) => body.kind === "dynamic" && (body.id === spring.bodyAId || body.id === spring.bodyBId) && touchesAny(body, touchable)));
+  const splitSprings = springs.filter((spring) => !lateSprings.includes(spring));
+  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, true);
+
   const firstPushFailure = applyScheduledPushes(
     bodies.filter((body) => !weldedAtStart.has(body.id)),
     weldedAtStart,
@@ -561,6 +602,12 @@ function advanceWorldSubstep(
   if (pushFailure !== undefined) {
     return pushFailure;
   }
+  const lateSpringFailure = checkSprings(springs, bodies, weldedNow, internalTimeStepSeconds, tick);
+  if (lateSpringFailure !== undefined) {
+    return lateSpringFailure;
+  }
+  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, false);
+  applySprings(lateSprings, bodies, internalTimeStepSeconds, false);
 
   // Groups touch the world through their members but move as one rigid body.
   const groupOf = new Map<string, { cluster: WeldCluster; solverBody: MutableDynamicBody }>();
