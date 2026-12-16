@@ -523,10 +523,11 @@ export function mountLabRenderer(
     return previewScene !== null || entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
-  // Only a free ball flies as a projectile: one held by a pin or rope (a pulley, a pendulum) has no ideal flight.
+  // Only a free ball flies as a projectile: one held by a joint (a pulley, a pendulum) or driven has no ideal flight.
   function getSelectedProjectile(selectedEntityId: string | null) {
     const scene = shownScene();
-    const tied = (scene.joints ?? []).some((joint) => selectedEntityId !== null && jointBodyIds(joint).includes(selectedEntityId));
+    const tied = (scene.joints ?? []).some((joint) => selectedEntityId !== null && jointBodyIds(joint).includes(selectedEntityId)) ||
+      (scene.sinusoidalForces ?? []).some((force) => force.bodyId === selectedEntityId);
     return tied ? undefined : scene.bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
   }
 

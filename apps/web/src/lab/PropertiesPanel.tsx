@@ -4,6 +4,7 @@ import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "rea
 import type { DynamicBody, RodJoint, SceneDefinition, Snapshot, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
+import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
 import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
@@ -517,6 +518,16 @@ export function PropertiesPanel(props: {
         </form>
       )
       }
+      {selectedMoving !== undefined && (
+        <DriveProperties
+          key={`drive-${selectedMoving.id}-${editableScene.revision}`}
+          bodyId={selectedMoving.id}
+          drive={editableScene.sinusoidalForces?.find((force) => force.bodyId === selectedMoving.id)}
+          controllerRef={controllerRef}
+          started={displayedSnapshot.tick > 0}
+          commitOnBlur={commitOnBlur}
+        />
+      )}
       {joinedGroup !== undefined && (
         <section className="joined-group" aria-label="Joined group">
           <h3>Joined group</h3>

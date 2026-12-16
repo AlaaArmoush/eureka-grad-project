@@ -36,6 +36,8 @@ import {
   type RampPlacementProperties,
   type TargetPlacementProperties,
   type SpringProperties,
+  type DriveProperties,
+  updateDriveInScene,
   updateSpringInScene,
   updateRodLengthInScene,
   updateProjectileInScene,
@@ -150,7 +152,8 @@ export interface LabController {
     targetId: string,
     properties: TargetPlacementProperties,
   ): EngineResult<SceneDraftChange>;
-  // Joints change only in the starting scene.
+  // Joints and drives change only in the starting scene; null removes the drive.
+  updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
   updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   moveEntityWhilePaused(
@@ -942,6 +945,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes, rods, springs and pulleys." }] };
     }
 
+    // Drives likewise; a removed body takes its own with it.
+    const keptForces = (base.sinusoidalForces ?? []).filter((force) => nextScene.bodies.some((body) => body.id === force.bodyId));
+
+    if (!same(keptForces, nextScene.sinusoidalForces ?? [])) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "sinusoidalForces", message: "Press Reset to change a drive." }] };
+    }
+
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
 
     for (const payload of payloads) {
@@ -1140,6 +1150,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("targetId", targetId));
   }
 
+  function updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === bodyId && body.kind === "dynamic")
+      ? { ok: true, value: updateDriveInScene(base, bodyId, properties) }
+      : missingEntity("bodyId", bodyId));
+  }
+
   function updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === springId && joint.kind === "spring")
       ? { ok: true, value: updateSpringInScene(base, springId, properties) }
@@ -1221,6 +1237,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateMovingBoxProperties,
       updateStaticBodyProperties,
       updateTargetProperties,
+      updateDrive,
       updateSpringProperties,
       updateRodLength,
       moveEntityWhilePaused,

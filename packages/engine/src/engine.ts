@@ -338,6 +338,7 @@ class EngineInstance implements Engine {
         bodies: this.#world.bodies.map(describeBody),
         triggers: this.#world.targets.map(copyTarget),
         ...(this.#world.joints.length === 0 ? {} : { joints: this.#world.joints.map((state) => structuredClone(state.joint)) }),
+        ...(this.#world.sinusoidalForces.length === 0 ? {} : { sinusoidalForces: structuredClone(this.#world.sinusoidalForces) }),
       },
     };
   }

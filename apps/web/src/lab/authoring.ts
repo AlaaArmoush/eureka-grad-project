@@ -7,6 +7,7 @@ import type {
   Joint,
   RopeJoint,
   SceneDefinition,
+  SinusoidalForceDefinition,
   SpringJoint,
   StaticBody,
   TargetTrigger,
@@ -1047,12 +1048,28 @@ export function updateRodLengthInScene(scene: SceneDefinition, rodId: string, le
   return { scene: { ...moved, joints }, entityId: rodId };
 }
 
-// Removes a body, target or joint. A removed body takes its joints with it, so no joint is left without an end.
+// The push F0 cos(ω(t − start)) on a ball or box.
+export type DriveProperties = Pick<SinusoidalForceDefinition, "amplitudeNewtons" | "angularFrequencyRadiansPerSecond" | "startTimeSeconds" | "endTimeSeconds">;
+
+// 1 N upward, for a ball hanging on a spring.
+export const DEFAULT_DRIVE: DriveProperties = { amplitudeNewtons: { x: 0, y: 1 }, angularFrequencyRadiansPerSecond: 2, startTimeSeconds: 0, endTimeSeconds: 60 };
+
+// Adds or changes the body's drive; null removes it.
+export function updateDriveInScene(scene: SceneDefinition, bodyId: string, properties: DriveProperties | null): SceneDraftChange {
+  const forces = scene.sinusoidalForces ?? [];
+  const current = forces.find((force) => force.bodyId === bodyId);
+  const others = forces.filter((force) => force !== current);
+  const sinusoidalForces = properties === null ? others : [...others, { ...(current ?? { forceVersion: 1 as const, id: `drive-${bodyId}`, bodyId }), ...properties }];
+  return { scene: { ...scene, revision: scene.revision + 1, sinusoidalForces }, entityId: bodyId };
+}
+
+// Removes a body, target or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
 ): SceneDraftChange {
   const joints = scene.joints?.filter((joint) => joint.id !== entityId && !jointBodyIds(joint).includes(entityId));
+  const sinusoidalForces = scene.sinusoidalForces?.filter((force) => force.bodyId !== entityId);
 
   return {
     scene: {
@@ -1061,6 +1078,7 @@ export function deleteEntityFromScene(
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
       ...(joints === undefined ? {} : { joints }),
+      ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },
     entityId,
   };

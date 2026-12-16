@@ -2,12 +2,7 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import type { RodJoint, SpringJoint } from "@eureka/contracts";
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
-import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
-
-// A length measured from two clicks has many digits; six are enough to read.
-function shortened(value: number): number {
-  return Number(value.toPrecision(6));
-}
+import { describeProblem, LAB_NOT_READY, objectName, shortened } from "./lab-messages.js";
 
 // A selected spring's or rod's values. They change only before a run. The caller keys it by joint and scene revision,
 // so an accepted edit starts it fresh.

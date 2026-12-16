@@ -60,6 +60,11 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+// A measured or calculated value can have many digits; a form shows six.
+export function shortened(value: number): number {
+  return Number(value.toPrecision(6));
+}
+
 // One line for the scene list: what an object is and the numbers that matter most for it.
 export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): string {
   if (entity.kind === "spring") {
