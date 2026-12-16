@@ -63,6 +63,8 @@ export interface LabEditorState {
   readonly selectionNotice: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
+  // The colour number the canvas gave each ball or box, so the lists show the same colour.
+  readonly ballColours: ReadonlyMap<string, number>;
   readonly inspectorTab: InspectorTab;
   setInspectorTab(tab: InspectorTab): void;
   readonly fieldGuide: FieldGuide | null;
@@ -156,9 +158,12 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     }));
   },
 
+  ballColours: new Map(),
+
   activeTool: { kind: "select" },
 
+  // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
-    set({ activeTool });
+    set({ activeTool, selectionNotice: null });
   },
 }));

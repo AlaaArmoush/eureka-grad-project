@@ -1,6 +1,8 @@
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
+import { labStore } from "./store.js";
 import { describeDiagnostic, describeEvent, eventLimitNote, objectName, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
 
@@ -72,6 +74,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   readonly bodies?: readonly Body[] | undefined;
   readonly targets?: readonly TargetTrigger[] | undefined;
 }) {
+  const ballColours = useStore(labStore, (state) => state.ballColours);
   const target = targets.find((item) => item.id === selectedEntityId);
   // A target is not in the snapshot; it never moves, so its scene pose is its position.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined ? undefined : { id: target.id, pose: target.pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
@@ -91,7 +94,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies.filter((item) => item.kind === "dynamic").findIndex((item) => item.id === selectedEntityId)) }} aria-hidden="true" />}
+          {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules)}</span>}

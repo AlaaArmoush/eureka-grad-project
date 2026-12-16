@@ -605,7 +605,8 @@ export function App() {
 
     const selectedEntityStillExists =
       editableScene.bodies.some((body) => body.id === selectedEntityId) ||
-      editableScene.triggers.some((trigger) => trigger.id === selectedEntityId);
+      editableScene.triggers.some((trigger) => trigger.id === selectedEntityId) ||
+      (editableScene.joints ?? []).some((joint) => joint.id === selectedEntityId);
 
     if (!selectedEntityStillExists) {
       labStore.getState().selectEntity(

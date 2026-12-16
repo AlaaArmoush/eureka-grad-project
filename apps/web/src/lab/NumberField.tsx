@@ -135,9 +135,7 @@ export function NumberField(props: {
 
         const input = event.currentTarget;
         const firstInvalid = input.form?.querySelector<HTMLInputElement>("input:invalid") ?? input;
-        const message = describeError(input.value) ?? "Enter a valid number.";
-
-        setError(`Invalid value: ${message} Last accepted value restored.`);
+        setError(describeError(input.value) ?? "Enter a valid number.");
 
         // Let browser validation finish before restoring the rejected field.
         queueMicrotask(() => {

@@ -207,7 +207,9 @@ export function ballPigment(index: number): BallPigment {
 
 // The colour an object is known by: its canvas caption and its swatch in the scene list.
 // An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
-export function swatchColor(entity: Body | TargetTrigger, ballIndex: number): string {
+// Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
+export function swatchColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  const ballIndex = ballColours.get(entity.id) ?? bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id);
   const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : objectColor(entity, 0);
   return `#${color.toString(16).padStart(6, "0")}`;
 }

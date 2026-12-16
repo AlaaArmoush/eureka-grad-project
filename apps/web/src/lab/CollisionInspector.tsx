@@ -8,7 +8,7 @@ import { swatchColor } from "./materials.js";
 // A body in its lab colour, as in the scene list, for the drawing, the table and the impact list.
 function bodyColor(bodyId: string, bodies: readonly Body[]): CSSProperties | undefined {
   const entity = bodies.find((item) => item.id === bodyId);
-  return entity === undefined ? undefined : { "--series": swatchColor(entity, bodies.filter((item) => item.kind === "dynamic").findIndex((item) => item.id === bodyId)) } as CSSProperties;
+  return entity === undefined ? undefined : { "--series": swatchColor(entity, bodies, labStore.getState().ballColours) } as CSSProperties;
 }
 
 function formatValue(value: number | undefined): string {

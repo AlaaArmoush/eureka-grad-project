@@ -35,6 +35,9 @@ import {
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
   type TargetPlacementProperties,
+  type SpringProperties,
+  updateSpringInScene,
+  updateRodLengthInScene,
   updateProjectileInScene,
   updateMovingBoxInScene,
   updateStaticBodyInScene,
@@ -147,6 +150,9 @@ export interface LabController {
     targetId: string,
     properties: TargetPlacementProperties,
   ): EngineResult<SceneDraftChange>;
+  // Joints change only in the starting scene.
+  updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
+  updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   moveEntityWhilePaused(
     entityId: string,
     positionMeters: Vector2,
@@ -1134,6 +1140,22 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("targetId", targetId));
   }
 
+  function updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === springId && joint.kind === "spring")
+      ? { ok: true, value: updateSpringInScene(base, springId, properties) }
+      : missingEntity("springId", springId));
+  }
+
+  function updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange> {
+    if (!Number.isFinite(lengthMeters) || lengthMeters <= 0) {
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "lengthMeters", message: "Length must be more than 0.", entityId: rodId }] };
+    }
+
+    return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === rodId && joint.kind === "rod")
+      ? { ok: true, value: updateRodLengthInScene(base, rodId, lengthMeters) }
+      : missingEntity("rodId", rodId));
+  }
+
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
     return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
@@ -1199,6 +1221,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateMovingBoxProperties,
       updateStaticBodyProperties,
       updateTargetProperties,
+      updateSpringProperties,
+      updateRodLength,
       moveEntityWhilePaused,
       deleteEntity,
       pasteEntity,

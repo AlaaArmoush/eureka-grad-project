@@ -21,6 +21,7 @@ import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
+import { objectName } from "./lab-messages.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -274,7 +275,7 @@ export function mountLabRenderer(
   let previewScene: SceneDefinition | null = null;
   let currentSnapshot = structuredClone(snapshot);
   // A ball keeps its colour for the whole source, even when other balls are removed.
-  const ballColours = new Map<string, number>();
+  labStore.setState({ ballColours: new Map() });
   const application = new Application();
   let disposed = false;
   let initialized = false;
@@ -399,15 +400,15 @@ export function mountLabRenderer(
     // The first click of a rope, spring or rod only remembers body A; the second click places it.
     if ("firstBodyId" in tool && tool.firstBodyId === null) {
       const body = findBodyAt(shownScene(), positionMeters);
-      const name = tool.entityKind === "rope" ? "Rope" : tool.entityKind === "spring" ? "Spring" : "Rod";
+      const name = objectName(tool.entityKind);
 
       if (body === undefined) {
         labStore.getState().selectEntity(null, `${name}: click the first body to join.`);
         return;
       }
 
-      labStore.getState().selectEntity(body.id, tool.entityKind === "rope" ? "Rope: click a pulley to go over, or the second body." : `${name}: now click the second body.`);
       labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
+      labStore.getState().selectEntity(body.id, tool.entityKind === "rope" ? "Rope: click a pulley to go over, or the second body." : `${name}: now click the second body.`);
       return;
     }
 
@@ -416,8 +417,8 @@ export function mountLabRenderer(
       const body = findBodyAt(shownScene(), positionMeters);
 
       if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
-        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
         labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
+        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
         return;
       }
     }
@@ -427,6 +428,7 @@ export function mountLabRenderer(
     // A placed joint has already switched to Select; a refused one starts again from its first end.
     if ("firstBodyId" in tool && labStore.getState().activeTool.kind === "place") {
       labStore.getState().setActiveTool(tool.entityKind === "rope" ? { ...tool, firstBodyId: null, pulleyId: null } : { ...tool, firstBodyId: null });
+      labStore.getState().selectEntity(labStore.getState().selectedEntityId, `${objectName(tool.entityKind)}: click the first body to join.`);
     }
   }
 
@@ -501,14 +503,15 @@ export function mountLabRenderer(
 
   // Use the same selected dynamic body for every projectile-only overlay.
   function colourIndex(entityId: string): number {
-    let index = ballColours.get(entityId);
+    const { ballColours } = labStore.getState();
+    const index = ballColours.get(entityId);
 
-    if (index === undefined) {
-      index = ballColours.size;
-      ballColours.set(entityId, index);
+    if (index !== undefined) {
+      return index;
     }
 
-    return index;
+    labStore.setState({ ballColours: new Map(ballColours).set(entityId, ballColours.size) });
+    return ballColours.size;
   }
 
   function shownScene(): SceneDefinition {
@@ -837,7 +840,7 @@ export function mountLabRenderer(
 
   // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
   // straight while taut, sagging while shorter than its length. A spring is a zigzag, a rod a thick bar.
-  function redrawJoints(viewport: ViewportTransform): void {
+  function redrawJoints(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
     jointGraphic.clear();
 
     for (const joint of shownScene().joints ?? []) {
@@ -871,7 +874,13 @@ export function mountLabRenderer(
 
         if (bodyA !== undefined && bodyB !== undefined) {
           const stroke = joint.kind === "spring" ? strokeSpring : strokeRod;
-          stroke(jointGraphic, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport));
+          const a = worldToScreen(bodyA.positionMeters, viewport);
+          const b = worldToScreen(bodyB.positionMeters, viewport);
+
+          if (joint.id === selectedEntityId) {
+            jointGraphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.velocity, width: 24, alpha: 0.22, cap: "round" });
+          }
+          stroke(jointGraphic, a, b);
         }
         continue;
       }
@@ -991,7 +1000,7 @@ export function mountLabRenderer(
     }
   }
 
-  // The pin ring or rope line under a screen point, checked in pixels so it is easy to hit at any zoom.
+  // The pin ring, rope, spring or rod under a screen point, checked in pixels so it is easy to hit at any zoom.
   function jointAt(pointPixels: Vector2, viewport: ViewportTransform): string | undefined {
     const joints = shownScene().joints ?? [];
 
@@ -1007,10 +1016,12 @@ export function mountLabRenderer(
     }
 
     for (const joint of joints) {
-      const bodyA = joint.kind === "rope" ? renderItems.get(joint.bodyAId) : undefined;
-      const bodyB = joint.kind === "rope" ? renderItems.get(joint.bodyBId) : undefined;
+      const bodyA = joint.kind === "pin" ? undefined : renderItems.get(joint.bodyAId);
+      const bodyB = joint.kind === "pin" ? undefined : renderItems.get(joint.bodyBId);
+      // A spring's zigzag is wider than a line.
+      const reachPixels = joint.kind === "spring" ? 10 : 6;
 
-      if (bodyA !== undefined && bodyB !== undefined && distanceToSegment(pointPixels, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport)) <= 6) {
+      if (bodyA !== undefined && bodyB !== undefined && distanceToSegment(pointPixels, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport)) <= reachPixels) {
         return joint.id;
       }
     }
@@ -1126,7 +1137,7 @@ export function mountLabRenderer(
       const entity = [...placed.scene.bodies, ...placed.scene.triggers].find((candidate) => candidate.id === placed.entityId);
       placementPreview.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
       // A new ball takes the next ball colour, as colourIndex will give it once placed.
-      previewVisual = entity === undefined ? null : createEntityVisual(entity, ballColours.size, isPulleyEntity(placed.scene, entity));
+      previewVisual = entity === undefined ? null : createEntityVisual(entity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
       previewAngle = entity?.pose.angleRadians ?? 0;
       const pinned = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) ?? false;
       previewPin = pinned ? new Graphics() : null;
@@ -1351,7 +1362,7 @@ export function mountLabRenderer(
     currentScene = structuredClone(nextScene);
     startScene = currentScene;
     previewScene = null;
-    ballColours.clear();
+    labStore.setState({ ballColours: new Map() });
     currentSnapshot = structuredClone(nextSnapshot);
     trails = new Map();
     latestTrailTick = null;
@@ -1863,6 +1874,15 @@ export function mountLabRenderer(
     syncRenderItems();
     application.stage.eventMode = "static";
     application.stage.on("globalpointermove", previewDrag);
+    // Where no body was clicked, a spring or rod can be selected; the other tools are handled in the capture below.
+    background.on("pointerdown", (event) => {
+      const jointId = event.button === 0 && event.isPrimary ? jointAt(event.global, getViewport()) : undefined;
+      const joint = shownScene().joints?.find((candidate) => candidate.id === jointId);
+
+      if (joint?.kind === "spring" || joint?.kind === "rod") {
+        labStore.getState().selectEntity(joint.id);
+      }
+    });
     application.stage.on("pointerdowncapture", (event) => {
       const activeTool = labStore.getState().activeTool;
 
@@ -1892,7 +1912,7 @@ export function mountLabRenderer(
         return;
       }
 
-      // A pin or rope under the Delete tool goes before the body beneath it.
+      // A joint under the Delete tool goes before the body beneath it.
       if (event.button === 0 && activeTool.kind === "delete") {
         const jointId = jointAt(event.global, getViewport());
 

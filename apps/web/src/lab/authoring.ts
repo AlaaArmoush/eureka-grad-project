@@ -7,6 +7,7 @@ import type {
   Joint,
   RopeJoint,
   SceneDefinition,
+  SpringJoint,
   StaticBody,
   TargetTrigger,
   Vector2,
@@ -1019,7 +1020,34 @@ export function moveEntityInScene(
     entityId,
   };
 }
-// Removes a body, target, pin or rope. A removed body takes its pins and ropes with it, so no joint is left without an end.
+export type SpringProperties = Pick<SpringJoint, "restLengthMeters" | "stiffnessNewtonsPerMeter" | "dampingNewtonSecondsPerMeter">;
+
+export function updateSpringInScene(scene: SceneDefinition, springId: string, properties: SpringProperties): SceneDraftChange {
+  const joints = (scene.joints ?? []).map((joint) => joint.id === springId && joint.kind === "spring" ? { ...joint, ...properties } : joint);
+  return { scene: { ...scene, revision: scene.revision + 1, joints }, entityId: springId };
+}
+
+// A rod can't stretch, so a new length slides its second body (its first when the second is fixed) along the rod.
+export function updateRodLengthInScene(scene: SceneDefinition, rodId: string, lengthMeters: number): SceneDraftChange {
+  const rod = scene.joints?.find((joint) => joint.id === rodId);
+  const bodyA = scene.bodies.find((body) => rod?.kind === "rod" && body.id === rod.bodyAId);
+  const bodyB = scene.bodies.find((body) => rod?.kind === "rod" && body.id === rod.bodyBId);
+
+  if (bodyA === undefined || bodyB === undefined) {
+    return { scene, entityId: rodId };
+  }
+
+  const [held, sliding] = bodyB.kind === "dynamic" ? [bodyA, bodyB] : [bodyB, bodyA];
+  const from = held.pose.positionMeters;
+  const to = sliding.pose.positionMeters;
+  const scale = lengthMeters / Math.hypot(to.x - from.x, to.y - from.y);
+  const moved = moveEntityInScene(scene, sliding.id, { x: from.x + (to.x - from.x) * scale, y: from.y + (to.y - from.y) * scale }).scene;
+  // The move re-fits the rod to the measured distance; store the typed length, free of rounding.
+  const joints = (moved.joints ?? []).map((joint) => joint.id === rodId && joint.kind === "rod" ? { ...joint, lengthMeters } : joint);
+  return { scene: { ...moved, joints }, entityId: rodId };
+}
+
+// Removes a body, target or joint. A removed body takes its joints with it, so no joint is left without an end.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
