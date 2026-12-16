@@ -396,16 +396,17 @@ export function mountLabRenderer(
       return;
     }
 
-    // A rope's first click only remembers body A; the second click places the rope.
-    if (tool.entityKind === "rope" && tool.firstBodyId === null) {
+    // The first click of a rope, spring or rod only remembers body A; the second click places it.
+    if ("firstBodyId" in tool && tool.firstBodyId === null) {
       const body = findBodyAt(shownScene(), positionMeters);
+      const name = tool.entityKind === "rope" ? "Rope" : tool.entityKind === "spring" ? "Spring" : "Rod";
 
       if (body === undefined) {
-        labStore.getState().selectEntity(null, "Rope: click the first body to tie it to.");
+        labStore.getState().selectEntity(null, `${name}: click the first body to join.`);
         return;
       }
 
-      labStore.getState().selectEntity(body.id, "Rope: click a pulley to go over, or the second body.");
+      labStore.getState().selectEntity(body.id, tool.entityKind === "rope" ? "Rope: click a pulley to go over, or the second body." : `${name}: now click the second body.`);
       labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
       return;
     }
@@ -423,9 +424,9 @@ export function mountLabRenderer(
 
     onPlacementRequested({ ...tool, positionMeters: { ...positionMeters } });
 
-    // A placed rope has already switched to Select; a refused one starts again from its first end.
-    if (tool.entityKind === "rope" && labStore.getState().activeTool.kind === "place") {
-      labStore.getState().setActiveTool({ ...tool, firstBodyId: null, pulleyId: null });
+    // A placed joint has already switched to Select; a refused one starts again from its first end.
+    if ("firstBodyId" in tool && labStore.getState().activeTool.kind === "place") {
+      labStore.getState().setActiveTool(tool.entityKind === "rope" ? { ...tool, firstBodyId: null, pulleyId: null } : { ...tool, firstBodyId: null });
     }
   }
 
@@ -835,7 +836,7 @@ export function mountLabRenderer(
   }
 
   // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
-  // straight while taut, sagging while shorter than its length.
+  // straight while taut, sagging while shorter than its length. A spring is a zigzag, a rod a thick bar.
   function redrawJoints(viewport: ViewportTransform): void {
     jointGraphic.clear();
 
@@ -865,6 +866,13 @@ export function mountLabRenderer(
       }
 
       if (joint.kind === "spring" || joint.kind === "rod") {
+        const bodyA = renderItems.get(joint.bodyAId);
+        const bodyB = renderItems.get(joint.bodyBId);
+
+        if (bodyA !== undefined && bodyB !== undefined) {
+          const stroke = joint.kind === "spring" ? strokeSpring : strokeRod;
+          stroke(jointGraphic, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport));
+        }
         continue;
       }
 
@@ -884,6 +892,31 @@ export function mountLabRenderer(
 
       drawPinRing(jointGraphic, pivot);
     }
+  }
+
+  // A zigzag with a fixed number of turns, so it opens and closes as the spring stretches and shortens.
+  function strokeSpring(graphic: Graphics, a: Vector2, b: Vector2): void {
+    const turns = 12;
+    const along = { x: b.x - a.x, y: b.y - a.y };
+    const length = Math.hypot(along.x, along.y);
+
+    if (length === 0) {
+      return;
+    }
+
+    const side = { x: -along.y / length * 8, y: along.x / length * 8 };
+    graphic.moveTo(a.x, a.y);
+    // Straight for the first and last tenth, zigzag between.
+    for (let index = 0; index <= turns; index += 1) {
+      const share = 0.1 + 0.8 * index / turns;
+      const offset = index === 0 || index === turns ? 0 : index % 2 === 0 ? 1 : -1;
+      graphic.lineTo(a.x + along.x * share + side.x * offset, a.y + along.y * share + side.y * offset);
+    }
+    graphic.lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+  }
+
+  function strokeRod(graphic: Graphics, a: Vector2, b: Vector2): void {
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 6, cap: "round" });
   }
 
   // A rope from A up to the pulley, round its rim and down to B; nothing when the pulley is gone or a point is inside it.
@@ -1080,8 +1113,8 @@ export function mountLabRenderer(
   let previewPin: Graphics | null = null;
 
   function redrawPlacementPreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
-    // Pins and ropes join bodies already in the scene, so there is no new object to show.
-    if (activeTool.kind !== "place" || activeTool.entityKind === "pin" || activeTool.entityKind === "rope" || previewPointerPixels === null || panState !== null) {
+    // Pins, ropes, springs and rods join bodies already in the scene, so there is no new object to show.
+    if (activeTool.kind !== "place" || activeTool.entityKind === "pin" || "firstBodyId" in activeTool || previewPointerPixels === null || panState !== null) {
       placementPreview.visible = false;
       return;
     }
@@ -1114,19 +1147,25 @@ export function mountLabRenderer(
     }
   }
 
-  // After the rope's first click, a faint rope from that body (over the chosen pulley) to the pointer.
+  // After the first click of a rope, spring or rod, a faint one from that body (a rope over its chosen pulley) to the pointer.
   const ropePreview = new Graphics({ label: "rope-preview", alpha: 0.45, eventMode: "none" });
 
   function redrawRopePreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
     ropePreview.clear();
 
-    if (activeTool.kind !== "place" || activeTool.entityKind !== "rope" || activeTool.firstBodyId === null || previewPointerPixels === null || panState !== null) {
+    if (activeTool.kind !== "place" || !("firstBodyId" in activeTool) || activeTool.firstBodyId === null || previewPointerPixels === null || panState !== null) {
       return;
     }
 
     const bodyA = renderItems.get(activeTool.firstBodyId);
 
     if (bodyA === undefined) {
+      return;
+    }
+
+    if (activeTool.entityKind !== "rope") {
+      const stroke = activeTool.entityKind === "spring" ? strokeSpring : strokeRod;
+      stroke(ropePreview, worldToScreen(bodyA.positionMeters, viewport), previewPointerPixels);
       return;
     }
 

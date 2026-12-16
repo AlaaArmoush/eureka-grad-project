@@ -1,5 +1,6 @@
 import { useState } from "react";
 import {
+  AudioWaveform,
   Box,
   Cable,
   Circle,
@@ -7,6 +8,7 @@ import {
   Pin,
   RectangleHorizontal,
   Search,
+  Slash,
   Target,
   TriangleRight,
 } from "lucide-react";
@@ -669,6 +671,44 @@ export function ObjectLibrary() {
             <Cable size={16} />
             <strong>Rope</strong>
             <span>Click two bodies to tie their centres; click a pulley between them to run it over the pulley.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Spring elastic oscillation stiffness joint", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "spring"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "spring", firstBodyId: null });
+            }}
+          >
+            <AudioWaveform size={16} />
+            <strong>Spring</strong>
+            <span>Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.</span>
+          </button>
+        </li>
+        <li hidden={!matchesFilter("Rod bar stick pendulum joint", "connectors")}>
+          <button
+            className="object-tool-button"
+            type="button"
+            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rod"}
+            onClick={() => {
+              setProjectileMenuOpen(false);
+              setBoxMenuOpen(false);
+              setPlatformMenuOpen(false);
+              setRampMenuOpen(false);
+              setTargetMenuOpen(false);
+              labStore.getState().setActiveTool({ kind: "place", entityKind: "rod", firstBodyId: null });
+            }}
+          >
+            <Slash size={16} />
+            <strong>Rod</strong>
+            <span>Click two bodies to hold their centres at a fixed distance. It pulls and pushes.</span>
           </button>
         </li>
         <li hidden={!matchesFilter("Pulley wheel rope tension inertia", "connectors")}>

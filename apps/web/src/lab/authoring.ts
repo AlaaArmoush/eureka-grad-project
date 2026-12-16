@@ -55,6 +55,8 @@ export type PlacementDefinition =
   | { readonly entityKind: "pin" }
   // A rope takes two clicks, body A then body B; clicking a pulley in between makes the rope go over it.
   | { readonly entityKind: "rope"; readonly firstBodyId: string | null; readonly pulleyId: string | null }
+  // Two clicks like a rope, but never over a pulley.
+  | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
   | { readonly entityKind: "pulley" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
@@ -321,6 +323,8 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
 
 // A new pulley's wheel; the Inspector edits its mass, radius and shape like any ball.
 export const DEFAULT_PULLEY_PROPERTIES = { massKilograms: 1, radiusMeters: 0.3, ballShape: "solidDisk" } as const;
+
+const DEFAULT_SPRING_PROPERTIES = { stiffnessNewtonsPerMeter: 10, dampingNewtonSecondsPerMeter: 0 } as const;
 
 function createProjectile(
   id: string,
@@ -654,6 +658,24 @@ export function placeEntityInScene(
       entityId = bodyB.id;
       break;
     }
+    case "spring":
+    case "rod": {
+      // Joins both centres at their distance now: a spring starts relaxed, a rod keeps that length.
+      const bodyA = scene.bodies.find((body) => body.id === request.firstBodyId);
+      const bodyB = findBodyAt(scene, request.positionMeters);
+
+      if (bodyA === undefined || bodyB === undefined || placementProblem(scene, request) !== null) {
+        break;
+      }
+
+      const ends = { bodyAId: bodyA.id, bodyBId: bodyB.id };
+      const lengthMeters = ropeLengthMeters(scene.bodies, ends) ?? 0;
+      joints = [...(scene.joints ?? []), request.entityKind === "spring"
+        ? { kind: "spring", id, ...ends, restLengthMeters: lengthMeters, ...DEFAULT_SPRING_PROPERTIES }
+        : { kind: "rod", id, ...ends, lengthMeters }];
+      entityId = bodyB.id;
+      break;
+    }
     case "pulley": {
       // A light wheel pinned at its centre: a solid disk that turns but does not fall.
       const pulley = createProjectile(id, request.positionMeters, { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_PULLEY_PROPERTIES, launchSpeedMetersPerSecond: 0 });
@@ -753,7 +775,7 @@ export function transformEntityInScene(scene: SceneDefinition, entityId: string,
   };
 }
 
-// Why a pin or rope can't go at the clicked point, or null when it can. Other kinds are never refused here.
+// Why a pin, rope, spring or rod can't go at the clicked point, or null when it can. Other kinds are never refused here.
 export function placementProblem(scene: SceneDefinition, request: PlacementRequest): string | null {
   const body = findBodyAt(scene, request.positionMeters);
 
@@ -761,30 +783,31 @@ export function placementProblem(scene: SceneDefinition, request: PlacementReque
     return body?.kind === "dynamic" ? null : "Click on a ball or box to pin it.";
   }
 
-  if (request.entityKind !== "rope") {
+  if (request.entityKind !== "rope" && request.entityKind !== "spring" && request.entityKind !== "rod") {
     return null;
   }
 
   const first = scene.bodies.find((candidate) => candidate.id === request.firstBodyId);
+  const pulleyId = request.entityKind === "rope" ? request.pulleyId : null;
 
   if (first === undefined) {
-    return "Click the first body for the rope again.";
+    return `Click the first body for the ${request.entityKind} again.`;
   }
 
   if (body === undefined) {
-    return "Click on a second body to tie the rope to.";
+    return `Click on a second body for the ${request.entityKind}.`;
   }
 
-  if (body.id === first.id || body.id === request.pulleyId) {
-    return "A rope needs two different bodies.";
+  if (body.id === first.id || body.id === pulleyId) {
+    return `A ${request.entityKind} needs two different bodies.`;
   }
 
   if (body.kind === "static" && first.kind === "static") {
-    return "At least one end of a rope must be a ball or box.";
+    return `At least one end of a ${request.entityKind} must be a ball or box.`;
   }
 
-  if (request.pulleyId !== null) {
-    const pulley = scene.bodies.find((candidate) => candidate.id === request.pulleyId);
+  if (pulleyId !== null) {
+    const pulley = scene.bodies.find((candidate) => candidate.id === pulleyId);
 
     if (pulley === undefined || pulley.shape.kind !== "circle") {
       return "That pulley is gone. Start the rope again.";
@@ -966,7 +989,7 @@ export function moveEntityInScene(
     };
   });
 
-  // A moved body carries its pins with it, and its ropes re-fit so they start just taut again.
+  // A moved body carries its pins with it, and its ropes and rods re-fit. Its springs stretch, so dragging can load one.
   const movedBody = scene.bodies.find((body) => body.id === entityId);
   const shift = movedBody === undefined ? { x: 0, y: 0 } : { x: positionMeters.x - movedBody.pose.positionMeters.x, y: positionMeters.y - movedBody.pose.positionMeters.y };
   const movedJoints = scene.joints?.map((joint) => {

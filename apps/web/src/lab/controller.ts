@@ -933,7 +933,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const keptJoints = (base.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => nextScene.bodies.some((body) => body.id === id)));
 
     if (!same(keptJoints, nextScene.joints ?? [])) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes and pulleys." }] };
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes, rods, springs and pulleys." }] };
     }
 
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
@@ -1139,9 +1139,20 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function moveEntityWhilePaused(entityId: string, positionMeters: Vector2): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => hasEntity(base, entityId)
-      ? { ok: true, value: moveEntityInScene(base, entityId, positionMeters) }
-      : missingEntity("entityId", entityId));
+    return applySceneEdit<SceneDraftChange>((base) => {
+      if (!hasEntity(base, entityId)) {
+        return missingEntity("entityId", entityId);
+      }
+
+      const change = moveEntityInScene(base, entityId, positionMeters);
+
+      // Centre on centre, a rope or rod re-fits to no length; report the overlap behind it, not the length.
+      if (change.scene.joints?.some((joint) => (joint.kind === "rope" || joint.kind === "rod") && joint.lengthMeters === 0)) {
+        return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "joints", message: "Joined objects can't share one centre.", entityId }] };
+      }
+
+      return { ok: true, value: change };
+    });
   }
 
   function deleteEntity(entityId: string): EngineResult<SceneDraftChange> {
