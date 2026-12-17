@@ -474,8 +474,15 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
 /* Swing: displacement against time, in the Readouts' position colour. */
-.swing-graph { --swing: #7751b5; --kinetic: #2466da; --potential: #c26a12; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
-.swing-graph > .readouts-head { grid-column: 1 / -1; }
+.swing-graph { --swing: #7751b5; --kinetic: #2466da; --potential: #c26a12; display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
+.swing-graph > :is(.readouts-head, .swing-stopwatch) { grid-column: 1 / -1; }
+/* The stopwatch: one row of readings. */
+.swing-stopwatch { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; min-height: 32px; margin: 0; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.swing-stopwatch svg { color: var(--text-3); }
+.swing-stopwatch > div { display: flex; gap: 8px; }
+.swing-stopwatch dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
+.swing-stopwatch dd { margin: 0; color: var(--text); font-weight: 600; }
+.swing-stopwatch dd span { color: var(--text-3); font-weight: 400; }
 .swing-plot { min-width: 0; min-height: 0; overflow: hidden; }
 .swing-plot svg { display: block; touch-action: pan-y; }
 .swing-plot svg:focus-visible { outline-offset: -3px; }
@@ -484,6 +491,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .swing-probe { stroke: var(--line-3); stroke-width: 1; }
 .swing-line { fill: none; stroke: var(--swing); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .swing-now { fill: var(--swing); stroke: var(--bg-2); stroke-width: 2; }
+.swing-pass { fill: var(--bg-2); stroke: var(--swing); stroke-width: 2; }
 .swing-tick { fill: var(--text-3); font-size: 12px; }
 .swing-axis { fill: var(--text-2); font-size: 12px; font-weight: 500; }
 .swing-value { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--bg-2); stroke-width: 4px; }
@@ -508,7 +516,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* The same graph alone in its own browser window. */
 .swing-window { height: 100vh; background: var(--bg-2); container-type: inline-size; }
 @container (max-width: 620px) {
-  .swing-graph { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .swing-graph { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .energy-divider { display: none; }
   .energy-bars { padding: 8px 16px; border-top: 1px solid var(--line); }
   .energy-bars dl { grid-template-columns: repeat(3, 1fr); }

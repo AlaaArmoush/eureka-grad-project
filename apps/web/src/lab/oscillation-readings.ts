@@ -49,10 +49,20 @@ export interface SwingRecord {
   readonly samples: readonly SwingSample[];
   // The most KE + PE the body has had in this run.
   readonly peakJoules: number;
+  // When the body last passed equilibrium in the positive direction, oldest first: enough passes to time TIMED_SWINGS.
+  readonly passTimesSeconds: readonly number[];
+  // Complete swings since the first of this run's passes.
+  readonly fullSwings: number;
 }
 
 // The graph shows this much of a run; older samples are dropped.
 export const SWING_HISTORY_SECONDS = 30;
+// Timing this many swings and dividing is how a period is measured by hand.
+export const TIMED_SWINGS = 10;
+// A pass counts only after the body went at least this far below equilibrium (metres or radians), and at least this
+// share of its largest swing: one at rest, or damped until it looks still, is not counted.
+const PASS_DEPTH = 1e-6;
+const PASS_DEPTH_SHARE = 0.01;
 
 export function findOscillators(scene: SceneDefinition): Oscillator[] {
   const joints = scene.joints ?? [];
@@ -134,13 +144,53 @@ export interface SwingRecorder {
   read(): ReadonlyMap<string, SwingRecord>;
 }
 
+interface LiveRecord extends SwingRecord {
+  readonly samples: SwingSample[];
+  passTimesSeconds: number[];
+  fullSwings: number;
+  peakJoules: number;
+  // Far enough below equilibrium since the last pass, so the next pass counts.
+  below: boolean;
+  largestDisplacement: number;
+}
+
+// The values that set a body's swing; when an edit during a run changes them, its timing starts over.
+function swingSettings(oscillator: Oscillator): string {
+  const own = oscillator.kind === "spring" ? [oscillator.stiffnessNewtonsPerMeter, oscillator.equilibriumLengthMeters] : [oscillator.lengthMeters, oscillator.gravityMetersPerSecondSquared, oscillator.down.x, oscillator.down.y];
+  return [...own, oscillator.massKilograms, oscillator.anchorMeters.x, oscillator.anchorMeters.y].map((value) => value.toFixed(9)).join();
+}
+
+// Count a pass from negative to positive displacement, timed by a straight line within the tick.
+function recordPass(record: LiveRecord, sample: SwingSample): void {
+  const before = record.samples.at(-1);
+
+  if (record.below && before !== undefined && sample.displacement >= 0) {
+    record.below = false;
+
+    // A pendulum going over the top jumps from −180° to 180° without passing its lowest point.
+    if (record.oscillator.kind === "spring" || sample.displacement - before.displacement < Math.PI) {
+      const share = -before.displacement / (sample.displacement - before.displacement);
+      record.fullSwings += record.passTimesSeconds.length === 0 ? 0 : 1;
+      record.passTimesSeconds = [...record.passTimesSeconds, before.timeSeconds + share * (sample.timeSeconds - before.timeSeconds)].slice(-TIMED_SWINGS - 1);
+    }
+  }
+
+  record.largestDisplacement = Math.max(record.largestDisplacement, Math.abs(sample.displacement));
+  record.below ||= sample.displacement < -Math.max(PASS_DEPTH, PASS_DEPTH_SHARE * record.largestDisplacement);
+}
+
 export function createSwingRecorder(): SwingRecorder {
-  let records = new Map<string, { oscillator: Oscillator; samples: SwingSample[]; peakJoules: number }>();
+  let records = new Map<string, LiveRecord>();
 
   return {
     observe(scene, snapshot) {
       const previous: typeof records = snapshot.tick === 0 ? new Map() : records;
-      records = new Map(findOscillators(scene).map((oscillator) => [oscillator.bodyId, { samples: [], peakJoules: 0, ...previous.get(oscillator.bodyId), oscillator }]));
+      records = new Map(findOscillators(scene).map((oscillator) => {
+        const kept = previous.get(oscillator.bodyId);
+        const timing = { passTimesSeconds: [], fullSwings: 0, below: false, largestDisplacement: 0 };
+        const retimed = kept !== undefined && swingSettings(kept.oscillator) !== swingSettings(oscillator);
+        return [oscillator.bodyId, { samples: [], peakJoules: 0, ...timing, ...kept, ...(retimed ? timing : {}), oscillator }];
+      }));
 
       for (const record of records.values()) {
         const { oscillator, samples } = record;
@@ -151,6 +201,7 @@ export function createSwingRecorder(): SwingRecorder {
         }
 
         const sample = readSwing(oscillator, body, snapshot.simulationTimeSeconds);
+        recordPass(record, sample);
         samples.push(sample);
         record.peakJoules = Math.max(record.peakJoules, sample.kineticJoules + sample.potentialJoules);
 

@@ -3,12 +3,15 @@ import { EnergyBars } from "./EnergyBars.js";
 import { EnergyDivider, type EnergyPanelSize } from "./EnergyDivider.js";
 import { objectName } from "./lab-messages.js";
 import { SWING_HISTORY_SECONDS, type SwingRecord } from "./oscillation-readings.js";
+import { SwingStopwatch } from "./SwingStopwatch.js";
 
 // Room for the axis names and numbers, in pixels.
 const MARGIN = { left: 76, right: 20, top: 14, bottom: 44 };
 // A new run starts with this much time on the axis.
 const SHORTEST_SPAN_SECONDS = 10;
 const NICE_STEPS = [1, 2, 5, 10];
+// Angles read best against these, up to the top at 180°.
+const ANGLE_LIMITS_DEGREES = [1, 2, 5, 10, 20, 30, 60, 90, 180];
 const ENERGY_SIZE_KEY = "eureka-swing-energy";
 const DEFAULT_ENERGY_SIZE: EnergyPanelSize = { widthPixels: 260, open: true };
 
@@ -87,7 +90,8 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
 
   const from = Math.max(0, last.timeSeconds - SWING_HISTORY_SECONDS);
   const span = Math.min(SWING_HISTORY_SECONDS, Math.max(SHORTEST_SPAN_SECONDS, last.timeSeconds));
-  const limit = niceCeiling(samples.reduce((largest, sample) => Math.max(largest, Math.abs(sample.value)), spring ? 0.01 : 1));
+  const largest = samples.reduce((most, sample) => Math.max(most, Math.abs(sample.value)), spring ? 0.01 : 1);
+  const limit = spring ? niceCeiling(largest) : ANGLE_LIMITS_DEGREES.find((degrees) => degrees >= largest * (1 - 1e-4)) ?? 180;
   const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
   const plotHeight = Math.max(0, size.height - MARGIN.top - MARGIN.bottom);
   const toX = (seconds: number): number => MARGIN.left + (seconds - from) / span * plotWidth;
@@ -103,7 +107,7 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
   const timeStep = span <= 12 ? 1 : 5;
   const timeTicks = Array.from({ length: Math.floor((from + span) / timeStep) + 1 }, (_, index) => index * timeStep).filter((seconds) => seconds >= from);
   const valueTicks = [limit, limit / 2, 0, -limit / 2, -limit];
-  const tickDecimals = Math.max(0, 1 - Math.floor(Math.log10(limit)));
+  const tickDecimals = spring ? Math.max(0, 1 - Math.floor(Math.log10(limit))) : Number.isInteger(limit / 2) ? 0 : 1;
   const probe = probeSeconds === null ? undefined : samples.reduce((nearest, sample) => Math.abs(sample.seconds - probeSeconds) < Math.abs(nearest.seconds - probeSeconds) ? sample : nearest);
   const current = samples.at(-1)?.value ?? 0;
   const name = spring ? "Displacement from equilibrium" : "Angle from vertical θ";
@@ -136,6 +140,7 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
           <span>Time <b>{last.timeSeconds.toFixed(2)}</b> s</span>
         </div>
       </header>
+      <SwingStopwatch record={record} />
       <div ref={frameRef} className="swing-plot">
         <svg
           width={size.width}
@@ -160,6 +165,10 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
           <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t (s)</text>
           <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">{valueAxis}</text>
           <path className="swing-line" d={path} />
+          {/* The passes the stopwatch counted. */}
+          {record.passTimesSeconds.filter((seconds) => seconds >= from).map((seconds) => (
+            <circle key={seconds} className="swing-pass" cx={toX(seconds)} cy={toY(0)} r={4} />
+          ))}
           <circle className="swing-now" cx={toX(last.timeSeconds)} cy={toY(current)} r={4} />
           {probe !== undefined && (
             <g>
