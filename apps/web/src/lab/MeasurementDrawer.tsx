@@ -1,12 +1,16 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ArrowLeftRight, ChevronDown, ChevronUp, Gauge, ListOrdered, TriangleAlert, type LucideIcon } from "lucide-react";
+import { Activity, ArrowLeftRight, ChevronDown, ChevronUp, Gauge, ListOrdered, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { Body, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
+import type { SwingRecord } from "./oscillation-readings.js";
+import { SwingGraph } from "./SwingGraph.js";
+
+const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 
 // Each measurement tool is one tab. A topic adds its tool here, shown only when the run has something for it.
-type InstrumentId = "readouts" | "events" | "collisions" | "notes";
+type InstrumentId = "readouts" | "events" | "swing" | "collisions" | "notes";
 
 interface Instrument {
   readonly id: InstrumentId;
@@ -24,7 +28,7 @@ interface DrawerPreferences {
 }
 
 const PREFERENCES_KEY = "eureka-measurement-drawer";
-const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "notes"];
+const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "swing", "collisions", "notes"];
 const DEFAULT_PREFERENCES: DrawerPreferences = { open: true, tab: "readouts" };
 
 // The last open/closed state and tab this browser used.
@@ -56,7 +60,7 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId, runEvents, collisions = [], onInspectImpact }: {
+export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId, runEvents, collisions = [], swings = NO_SWINGS, onInspectImpact }: {
   snapshot: Snapshot;
   // The scene's bodies, for the readouts that need a mass.
   readonly bodies?: readonly Body[] | undefined;
@@ -65,6 +69,8 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   runEvents: readonly SnapshotEvent[];
   // The run's recorded impacts; the Collisions tab appears with the first one.
   collisions?: readonly RecordedCollision[] | undefined;
+  // Each oscillating body's swing; the Swing tab appears when the scene has one.
+  swings?: ReadonlyMap<string, SwingRecord> | undefined;
   // Choosing an impact pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
 }) {
@@ -77,6 +83,12 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
     readouts,
     { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} /> },
   ];
+
+  if (swings.size > 0) {
+    // Selecting the spring or rod shows the body it holds.
+    const swing = [...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId);
+    instruments.push({ id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} /> });
+  }
 
   // The tab appears with the run's first impact; its badge, like Events, counts only the selection's.
   if (collisions.length > 0) {

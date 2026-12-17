@@ -473,6 +473,23 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .direction-dial .dial-arrow { fill: none; stroke: var(--card); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
+/* Swing: displacement against time, in the Readouts' position colour. */
+.swing-graph { --swing: #7751b5; display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.swing-plot { min-width: 0; min-height: 0; overflow: hidden; }
+.swing-plot svg { display: block; touch-action: pan-y; }
+.swing-plot svg:focus-visible { outline-offset: -3px; }
+.swing-grid { stroke: var(--line); stroke-width: 1; }
+.swing-equilibrium { stroke: var(--line-3); stroke-width: 1; }
+.swing-probe { stroke: var(--line-3); stroke-width: 1; }
+.swing-line { fill: none; stroke: var(--swing); stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.swing-now { fill: var(--swing); stroke: var(--bg-2); stroke-width: 2; }
+.swing-tick { fill: var(--text-3); font-size: 12px; }
+.swing-axis { fill: var(--text-2); font-size: 12px; font-weight: 500; }
+.swing-value { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--bg-2); stroke-width: 4px; }
+
+/* The same graph alone in its own browser window. */
+.swing-window { height: 100vh; background: var(--bg-2); }
+
 /* Events: a timeline; the time, then a marker and the line to the next event in one column, then what happened. */
 .event-log { padding: 12px 8px; }
 .event-log .instrument-empty { padding: 8px; }
@@ -909,6 +926,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .feedback.is-incorrect .feedback-verdict { color: #ecb1a4; }
 [data-theme="dark"] .prediction-choices:has(.is-answer) .prediction-choice.is-chosen:not(.is-answer) { border-color: #7a4b40; background: #33231f; color: #ecb1a4; }
 [data-theme="dark"] .drawer-tabs .is-alert .count-badge { background: #33231f; }
+[data-theme="dark"] .swing-graph { --swing: #9a79d6; }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: #18201d; fill: #18201d; }
 [data-theme="dark"] .preview-grid { stroke: #26322d; }
 [data-theme="dark"] .preview-ground { fill: #3a3627; stroke: #7d7759; }

@@ -45,7 +45,10 @@ import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
 import { SceneOutline } from "./lab/SceneOutline.js";
 import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
+import { openToolWindow } from "./lab/browser-window.js";
+import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
+import type { SwingRecord } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -323,6 +326,10 @@ export function App() {
   // The current run's events; changes only when an event arrives or Reset clears them.
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
   const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
+  const [swings, setSwings] = useState<ReadonlyMap<string, SwingRecord>>(() => new Map());
+  // The swing graph's own browser window, and the body it shows; null while none is open.
+  const [swingWindow, setSwingWindow] = useState<{ readonly view: Window; readonly bodyId: string } | null>(null);
+  const closeSwingWindow = useCallback(() => setSwingWindow(null), []);
   const [labError, setLabError] = useState<string | null>(null);
 
   // Any mounted controller can run its scene on the real engine.
@@ -785,6 +792,15 @@ export function App() {
         }
       } },
       ...transformLines(copied?.entity, canEdit),
+      { label: "Open swing in a new window", groupStart: true, disabled: menu.entityId === null || !swings.has(menu.entityId), run: () => {
+        const view = openToolWindow("eureka-swing", 820, 400);
+
+        if (view === null) {
+          setLabError("Your browser blocked the new window. Allow pop-ups for this page, then try again.");
+        } else if (menu.entityId !== null) {
+          setSwingWindow({ view, bodyId: menu.entityId });
+        }
+      } },
     ];
   }
 
@@ -1026,7 +1042,7 @@ export function App() {
                     <LabCanvas
                       source={labSource}
                       onSceneView={handleSceneView}
-                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions}
+                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions} setSwings={setSwings}
                       onPlaybackChange={setPlaybackState}
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
@@ -1072,7 +1088,8 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            {swingWindow !== null && <SwingWindow view={swingWindow.view} bodyId={swingWindow.bodyId} record={swings.get(swingWindow.bodyId)} theme={theme} onClose={closeSwingWindow} />}
+            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} swings={swings} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
       </div>
