@@ -1055,8 +1055,9 @@ export function mountLabRenderer(
         y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
-      // The velocity label is already drawn this frame, so the force labels make room for it too.
-      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches, [velocityLabel, ...Object.values(forceLabels)]);
+      // The velocity and protractor labels are already drawn this frame, so the force labels make room for them too.
+      const others = [velocityLabel, ...Object.values(forceLabels), ...(protractorLayer.visible ? [protractorReading] : [])];
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches, others);
     }
   }
 
