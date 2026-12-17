@@ -858,6 +858,21 @@ export function isPulley(scene: SceneDefinition, body: Body): boolean {
   );
 }
 
+// A spring drawn from a to b in pixels: straight for the first and last tenth, 12 turns between. The turns never change
+// in number, so the zigzag opens and closes as the spring stretches and shortens.
+export function springZigzag(a: Vector2, b: Vector2, halfWidth: number): Vector2[] {
+  const turns = 12;
+  const along = { x: b.x - a.x, y: b.y - a.y };
+  const length = Math.hypot(along.x, along.y);
+  const side = length === 0 ? { x: 0, y: 0 } : { x: -along.y / length * halfWidth, y: along.x / length * halfWidth };
+  const bends = Array.from({ length: turns + 1 }, (_, index) => {
+    const share = 0.1 + 0.8 * index / turns;
+    const offset = index === 0 || index === turns ? 0 : index % 2 === 0 ? 1 : -1;
+    return { x: a.x + along.x * share + side.x * offset, y: a.y + along.y * share + side.y * offset };
+  });
+  return [a, ...bends, b];
+}
+
 export interface RopeOverPulley {
   readonly tangentA: Vector2; // where the rope leaves the pulley toward A
   readonly tangentB: Vector2; // ... and toward B

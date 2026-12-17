@@ -18,7 +18,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { objectName } from "./lab-messages.js";
@@ -904,25 +904,8 @@ export function mountLabRenderer(
     }
   }
 
-  // A zigzag with a fixed number of turns, so it opens and closes as the spring stretches and shortens.
   function strokeSpring(graphic: Graphics, a: Vector2, b: Vector2): void {
-    const turns = 12;
-    const along = { x: b.x - a.x, y: b.y - a.y };
-    const length = Math.hypot(along.x, along.y);
-
-    if (length === 0) {
-      return;
-    }
-
-    const side = { x: -along.y / length * 8, y: along.x / length * 8 };
-    graphic.moveTo(a.x, a.y);
-    // Straight for the first and last tenth, zigzag between.
-    for (let index = 0; index <= turns; index += 1) {
-      const share = 0.1 + 0.8 * index / turns;
-      const offset = index === 0 || index === turns ? 0 : index % 2 === 0 ? 1 : -1;
-      graphic.lineTo(a.x + along.x * share + side.x * offset, a.y + along.y * share + side.y * offset);
-    }
-    graphic.lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+    graphic.poly(springZigzag(a, b, 8), false).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
   }
 
   function strokeRod(graphic: Graphics, a: Vector2, b: Vector2): void {

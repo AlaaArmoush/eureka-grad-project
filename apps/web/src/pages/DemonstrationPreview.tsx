@@ -1,5 +1,5 @@
 import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
-import { ropeOverPulley } from "../lab/authoring.js";
+import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 
@@ -127,27 +127,24 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   );
 }
 
-// A pin as a small ring at its anchor; a rope as straight pieces from body A to body B, over the top of its pulley,
-// moving with the paths the run recorded for both ends.
+// A pin as a small ring at its anchor; a rope as straight pieces from body A to body B, over the top of its pulley;
+// a rod as one thick piece and a spring as a zigzag. All move with the paths the run recorded for their ends.
 function PreviewJoint({ joint, setup, toX, toY, run }: {
   readonly joint: Joint;
   readonly setup: PreviewSetup;
   toX(x: number): number;
   toY(y: number): number;
-  // The timing of the rope's first body; missing before a run.
+  // The timing of an end that moves; missing before a run.
   readonly run: { readonly duration: number; readonly animate: boolean } | undefined;
 }) {
   if (joint.kind === "pin") {
     return <circle className="preview-pin" cx={toX(joint.anchorMeters.x)} cy={toY(joint.anchorMeters.y)} r={3} />;
   }
 
-  if (joint.kind === "spring" || joint.kind === "rod") {
-    return null;
-  }
-
+  const pulleyPath = joint.kind === "rope" ? joint.pulley : undefined;
   const startA = setup.scene.bodies.find((body) => body.id === joint.bodyAId)?.pose.positionMeters;
   const startB = setup.scene.bodies.find((body) => body.id === joint.bodyBId)?.pose.positionMeters;
-  const pulley = setup.scene.bodies.find((body) => body.id === joint.pulley?.bodyId);
+  const pulley = setup.scene.bodies.find((body) => body.id === pulleyPath?.bodyId);
 
   if (startA === undefined || startB === undefined) {
     return null;
@@ -160,20 +157,33 @@ function PreviewJoint({ joint, setup, toX, toY, run }: {
     const a = trailA[Math.min(index, trailA.length - 1)] ?? startA;
     const b = trailB[Math.min(index, trailB.length - 1)] ?? startB;
 
-    if (joint.pulley === undefined || pulley?.shape.kind !== "circle") {
+    if (pulleyPath === undefined || pulley?.shape.kind !== "circle") {
       return [[a, b]];
     }
 
-    const path = ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, joint.pulley.wrap, a, b);
+    const path = ropeOverPulley(pulley.pose.positionMeters, pulley.shape.radiusMeters, pulleyPath.wrap, a, b);
     return path === undefined ? [[a, b], [a, b]] : [[a, path.tangentA], [path.tangentB, b]];
   });
   const shown = run === undefined || run.animate ? frames[0] : frames[frames.length - 1];
   const pixel = (point: Vector2 | undefined, attribute: "x1" | "y1" | "x2" | "y2"): number => attribute.startsWith("x") ? toX(point?.x ?? 0) : toY(point?.y ?? 0);
 
+  if (joint.kind === "spring") {
+    const zigzag = (frame: Vector2[][] | undefined): string => {
+      const [a = startA, b = startB] = frame?.[0] ?? [];
+      return springZigzag({ x: toX(a.x), y: toY(a.y) }, { x: toX(b.x), y: toY(b.y) }, 6).map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ");
+    };
+
+    return (
+      <polyline className="preview-rope" points={zigzag(shown)}>
+        {run?.animate === true && <animate attributeName="points" values={frames.map(zigzag).join(";")} dur={`${run.duration}s`} fill="freeze" />}
+      </polyline>
+    );
+  }
+
   return (
     <g>
       {shown?.map((piece, index) => (
-        <line key={index} className="preview-rope" x1={pixel(piece[0], "x1")} y1={pixel(piece[0], "y1")} x2={pixel(piece[1], "x2")} y2={pixel(piece[1], "y2")}>
+        <line key={index} className={joint.kind === "rod" ? "preview-rope is-rod" : "preview-rope"} x1={pixel(piece[0], "x1")} y1={pixel(piece[0], "y1")} x2={pixel(piece[1], "x2")} y2={pixel(piece[1], "y2")}>
           {run?.animate === true && (["x1", "y1", "x2", "y2"] as const).map((attribute) => (
             <animate key={attribute} attributeName={attribute} values={frames.map((frame) => pixel(frame[index]?.[attribute.endsWith("1") ? 0 : 1], attribute).toFixed(1)).join(";")} dur={`${run.duration}s`} fill="freeze" />
           ))}
@@ -280,7 +290,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
       }))}
       {/* Launched objects last, on top of the paths: waiting at their start before a run, travelling their engine path after it. */}
       {setups.map((setup) => (setup.scene.joints ?? []).map((joint) => (
-        <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={motions.get(`${setup.key}-${joint.kind === "pin" ? joint.bodyId : joint.bodyAId}`)} />
+        <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={joint.kind === "pin" ? undefined : motions.get(`${setup.key}-${joint.bodyAId}`) ?? motions.get(`${setup.key}-${joint.bodyBId}`)} />
       )))}
       {[...setups].reverse().map((setup) => setup.scene.bodies.filter((body) => body.kind === "dynamic").map((body) => (
         <PreviewObject key={`${setup.key}-${body.id}`} body={body} setupKey={setup.key} scale={scale} toX={toX} toY={toY} motion={motions.get(`${setup.key}-${body.id}`)} />
