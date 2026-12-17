@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "quickest-to-rest",
+  "revision": 1,
+  "topic": "oscillations",
+  "order": 5,
+  "title": "Quickest to rest",
+  "question": "Does more damping always bring a swing to rest sooner?",
+  "summary": "A 1 kg ball hangs on a spring with k = 9 N/m, is pulled down 0.5 m and let go. A damper resists its motion with a force c times its speed. Only c changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: c = 6 N·s/m, B: c = 18 N·s/m), which ball settles at its resting point first?",
+    "choices": [
+      "A settles first",
+      "B settles first, because it is damped more",
+      "Both settle at the same time"
+    ],
+    "answerIndex": 0,
+    "reason": "A is within 5% of its resting point after about 1.6 s. B's damper is so strong that the ball can only creep back: it needs about 5.9 s, and when the run stops at 3 s it is still 0.11 m too low. The quickest return without swinging past is critical damping, c = 2√(km) = 2√(9 × 1) = 6 N·s/m. With less, such as c = 1, the ball swings past and back several times. Car suspension and door closers are set near the critical value."
+  },
+  "scenarioReference": "T04-F 2 (damping)",
+  "primary": {
+    "key": "damping",
+    "label": "Damping c",
+    "options": [
+      { "value": "1", "label": "1 N·s/m" },
+      { "value": "6", "label": "6 N·s/m" },
+      { "value": "18", "label": "18 N·s/m" }
+    ]
+  },
+  "reference": "6",
+  "comparison": "18",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "quickest-to-rest-c{damping}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.3 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0.41 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 3 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 1,
+        "stiffnessNewtonsPerMeter": 9,
+        "dampingNewtonSecondsPerMeter": 6
+      }
+    ]
+  },
+  "bindings": [
+    { "setting": "damping", "path": "joints.0.dampingNewtonSecondsPerMeter", "scale": 1, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 3.1 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.4, "top": 0.4 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 3,
+    "layout": "sideBySide"
+  }
+}
