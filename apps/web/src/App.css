@@ -517,6 +517,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-track .is-potential { background: var(--potential); }
 /* The same graph alone in its own browser window. */
 .swing-window { height: 100vh; background: var(--bg-2); container-type: inline-size; }
+/* Several can be open, and the browser colours the window's own title, so the name inside must stand out. */
+.swing-window .readouts-head strong { font-size: 18px; }
 @container (max-width: 620px) {
   .swing-graph { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .energy-divider { display: none; }

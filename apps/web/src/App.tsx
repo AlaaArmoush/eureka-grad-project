@@ -48,7 +48,7 @@ import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
-import type { SwingRecord } from "./lab/oscillation-readings.js";
+import { findOscillators, type SwingRecord } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -327,9 +327,20 @@ export function App() {
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
   const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [swings, setSwings] = useState<ReadonlyMap<string, SwingRecord>>(() => new Map());
-  // The swing graph's own browser window, and the body it shows; null while none is open.
-  const [swingWindow, setSwingWindow] = useState<{ readonly view: Window; readonly bodyId: string } | null>(null);
-  const closeSwingWindow = useCallback(() => setSwingWindow(null), []);
+  // The swing graphs open in browser windows of their own, one per body.
+  const [swingWindows, setSwingWindows] = useState<ReadonlyMap<string, Window>>(() => new Map());
+  const closeSwingWindow = useCallback((bodyId: string) => setSwingWindows((open) => new Map([...open].filter(([id]) => id !== bodyId))), []);
+
+  // A swing window closes itself when its body is gone or no longer swings, and when the learner leaves the lab.
+  useEffect(() => {
+    const swinging = activePage === "laboratory" ? findOscillators(editableScene).map((oscillator) => oscillator.bodyId) : [];
+
+    for (const [bodyId, view] of swingWindows) {
+      if (!swinging.includes(bodyId)) {
+        view.close();
+      }
+    }
+  }, [swingWindows, editableScene, activePage]);
   const [labError, setLabError] = useState<string | null>(null);
 
   // Any mounted controller can run its scene on the real engine.
@@ -403,6 +414,8 @@ export function App() {
     controllerRef.current?.pause();
     controllerRef.current = null;
     setPlaybackState(null);
+    // Open swing windows belong to the old scene, even when the new one uses the same names.
+    swingWindows.forEach((view) => view.close());
 
     setDisplayedSnapshot(loaded.initialSnapshot);
     labStore.setState({
@@ -794,12 +807,18 @@ export function App() {
       } },
       ...transformLines(copied?.entity, canEdit),
       { label: "Open swing in a new window", groupStart: true, disabled: menu.entityId === null || !swings.has(menu.entityId), run: () => {
-        const view = openToolWindow("eureka-swing", 820, 400);
+        const { entityId } = menu;
+
+        if (entityId === null) {
+          return;
+        }
+
+        const view = openToolWindow(`eureka-swing-${entityId}`, 820, 400, swingWindows.size);
 
         if (view === null) {
           setLabError("Your browser blocked the new window. Allow pop-ups for this page, then try again.");
-        } else if (menu.entityId !== null) {
-          setSwingWindow({ view, bodyId: menu.entityId });
+        } else {
+          setSwingWindows((open) => new Map(open).set(entityId, view));
         }
       } },
     ];
@@ -1090,7 +1109,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            {swingWindow !== null && <SwingWindow view={swingWindow.view} bodyId={swingWindow.bodyId} record={swings.get(swingWindow.bodyId)} theme={theme} onClose={closeSwingWindow} />}
+            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} record={swings.get(bodyId)} theme={theme} onClose={closeSwingWindow} />)}
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} swings={swings} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>

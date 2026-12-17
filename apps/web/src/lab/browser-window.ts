@@ -1,9 +1,15 @@
-// A second browser window that the lab's page draws into.
+// Browser windows that the lab's page draws into.
+
+// A window's own title and address bar, above its page.
+const WINDOW_FRAME_PIXELS = 80;
 
 // Opens the named window with the lab's styles, or returns it when it is already open. Call it from a click, or the
-// browser blocks it; null means it was blocked.
-export function openToolWindow(name: string, widthPixels: number, heightPixels: number): Window | null {
-  const view = window.open("", name, `popup,width=${widthPixels},height=${heightPixels}`);
+// browser blocks it; null means it was blocked. The second window opens below the first, later pairs a little to the
+// right, so they don't hide each other.
+export function openToolWindow(name: string, widthPixels: number, heightPixels: number, alreadyOpen: number): Window | null {
+  const left = window.screenX + 60 + 40 * Math.floor(alreadyOpen / 2);
+  const top = window.screenY + 40 + (alreadyOpen % 2) * (heightPixels + WINDOW_FRAME_PIXELS);
+  const view = window.open("", name, `popup,width=${widthPixels},height=${heightPixels},left=${left},top=${top}`);
 
   if (view !== null && view.document.head.childElementCount === 0) {
     view.document.documentElement.lang = "en";
