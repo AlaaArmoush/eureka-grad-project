@@ -221,7 +221,7 @@ function advanceBodySegment(
     mover.handledSurfaceIds.add(staticContact.surface.id);
     mover.eventAdvanceCount += 1;
   } else {
-    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, context);
+    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, segment.segmentStartTimeSeconds + segment.segmentDurationSeconds, context);
   }
 
   //  Work done by the user's drag force over the accepted movement (gravity and drag are not user work).

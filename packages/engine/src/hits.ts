@@ -2,7 +2,7 @@
 // letting a fast ball pass through a wall or another ball. A ball hitting a fixed surface is answered here
 // straight away (bounce, friction, the ground-contact event and its record); a ball-on-ball hit is handed to
 // contact-solve.
-import type { Vector2 } from "@eureka/contracts";
+import type { Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
 import { mixFriction, resolveStaticContactVelocity } from "./solver.js";
@@ -39,10 +39,13 @@ function findEarliestContact(
       continue;
     }
 
+    // Leaving the wall. A ball that gravity brings back before the time is up, or whose outward speed is only
+    // rounding, is still resting on it.
     if (
       candidate !== undefined &&
       candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
-      velocity.x * candidate.normal.x + velocity.y * candidate.normal.y > 0
+      velocity.x * candidate.normal.x + velocity.y * candidate.normal.y > 0 &&
+      surfaceContactGeometry({ ...circle, positionMeters: positionAtTime(remainingTimeSeconds) }, surface).clearanceMeters > CONTACT_TOLERANCE_METERS
     ) {
       continue;
     }
@@ -123,7 +126,6 @@ export function applyStaticContact(
   const normalImpulse =
     body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
   const tangentImpulse = applyCircleSurfaceFriction(body, surface, wallToBall, normalImpulse, context);
-  const ballAfter = copyVelocity(body);
 
   // A real hit loses ½m(vn_before² − vn_after²); a resting ball's touch is numerical.
   const start = context.substepStartVelocities.get(body.id)
@@ -137,9 +139,26 @@ export function applyStaticContact(
     context.restitutionLossJoules += 0.5 * body.massKilograms * (normalBefore ** 2 - normalAfter ** 2);
   }
 
+  recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
+}
+
+// Write down one push a fixed surface gave a ball; the ball already has its new velocity.
+function recordSurfacePush(
+  body: MutableDynamicBody,
+  surfaceId: string,
+  pointMeters: Vector2,
+  wallToBall: Vector2,
+  timeSeconds: number,
+  normalImpulse: number,
+  tangentImpulse: number,
+  ballBefore: Velocity,
+  context: TickContext,
+): void {
+  const tick = context.tick + 1;
+  const ballAfter = copyVelocity(body);
   // A is the name that sorts first; the normal must point from A to B.
-  const ballIsA = body.id.localeCompare(candidate.surfaceBodyId) < 0;
-  let bodyAId = candidate.surfaceBodyId;
+  const ballIsA = body.id.localeCompare(surfaceId) < 0;
+  let bodyAId = surfaceId;
   let bodyBId = body.id;
   let normal = { x: wallToBall.x, y: wallToBall.y };
   let aBefore = STILL_VELOCITY;
@@ -148,7 +167,7 @@ export function applyStaticContact(
   let bAfter = ballAfter;
   if (ballIsA) {
     bodyAId = body.id;
-    bodyBId = candidate.surfaceBodyId;
+    bodyBId = surfaceId;
     normal = { x: -wallToBall.x, y: -wallToBall.y };
     aBefore = ballBefore;
     bBefore = STILL_VELOCITY;
@@ -157,12 +176,12 @@ export function applyStaticContact(
   }
 
   context.tickContacts.push({
-    id: contactId(tick + 1, context.tickContacts.length, bodyAId, bodyBId),
-    tick: tick + 1,
-    timeSeconds: contactTimeSeconds,
+    id: contactId(tick, context.tickContacts.length, bodyAId, bodyBId),
+    tick,
+    timeSeconds,
     bodyAId,
     bodyBId,
-    pointMeters: { ...candidate.pointMeters },
+    pointMeters: { ...pointMeters },
     normal,
     normalImpulseNewtonSeconds: normalImpulse,
     // Flipping n also flips t, so the push on B along t has the same sign either way.
@@ -209,11 +228,13 @@ function applyCircleSurfaceFriction(
   return impulse;
 }
 
-// Keep previously handled supports from accumulating penetration.
+// Keep previously handled supports from accumulating penetration. For a resting ball this is the push that carries
+// its weight, so it is recorded like a hit.
 export function maintainHandledSupports(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
   handledSurfaceIds: ReadonlySet<string>,
+  timeSeconds: number,
   context: TickContext,
 ): void {
   if (body.shape.kind !== "circle") return;
@@ -235,11 +256,14 @@ export function maintainHandledSupports(
         body.velocity.linearMetersPerSecond.y * geometry.normal.y;
 
       if (inwardSpeed < 0) {
+        const ballBefore = copyVelocity(body);
         body.velocity.linearMetersPerSecond.x -=
           inwardSpeed * geometry.normal.x;
         body.velocity.linearMetersPerSecond.y -=
           inwardSpeed * geometry.normal.y;
-        applyCircleSurfaceFriction(body, surface, geometry.normal, -inwardSpeed * body.massKilograms, context);
+        const normalImpulse = -inwardSpeed * body.massKilograms;
+        const tangentImpulse = applyCircleSurfaceFriction(body, surface, geometry.normal, normalImpulse, context);
+        recordSurfacePush(body, surface.id, geometry.pointMeters, geometry.normal, timeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
       }
     }
   }
