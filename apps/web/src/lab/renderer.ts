@@ -22,6 +22,7 @@ import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley,
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { objectName } from "./lab-messages.js";
+import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 
@@ -309,6 +310,10 @@ export function mountLabRenderer(
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
   const jointGraphic = new Graphics({ label: "joints", eventMode: "none" });
+  const protractorGraphic = new Graphics();
+  const protractorReading = notebookLabel("", sceneColors.trail, 18);
+  protractorReading.anchor.set(0.5);
+  const protractorLayer = new Container({ eventMode: "none", children: [protractorGraphic, protractorReading] });
   const vectorGraphic = new Graphics();
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
@@ -943,6 +948,74 @@ export function mountLabRenderer(
     graphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
   }
 
+  // A protractor at the fixed end of the selected pendulum (or of its rod), 0° where it hangs at rest. It follows a drag,
+  // so a starting angle can be set by eye. A faint half-circle scale, the swept angle in colour, and its value.
+  function redrawProtractor(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
+    protractorGraphic.clear();
+    protractorLayer.visible = false;
+
+    const oscillator = overlayVisibility.protractor && selectedEntityId !== null
+      ? findOscillators(shownScene()).find((candidate) => candidate.bodyId === selectedEntityId || candidate.jointId === selectedEntityId)
+      : undefined;
+    const body = renderItems.get(oscillator?.bodyId ?? "");
+    const anchor = oscillator === undefined ? undefined : renderItems.get(oscillator.anchorBodyId);
+
+    if (oscillator?.kind !== "pendulum" || body === undefined || anchor === undefined) {
+      return;
+    }
+
+    const angle = displacementOf({ ...oscillator, anchorMeters: anchor.positionMeters }, body.positionMeters);
+    const pivot = worldToScreen(anchor.positionMeters, viewport);
+    const bob = worldToScreen(body.positionMeters, viewport);
+    const radius = Math.min(80, Math.max(28, 0.45 * Math.hypot(bob.x - pivot.x, bob.y - pivot.y)));
+    const { down } = oscillator;
+
+    // The screen point at an angle from rest, positive to the right; screen y points down.
+    function at(radians: number, distance: number): Vector2 {
+      return {
+        x: pivot.x + distance * (Math.cos(radians) * down.x - Math.sin(radians) * down.y),
+        y: pivot.y - distance * (Math.cos(radians) * down.y + Math.sin(radians) * down.x),
+      };
+    }
+
+    // Arcs are drawn as short lines, so they need no second angle convention.
+    function arc(fromDegrees: number, toDegrees: number, distance: number): Vector2[] {
+      const steps = Math.max(1, Math.ceil(Math.abs(toDegrees - fromDegrees) / 3));
+      return Array.from({ length: steps + 1 }, (_, index) => at((fromDegrees + (toDegrees - fromDegrees) * index / steps) * Math.PI / 180, distance));
+    }
+
+    const degrees = angle * 180 / Math.PI;
+    // A mark every 10°, longer every 30°.
+    for (let mark = -90; mark <= 90; mark += 10) {
+      const inner = at(mark * Math.PI / 180, radius + 4);
+      const outer = at(mark * Math.PI / 180, radius + (mark % 30 === 0 ? 11 : 7));
+      protractorGraphic.moveTo(inner.x, inner.y).lineTo(outer.x, outer.y);
+    }
+    protractorGraphic.stroke({ color: sceneColors.ink, width: 1.25, alpha: 0.5, cap: "round" });
+
+    // Straight down, dashed.
+    for (let distance = 0; distance < radius + 14; distance += 8) {
+      const from = at(0, distance);
+      const to = at(0, distance + 4);
+      protractorGraphic.moveTo(from.x, from.y).lineTo(to.x, to.y);
+    }
+    protractorGraphic.stroke({ color: sceneColors.ink, width: 1.25, alpha: 0.6, cap: "round" });
+
+    protractorGraphic.poly([pivot, ...arc(0, degrees, radius)]).fill({ color: sceneColors.trail, alpha: 0.16 });
+    protractorGraphic.poly(arc(0, degrees, radius), false).stroke({ color: sceneColors.trail, width: 3, cap: "round", join: "round" });
+
+    const shown = degrees.toFixed(1);
+    protractorReading.text = `θ ${Number(shown) === 0 ? "0.0" : shown.replace("-", "−")}°`;
+    const holder = shownScene().bodies.find((candidate) => candidate.id === oscillator.anchorBodyId);
+    const halfHeightMeters = holder?.shape.kind === "box" ? (Math.abs(holder.shape.widthMeters * Math.sin(anchor.angleRadians)) + Math.abs(holder.shape.heightMeters * Math.cos(anchor.angleRadians))) / 2 : 0;
+    // On the side the rod is not: above the fixed body, or below the scale once the ball is higher than the pivot.
+    const below = at(0, radius + 30);
+    const place = Math.abs(degrees) > 90 ? below : { x: pivot.x, y: pivot.y - halfHeightMeters * viewport.pixelsPerMeter - 16 };
+    protractorReading.position.set(place.x, place.y);
+    protractorGraphic.roundRect(protractorReading.x - protractorReading.width / 2 - 5, protractorReading.y - protractorReading.height / 2 + 1, protractorReading.width + 10, protractorReading.height - 2, 5).fill({ color: sceneColors.paper, alpha: 0.9 });
+    protractorLayer.visible = true;
+  }
+
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
     forceGraphic.clear();
@@ -1196,6 +1269,7 @@ export function mountLabRenderer(
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
     { graphic: pullGraphic, draw: redrawPull },
     { graphic: jointGraphic, draw: redrawJoints },
+    { graphic: protractorLayer, draw: redrawProtractor },
     { graphic: forceLayer, draw: redrawForces },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];

@@ -9,7 +9,8 @@ interface HeldBody {
   readonly jointId: string;
   readonly massKilograms: number;
   readonly inertiaKilogramMetersSquared: number;
-  // The fixed body's centre.
+  // The fixed body and its centre.
+  readonly anchorBodyId: string;
   readonly anchorMeters: Vector2;
 }
 
@@ -83,7 +84,7 @@ export function findOscillators(scene: SceneDefinition): Oscillator[] {
       return [];
     }
 
-    const held = { bodyId: body.id, jointId: joint.id, massKilograms: body.massKilograms, inertiaKilogramMetersSquared: momentOfInertia(body), anchorMeters: anchor.pose.positionMeters };
+    const held = { bodyId: body.id, jointId: joint.id, massKilograms: body.massKilograms, inertiaKilogramMetersSquared: momentOfInertia(body), anchorBodyId: anchor.id, anchorMeters: anchor.pose.positionMeters };
 
     if (joint.kind !== "spring") {
       return strength === 0 ? [] : [{ ...held, kind: "pendulum", down: { x: gravity.x / strength, y: gravity.y / strength }, lengthMeters: joint.lengthMeters, gravityMetersPerSecondSquared: strength }];
