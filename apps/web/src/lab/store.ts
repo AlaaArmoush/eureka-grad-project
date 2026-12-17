@@ -21,7 +21,8 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
   components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
-  forces: { label: "Free-body forces", description: "Gravity, normal, friction and tension on the selected body.", on: false },
+  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
+  protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
   prediction: { label: "Ideal prediction", description: "Reference flight without air resistance.", on: false },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
   grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
@@ -58,11 +59,15 @@ export interface LabEditorState {
   readonly cameraInitialized: boolean;
   readonly cameraFitRequest: number;
   readonly pendingCameraView: CameraView | null;
+  // The closest zoom a fit may choose; a question about small things sets its own.
+  readonly maximumFitPixelsPerMeter: number;
   fitCamera(): void;
   readonly selectedEntityId: string | null;
   readonly selectionNotice: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
+  // The colour number the canvas gave each ball or box, so the lists show the same colour.
+  readonly ballColours: ReadonlyMap<string, number>;
   readonly inspectorTab: InspectorTab;
   setInspectorTab(tab: InspectorTab): void;
   readonly fieldGuide: FieldGuide | null;
@@ -96,6 +101,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   cameraInitialized: false,
   cameraFitRequest: 0,
   pendingCameraView: null,
+  maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
   fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectionNotice: null,
@@ -156,9 +162,12 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     }));
   },
 
+  ballColours: new Map(),
+
   activeTool: { kind: "select" },
 
+  // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
-    set({ activeTool });
+    set({ activeTool, selectionNotice: null });
   },
 }));

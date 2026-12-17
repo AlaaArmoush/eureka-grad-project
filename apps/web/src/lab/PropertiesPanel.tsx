@@ -1,9 +1,11 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
-import type { DynamicBody, SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { DynamicBody, RodJoint, SceneDefinition, Snapshot, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
+import { DriveProperties } from "./DriveProperties.js";
+import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
 import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
@@ -66,9 +68,14 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
 }
 
 const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
-  engine: "From the engine's last tick. A pulley shows the tension on each side.",
+  engine: "From the engine's last tick. A pulley shows the tension on each side; a rod or spring that pushes is negative.",
   none: "Step or run to see the forces.",
 };
+
+// One value per rope side, rod, spring or push.
+function newtonsText(values: readonly number[]): string {
+  return `${values.length === 0 ? "0.00" : values.map((value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2).replace("-", "−")).join(" / ")} N`;
+}
 
 const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
 
@@ -119,6 +126,10 @@ export function PropertiesPanel(props: {
   const selectedPose = selectedDefinition === undefined
     ? undefined
     : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
+
+  const selectedJoint = editableScene.joints?.find((joint): joint is SpringJoint | RodJoint => joint.id === selectedEntityId && (joint.kind === "spring" || joint.kind === "rod"));
+  const shownBodies = queuedForTick !== null ? editableScene.bodies : displayedSnapshot.bodies;
+  const jointEnds = selectedJoint === undefined ? [] : [selectedJoint.bodyAId, selectedJoint.bodyBId].map((id) => shownBodies.find((body) => body.id === id)?.pose.positionMeters);
 
   const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
@@ -267,7 +278,17 @@ export function PropertiesPanel(props: {
       }}
     >
       {/* With nothing valid selected, say so; a selected object's name is already in the scene list and on the canvas. */}
-      {selectedDefinition === undefined && (
+      {selectedJoint !== undefined && (
+        <JointProperties
+          key={`${selectedJoint.id}-${editableScene.revision}`}
+          joint={selectedJoint}
+          controllerRef={controllerRef}
+          started={displayedSnapshot.tick > 0}
+          lengthNowMeters={jointEnds.length === 2 && jointEnds[0] !== undefined && jointEnds[1] !== undefined ? Math.hypot(jointEnds[1].x - jointEnds[0].x, jointEnds[1].y - jointEnds[0].y) : undefined}
+          commitOnBlur={commitOnBlur}
+        />
+      )}
+      {selectedDefinition === undefined && selectedJoint === undefined && (
         <p className="property-empty">
           <strong>{selectedEntityId === null ? "No object selected" : "Object no longer exists"}</strong>
           {selectedEntityId === null ? "Select an object on the page or open the scene outline." : "This object is absent from the scene. Select another object."}
@@ -472,8 +493,16 @@ export function PropertiesPanel(props: {
             <legend>Forces</legend>
             <div className="property-readout">
               <span>Tension T</span>
-              <output>{freeBody.tensionsNewtons === undefined ? "—" : freeBody.tensionsNewtons.length === 0 ? "0.00 N" : `${freeBody.tensionsNewtons.map((value) => value.toFixed(2)).join(" / ")} N`}</output>
+              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons)}</output>
             </div>
+            {freeBody.springsNewtons.length > 0 && <div className="property-readout">
+              <span>Spring force Fs</span>
+              <output>{newtonsText(freeBody.springsNewtons)}</output>
+            </div>}
+            {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
+              <span>Drive F</span>
+              <output>{newtonsText(freeBody.drivesNewtons)}</output>
+            </div>}
             <div className="property-readout">
               <span>Friction f</span>
               <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>
@@ -502,6 +531,16 @@ export function PropertiesPanel(props: {
         </form>
       )
       }
+      {selectedMoving !== undefined && (
+        <DriveProperties
+          key={`drive-${selectedMoving.id}-${editableScene.revision}`}
+          bodyId={selectedMoving.id}
+          drive={editableScene.sinusoidalForces?.find((force) => force.bodyId === selectedMoving.id)}
+          controllerRef={controllerRef}
+          started={displayedSnapshot.tick > 0}
+          commitOnBlur={commitOnBlur}
+        />
+      )}
       {joinedGroup !== undefined && (
         <section className="joined-group" aria-label="Joined group">
           <h3>Joined group</h3>

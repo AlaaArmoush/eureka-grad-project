@@ -19,6 +19,7 @@ import {
 } from "@eureka/engine";
 
 import type { RecordedCollision } from "./collision-readings.js";
+import { createSwingRecorder, type SwingRecord } from "./oscillation-readings.js";
 
 // Supplies the pure scene changes
 import {
@@ -35,6 +36,11 @@ import {
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
   type TargetPlacementProperties,
+  type SpringProperties,
+  type DriveProperties,
+  updateDriveInScene,
+  updateSpringInScene,
+  updateRodLengthInScene,
   updateProjectileInScene,
   updateMovingBoxInScene,
   updateStaticBodyInScene,
@@ -147,6 +153,10 @@ export interface LabController {
     targetId: string,
     properties: TargetPlacementProperties,
   ): EngineResult<SceneDraftChange>;
+  // Joints and drives change only in the starting scene; null removes the drive.
+  updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
+  updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
+  updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   moveEntityWhilePaused(
     entityId: string,
     positionMeters: Vector2,
@@ -169,6 +179,8 @@ export interface LabControllerOptions {
   readonly consumeScene?: ((view: LabSceneView, snapshot: Snapshot) => void) | undefined;
   readonly consumeRunEvents?: ((events: readonly SnapshotEvent[]) => void) | undefined;
   readonly consumeRunCollisions?: ((collisions: readonly RecordedCollision[]) => void) | undefined;
+  // Each oscillating body's swing so far, sent with every readout.
+  readonly consumeSwings?: ((swings: ReadonlyMap<string, SwingRecord>) => void) | undefined;
   readonly releaseView: () => void;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
@@ -258,7 +270,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
-    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, releaseView,
+    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, releaseView,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -291,6 +303,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return initialSnapshot;
   }
 
+  const swingRecorder = createSwingRecorder();
+  swingRecorder.observe(world, initialSnapshot.value);
   consumeScene?.(sceneView(), initialSnapshot.value);
   consumeSnapshot(initialSnapshot.value);
 
@@ -570,6 +584,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     recordRunEvents(snapshotResult.value);
     recordRunCollisions(snapshotResult.value);
+    swingRecorder.observe(world, snapshotResult.value);
     consumeSnapshot(snapshotResult.value);
     consumeTick?.(snapshotResult.value);
     return { ok: true };
@@ -595,6 +610,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     lastReadoutTimeMilliseconds = now;
     consumeReadout(structuredClone(result.value));
+    consumeSwings?.(swingRecorder.read());
   }
 
   function advanceOneTick(): EngineResult<AdvanceReceipt> {
@@ -933,7 +949,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const keptJoints = (base.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => nextScene.bodies.some((body) => body.id === id)));
 
     if (!same(keptJoints, nextScene.joints ?? [])) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes and pulleys." }] };
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes, rods, springs and pulleys." }] };
+    }
+
+    // Drives likewise; a removed body takes its own with it.
+    const keptForces = (base.sinusoidalForces ?? []).filter((force) => nextScene.bodies.some((body) => body.id === force.bodyId));
+
+    if (!same(keptForces, nextScene.sinusoidalForces ?? [])) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "sinusoidalForces", message: "Press Reset to change a drive." }] };
     }
 
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
@@ -1134,14 +1157,47 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("targetId", targetId));
   }
 
+  function updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === bodyId && body.kind === "dynamic")
+      ? { ok: true, value: updateDriveInScene(base, bodyId, properties) }
+      : missingEntity("bodyId", bodyId));
+  }
+
+  function updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === springId && joint.kind === "spring")
+      ? { ok: true, value: updateSpringInScene(base, springId, properties) }
+      : missingEntity("springId", springId));
+  }
+
+  function updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange> {
+    if (!Number.isFinite(lengthMeters) || lengthMeters <= 0) {
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "lengthMeters", message: "Length must be more than 0.", entityId: rodId }] };
+    }
+
+    return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === rodId && joint.kind === "rod")
+      ? { ok: true, value: updateRodLengthInScene(base, rodId, lengthMeters) }
+      : missingEntity("rodId", rodId));
+  }
+
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
     return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
 
   function moveEntityWhilePaused(entityId: string, positionMeters: Vector2): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => hasEntity(base, entityId)
-      ? { ok: true, value: moveEntityInScene(base, entityId, positionMeters) }
-      : missingEntity("entityId", entityId));
+    return applySceneEdit<SceneDraftChange>((base) => {
+      if (!hasEntity(base, entityId)) {
+        return missingEntity("entityId", entityId);
+      }
+
+      const change = moveEntityInScene(base, entityId, positionMeters);
+
+      // Centre on centre, a rope or rod re-fits to no length; report the overlap behind it, not the length.
+      if (change.scene.joints?.some((joint) => (joint.kind === "rope" || joint.kind === "rod") && joint.lengthMeters === 0)) {
+        return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "joints", message: "Joined objects can't share one centre.", entityId }] };
+      }
+
+      return { ok: true, value: change };
+    });
   }
 
   function deleteEntity(entityId: string): EngineResult<SceneDraftChange> {
@@ -1188,6 +1244,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateMovingBoxProperties,
       updateStaticBodyProperties,
       updateTargetProperties,
+      updateDrive,
+      updateSpringProperties,
+      updateRodLength,
       moveEntityWhilePaused,
       deleteEntity,
       pasteEntity,

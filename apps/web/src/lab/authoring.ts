@@ -7,6 +7,8 @@ import type {
   Joint,
   RopeJoint,
   SceneDefinition,
+  SinusoidalForceDefinition,
+  SpringJoint,
   StaticBody,
   TargetTrigger,
   Vector2,
@@ -55,6 +57,8 @@ export type PlacementDefinition =
   | { readonly entityKind: "pin" }
   // A rope takes two clicks, body A then body B; clicking a pulley in between makes the rope go over it.
   | { readonly entityKind: "rope"; readonly firstBodyId: string | null; readonly pulleyId: string | null }
+  // Two clicks like a rope, but never over a pulley.
+  | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
   | { readonly entityKind: "pulley" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
@@ -321,6 +325,8 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
 
 // A new pulley's wheel; the Inspector edits its mass, radius and shape like any ball.
 export const DEFAULT_PULLEY_PROPERTIES = { massKilograms: 1, radiusMeters: 0.3, ballShape: "solidDisk" } as const;
+
+const DEFAULT_SPRING_PROPERTIES = { stiffnessNewtonsPerMeter: 10, dampingNewtonSecondsPerMeter: 0 } as const;
 
 function createProjectile(
   id: string,
@@ -654,6 +660,24 @@ export function placeEntityInScene(
       entityId = bodyB.id;
       break;
     }
+    case "spring":
+    case "rod": {
+      // Joins both centres at their distance now: a spring starts relaxed, a rod keeps that length.
+      const bodyA = scene.bodies.find((body) => body.id === request.firstBodyId);
+      const bodyB = findBodyAt(scene, request.positionMeters);
+
+      if (bodyA === undefined || bodyB === undefined || placementProblem(scene, request) !== null) {
+        break;
+      }
+
+      const ends = { bodyAId: bodyA.id, bodyBId: bodyB.id };
+      const lengthMeters = ropeLengthMeters(scene.bodies, ends) ?? 0;
+      joints = [...(scene.joints ?? []), request.entityKind === "spring"
+        ? { kind: "spring", id, ...ends, restLengthMeters: lengthMeters, ...DEFAULT_SPRING_PROPERTIES }
+        : { kind: "rod", id, ...ends, lengthMeters }];
+      entityId = bodyB.id;
+      break;
+    }
     case "pulley": {
       // A light wheel pinned at its centre: a solid disk that turns but does not fall.
       const pulley = createProjectile(id, request.positionMeters, { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_PULLEY_PROPERTIES, launchSpeedMetersPerSecond: 0 });
@@ -753,7 +777,7 @@ export function transformEntityInScene(scene: SceneDefinition, entityId: string,
   };
 }
 
-// Why a pin or rope can't go at the clicked point, or null when it can. Other kinds are never refused here.
+// Why a pin, rope, spring or rod can't go at the clicked point, or null when it can. Other kinds are never refused here.
 export function placementProblem(scene: SceneDefinition, request: PlacementRequest): string | null {
   const body = findBodyAt(scene, request.positionMeters);
 
@@ -761,30 +785,31 @@ export function placementProblem(scene: SceneDefinition, request: PlacementReque
     return body?.kind === "dynamic" ? null : "Click on a ball or box to pin it.";
   }
 
-  if (request.entityKind !== "rope") {
+  if (request.entityKind !== "rope" && request.entityKind !== "spring" && request.entityKind !== "rod") {
     return null;
   }
 
   const first = scene.bodies.find((candidate) => candidate.id === request.firstBodyId);
+  const pulleyId = request.entityKind === "rope" ? request.pulleyId : null;
 
   if (first === undefined) {
-    return "Click the first body for the rope again.";
+    return `Click the first body for the ${request.entityKind} again.`;
   }
 
   if (body === undefined) {
-    return "Click on a second body to tie the rope to.";
+    return `Click on a second body for the ${request.entityKind}.`;
   }
 
-  if (body.id === first.id || body.id === request.pulleyId) {
-    return "A rope needs two different bodies.";
+  if (body.id === first.id || body.id === pulleyId) {
+    return `A ${request.entityKind} needs two different bodies.`;
   }
 
   if (body.kind === "static" && first.kind === "static") {
-    return "At least one end of a rope must be a ball or box.";
+    return `At least one end of a ${request.entityKind} must be a ball or box.`;
   }
 
-  if (request.pulleyId !== null) {
-    const pulley = scene.bodies.find((candidate) => candidate.id === request.pulleyId);
+  if (pulleyId !== null) {
+    const pulley = scene.bodies.find((candidate) => candidate.id === pulleyId);
 
     if (pulley === undefined || pulley.shape.kind !== "circle") {
       return "That pulley is gone. Start the rope again.";
@@ -831,6 +856,21 @@ export function isPulley(scene: SceneDefinition, body: Body): boolean {
   return body.kind === "dynamic" && body.shape.kind === "circle" && (scene.joints ?? []).some(
     (joint) => joint.kind === "pin" && joint.bodyId === body.id && Math.hypot(joint.anchorMeters.x - centre.x, joint.anchorMeters.y - centre.y) < 1e-6,
   );
+}
+
+// A spring drawn from a to b in pixels: straight for the first and last tenth, 12 turns between. The turns never change
+// in number, so the zigzag opens and closes as the spring stretches and shortens.
+export function springZigzag(a: Vector2, b: Vector2, halfWidth: number): Vector2[] {
+  const turns = 12;
+  const along = { x: b.x - a.x, y: b.y - a.y };
+  const length = Math.hypot(along.x, along.y);
+  const side = length === 0 ? { x: 0, y: 0 } : { x: -along.y / length * halfWidth, y: along.x / length * halfWidth };
+  const bends = Array.from({ length: turns + 1 }, (_, index) => {
+    const share = 0.1 + 0.8 * index / turns;
+    const offset = index === 0 || index === turns ? 0 : index % 2 === 0 ? 1 : -1;
+    return { x: a.x + along.x * share + side.x * offset, y: a.y + along.y * share + side.y * offset };
+  });
+  return [a, ...bends, b];
 }
 
 export interface RopeOverPulley {
@@ -966,7 +1006,7 @@ export function moveEntityInScene(
     };
   });
 
-  // A moved body carries its pins with it, and its ropes re-fit so they start just taut again.
+  // A moved body carries its pins with it, and its ropes and rods re-fit. Its springs stretch, so dragging can load one.
   const movedBody = scene.bodies.find((body) => body.id === entityId);
   const shift = movedBody === undefined ? { x: 0, y: 0 } : { x: positionMeters.x - movedBody.pose.positionMeters.x, y: positionMeters.y - movedBody.pose.positionMeters.y };
   const movedJoints = scene.joints?.map((joint) => {
@@ -976,6 +1016,10 @@ export function moveEntityInScene(
 
     if (joint.kind === "pin") {
       return { ...joint, anchorMeters: { x: joint.anchorMeters.x + shift.x, y: joint.anchorMeters.y + shift.y } };
+    }
+
+    if (joint.kind === "spring") {
+      return joint;
     }
 
     return { ...joint, lengthMeters: ropeLengthMeters(movedBodies, joint) ?? joint.lengthMeters };
@@ -992,12 +1036,55 @@ export function moveEntityInScene(
     entityId,
   };
 }
-// Removes a body, target, pin or rope. A removed body takes its pins and ropes with it, so no joint is left without an end.
+export type SpringProperties = Pick<SpringJoint, "restLengthMeters" | "stiffnessNewtonsPerMeter" | "dampingNewtonSecondsPerMeter">;
+
+export function updateSpringInScene(scene: SceneDefinition, springId: string, properties: SpringProperties): SceneDraftChange {
+  const joints = (scene.joints ?? []).map((joint) => joint.id === springId && joint.kind === "spring" ? { ...joint, ...properties } : joint);
+  return { scene: { ...scene, revision: scene.revision + 1, joints }, entityId: springId };
+}
+
+// A rod can't stretch, so a new length slides its second body (its first when the second is fixed) along the rod.
+export function updateRodLengthInScene(scene: SceneDefinition, rodId: string, lengthMeters: number): SceneDraftChange {
+  const rod = scene.joints?.find((joint) => joint.id === rodId);
+  const bodyA = scene.bodies.find((body) => rod?.kind === "rod" && body.id === rod.bodyAId);
+  const bodyB = scene.bodies.find((body) => rod?.kind === "rod" && body.id === rod.bodyBId);
+
+  if (bodyA === undefined || bodyB === undefined) {
+    return { scene, entityId: rodId };
+  }
+
+  const [held, sliding] = bodyB.kind === "dynamic" ? [bodyA, bodyB] : [bodyB, bodyA];
+  const from = held.pose.positionMeters;
+  const to = sliding.pose.positionMeters;
+  const scale = lengthMeters / Math.hypot(to.x - from.x, to.y - from.y);
+  const moved = moveEntityInScene(scene, sliding.id, { x: from.x + (to.x - from.x) * scale, y: from.y + (to.y - from.y) * scale }).scene;
+  // The move re-fits the rod to the measured distance; store the typed length, free of rounding.
+  const joints = (moved.joints ?? []).map((joint) => joint.id === rodId && joint.kind === "rod" ? { ...joint, lengthMeters } : joint);
+  return { scene: { ...moved, joints }, entityId: rodId };
+}
+
+// The push F0 cos(ω(t − start)) on a ball or box.
+export type DriveProperties = Pick<SinusoidalForceDefinition, "amplitudeNewtons" | "angularFrequencyRadiansPerSecond" | "startTimeSeconds" | "endTimeSeconds">;
+
+// 1 N upward, for a ball hanging on a spring.
+export const DEFAULT_DRIVE: DriveProperties = { amplitudeNewtons: { x: 0, y: 1 }, angularFrequencyRadiansPerSecond: 2, startTimeSeconds: 0, endTimeSeconds: 60 };
+
+// Adds or changes the body's drive; null removes it.
+export function updateDriveInScene(scene: SceneDefinition, bodyId: string, properties: DriveProperties | null): SceneDraftChange {
+  const forces = scene.sinusoidalForces ?? [];
+  const current = forces.find((force) => force.bodyId === bodyId);
+  const others = forces.filter((force) => force !== current);
+  const sinusoidalForces = properties === null ? others : [...others, { ...(current ?? { forceVersion: 1 as const, id: `drive-${bodyId}`, bodyId }), ...properties }];
+  return { scene: { ...scene, revision: scene.revision + 1, sinusoidalForces }, entityId: bodyId };
+}
+
+// Removes a body, target or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
 ): SceneDraftChange {
   const joints = scene.joints?.filter((joint) => joint.id !== entityId && !jointBodyIds(joint).includes(entityId));
+  const sinusoidalForces = scene.sinusoidalForces?.filter((force) => force.bodyId !== entityId);
 
   return {
     scene: {
@@ -1006,6 +1093,7 @@ export function deleteEntityFromScene(
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
       ...(joints === undefined ? {} : { joints }),
+      ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },
     entityId,
   };
@@ -1017,5 +1105,5 @@ export function jointBodyIds(joint: Joint): string[] {
     return [joint.bodyId];
   }
 
-  return joint.pulley === undefined ? [joint.bodyAId, joint.bodyBId] : [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId];
+  return joint.kind === "rope" && joint.pulley !== undefined ? [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId] : [joint.bodyAId, joint.bodyBId];
 }

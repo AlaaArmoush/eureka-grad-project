@@ -1,0 +1,109 @@
+{
+  "schemaVersion": 1,
+  "id": "big-swing-small-swing",
+  "revision": 2,
+  "topic": "oscillations",
+  "order": 4,
+  "title": "Big swing, small swing",
+  "question": "Does a pendulum keep the same time however far it swings?",
+  "summary": "A 1 kg ball swings on a light rod, the same length in both setups. Only the angle it is let go from changes. A ball on a spring keeps the same time for any pull; does a pendulum?",
+  "prediction": {
+    "prompt": "With the starting setups (A: let go from 10°, B: let go from 90°), which takes longer for one swing?",
+    "choices": [
+      "A takes longer",
+      "B takes longer",
+      "Both take the same time"
+    ],
+    "answerIndex": 1,
+    "reason": "On a 1 m rod B takes about 18% longer: 2.37 s against 2.01 s, so after 6 s A has made three swings and B only two and a half. The pull back towards the middle is mg sin θ. At small angles it grows in step with the angle, as a spring's pull does, and T = 2π√(L/g) ≈ 2.01 s works. At large angles sin θ grows more slowly than θ, so the pull is too weak for the longer trip. That formula is only for small swings."
+  },
+  "scenarioReference": "T04-F 4 (large angle)",
+  "primary": {
+    "key": "angle",
+    "label": "Starting angle",
+    "options": [
+      { "value": "10", "label": "10°" },
+      { "value": "60", "label": "60°" },
+      { "value": "90", "label": "90°" }
+    ]
+  },
+  "reference": "10",
+  "comparison": "90",
+  "shared": [
+    {
+      "key": "length",
+      "label": "Rod length",
+      "options": [
+        { "value": "0.5", "label": "0.5 m" },
+        { "value": "1", "label": "1 m" }
+      ]
+    }
+  ],
+  "sharedDefaults": { "length": "1" },
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "protractor": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "big-swing-small-swing-a{angle}-l{length}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.2 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.17364817766693033, "y": -0.984807753012208 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.4, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -1.75 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      { "kind": "rod", "id": "rod", "bodyAId": "support", "bodyBId": "ball", "lengthMeters": 1 }
+    ]
+  },
+  "bindings": [
+    { "path": "bodies.0.pose.positionMeters", "speedSetting": "length", "angleSetting": "angle", "angleScale": 1, "angleOffset": -90 },
+    { "setting": "length", "path": "joints.0.lengthMeters", "scale": 1, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 0 },
+    "marginsMeters": { "left": 1.4, "right": 1.4, "bottom": 1.8, "top": 0.5 },
+    "pixelsPerMeter": 130,
+    "runSeconds": 5.98,
+    "layout": "sideBySide"
+  }
+}

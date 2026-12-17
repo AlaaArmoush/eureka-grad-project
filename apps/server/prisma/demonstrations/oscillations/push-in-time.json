@@ -1,0 +1,117 @@
+{
+  "schemaVersion": 1,
+  "id": "push-in-time",
+  "revision": 1,
+  "topic": "oscillations",
+  "order": 6,
+  "title": "Push in time",
+  "question": "Does pushing faster make a bigger swing?",
+  "summary": "A 1 kg ball hangs at rest on a spring with k = 16 N/m. For 12 s a small force of at most 0.5 N pushes it up and down, F = 0.5 cos(ωt). Only how fast the push goes back and forth, ω, changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: pushed at 4 rad/s, B: pushed at 6 rad/s), which ball swings further after 12 s?",
+    "choices": [
+      "A swings much further",
+      "B swings much further, because it is pushed more often",
+      "Both swing the same, because the push is equally strong"
+    ],
+    "answerIndex": 0,
+    "reason": "Left alone, this ball swings at its own rate ω₀ = √(k/m) = √(16 / 1) = 4 rad/s. A is pushed at exactly that rate, so every push goes the way the ball is already moving and adds energy: the swing grows by F₀/(2mω₀) ≈ 0.06 m every second, to more than 0.7 m. This is resonance. B's pushes fall out of step and work against the motion half of the time, so it never moves more than 0.05 m. It is why you push a child on a playground swing in time with it."
+  },
+  "scenarioReference": "T04-F 5 (resonance)",
+  "primary": {
+    "key": "rate",
+    "label": "Push rate ω",
+    "options": [
+      { "value": "2", "label": "2 rad/s" },
+      { "value": "4", "label": "4 rad/s" },
+      { "value": "6", "label": "6 rad/s" }
+    ]
+  },
+  "reference": "4",
+  "comparison": "6",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "push-in-time-w{rate}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.3 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 1.386875 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 3 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 1,
+        "stiffnessNewtonsPerMeter": 16,
+        "dampingNewtonSecondsPerMeter": 0
+      }
+    ],
+    "sinusoidalForces": [
+      {
+        "forceVersion": 1,
+        "id": "push",
+        "bodyId": "ball",
+        "amplitudeNewtons": { "x": 0, "y": 0.5 },
+        "angularFrequencyRadiansPerSecond": 4,
+        "startTimeSeconds": 0,
+        "endTimeSeconds": 12
+      }
+    ]
+  },
+  "bindings": [
+    { "setting": "rate", "path": "sinusoidalForces.0.angularFrequencyRadiansPerSecond", "scale": 1, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 3.1 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.4, "top": 0.4 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 11.78,
+    "layout": "sideBySide"
+  }
+}

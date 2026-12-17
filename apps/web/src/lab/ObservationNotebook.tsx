@@ -1,8 +1,13 @@
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
+import { labStore } from "./store.js";
 import { describeDiagnostic, describeEvent, eventLimitNote, objectName, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
+
+// Below this the speed reads 0.0000 m/s, so the body has no direction to show.
+const STILL_SPEED_METERS_PER_SECOND = 0.00005;
 
 function formatMeasurement(value: number | undefined, decimals = 4): string {
   // A body without readouts (a target, or nothing selected) shows a short dash, so every cell keeps its height.
@@ -50,7 +55,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
 // Which way the body moves, as an arrow on a small dial; flat when it is at rest or nothing is selected.
 function DirectionDial({ velocity }: { readonly velocity: { readonly x: number; readonly y: number } | undefined }) {
   const speed = velocity === undefined ? 0 : Math.hypot(velocity.x, velocity.y);
-  const moving = velocity !== undefined && Number.isFinite(speed) && speed > 1e-9;
+  const moving = velocity !== undefined && Number.isFinite(speed) && speed >= STILL_SPEED_METERS_PER_SECOND;
   const tip = moving ? { x: 40 + 30 * velocity.x / speed, y: 40 - 30 * velocity.y / speed } : undefined;
   const head = (side: number) => tip === undefined || velocity === undefined ? "" : `${(tip.x - 8 * velocity.x / speed + side * 4.5 * velocity.y / speed).toFixed(1)},${(tip.y + 8 * velocity.y / speed + side * 4.5 * velocity.x / speed).toFixed(1)}`;
 
@@ -72,6 +77,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   readonly bodies?: readonly Body[] | undefined;
   readonly targets?: readonly TargetTrigger[] | undefined;
 }) {
+  const ballColours = useStore(labStore, (state) => state.ballColours);
   const target = targets.find((item) => item.id === selectedEntityId);
   // A target is not in the snapshot; it never moves, so its scene pose is its position.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined ? undefined : { id: target.id, pose: target.pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
@@ -91,7 +97,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies.filter((item) => item.kind === "dynamic").findIndex((item) => item.id === selectedEntityId)) }} aria-hidden="true" />}
+          {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules)}</span>}
@@ -137,7 +143,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
             { label: "Velocity X", symbol: "vₓ", unit: "m/s", value: velocity?.x },
             { label: "Velocity Y", symbol: "vᵧ", unit: "m/s", value: velocity?.y },
             { label: "Speed", symbol: "|v|", unit: "m/s", value: speed },
-            { label: "Direction", symbol: "θ", unit: "°", value: velocity === undefined || speed === 0 ? undefined : Math.atan2(velocity.y, velocity.x) * 180 / Math.PI },
+            { label: "Direction", symbol: "θ", unit: "°", value: velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(velocity.y, velocity.x) * 180 / Math.PI },
             { label: "Spin", symbol: "ω", unit: "rad/s", value: spin },
           ]} />
         </section>

@@ -31,6 +31,8 @@ export const sceneColors = {
   gravity: 0x207949,
   friction: 0xc1402c,
   tension: 0x08758d,
+  spring: 0xb3387f,
+  drive: 0x7751b5,
 } as const;
 
 // One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.
@@ -188,16 +190,18 @@ export interface BallPigment {
   readonly shade: number;
   readonly light: number;
   readonly edge: number;
+  // The nearest coloured circle, for places that show only text, such as a window's title.
+  readonly emoji: string;
 }
 
-const ORANGE_PIGMENT: BallPigment = { fill: 0xf36b3f, shade: 0xb13b2b, light: 0xffc76d, edge: 0xbe432b };
+const ORANGE_PIGMENT: BallPigment = { fill: 0xf36b3f, shade: 0xb13b2b, light: 0xffc76d, edge: 0xbe432b, emoji: "🟠" };
 
 export const BALL_PIGMENTS: readonly BallPigment[] = [
   ORANGE_PIGMENT,
-  { fill: 0x8a63d2, shade: 0x4e2d91, light: 0xd2bfff, edge: 0x5d3aa6 },
-  { fill: 0x1fa79a, shade: 0x0e5d55, light: 0x9ff0e4, edge: 0x137a70 },
-  { fill: 0xd9478f, shade: 0x8f2156, light: 0xffb3d6, edge: 0xa52a66 },
-  { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a },
+  { fill: 0x8a63d2, shade: 0x4e2d91, light: 0xd2bfff, edge: 0x5d3aa6, emoji: "🟣" },
+  { fill: 0x1fa79a, shade: 0x0e5d55, light: 0x9ff0e4, edge: 0x137a70, emoji: "🟢" },
+  { fill: 0xd9478f, shade: 0x8f2156, light: 0xffb3d6, edge: 0xa52a66, emoji: "🔴" },
+  { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a, emoji: "🟡" },
 ];
 
 // The nth ball in a scene gets the nth pigment, repeating after the last.
@@ -207,7 +211,9 @@ export function ballPigment(index: number): BallPigment {
 
 // The colour an object is known by: its canvas caption and its swatch in the scene list.
 // An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
-export function swatchColor(entity: Body | TargetTrigger, ballIndex: number): string {
+// Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
+export function swatchColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  const ballIndex = ballColours.get(entity.id) ?? bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id);
   const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : objectColor(entity, 0);
   return `#${color.toString(16).padStart(6, "0")}`;
 }

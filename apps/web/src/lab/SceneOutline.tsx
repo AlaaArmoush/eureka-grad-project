@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { SceneDefinition } from "@eureka/contracts";
-import { Layers, Search } from "lucide-react";
+import type { Body, SceneDefinition } from "@eureka/contracts";
+import { AudioWaveform, Layers, Search, Slash } from "lucide-react";
+import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
 import { swatchColor } from "./materials.js";
@@ -11,10 +12,10 @@ type SceneEntity = SceneDefinition["bodies"][number] | SceneDefinition["triggers
 
 // A small swatch in the object's canvas colour: a ball in its own colour, a target ring as it looks before a hit,
 // and a surface bar tilted to its angle.
-function swatchStyle(entity: SceneEntity, ballIndex: number): CSSProperties {
+function swatchStyle(entity: SceneEntity, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): CSSProperties {
   const angleDegrees = entity.kind === "static" ? -entity.pose.angleRadians * 180 / Math.PI : 0;
 
-  return { "--swatch": swatchColor(entity, ballIndex), transform: angleDegrees === 0 ? undefined : `rotate(${angleDegrees}deg)` } as CSSProperties;
+  return { "--swatch": swatchColor(entity, bodies, ballColours), transform: angleDegrees === 0 ? undefined : `rotate(${angleDegrees}deg)` } as CSSProperties;
 }
 
 // List the current scene independently of the property form and canvas lifetime.
@@ -23,12 +24,13 @@ export function SceneOutline(props: {
   selectedEntityId: string | null;
   onClose(): void;
 }) {
-  // Group by kind so related objects sit together: balls, then surfaces, then targets.
-  const balls = props.scene.bodies.filter((body) => body.kind === "dynamic");
+  const ballColours = useStore(labStore, (state) => state.ballColours);
+  // Group by kind so related objects sit together: balls, then surfaces, then targets, then springs and rods.
   const entities = [
-    ...balls,
+    ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
     ...props.scene.bodies.filter((body) => body.kind === "static"),
     ...props.scene.triggers,
+    ...(props.scene.joints ?? []).flatMap((joint) => (joint.kind === "spring" || joint.kind === "rod" ? [joint] : [])),
   ];
   const [search, setSearch] = useState("");
   const visibleEntities = entities.filter((entity) => entity.id.replaceAll("-", " ").toLowerCase().includes(search.trim().toLowerCase()));
@@ -79,7 +81,9 @@ export function SceneOutline(props: {
                   }
                 }}
               >
-                <span className={`object-swatch is-${entity.kind}`} style={swatchStyle(entity, balls.findIndex((ball) => ball.id === entity.id))} aria-hidden="true" />
+                {entity.kind === "spring" ? <AudioWaveform size={16} aria-hidden="true" /> : entity.kind === "rod" ? <Slash size={16} aria-hidden="true" /> : (
+                  <span className={`object-swatch is-${entity.kind}`} style={swatchStyle(entity, props.scene.bodies, ballColours)} aria-hidden="true" />
+                )}
                 <span>{objectName(entity.id)}<small>{objectSummary(entity)}</small></span>
               </button>
             </li>

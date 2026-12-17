@@ -125,7 +125,27 @@ export interface RopeJoint {
   };
 }
 
-export type Joint = PinJoint | RopeJoint;
+// Joins two body centres: Hooke force along the line, plus damping on the rate of stretch.
+export interface SpringJoint {
+  readonly kind: "spring";
+  readonly id: string;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly restLengthMeters: number;
+  readonly stiffnessNewtonsPerMeter: number;
+  readonly dampingNewtonSecondsPerMeter: number;
+}
+
+// Holds two body centres at a fixed distance: pulls when stretched and pushes when squeezed, unlike a rope.
+export interface RodJoint {
+  readonly kind: "rod";
+  readonly id: string;
+  readonly bodyAId: string;
+  readonly bodyBId: string;
+  readonly lengthMeters: number;
+}
+
+export type Joint = PinJoint | RopeJoint | SpringJoint | RodJoint;
 
 export interface SceneDefinition {
   readonly schemaVersion: 1;
@@ -225,6 +245,12 @@ export interface RopeObservation {
   readonly tensionBNewtons: number;
 }
 
+// The force a rod holds its ends with: positive pulls them together, negative pushes them apart.
+export interface RodObservation {
+  readonly rodId: string;
+  readonly tensionNewtons: number;
+}
+
 export interface WeldClusterObservation {
   readonly id: string;
 
@@ -273,6 +299,8 @@ export interface Snapshot {
   readonly sinusoidalForceWorkJoules?: number;
   // Missing means unavailable
   readonly ropes?: readonly RopeObservation[];
+  // Missing means unavailable
+  readonly rods?: readonly RodObservation[];
 }
 
 export interface EditBodyCommand {

@@ -1,0 +1,40 @@
+import { useEffect } from "react";
+import { createPortal } from "react-dom";
+import { useStore } from "zustand";
+import { labelToolWindow } from "./browser-window.js";
+import { objectName } from "./lab-messages.js";
+import { ballPigment } from "./materials.js";
+import type { SwingRecord } from "./oscillation-readings.js";
+import { labStore } from "./store.js";
+import { SwingGraph } from "./SwingGraph.js";
+
+// One body's swing graph in its own browser window, kept live by the lab's page.
+export function SwingWindow({ view, bodyId, record, theme, onClose }: {
+  view: Window;
+  bodyId: string;
+  record: SwingRecord | undefined;
+  theme: string;
+  onClose(bodyId: string): void;
+}) {
+  // The browser picks the title's text colour, which some themes make unreadable; an emoji keeps its own colour.
+  const emoji = useStore(labStore, (state) => ballPigment(state.ballColours.get(bodyId) ?? 0).emoji);
+  useEffect(() => labelToolWindow(view, `${emoji} ${objectName(bodyId)} · swing`, theme), [view, emoji, bodyId, theme]);
+
+  useEffect(() => {
+    const closeView = () => view.close();
+    // Closed by the learner, or reloaded: a reloaded window has lost its graph, so it closes too.
+    const report = () => {
+      closeView();
+      onClose(bodyId);
+    };
+    view.addEventListener("pagehide", report);
+    // The graph can't update without the lab's page, so it closes with it.
+    window.addEventListener("pagehide", closeView);
+    return () => {
+      view.removeEventListener("pagehide", report);
+      window.removeEventListener("pagehide", closeView);
+    };
+  }, [view, bodyId, onClose]);
+
+  return createPortal(<div className="swing-window"><SwingGraph record={record} /></div>, view.document.body);
+}

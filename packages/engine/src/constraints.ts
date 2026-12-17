@@ -1,13 +1,15 @@
 // Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds two bodies into one
 // rigid group that from then on moves as a single body. A pin holds a body to a fixed point while it turns, and a
 // rope pulls its ends together once stretched, optionally over a pulley whose inertia makes the two sides pull
-// differently. Pins and ropes are solved inside solver.ts's passes so they and the contacts agree.
-import type { Joint, PinJoint, RopeJoint, RopeObservation, Vector2 } from "@eureka/contracts";
+// differently. A rod holds its ends at a fixed distance, pulling or pushing. Pins, ropes and rods are solved inside
+// solver.ts's passes so they and the contacts agree. A spring is a force, not a rule: it pushes its ends before and
+// after each drift.
+import type { Joint, PinJoint, RodJoint, RodObservation, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { failure, type EngineFailure } from "./diagnostics.js";
 import { momentOfInertia } from "./mechanics.js";
 import type { TickContext } from "./tick-context.js";
-import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong } from "./solver.js";
+import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS } from "./solver.js";
 
 export interface WeldResult {
   readonly centerOfMassMeters: Vector2;
@@ -300,7 +302,7 @@ export function clusterSolverBody(cluster: WeldCluster): MutableDynamicBody {
   };
 }
 
-// A pin or rope during a run; impulses carry over to start the next substep.
+// A joint during a run; impulses carry over to start the next substep.
 export interface PinState {
   readonly kind: "pin";
   readonly joint: PinJoint;
@@ -315,11 +317,25 @@ export interface RopeState {
   readonly sideAStartMeters: number;
   readonly pulleyStartAngleRadians: number;
   pieceImpulses: number[]; // A's side first
+  aimedImpulse: number; // given before the drift; counts toward this substep's tension
   tensionANewtons: number;
   tensionBNewtons: number;
 }
 
-export type JointState = PinState | RopeState;
+export interface RodState {
+  readonly kind: "rod";
+  readonly joint: RodJoint;
+  pieceImpulses: number[]; // one piece; positive pulls, negative pushes
+  aimedImpulse: number; // as for a rope
+  tensionNewtons: number;
+}
+
+export interface SpringState {
+  readonly kind: "spring";
+  readonly joint: SpringJoint;
+}
+
+export type JointState = PinState | RopeState | RodState | SpringState;
 
 type BodyLookup = ReadonlyMap<string, MutableBodyState>;
 
@@ -383,8 +399,8 @@ function pulleyRadius(pulley: MutableBodyState): number {
   return pulley.shape.kind === "circle" ? pulley.shape.radiusMeters : 0;
 }
 
-// The rope's straight pieces at the current poses: one, or one per side of a pulley.
-function ropePieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefined)[] {
+// The straight pieces of a rope or rod at the current poses: one, or one per side of a pulley.
+function ropePieces(state: RopeState | RodState, bodies: BodyLookup): (RopePiece | undefined)[] {
   const { joint } = state;
   const bodyA = bodies.get(joint.bodyAId);
   const bodyB = bodies.get(joint.bodyBId);
@@ -393,7 +409,7 @@ function ropePieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefine
   }
   const pointA = bodyA.pose.positionMeters;
   const pointB = bodyB.pose.positionMeters;
-  if (joint.pulley === undefined) {
+  if (state.kind === "rod" || joint.kind === "rod" || joint.pulley === undefined) {
     return [piece(bodyA, pointA, bodyB, pointB, joint.lengthMeters)];
   }
 
@@ -424,13 +440,18 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     const offset = subtract(joint.anchorMeters, body.pose.positionMeters);
     return { kind: "pin", joint, localAnchorMeters: rotate(offset, -body.pose.angleRadians), impulse: { x: 0, y: 0 } };
   }
-
-  const ids = [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
-  if (!ids.every((id) => bodies.has(id))) {
+  if (!jointBodyIds(joint).every((id) => bodies.has(id))) {
     return undefined;
   }
+  if (joint.kind === "spring") {
+    return { kind: "spring", joint };
+  }
+  if (joint.kind === "rod") {
+    return { kind: "rod", joint, pieceImpulses: [0], aimedImpulse: 0, tensionNewtons: 0 };
+  }
+
   const pulleyAngle = joint.pulley === undefined ? 0 : bodies.get(joint.pulley.bodyId)?.pose.angleRadians ?? 0;
-  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], tensionANewtons: 0, tensionBNewtons: 0 };
+  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], aimedImpulse: 0, tensionANewtons: 0, tensionBNewtons: 0 };
   const [sideA, sideB] = ropePieces(state, bodies);
   if (joint.pulley === undefined || sideA === undefined || sideB === undefined) {
     return state;
@@ -451,7 +472,7 @@ function jointBodyIds(joint: Joint): string[] {
   if (joint.kind === "pin") {
     return [joint.bodyId];
   }
-  return [joint.bodyAId, joint.bodyBId, ...(joint.pulley === undefined ? [] : [joint.pulley.bodyId])];
+  return [joint.bodyAId, joint.bodyBId, ...(joint.kind === "rope" && joint.pulley !== undefined ? [joint.pulley.bodyId] : [])];
 }
 
 // An edited, launched or removed body restarts its joints from the new poses.
@@ -463,7 +484,7 @@ export function restartJointsWith(states: readonly JointState[], bodies: readonl
 // The rows one substep solves, with geometry fixed at the start of the velocity solve.
 export type JointRow =
   | { readonly kind: "pin"; readonly state: PinState; readonly body: MutableBodyState; readonly pointMeters: Vector2 }
-  | { readonly kind: "rope"; readonly state: RopeState; readonly pieces: (RopePiece | undefined)[] };
+  | { readonly kind: "length"; readonly state: RopeState | RodState; readonly pieces: (RopePiece | undefined)[] };
 
 function pinPoint(state: PinState, body: MutableBodyState): Vector2 {
   const arm = rotate(state.localAnchorMeters, body.pose.angleRadians);
@@ -487,7 +508,10 @@ function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRo
       const body = bodies.get(state.joint.bodyId);
       return body === undefined ? [] : [{ kind: "pin", state, body, pointMeters: pinPoint(state, body) }];
     }
-    return [{ kind: "rope", state, pieces: tautPieces(state, bodies) }];
+    if (state.kind === "spring") {
+      return [];
+    }
+    return [{ kind: "length", state, pieces: state.kind === "rope" ? tautPieces(state, bodies) : ropePieces(state, bodies) }];
   });
 }
 
@@ -527,7 +551,7 @@ function solvePointMass(body: MutableBodyState, pointMeters: Vector2, target: Ve
   return { x: (k22 * target.x - k12 * target.y) / determinant, y: (k11 * target.y - k12 * target.x) / determinant };
 }
 
-// One pass: a pin stops its point moving; a taut rope stops stretching but never pushes.
+// One pass: a pin stops its point moving; a taut rope stops stretching but never pushes; a rod stops both ways.
 export function solveJointVelocities(rows: readonly JointRow[]): void {
   for (const row of rows) {
     if (row.kind === "pin") {
@@ -545,14 +569,14 @@ export function solveJointVelocities(rows: readonly JointRow[]): void {
       const two = impulseBodyOf(rope.body2, rope.point2);
       const stretchSpeed = speedAlong(one, two, rope.direction);
       const previous = row.state.pieceImpulses[index] ?? 0;
-      const total = Math.max(previous + stretchSpeed / denominatorAlong(one, two, rope.direction), 0);
+      const total = Math.max(previous + stretchSpeed / denominatorAlong(one, two, rope.direction), row.state.kind === "rope" ? 0 : -Infinity);
       row.state.pieceImpulses[index] = total;
       pullPiece(rope, total - previous);
     });
   }
 }
 
-// One pass: move pinned points back onto their anchors and pull overstretched ropes back to length.
+// One pass: move pinned points back onto their anchors, and stretched ropes and stretched or squeezed rods back to length.
 export function solveJointPositions(states: readonly JointState[], bodies: readonly MutableBodyState[]): void {
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   for (const state of states) {
@@ -564,9 +588,12 @@ export function solveJointPositions(states: readonly JointState[], bodies: reado
       }
       continue;
     }
+    if (state.kind === "spring") {
+      continue;
+    }
     for (const rope of ropePieces(state, lookup)) {
       const stretch = rope === undefined ? 0 : rope.lengthMeters - rope.restMeters;
-      if (rope === undefined || stretch <= 0) {
+      if (rope === undefined || (state.kind === "rope" && stretch <= 0)) {
         continue;
       }
       const size = stretch / denominatorAlong(impulseBodyOf(rope.body1, rope.point1), impulseBodyOf(rope.body2, rope.point2), rope.direction);
@@ -576,16 +603,112 @@ export function solveJointPositions(states: readonly JointState[], bodies: reado
   }
 }
 
+// The largest Σ/m at one end of a spring plus Σ/m at the other, over every spring on each end.
+// With stiffness it bounds the fastest vibration, ω²; with damping, the fastest decay rate.
+export function maximumSpringRate(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], strength: (spring: SpringJoint) => number): number {
+  const ratePerBody = new Map<string, number>();
+  for (const body of bodies) {
+    const inverseMass = body.kind === "dynamic" ? 1 / body.massKilograms : 0;
+    const total = springs.reduce((sum, spring) => sum + (spring.bodyAId === body.id || spring.bodyBId === body.id ? strength(spring) : 0), 0);
+    ratePerBody.set(body.id, total * inverseMass);
+  }
+  return Math.max(0, ...springs.map((spring) => (ratePerBody.get(spring.bodyAId) ?? 0) + (ratePerBody.get(spring.bodyBId) ?? 0)));
+}
+
+// Push both ends for part of a substep. Before the drift damping comes first, after it last, so the two halves mirror each other.
+export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean): void {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  const lines = springs.flatMap((spring) => {
+    const bodyA = lookup.get(spring.bodyAId);
+    const bodyB = lookup.get(spring.bodyBId);
+    const line = bodyA === undefined || bodyB === undefined ? undefined : piece(bodyA, bodyA.pose.positionMeters, bodyB, bodyB.pose.positionMeters, spring.restLengthMeters);
+    return line === undefined ? [] : [{ spring, line }];
+  });
+  // J = k(d − L0)·t
+  const pull = () => lines.forEach(({ spring, line }) => pullPiece(line, spring.stiffnessNewtonsPerMeter * (line.lengthMeters - line.restMeters) * seconds));
+
+  if (!beforeDrift) {
+    pull();
+    lines.reverse();
+  }
+  for (const { spring, line } of lines) {
+    const one = impulseBodyOf(line.body1, line.point1);
+    const two = impulseBodyOf(line.body2, line.point2);
+    const inverseMass = denominatorAlong(one, two, line.direction);
+    // Exact for damping alone: the stretch speed shrinks by e^(−c·t·(1/mA + 1/mB)).
+    const lostShare = -Math.expm1(-spring.dampingNewtonSecondsPerMeter * seconds * inverseMass);
+    pullPiece(line, speedAlong(one, two, line.direction) * lostShare / inverseMass);
+  }
+  if (beforeDrift) {
+    pull();
+  }
+}
+
+// Give each rod and taut rope, before the drift, the impulse that keeps its length through the drift (RATTLE). Pulling
+// the ends back only afterwards would cut the corner of a swing each substep and lose energy. Ropes over a pulley are
+// left to the solve after the drift. endPositions: where free flight ends.
+export function aimLengths(states: readonly (RopeState | RodState)[], bodies: readonly MutableBodyState[], endPositions: Map<string, Vector2>, seconds: number): void {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  const lines = states.flatMap((state) => {
+    const [line] = state.kind === "rope" ? tautPieces(state, lookup) : ropePieces(state, lookup);
+    if (line === undefined) {
+      return [];
+    }
+    return [{ state, line, targetMeters: state.kind === "rope" ? Math.max(line.lengthMeters, line.restMeters) : line.lengthMeters, total: 0 }];
+  });
+
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    for (const row of lines) {
+      const { state, line } = row;
+      const end1 = endPositions.get(line.body1.id) ?? line.point1;
+      const end2 = endPositions.get(line.body2.id) ?? line.point2;
+      const offset = subtract(end2, end1);
+      const endLength = Math.hypot(offset.x, offset.y);
+      const along = endLength === 0 ? 0 : (offset.x * line.direction.x + offset.y * line.direction.y) / endLength;
+      // Turned too far in one substep for this pull to help; the solve after the drift handles it.
+      if (along < 0.5) {
+        continue;
+      }
+      const one = impulseBodyOf(line.body1, line.point1);
+      const two = impulseBodyOf(line.body2, line.point2);
+      const wanted = row.total + (endLength - row.targetMeters) / (seconds * along * denominatorAlong(one, two, line.direction));
+      const total = state.kind === "rope" ? Math.max(wanted, 0) : wanted;
+      const impulse = total - row.total;
+      row.total = total;
+      pullPiece(line, impulse);
+      const move1 = scale(line.direction, impulse * one.inverseMassPerKilogram * seconds);
+      const move2 = scale(line.direction, -impulse * two.inverseMassPerKilogram * seconds);
+      endPositions.set(line.body1.id, { x: end1.x + move1.x, y: end1.y + move1.y });
+      endPositions.set(line.body2.id, { x: end2.x + move2.x, y: end2.y + move2.y });
+    }
+  }
+  for (const { state, total } of lines) {
+    state.aimedImpulse = total;
+  }
+}
+
 // Tension = impulse ÷ substep time; without a pulley both ends feel the same pull.
-export function recordRopeTensions(states: readonly JointState[], substepSeconds: number): void {
+export function recordTensions(states: readonly JointState[], substepSeconds: number): void {
   for (const state of states) {
-    if (state.kind !== "rope") {
+    if (state.kind !== "rope" && state.kind !== "rod") {
       continue;
     }
     const [sideA = 0, sideB = 0] = state.pieceImpulses;
-    state.tensionANewtons = sideA / substepSeconds;
-    state.tensionBNewtons = (state.joint.pulley === undefined ? sideA : sideB) / substepSeconds;
+    const tension = (state.aimedImpulse + sideA) / substepSeconds;
+    state.aimedImpulse = 0;
+    if (state.kind === "rod") {
+      state.tensionNewtons = tension;
+      continue;
+    }
+    state.tensionANewtons = tension;
+    state.tensionBNewtons = state.joint.pulley === undefined ? tension : sideB / substepSeconds;
   }
+}
+
+export function observeRods(states: readonly JointState[]): RodObservation[] {
+  return states
+    .flatMap((state) => (state.kind === "rod" ? [{ rodId: state.joint.id, tensionNewtons: state.tensionNewtons }] : []))
+    .sort((left, right) => left.rodId.localeCompare(right.rodId));
 }
 
 export function observeRopes(states: readonly JointState[]): RopeObservation[] {

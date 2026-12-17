@@ -1,6 +1,6 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
-import type { Diagnostic, SceneDefinition, SnapshotEvent } from "@eureka/contracts";
+import type { Diagnostic, RodJoint, SceneDefinition, SnapshotEvent, SpringJoint } from "@eureka/contracts";
 
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
@@ -60,8 +60,21 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+// A measured or calculated value can have many digits; a form shows six.
+export function shortened(value: number): number {
+  return Number(value.toPrecision(6));
+}
+
 // One line for the scene list: what an object is and the numbers that matter most for it.
-export function objectSummary(entity: SceneObject): string {
+export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): string {
+  if (entity.kind === "spring") {
+    return `Spring · ${shortNumber(entity.stiffnessNewtonsPerMeter)} N/m`;
+  }
+
+  if (entity.kind === "rod") {
+    return `Rod · ${shortNumber(entity.lengthMeters)} m`;
+  }
+
   if (entity.kind === "dynamic") {
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);

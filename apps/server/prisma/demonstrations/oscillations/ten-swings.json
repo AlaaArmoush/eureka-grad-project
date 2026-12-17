@@ -1,0 +1,107 @@
+{
+  "schemaVersion": 1,
+  "id": "ten-swings",
+  "revision": 2,
+  "topic": "oscillations",
+  "order": 2,
+  "title": "Ten swings",
+  "question": "How much slower does a heavier ball swing on the same spring?",
+  "summary": "A ball hangs on a spring with k = 40 N/m, is pulled down 0.3 m and let go. Only its mass changes. Count the swings: a ball has made one each time it comes back to its lowest point.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 1 kg, B: 4 kg), how many swings does B make while A makes ten?",
+    "choices": [
+      "Ten, the same as A",
+      "Five",
+      "Two and a half"
+    ],
+    "answerIndex": 1,
+    "reason": "The time for one swing is T = 2π√(m/k). Four times the mass makes it √4 = 2 times longer, not 4 times: A takes 2π√(1 / 40) ≈ 0.99 s and B takes 2π√(4 / 40) ≈ 1.99 s. After about 9.9 s A has made ten swings and B five, so both are back at their lowest point. Timing ten swings and dividing by ten is how you measure T well with a real stopwatch."
+  },
+  "scenarioReference": "T04-F 1 (spring)",
+  "primary": {
+    "key": "mass",
+    "label": "Mass",
+    "options": [
+      { "value": "1", "label": "1 kg" },
+      { "value": "2", "label": "2 kg" },
+      { "value": "4", "label": "4 kg" }
+    ]
+  },
+  "reference": "1",
+  "comparison": "4",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "ten-swings-m{mass}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.3 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 1.45475 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 3 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 1,
+        "stiffnessNewtonsPerMeter": 40,
+        "dampingNewtonSecondsPerMeter": 0
+      }
+    ]
+  },
+  "bindings": [
+    { "setting": "mass", "path": "bodies.0.massKilograms", "scale": 1, "offset": 0 },
+    { "setting": "mass", "path": "bodies.0.pose.positionMeters.y", "scale": -0.24525, "offset": 1.7 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 3.1 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.4, "top": 0.4 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 9.93,
+    "layout": "sideBySide"
+  }
+}
