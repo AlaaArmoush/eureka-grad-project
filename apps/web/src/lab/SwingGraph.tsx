@@ -1,4 +1,6 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { EnergyBars } from "./EnergyBars.js";
+import { EnergyDivider, type EnergyPanelSize } from "./EnergyDivider.js";
 import { objectName } from "./lab-messages.js";
 import { SWING_HISTORY_SECONDS, type SwingRecord } from "./oscillation-readings.js";
 
@@ -7,6 +9,20 @@ const MARGIN = { left: 76, right: 20, top: 14, bottom: 44 };
 // A new run starts with this much time on the axis.
 const SHORTEST_SPAN_SECONDS = 10;
 const NICE_STEPS = [1, 2, 5, 10];
+const ENERGY_SIZE_KEY = "eureka-swing-energy";
+const DEFAULT_ENERGY_SIZE: EnergyPanelSize = { widthPixels: 260, open: true };
+
+// The energy bars' last width, and whether they were folded away.
+function loadEnergySize(): EnergyPanelSize {
+  try {
+    const saved: unknown = JSON.parse(localStorage.getItem(ENERGY_SIZE_KEY) ?? "null");
+    const { widthPixels, open } = (typeof saved === "object" && saved !== null ? saved : {}) as Record<string, unknown>;
+    return typeof widthPixels === "number" && Number.isFinite(widthPixels) && typeof open === "boolean" ? { widthPixels, open } : DEFAULT_ENERGY_SIZE;
+  } catch {
+    // Storage can be blocked or hold unreadable data; the default still works.
+    return DEFAULT_ENERGY_SIZE;
+  }
+}
 
 // The smallest 1, 2 or 5 × 10ⁿ that is at least value.
 function niceCeiling(value: number): number {
@@ -19,12 +35,22 @@ function signed(value: number, decimals: number): string {
   return Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
 }
 
-// Displacement from equilibrium against simulation time, for the selected oscillating body.
+// Displacement from equilibrium against simulation time, for the selected oscillating body, beside its energy at the
+// moment being read.
 export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
   const frameRef = useRef<HTMLDivElement>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
   // The time under the pointer, or moved to with the arrow keys; null shows no reading.
   const [probeSeconds, setProbeSeconds] = useState<number | null>(null);
+  const [energySize, setEnergySize] = useState(loadEnergySize);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ENERGY_SIZE_KEY, JSON.stringify(energySize));
+    } catch {
+      // The size still applies for this visit.
+    }
+  }, [energySize]);
 
   // The plot's frame exists only while there is a record to draw.
   const hasRecord = record !== undefined;
@@ -57,7 +83,7 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
   const unit = spring ? "m" : "°";
   const decimals = spring ? 3 : 1;
   const toShown = (displacement: number): number => spring ? displacement : displacement * 180 / Math.PI;
-  const samples = record.samples.map((sample) => ({ seconds: sample.timeSeconds, value: toShown(sample.displacement) }));
+  const samples = record.samples.map((sample) => ({ seconds: sample.timeSeconds, value: toShown(sample.displacement), source: sample }));
 
   const from = Math.max(0, last.timeSeconds - SWING_HISTORY_SECONDS);
   const span = Math.min(SWING_HISTORY_SECONDS, Math.max(SHORTEST_SPAN_SECONDS, last.timeSeconds));
@@ -99,7 +125,7 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
   }
 
   return (
-    <div className="swing-graph">
+    <div className="swing-graph" style={{ "--energy-width": energySize.open ? `${energySize.widthPixels}px` : "0px" } as CSSProperties}>
       <header className="readouts-head">
         <div>
           <strong>{objectName(record.oscillator.bodyId)}</strong>
@@ -146,6 +172,8 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
           )}
         </svg>
       </div>
+      <EnergyDivider size={energySize} onChange={setEnergySize} />
+      {energySize.open && <EnergyBars sample={probe?.source ?? last} peakJoules={record.peakJoules} now={probe === undefined} />}
     </div>
   );
 }

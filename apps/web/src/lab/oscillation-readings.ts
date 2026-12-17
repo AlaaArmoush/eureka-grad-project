@@ -1,17 +1,21 @@
 // What the oscillation tools measure: a ball or box held by exactly one joint, a spring, rod or plain rope, to a fixed
 // body. Pure readings from copied scenes and snapshots; no React, Pixi or engine.
-import type { SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
+import type { SceneDefinition, Snapshot, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { jointBodyIds } from "./authoring.js";
+import { momentOfInertia } from "./collision-readings.js";
 
 interface HeldBody {
   readonly bodyId: string;
   readonly jointId: string;
+  readonly massKilograms: number;
+  readonly inertiaKilogramMetersSquared: number;
   // The fixed body's centre.
   readonly anchorMeters: Vector2;
 }
 
 export interface SpringOscillator extends HeldBody {
   readonly kind: "spring";
+  readonly stiffnessNewtonsPerMeter: number;
   // Anchor to body where the forces balance: L0 + m·g along the spring / k.
   readonly equilibriumLengthMeters: number;
   // Up counts as positive for an upright spring, right for a level one.
@@ -24,6 +28,8 @@ export interface PendulumOscillator extends HeldBody {
   readonly kind: "pendulum";
   // Unit direction of gravity, where the pendulum hangs at rest.
   readonly down: Vector2;
+  readonly lengthMeters: number;
+  readonly gravityMetersPerSecondSquared: number;
 }
 
 export type Oscillator = SpringOscillator | PendulumOscillator;
@@ -32,11 +38,17 @@ export interface SwingSample {
   readonly timeSeconds: number;
   // Metres from equilibrium along a spring; radians from vertical for a pendulum, positive to the right.
   readonly displacement: number;
+  // ½mv² + ½Iω².
+  readonly kineticJoules: number;
+  // Zero at equilibrium: ½k·displacement² for a spring (gravity included), mgL(1 − cos θ) for a pendulum.
+  readonly potentialJoules: number;
 }
 
 export interface SwingRecord {
   readonly oscillator: Oscillator;
   readonly samples: readonly SwingSample[];
+  // The most KE + PE the body has had in this run.
+  readonly peakJoules: number;
 }
 
 // The graph shows this much of a run; older samples are dropped.
@@ -61,10 +73,10 @@ export function findOscillators(scene: SceneDefinition): Oscillator[] {
       return [];
     }
 
-    const held = { bodyId: body.id, jointId: joint.id, anchorMeters: anchor.pose.positionMeters };
+    const held = { bodyId: body.id, jointId: joint.id, massKilograms: body.massKilograms, inertiaKilogramMetersSquared: momentOfInertia(body), anchorMeters: anchor.pose.positionMeters };
 
     if (joint.kind !== "spring") {
-      return strength === 0 ? [] : [{ ...held, kind: "pendulum", down: { x: gravity.x / strength, y: gravity.y / strength } }];
+      return strength === 0 ? [] : [{ ...held, kind: "pendulum", down: { x: gravity.x / strength, y: gravity.y / strength }, lengthMeters: joint.lengthMeters, gravityMetersPerSecondSquared: strength }];
     }
 
     const line = { x: body.pose.positionMeters.x - anchor.pose.positionMeters.x, y: body.pose.positionMeters.y - anchor.pose.positionMeters.y };
@@ -79,6 +91,7 @@ export function findOscillators(scene: SceneDefinition): Oscillator[] {
     return [{
       ...held,
       kind: "spring",
+      stiffnessNewtonsPerMeter: joint.stiffnessNewtonsPerMeter,
       equilibriumLengthMeters: joint.restLengthMeters + body.massKilograms * gravityAlong / joint.stiffnessNewtonsPerMeter,
       upright,
       outwardSign: (upright ? line.y : line.x) > 0 ? 1 : -1,
@@ -97,6 +110,23 @@ export function displacementOf(oscillator: Oscillator, positionMeters: Vector2):
   return Math.atan2(down.x * line.y - down.y * line.x, down.x * line.x + down.y * line.y);
 }
 
+function readSwing(oscillator: Oscillator, body: SnapshotBody, timeSeconds: number): SwingSample {
+  const displacement = displacementOf(oscillator, body.pose.positionMeters);
+  const { linearMetersPerSecond: velocity, angularRadiansPerSecond: spin } = body.velocity;
+  const line = { x: body.pose.positionMeters.x - oscillator.anchorMeters.x, y: body.pose.positionMeters.y - oscillator.anchorMeters.y };
+  // A pendulum's height above its lowest point equals L(1 − cos θ), and stays right for a slack rope.
+  const potentialJoules = oscillator.kind === "spring"
+    ? 0.5 * oscillator.stiffnessNewtonsPerMeter * displacement ** 2
+    : oscillator.massKilograms * oscillator.gravityMetersPerSecondSquared * (oscillator.lengthMeters - (line.x * oscillator.down.x + line.y * oscillator.down.y));
+
+  return {
+    timeSeconds,
+    displacement,
+    kineticJoules: 0.5 * oscillator.massKilograms * (velocity.x ** 2 + velocity.y ** 2) + 0.5 * oscillator.inertiaKilogramMetersSquared * spin ** 2,
+    potentialJoules,
+  };
+}
+
 export interface SwingRecorder {
   // Take one tick's snapshot and the scene it ran with. Tick 0 starts the record over.
   observe(scene: SceneDefinition, snapshot: Snapshot): void;
@@ -105,27 +135,30 @@ export interface SwingRecorder {
 }
 
 export function createSwingRecorder(): SwingRecorder {
-  let records = new Map<string, { oscillator: Oscillator; samples: SwingSample[] }>();
+  let records = new Map<string, { oscillator: Oscillator; samples: SwingSample[]; peakJoules: number }>();
 
   return {
     observe(scene, snapshot) {
-      const previous = snapshot.tick === 0 ? new Map<string, never>() : records;
-      records = new Map(findOscillators(scene).map((oscillator) => [oscillator.bodyId, { oscillator, samples: previous.get(oscillator.bodyId)?.samples ?? [] }]));
+      const previous: typeof records = snapshot.tick === 0 ? new Map() : records;
+      records = new Map(findOscillators(scene).map((oscillator) => [oscillator.bodyId, { samples: [], peakJoules: 0, ...previous.get(oscillator.bodyId), oscillator }]));
 
-      for (const { oscillator, samples } of records.values()) {
+      for (const record of records.values()) {
+        const { oscillator, samples } = record;
         const body = snapshot.bodies.find((candidate) => candidate.id === oscillator.bodyId);
 
         if (body === undefined) {
           continue;
         }
 
-        samples.push({ timeSeconds: snapshot.simulationTimeSeconds, displacement: displacementOf(oscillator, body.pose.positionMeters) });
+        const sample = readSwing(oscillator, body, snapshot.simulationTimeSeconds);
+        samples.push(sample);
+        record.peakJoules = Math.max(record.peakJoules, sample.kineticJoules + sample.potentialJoules);
 
         while (samples[0] !== undefined && samples[0].timeSeconds < snapshot.simulationTimeSeconds - SWING_HISTORY_SECONDS) {
           samples.shift();
         }
       }
     },
-    read: () => new Map([...records].map(([bodyId, record]) => [bodyId, { oscillator: record.oscillator, samples: record.samples.slice() }])),
+    read: () => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record, samples: record.samples.slice() }])),
   };
 }
