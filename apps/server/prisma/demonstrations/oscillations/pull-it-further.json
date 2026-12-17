@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "pull-it-further",
+  "revision": 1,
+  "topic": "oscillations",
+  "order": 1,
+  "title": "Pull it further",
+  "question": "Does a bigger pull make each swing take longer?",
+  "summary": "A 1 kg ball hangs on a spring with k = 10 N/m. It is pulled down below its resting point and let go. Only the distance it is pulled changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: pulled down 0.2 m, B: pulled down 0.6 m), which ball takes longer to swing up and back once?",
+    "choices": [
+      "A, because its spring pulls back less",
+      "B, because it has three times as far to go",
+      "Both take the same time"
+    ],
+    "answerIndex": 2,
+    "reason": "B has three times as far to go, but its spring also pulls it back three times as hard, so it moves three times as fast: the run stops as both pass the middle, A at about 0.63 m/s and B at about 1.90 m/s. The time for one swing is T = 2π√(m/k) = 2π√(1 / 10) ≈ 1.99 s. The distance pulled is not in the formula."
+  },
+  "scenarioReference": "T04-F 1 (spring)",
+  "primary": {
+    "key": "pull",
+    "label": "Pulled down",
+    "options": [
+      { "value": "0.2", "label": "0.2 m" },
+      { "value": "0.4", "label": "0.4 m" },
+      { "value": "0.6", "label": "0.6 m" }
+    ]
+  },
+  "reference": "0.2",
+  "comparison": "0.6",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "pull-it-further-p{pull}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.15 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0.819 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.6, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 3 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 1,
+        "stiffnessNewtonsPerMeter": 10,
+        "dampingNewtonSecondsPerMeter": 0
+      }
+    ]
+  },
+  "bindings": [
+    { "setting": "pull", "path": "bodies.0.pose.positionMeters.y", "scale": -1, "offset": 1.019 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 3.1 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.4, "top": 0.4 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 4.46,
+    "layout": "sideBySide"
+  }
+}

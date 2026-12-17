@@ -1873,9 +1873,9 @@ export function mountLabRenderer(
       editorState.setCamera({ x: 0, y: 0 }, CAMERA_ZOOM.basePixelsPerMeter);
       return;
     }
-    // Leave a margin around the frame, and never zoom in past the normal 100% scale.
+    // Leave a margin around the frame, and never zoom in past 100%, or past the loaded question's own closer scale.
     const scale = Math.max(.01, Math.min(
-      CAMERA_ZOOM.basePixelsPerMeter,
+      editorState.maximumFitPixelsPerMeter,
       Math.max(1, application.screen.width * .8) / Math.max(1, bounds.width),
       Math.max(1, application.screen.height * .7) / Math.max(1, bounds.height),
     ));

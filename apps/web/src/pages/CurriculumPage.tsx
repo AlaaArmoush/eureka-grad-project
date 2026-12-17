@@ -223,6 +223,7 @@ const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonl
   projectiles: { kicker: "Topic 1 · Mechanics", blurb: "How things fly: launch angle and speed, gravity, mass and air resistance.", previewId: "angle-sweep" },
   collisions: { kicker: "Topic 2 · Mechanics", blurb: "What happens when things hit: momentum, elastic and inelastic collisions, and sticking together.", previewId: "glancing-blow" },
   rotationFriction: { kicker: "Topic 3 · Mechanics", blurb: "Why things slide, grip, roll and turn: friction on slopes, pushes off-centre, rolling and pulleys.", previewId: "heavy-or-light-slope" },
+  oscillations: { kicker: "Topic 4 · Mechanics", blurb: "What sets the beat of a swing: springs, pendulums, damping and pushing in time.", previewId: "pull-it-further" },
 };
 
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
@@ -281,7 +282,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
   );
 }
 
-export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onShowTopics }: {
+export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -296,16 +297,19 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
   onOpenProjectiles(): void;
   onOpenCollisions?: (() => void) | undefined;
   onOpenRotationFriction?: (() => void) | undefined;
+  onOpenOscillations?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
   const projectiles = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "projectiles") : [], [catalogue]);
   const collisions = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "collisions") : [], [catalogue]);
   const rotationFriction = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "rotationFriction") : [], [catalogue]);
+  const oscillations = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "oscillations") : [], [catalogue]);
   const topics = [
     { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
     { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
     { topic: "rotationFriction", demonstrations: rotationFriction, onOpenTopic: onOpenRotationFriction },
+    { topic: "oscillations", demonstrations: oscillations, onOpenTopic: onOpenOscillations },
   ] as const;
 
   useEffect(() => {

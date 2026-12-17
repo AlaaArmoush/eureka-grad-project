@@ -59,6 +59,8 @@ export interface LabEditorState {
   readonly cameraInitialized: boolean;
   readonly cameraFitRequest: number;
   readonly pendingCameraView: CameraView | null;
+  // The closest zoom a fit may choose; a question about small things sets its own.
+  readonly maximumFitPixelsPerMeter: number;
   fitCamera(): void;
   readonly selectedEntityId: string | null;
   readonly selectionNotice: string | null;
@@ -99,6 +101,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   cameraInitialized: false,
   cameraFitRequest: 0,
   pendingCameraView: null,
+  maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
   fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectionNotice: null,

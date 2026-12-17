@@ -34,7 +34,7 @@ import {
   Shrink,
 } from "lucide-react";
 import { useStore } from "zustand";
-import { labStore } from "./lab/store";
+import { CAMERA_ZOOM, labStore } from "./lab/store";
 import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
@@ -413,6 +413,7 @@ export function App() {
       activeTool: { kind: "select" },
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
+      maximumFitPixelsPerMeter: Math.max(CAMERA_ZOOM.basePixelsPerMeter, loaded.camera.pixelsPerMeter),
       overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
       fieldGuide: null,
     });
@@ -909,6 +910,7 @@ export function App() {
           onOpenProjectiles={() => navigateTo("projectiles")}
           onOpenCollisions={() => navigateTo("collisions")}
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
+          onOpenOscillations={() => navigateTo("oscillations")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
