@@ -5,7 +5,7 @@
 import type { CollisionEnergyLosses, ProjectileReadout, Snapshot, SnapshotBody, SnapshotEvent, ContactObservation, WeldClusterObservation, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState } from "./body-state.js";
 import { failure, type EngineResult } from "./diagnostics.js";
-import { observeRopes, type JointState, type WeldCluster } from "./constraints.js";
+import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
 // Build a finite public snapshot without exposing internal body or flight records.
 export function makeSnapshot(
@@ -61,6 +61,11 @@ export function makeSnapshot(
   const ropes = observeRopes(joints);
   if (!ropes.every((rope) => Number.isFinite(rope.tensionANewtons) && Number.isFinite(rope.tensionBNewtons))) {
     return failure("NONFINITE_STATE", "ropes", `Tick ${tick} would expose a nonfinite rope tension.`);
+  }
+
+  const rods = observeRods(joints);
+  if (!rods.every((rod) => Number.isFinite(rod.tensionNewtons))) {
+    return failure("NONFINITE_STATE", "rods", `Tick ${tick} would expose a nonfinite rod tension.`);
   }
 
   for (const body of bodies) {
@@ -167,6 +172,7 @@ export function makeSnapshot(
         ),
       diagnostics: [],
       ropes,
+      rods,
     },
   };
 }

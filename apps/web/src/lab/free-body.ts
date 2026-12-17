@@ -1,5 +1,6 @@
 // The forces on one moving body for its free-body diagram and Inspector readouts, from the engine's latest tick.
-// Contact pushes and rope tensions come from the snapshot; weight is m·g. Before the first tick there is no engine
+// Contact pushes and rope and rod tensions come from the snapshot; weight, springs and drives follow from their
+// formulas at the snapshot's positions, velocities and time. Before the first tick there is no engine
 // data, so only the weight is known. No React, Pixi or engine.
 import type { DynamicBody, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley } from "./authoring.js";
@@ -7,14 +8,19 @@ import { momentOfInertia } from "./collision-readings.js";
 
 // One labelled force arrow on a body, in world axes (x right, y up).
 export interface FreeBodyForce {
-  readonly kind: "gravity" | "normal" | "friction" | "tension";
+  readonly kind: "gravity" | "normal" | "friction" | "tension" | "spring" | "drive";
   readonly forceNewtons: Vector2;
 }
 
 export interface FreeBodyReading {
   readonly forces: readonly FreeBodyForce[];
-  // Each rope side pulling the body (one for a rope end, two for a pulley); undefined when not known yet.
+  // Each rope side pulling the body (one for a rope end, two for a pulley) and each rod, negative when it pushes;
+  // undefined when not known yet.
   readonly tensionsNewtons: readonly number[] | undefined;
+  // Each spring on the body, negative when it pushes; empty when there is none or it is not known yet.
+  readonly springsNewtons: readonly number[];
+  // Each scheduled push along its own direction; empty when there is none or it is not known yet.
+  readonly drivesNewtons: readonly number[];
   readonly frictionNewtons: number | undefined;
   readonly angularAccelerationRadiansPerSecondSquared: number | undefined;
   readonly source: "engine" | "none";
@@ -45,7 +51,7 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
   const weight: FreeBodyForce = { kind: "gravity", forceNewtons: scale(gravity, body.massKilograms) };
 
   if (!engineCurrent || snapshot.tick === 0) {
-    return { forces: [weight], tensionsNewtons: undefined, frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
+    return { forces: [weight], tensionsNewtons: undefined, springsNewtons: [], drivesNewtons: [], frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
   }
 
   const positionOf = (id: string): Vector2 | undefined => snapshot.bodies.find((candidate) => candidate.id === id)?.pose.positionMeters;
@@ -113,10 +119,66 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
     }
   }
 
+  // Rods and springs act along the line between the two centres.
+  let spring = { x: 0, y: 0 };
+  const springs: number[] = [];
+
+  for (const joint of scene.joints ?? []) {
+    if ((joint.kind !== "rod" && joint.kind !== "spring") || (joint.bodyAId !== body.id && joint.bodyBId !== body.id)) {
+      continue;
+    }
+
+    const otherId = joint.bodyAId === body.id ? joint.bodyBId : joint.bodyAId;
+    const other = snapshot.bodies.find((candidate) => candidate.id === otherId);
+
+    if (other === undefined) {
+      continue;
+    }
+
+    const inward = toward(centre, other.pose.positionMeters);
+
+    if (joint.kind === "rod") {
+      const pull = snapshot.rods?.find((rod) => rod.rodId === joint.id)?.tensionNewtons;
+
+      if (pull !== undefined) {
+        tension = add(tension, scale(inward, pull));
+        tensions.push(pull);
+      }
+      continue;
+    }
+
+    // F = k(d − L0) + c·(how fast the spring is getting longer).
+    const distance = Math.hypot(other.pose.positionMeters.x - centre.x, other.pose.positionMeters.y - centre.y);
+    const otherVelocity = other.velocity.linearMetersPerSecond;
+    const stretchSpeed = (otherVelocity.x - velocity.x) * inward.x + (otherVelocity.y - velocity.y) * inward.y;
+    const pull = joint.stiffnessNewtonsPerMeter * (distance - joint.restLengthMeters) + joint.dampingNewtonSecondsPerMeter * stretchSpeed;
+    spring = add(spring, scale(inward, pull));
+    springs.push(pull);
+  }
+
+  let drive = { x: 0, y: 0 };
+  const drives: number[] = [];
+
+  for (const force of scene.sinusoidalForces ?? []) {
+    if (force.bodyId !== body.id) {
+      continue;
+    }
+
+    const time = snapshot.simulationTimeSeconds;
+    const active = time >= force.startTimeSeconds && time <= force.endTimeSeconds;
+    const share = active ? Math.cos(force.angularFrequencyRadiansPerSecond * (time - force.startTimeSeconds)) : 0;
+    const push = scale(force.amplitudeNewtons, share);
+    drive = add(drive, push);
+    drives.push(share * Math.hypot(force.amplitudeNewtons.x, force.amplitudeNewtons.y));
+    turning += torque({ x: 0, y: 0 }, force.applicationOffsetMeters ?? { x: 0, y: 0 }, push);
+  }
+
   // A pin's holding force is not reported yet, so a pinned body's diagram leaves it out.
   return {
-    forces: [weight, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }],
+    forces: [weight, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }, { kind: "spring", forceNewtons: spring }, { kind: "drive", forceNewtons: drive }],
     tensionsNewtons: tensions,
+    springsNewtons: springs,
+    drivesNewtons: drives,
     frictionNewtons: Math.hypot(friction.x, friction.y),
     angularAccelerationRadiansPerSecondSquared: turning / momentOfInertia(body),
     source: "engine",

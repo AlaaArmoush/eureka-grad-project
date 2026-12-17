@@ -245,6 +245,12 @@ export interface RopeObservation {
   readonly tensionBNewtons: number;
 }
 
+// The force a rod holds its ends with: positive pulls them together, negative pushes them apart.
+export interface RodObservation {
+  readonly rodId: string;
+  readonly tensionNewtons: number;
+}
+
 export interface WeldClusterObservation {
   readonly id: string;
 
@@ -293,6 +299,8 @@ export interface Snapshot {
   readonly sinusoidalForceWorkJoules?: number;
   // Missing means unavailable
   readonly ropes?: readonly RopeObservation[];
+  // Missing means unavailable
+  readonly rods?: readonly RodObservation[];
 }
 
 export interface EditBodyCommand {

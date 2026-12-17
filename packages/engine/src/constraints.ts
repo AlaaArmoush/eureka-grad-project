@@ -4,7 +4,7 @@
 // differently. A rod holds its ends at a fixed distance, pulling or pushing. Pins, ropes and rods are solved inside
 // solver.ts's passes so they and the contacts agree. A spring is a force, not a rule: it pushes its ends before and
 // after each drift.
-import type { Joint, PinJoint, RodJoint, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
+import type { Joint, PinJoint, RodJoint, RodObservation, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { failure, type EngineFailure } from "./diagnostics.js";
 import { momentOfInertia } from "./mechanics.js";
@@ -326,6 +326,8 @@ export interface RodState {
   readonly kind: "rod";
   readonly joint: RodJoint;
   pieceImpulses: number[]; // one piece; positive pulls, negative pushes
+  aimedImpulse: number; // as for a rope
+  tensionNewtons: number;
 }
 
 export interface SpringState {
@@ -445,7 +447,7 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     return { kind: "spring", joint };
   }
   if (joint.kind === "rod") {
-    return { kind: "rod", joint, pieceImpulses: [0] };
+    return { kind: "rod", joint, pieceImpulses: [0], aimedImpulse: 0, tensionNewtons: 0 };
   }
 
   const pulleyAngle = joint.pulley === undefined ? 0 : bodies.get(joint.pulley.bodyId)?.pose.angleRadians ?? 0;
@@ -681,23 +683,32 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
     }
   }
   for (const { state, total } of lines) {
-    if (state.kind === "rope") {
-      state.aimedImpulse = total;
-    }
+    state.aimedImpulse = total;
   }
 }
 
 // Tension = impulse ÷ substep time; without a pulley both ends feel the same pull.
-export function recordRopeTensions(states: readonly JointState[], substepSeconds: number): void {
+export function recordTensions(states: readonly JointState[], substepSeconds: number): void {
   for (const state of states) {
-    if (state.kind !== "rope") {
+    if (state.kind !== "rope" && state.kind !== "rod") {
       continue;
     }
     const [sideA = 0, sideB = 0] = state.pieceImpulses;
-    state.tensionANewtons = (state.aimedImpulse + sideA) / substepSeconds;
-    state.tensionBNewtons = state.joint.pulley === undefined ? state.tensionANewtons : sideB / substepSeconds;
+    const tension = (state.aimedImpulse + sideA) / substepSeconds;
     state.aimedImpulse = 0;
+    if (state.kind === "rod") {
+      state.tensionNewtons = tension;
+      continue;
+    }
+    state.tensionANewtons = tension;
+    state.tensionBNewtons = state.joint.pulley === undefined ? tension : sideB / substepSeconds;
   }
+}
+
+export function observeRods(states: readonly JointState[]): RodObservation[] {
+  return states
+    .flatMap((state) => (state.kind === "rod" ? [{ rodId: state.joint.id, tensionNewtons: state.tensionNewtons }] : []))
+    .sort((left, right) => left.rodId.localeCompare(right.rodId));
 }
 
 export function observeRopes(states: readonly JointState[]): RopeObservation[] {

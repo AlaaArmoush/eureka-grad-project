@@ -68,9 +68,14 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
 }
 
 const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
-  engine: "From the engine's last tick. A pulley shows the tension on each side.",
+  engine: "From the engine's last tick. A pulley shows the tension on each side; a rod or spring that pushes is negative.",
   none: "Step or run to see the forces.",
 };
+
+// One value per rope side, rod, spring or push.
+function newtonsText(values: readonly number[]): string {
+  return `${values.length === 0 ? "0.00" : values.map((value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2).replace("-", "−")).join(" / ")} N`;
+}
 
 const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
 
@@ -488,8 +493,16 @@ export function PropertiesPanel(props: {
             <legend>Forces</legend>
             <div className="property-readout">
               <span>Tension T</span>
-              <output>{freeBody.tensionsNewtons === undefined ? "—" : freeBody.tensionsNewtons.length === 0 ? "0.00 N" : `${freeBody.tensionsNewtons.map((value) => value.toFixed(2)).join(" / ")} N`}</output>
+              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons)}</output>
             </div>
+            {freeBody.springsNewtons.length > 0 && <div className="property-readout">
+              <span>Spring force Fs</span>
+              <output>{newtonsText(freeBody.springsNewtons)}</output>
+            </div>}
+            {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
+              <span>Drive F</span>
+              <output>{newtonsText(freeBody.drivesNewtons)}</output>
+            </div>}
             <div className="property-readout">
               <span>Friction f</span>
               <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>

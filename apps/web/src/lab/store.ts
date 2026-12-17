@@ -21,7 +21,7 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
   components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
-  forces: { label: "Free-body forces", description: "Gravity, normal, friction and tension on the selected body.", on: false },
+  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
   prediction: { label: "Ideal prediction", description: "Reference flight without air resistance.", on: false },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },

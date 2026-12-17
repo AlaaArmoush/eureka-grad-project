@@ -52,7 +52,7 @@ const REFERENCE_DASH_PIXELS = 8;
 const REFERENCE_GAP_PIXELS = 6;
 
 // The symbol written at the tip of each free-body arrow.
-const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T" };
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T", spring: "Fs", drive: "F" };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -325,6 +325,8 @@ export function mountLabRenderer(
     normal: notebookLabel("", sceneColors.normal, 14),
     friction: notebookLabel("", sceneColors.friction, 14),
     tension: notebookLabel("", sceneColors.tension, 14),
+    spring: notebookLabel("", sceneColors.spring, 14),
+    drive: notebookLabel("", sceneColors.drive, 14),
   };
   // Paper patches behind the force and velocity labels. They and the labels sit in the top layer, so an arrow
   // that crosses a label passes behind its text.
@@ -1053,7 +1055,8 @@ export function mountLabRenderer(
         y: centre.y - force.forceNewtons.y * pixelsPerNewton,
       };
       drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
-      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches);
+      // The velocity label is already drawn this frame, so the force labels make room for it too.
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${size.toFixed(2)} N`, centre, tip, bodyReach, forcePatches, [velocityLabel, ...Object.values(forceLabels)]);
     }
   }
 
@@ -1105,16 +1108,24 @@ export function mountLabRenderer(
   }
 
   // Puts a label just past an arrow's tip, in the arrow's direction and outside the body, so labels of
-  // arrows pointing different ways fan out instead of piling up on a small body.
-  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics): void {
+  // arrows pointing different ways fan out instead of piling up on a small body. A label that would cover one of
+  // `others` moves on past it, for arrows pointing the same way.
+  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics, others: readonly Text[] = []): void {
     const length = Math.hypot(tip.x - start.x, tip.y - start.y);
     const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
     label.text = text;
     label.anchor.set(0.5);
     // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
     const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
-    const distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
+    let distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
+    const covers = (other: Text): boolean => other !== label && other.visible && Math.abs(other.x - label.x) < (other.width + label.width) / 2 + 6 && Math.abs(other.y - label.y) < (other.height + label.height) / 2;
     label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
+
+    while (others.some(covers)) {
+      distance += LABEL_GAP_PIXELS;
+      label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
+    }
+
     label.visible = true;
     patch.roundRect(label.x - label.width / 2 - 3, label.y - label.height / 2, label.width + 6, label.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
   }
