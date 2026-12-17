@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "pull-it-further",
-  "revision": 1,
+  "revision": 2,
   "topic": "oscillations",
   "order": 1,
   "title": "Pull it further",
@@ -59,7 +59,7 @@
       {
         "id": "ball",
         "kind": "dynamic",
-        "shape": { "kind": "circle", "radiusMeters": 0.15 },
+        "shape": { "kind": "circle", "radiusMeters": 0.3 },
         "massKilograms": 1,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0, "y": 0.819 }, "angleRadians": 0 },
@@ -68,7 +68,7 @@
       {
         "id": "support",
         "kind": "static",
-        "shape": { "kind": "box", "widthMeters": 0.6, "heightMeters": 0.2 },
+        "shape": { "kind": "box", "widthMeters": 1, "heightMeters": 0.2 },
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0, "y": 3 }, "angleRadians": 0 }
       },

@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "longer-pendulum",
+  "revision": 2,
+  "topic": "oscillations",
+  "order": 3,
+  "title": "Longer pendulum",
+  "question": "How much slower is a pendulum that is four times as long?",
+  "summary": "A 1 kg ball swings on a light rod. It is let go from 20° to one side. Only the length of the rod changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 0.5 m, B: 2 m), how long does one swing of B take, compared with A?",
+    "choices": [
+      "The same time",
+      "Twice as long",
+      "Four times as long"
+    ],
+    "answerIndex": 1,
+    "reason": "For small swings T = 2π√(L/g). Four times the length makes it √4 = 2 times longer, not 4 times: 1.42 s for A and 2.84 s for B. From 20° each is a little longer, about 1.43 s and 2.86 s, but still exactly twice. So A makes four swings while B makes two, and both end back where they started. The mass is not in the formula."
+  },
+  "scenarioReference": "T04-F 3 (pendulum length)",
+  "primary": {
+    "key": "length",
+    "label": "Rod length",
+    "options": [
+      { "value": "0.5", "label": "0.5 m" },
+      { "value": "1", "label": "1 m" },
+      { "value": "2", "label": "2 m" }
+    ]
+  },
+  "reference": "0.5",
+  "comparison": "2",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "protractor": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "longer-pendulum-l{length}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.17101007166283436, "y": 2.230153689607046 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.4, "heightMeters": 0.2 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 2.7 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      { "kind": "rod", "id": "rod", "bodyAId": "support", "bodyBId": "ball", "lengthMeters": 0.5 }
+    ]
+  },
+  "bindings": [
+    { "setting": "length", "path": "joints.0.lengthMeters", "scale": 1, "offset": 0 },
+    { "setting": "length", "path": "bodies.0.pose.positionMeters.x", "scale": 0.3420201433256687, "offset": 0 },
+    { "setting": "length", "path": "bodies.0.pose.positionMeters.y", "scale": -0.9396926207859084, "offset": 2.7 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 2.8 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.4, "top": 0.4 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 5.71,
+    "layout": "sideBySide"
+  }
+}

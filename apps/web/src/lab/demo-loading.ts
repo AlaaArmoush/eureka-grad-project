@@ -1,9 +1,11 @@
 import type { Body, ChallengeDefinition, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import { createEngine, type EngineResult } from "@eureka/engine";
+import { jointBodyIds } from "./authoring.js";
 import type { CameraView } from "./coordinates.js";
 import { applyValues, checkValue, findLockViolations, initialValues, valueKey, type ChallengeValues } from "./challenge-player.js";
 import { resolveParameters, unionFrames, type DemonstrationDefinition, type DemonstrationParameters } from "./demonstrations.js";
 import { runPreview } from "./demonstration-preview.js";
+import { findOscillators } from "./oscillation-readings.js";
 
 // What every load into the lab supplies, whatever it was loaded from.
 export interface SceneLoad {
@@ -56,6 +58,41 @@ function combineSetups(sceneA: SceneDefinition, sceneB: SceneDefinition): SceneD
   });
 
   return { ...sceneA, id: `${sceneA.id}+${sceneB.id}`, bodies: [...sceneA.bodies, ...added] };
+}
+
+// The empty space left between two setups hung side by side.
+const SETUP_GAP_METERS = 0.5;
+
+// Hang setup B beside setup A when every moving body swings from its own support, so neither can reach the other. Names
+// end in A or B; the bodies that hold nothing, such as the ground, must be the same in both and are shared.
+function hangSideBySide(sceneA: SceneDefinition, sceneB: SceneDefinition): SceneDefinition | undefined {
+  const heldIds = (scene: SceneDefinition) => new Set((scene.joints ?? []).flatMap(jointBodyIds));
+  const shared = (scene: SceneDefinition) => scene.bodies.filter((body) => !heldIds(scene).has(body.id));
+  const onlySwings = (scene: SceneDefinition) => findOscillators(scene).length === scene.bodies.filter((body) => body.kind === "dynamic").length;
+
+  if (!onlySwings(sceneA) || !onlySwings(sceneB) || JSON.stringify([sceneA.environment, shared(sceneA)]) !== JSON.stringify([sceneB.environment, shared(sceneB)])) {
+    return undefined;
+  }
+
+  // Every x a setup covers during its run: its supports and its swinging bodies.
+  const reach = (scene: SceneDefinition): number[] => {
+    const trails = new Map((runPreview(scene) ?? []).map((ball) => [ball.id, ball.trail]));
+    return scene.bodies.filter((body) => heldIds(scene).has(body.id)).flatMap((body) => {
+      const half = body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.widthMeters / 2;
+      return [body.pose.positionMeters, ...(trails.get(body.id) ?? [])].flatMap(({ x }) => [x - half, x + half]);
+    });
+  };
+  const apart = Math.ceil(Math.max(...reach(sceneA)) - Math.min(...reach(sceneB)) + SETUP_GAP_METERS);
+
+  const place = (scene: SceneDefinition, name: "A" | "B", shift: number) => ({
+    bodies: scene.bodies.filter((body) => heldIds(scene).has(body.id)).map((body): Body => ({ ...body, id: `${body.id}-${name}`, pose: { ...body.pose, positionMeters: { ...body.pose.positionMeters, x: body.pose.positionMeters.x + shift } } })),
+    joints: (scene.joints ?? []).flatMap((joint) => joint.kind === "pin" ? [] : [{ ...joint, id: `${joint.id}-${name}`, bodyAId: `${joint.bodyAId}-${name}`, bodyBId: `${joint.bodyBId}-${name}` }]),
+    forces: (scene.sinusoidalForces ?? []).map((force) => ({ ...force, id: `${force.id}-${name}`, bodyId: `${force.bodyId}-${name}` })),
+  });
+  const a = place(sceneA, "A", -apart / 2);
+  const b = place(sceneB, "B", apart / 2);
+
+  return { ...sceneA, id: `${sceneA.id}+${sceneB.id}`, bodies: [...a.bodies, ...b.bodies, ...shared(sceneA)], joints: [...a.joints, ...b.joints], sinusoidalForces: [...a.forces, ...b.forces] };
 }
 
 // A challenge load also carries the definition and the values its scene starts with.
@@ -117,7 +154,7 @@ export function prepareDemonstrationLoad(selection: DemonstrationSelection, demo
 
   const sceneA = group.buildScene(parameters);
   const sceneB = comparison === undefined || JSON.stringify(comparison) === JSON.stringify(parameters) ? undefined : group.buildScene(comparison);
-  const combined = sceneB === undefined ? sceneA : combineSetups(sceneA, sceneB);
+  const combined = sceneB === undefined ? sceneA : combineSetups(sceneA, sceneB) ?? hangSideBySide(sceneA, sceneB);
   // Setups that need different worlds (such as drag on and off) open as setup B, with setup A's flight drawn for reference.
   const scene = combined ?? sceneB ?? sceneA;
   const referencePaths = combined === undefined ? (runPreview(sceneA) ?? []).map((ball) => ball.trail) : [];
