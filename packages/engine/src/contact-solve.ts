@@ -3,9 +3,9 @@
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
 // take part as single rigid bodies, through the solver bodies constraints.ts gives them.
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
-import { createWeldCluster, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
+import { createWeldCluster, jointsAroundHit, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
-import { createSolverContact, normalSpeedWith, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
+import { createSolverContact, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
@@ -94,6 +94,10 @@ function weldAtContact(
   });
 }
 
+function contactBodyIds(contact: SolverContact): string[] {
+  return [contact.bodyA, contact.bodyB, contact.memberA, contact.memberB].flatMap((body) => (body?.kind === "dynamic" ? [body.id] : []));
+}
+
 // Solve a group of touching points together, then write one record per point with its total push and the motion before and after.
 export function solveAndRecordContacts(
   contacts: SolverContact[],
@@ -138,11 +142,20 @@ export function solveAndRecordContacts(
   }
 
   // One real hit makes the whole group's bounce loss physical, like a hit passed along a row of balls.
+  // A hit inside a substep (no jointBodies) answers for the joints of the bodies it moves, so a held ball is never
+  // pushed along its rod; the substep end then settles every joint with the box contacts.
   const joints = jointBodies === undefined ? [] : context.joints;
+  const hit = jointBodies === undefined && bouncing.length > 0 ? jointsAroundHit(context.joints, context.bodies, bouncing.flatMap(contactBodyIds)) : undefined;
   if (bouncing.length > 0 || joints.length > 0) {
     const isHit = bouncing.some((contact) => isImpact(contact, context));
-    const jointRows = startJointRows(joints, jointBodies ?? []);
+    const jointRows = hit?.rows ?? startJointRows(joints, jointBodies ?? []);
+    // What holds a hit body takes its share first, so a bounce is measured on the motion the joints allow.
+    if (hit !== undefined) {
+      solveJointVelocities(jointRows);
+      bouncing.forEach(refreshBounceTarget);
+    }
     const losses = solveContactVelocities(bouncing, isHit, () => solveJointVelocities(jointRows));
+    hit?.finish();
     recordTensions(joints, context.internalTimeStepSeconds);
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;

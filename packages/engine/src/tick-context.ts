@@ -52,6 +52,7 @@ export interface TickContext {
   springDampingLossJoules: number;
   ropeLossJoules: number;
   readonly joints: readonly JointState[];
+  readonly bodies: readonly MutableBodyState[];
 }
 
 export interface SelectedStaticContact {

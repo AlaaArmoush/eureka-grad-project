@@ -317,6 +317,7 @@ export interface RopeState {
   readonly sideAStartMeters: number;
   readonly pulleyStartAngleRadians: number;
   pieceImpulses: number[]; // A's side first
+  hitImpulses: number[]; // one-off pulls this substep gave to hits on the bodies it holds; counted in the tension, never replayed
   slackAtStart: boolean[]; // per piece: slack before this substep's drift, so going taut now is a snap
   aimedImpulse: number; // given before the drift; counts toward this substep's tension
   tensionANewtons: number;
@@ -327,6 +328,7 @@ export interface RodState {
   readonly kind: "rod";
   readonly joint: RodJoint;
   pieceImpulses: number[]; // one piece; positive pulls, negative pushes
+  hitImpulses: number[]; // as for a rope
   aimedImpulse: number; // as for a rope
   tensionNewtons: number;
 }
@@ -448,11 +450,11 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
     return { kind: "spring", joint };
   }
   if (joint.kind === "rod") {
-    return { kind: "rod", joint, pieceImpulses: [0], aimedImpulse: 0, tensionNewtons: 0 };
+    return { kind: "rod", joint, pieceImpulses: [0], hitImpulses: [0], aimedImpulse: 0, tensionNewtons: 0 };
   }
 
   const pulleyAngle = joint.pulley === undefined ? 0 : bodies.get(joint.pulley.bodyId)?.pose.angleRadians ?? 0;
-  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], slackAtStart: [false, false], aimedImpulse: 0, tensionANewtons: 0, tensionBNewtons: 0 };
+  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], hitImpulses: [0, 0], slackAtStart: [false, false], aimedImpulse: 0, tensionANewtons: 0, tensionBNewtons: 0 };
   const [sideA, sideB] = ropePieces(state, bodies);
   if (joint.pulley === undefined || sideA === undefined || sideB === undefined) {
     return state;
@@ -554,6 +556,52 @@ export function startJointRows(states: readonly JointState[], bodies: readonly M
     }
   }
   return rows;
+}
+
+// The joints a hit on these bodies reaches: those holding a hit body, then those holding the bodies they hold in
+// turn (a pulley and its pin, a second ball on a rod). A hit is instantaneous, so they answer with one-off impulses
+// that start from zero (a rope may only add pull); what they gave is kept in the real joints' hit impulses, which the
+// tension reports once, and is never replayed as a warm start. Springs push by force and are left out.
+export interface HitJoints {
+  readonly rows: JointRow[];
+  readonly finish: () => void;
+}
+
+export function jointsAroundHit(states: readonly JointState[], bodies: readonly MutableBodyState[], hitBodyIds: Iterable<string>): HitJoints {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  const reached = new Set(hitBodyIds);
+  const chosen: JointState[] = [];
+  for (let grew = true; grew; ) {
+    grew = false;
+    for (const state of states) {
+      const ids = jointBodyIds(state.joint);
+      if (state.kind === "spring" || chosen.includes(state) || !ids.some((id) => reached.has(id))) {
+        continue;
+      }
+      chosen.push(state);
+      grew = true;
+      ids.filter((id) => lookup.get(id)?.kind === "dynamic").forEach((id) => reached.add(id));
+    }
+  }
+  const fresh = chosen.map((state): JointState => {
+    const copy = structuredClone(state);
+    if (copy.kind === "pin") {
+      copy.impulse = { x: 0, y: 0 };
+    } else if (copy.kind !== "spring") {
+      copy.pieceImpulses = copy.pieceImpulses.map(() => 0);
+    }
+    return copy;
+  });
+  return {
+    rows: jointRowsOf(fresh, lookup),
+    finish: () =>
+      chosen.forEach((state, index) => {
+        const copy = fresh[index];
+        if (state.kind !== "spring" && state.kind !== "pin" && copy !== undefined && copy.kind === state.kind) {
+          state.hitImpulses = state.hitImpulses.map((total, piece) => total + ((copy as RopeState | RodState).pieceImpulses[piece] ?? 0));
+        }
+      }),
+  };
 }
 
 // Energy the solve took from rope pieces that went from slack to taut in this substep: the pull times the
@@ -738,14 +786,16 @@ export function recordTensions(states: readonly JointState[], substepSeconds: nu
       continue;
     }
     const [sideA = 0, sideB = 0] = state.pieceImpulses;
-    const tension = (state.aimedImpulse + sideA) / substepSeconds;
+    const [hitA = 0, hitB = 0] = state.hitImpulses;
+    const tension = (state.aimedImpulse + sideA + hitA) / substepSeconds;
     state.aimedImpulse = 0;
+    state.hitImpulses = state.hitImpulses.map(() => 0);
     if (state.kind === "rod") {
       state.tensionNewtons = tension;
       continue;
     }
     state.tensionANewtons = tension;
-    state.tensionBNewtons = state.joint.pulley === undefined ? tension : sideB / substepSeconds;
+    state.tensionBNewtons = state.joint.pulley === undefined ? tension : (sideB + hitB) / substepSeconds;
   }
 }
 

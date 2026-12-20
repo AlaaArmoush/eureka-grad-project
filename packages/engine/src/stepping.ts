@@ -754,6 +754,7 @@ export function simulateTick(
     springDampingLossJoules: energyLosses.springDampingLossJoules,
     ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
+    bodies,
   };
 
   for (

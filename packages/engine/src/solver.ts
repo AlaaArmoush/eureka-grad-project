@@ -162,7 +162,9 @@ export interface SolverContact {
   readonly feature: string; // which point of the pair: "circle", or a box corner like "a2"
   readonly pointMeters: Vector2;
   readonly normal: Vector2;
-  readonly targetNormalSpeed: number; // separation speed the bounce must reach
+  targetNormalSpeed: number; // separation speed the bounce must reach
+  readonly restitution: number;
+  readonly restitutionSpeedThreshold: number;
   accumulatedNormalImpulse: number; // total push given so far
   readonly staticFriction: number;
   readonly kineticFriction: number;
@@ -173,6 +175,17 @@ export interface SolverContact {
   // A welded side: the solver moves its whole group (bodyA/B), but records name this member.
   readonly memberA?: MutableDynamicBody;
   readonly memberB?: MutableDynamicBody;
+}
+
+// The separation speed a bounce must reach, from the speed A and B approach at (negative is approaching).
+function bounceTarget(normalSpeed: number, restitution: number, restitutionSpeedThreshold: number): number {
+  return normalSpeed < 0 && -normalSpeed >= restitutionSpeedThreshold ? -restitution * normalSpeed : 0;
+}
+
+// Take the bounce target again from the bodies' velocities now, after something else (a joint) changed them.
+export function refreshBounceTarget(contact: SolverContact): void {
+  const speed = speedAlong(impulseBodyOf(contact.bodyA, contact.pointMeters), impulseBodyOf(contact.bodyB, contact.pointMeters), contact.normal);
+  contact.targetNormalSpeed = bounceTarget(speed, contact.restitution, contact.restitutionSpeedThreshold);
 }
 
 // Prepare one touching point before solving; the bounce target comes from the speed at the moment of impact.
@@ -196,10 +209,7 @@ export function createSolverContact(
     bodyA.material.restitution,
     bodyB.material.restitution,
   );
-  let targetNormalSpeed = 0;
-  if (speed < 0 && -speed >= restitutionSpeedThreshold) {
-    targetNormalSpeed = -restitution * speed;
-  }
+  const targetNormalSpeed = bounceTarget(speed, restitution, restitutionSpeedThreshold);
 
   // Copy the poses, so later moves don't change the saved start.
   return {
@@ -209,6 +219,8 @@ export function createSolverContact(
     pointMeters: { ...pointMeters },
     normal: { ...normal },
     targetNormalSpeed,
+    restitution,
+    restitutionSpeedThreshold,
     accumulatedNormalImpulse: 0,
     staticFriction: mixFriction(
       bodyA.material.staticFrictionCoefficient,
