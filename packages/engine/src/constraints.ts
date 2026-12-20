@@ -494,10 +494,11 @@ function pinPoint(state: PinState, body: MutableBodyState): Vector2 {
   return { x: body.pose.positionMeters.x + arm.x, y: body.pose.positionMeters.y + arm.y };
 }
 
-// A slack piece drops out and forgets its impulse.
-function tautPieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefined)[] {
+// A slack piece drops out and forgets its impulse. In the middle of a substep a rope that began it taut still counts as
+// taut (holdTaut), because the straight path its end takes cuts inside the circle it really follows.
+function tautPieces(state: RopeState, bodies: BodyLookup, holdTaut = false): (RopePiece | undefined)[] {
   return ropePieces(state, bodies).map((candidate, index) => {
-    if (candidate !== undefined && candidate.lengthMeters >= candidate.restMeters - ROPE_SLACK_TOLERANCE_METERS) {
+    if (candidate !== undefined && (candidate.lengthMeters >= candidate.restMeters - ROPE_SLACK_TOLERANCE_METERS || (holdTaut && state.slackAtStart[index] === false))) {
       return candidate;
     }
     state.pieceImpulses[index] = 0;
@@ -522,7 +523,7 @@ export function noteSlackPieces(states: readonly JointState[], bodies: readonly 
   }
 }
 
-function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRow[] {
+function jointRowsOf(states: readonly JointState[], bodies: BodyLookup, holdTaut = false): JointRow[] {
   return states.flatMap((state): JointRow[] => {
     if (state.kind === "pin") {
       const body = bodies.get(state.joint.bodyId);
@@ -531,7 +532,7 @@ function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRo
     if (state.kind === "spring") {
       return [];
     }
-    const pieces = state.kind === "rope" ? tautPieces(state, bodies) : ropePieces(state, bodies);
+    const pieces = state.kind === "rope" ? tautPieces(state, bodies, holdTaut) : ropePieces(state, bodies);
     return [{ kind: "length", state, pieces, stretchSpeedsBefore: pieces.map((rope) => (rope === undefined ? 0 : stretchSpeedOf(rope))) }];
   });
 }
@@ -593,7 +594,7 @@ export function jointsAroundHit(states: readonly JointState[], bodies: readonly 
     return copy;
   });
   return {
-    rows: jointRowsOf(fresh, lookup),
+    rows: jointRowsOf(fresh, lookup, true),
     finish: () =>
       chosen.forEach((state, index) => {
         const copy = fresh[index];
