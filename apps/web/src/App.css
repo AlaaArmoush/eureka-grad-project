@@ -446,6 +446,11 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 @starting-style { .drawer-body:not([hidden]) { height: 0; opacity: 0; } }
 .drawer-body:has(> .collisions-panel) { overflow: hidden; }
 .instrument-empty { margin: 0; padding: 16px; color: var(--text-3); font-size: 13px; }
+/* Empty tools: the layout drawn without data. A ghost line stands where text will be; no tool shows more than one real line. */
+.ghost-line { display: block; width: 60%; height: 8px; border-radius: 4px; background: var(--bg-3); }
+.ghost-line:nth-child(2) { width: 85%; }
+.readouts-head .ghost-line { width: 64px; }
+.ghost-hint { color: var(--text-3); font-size: 13px; }
 
 /* Readouts: the object and the clock, then three instrument columns divided by hairlines. */
 .readouts { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
@@ -483,10 +488,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
 /* Swing: displacement against time, in the Readouts' position colour. */
-.swing-graph { --swing: #7751b5; --kinetic: #2466da; --potential: #c26a12; display: grid; grid-template: auto auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
-.swing-graph > :is(.readouts-head, .swing-stopwatch) { grid-column: 1 / -1; }
+.swing-graph { --swing: #7751b5; --kinetic: #2466da; --potential: #c26a12; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
+.swing-graph > .readouts-head { grid-column: 1 / -1; }
+/* The name, the stopwatch and the clock share one row, which leaves the plot the height. */
+.swing-head { justify-content: flex-start; gap: 4px 24px; }
+.swing-head .readouts-clock { margin-left: auto; }
 /* The stopwatch: one row of readings. */
-.swing-stopwatch { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; min-height: 32px; margin: 0; padding: 0 16px; border-bottom: 1px solid var(--line); font-size: 13px; }
+.swing-stopwatch { display: flex; flex-wrap: wrap; align-items: center; gap: 2px 20px; margin: 0; font-size: 13px; }
 .swing-stopwatch svg { color: var(--text-3); }
 .swing-stopwatch > div { display: flex; gap: 8px; }
 .swing-stopwatch dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
@@ -502,6 +510,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .swing-now { fill: var(--swing); stroke: var(--bg-2); stroke-width: 2; }
 .swing-pass { fill: var(--bg-2); stroke: var(--swing); stroke-width: 2; }
 .swing-tick { fill: var(--text-3); font-size: 12px; }
+/* The empty plot: a faint swing to show the shape, and its one line. */
+.swing-ghost { fill: none; stroke: var(--line-3); stroke-width: 2; stroke-dasharray: 2 7; stroke-linecap: round; opacity: .7; }
+.swing-hint { fill: var(--text-2); font-size: 13px; paint-order: stroke; stroke: var(--bg-2); stroke-width: 6px; stroke-linejoin: round; }
 .swing-axis { fill: var(--text-2); font-size: 12px; font-weight: 500; }
 .swing-value { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--bg-2); stroke-width: 4px; }
 
@@ -527,7 +538,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* Several can be open, and the browser colours the window's own title, so the name inside must stand out. */
 .swing-window .readouts-head strong { font-size: 18px; }
 @container (max-width: 620px) {
-  .swing-graph { grid-template: auto auto minmax(0, 1fr) auto / minmax(0, 1fr); }
+  .swing-graph { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
   .energy-divider { display: none; }
   .energy-bars { padding: 8px 16px; border-top: 1px solid var(--line); }
   .energy-bars dl { grid-template-columns: repeat(3, 1fr); }

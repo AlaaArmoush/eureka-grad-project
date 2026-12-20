@@ -6,6 +6,7 @@ import { CollisionsPanel } from "./CollisionInspector.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { SwingGraph } from "./SwingGraph.js";
+import { objectName } from "./lab-messages.js";
 
 const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 
@@ -81,11 +82,12 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   const readouts: Instrument = { id: "readouts", label: "Readouts", Icon: Gauge, content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
   // Selecting the spring or rod shows the body it holds.
   const swing = [...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId);
+  const swingHint = swings.size === 0 ? "Nothing in this scene swings" : selectedEntityId === null ? "Select what swings" : `${objectName(selectedEntityId)} doesn't swing`;
   const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
     { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} /> },
-    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} /> },
+    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} hint={swingHint} /> },
     { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
     { id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
