@@ -347,8 +347,7 @@ export function contactsBetween(
     const firstBox: BoxState = { pose: first.pose, shape: first.shape };
     const secondBox: BoxState = { pose: second.pose, shape: second.shape };
     // How they were moving when the substep began, if known: the contact normal is the face they are not closing along.
-    const velocityOf = (body: MutableBodyState) => startVelocities?.get(body.id)?.linearMetersPerSecond ?? { x: 0, y: 0 };
-    const contact = boxBoxContact(firstBox, secondBox, { x: velocityOf(second).x - velocityOf(first).x, y: velocityOf(second).y - velocityOf(first).y });
+    const contact = boxBoxContact(firstBox, secondBox, startVelocities?.get(first.id)?.linearMetersPerSecond, startVelocities?.get(second.id)?.linearMetersPerSecond);
     if (contact === undefined) {
       return [];
     }
