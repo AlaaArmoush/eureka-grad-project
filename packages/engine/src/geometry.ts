@@ -6,6 +6,11 @@ import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, Pose } from "@
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
 
+// Boxes this close count as touching, and so does a corner this close to the other box. A resting box sits a hair
+// apart and leans by a hair; without this margin its contact comes and goes, or only the lower corner touches, and a
+// stack shakes itself apart.
+export const CONTACT_MARGIN_METERS = 5e-4;
+
 export interface MovingCircleState {
   readonly id: string;
   readonly radiusMeters: number;
@@ -458,8 +463,8 @@ export function findBoxBoxOverlap(
       projectBox(cornersB, axis),
     );
 
-    // A gap on any axis means the boxes are apart; the tolerance keeps exactly-touching boxes in contact.
-    if (overlap < -CONTACT_TOLERANCE_METERS) {
+    // A gap on any axis means the boxes are apart; the margin keeps boxes resting a hair apart in contact.
+    if (overlap < -CONTACT_MARGIN_METERS) {
       return undefined;
     }
 
@@ -522,7 +527,7 @@ export function boxBoxContact(
       ).clearanceMeters;
 
       // Floating above the other box: not a contact point.
-      if (clearance > CONTACT_TOLERANCE_METERS) {
+      if (clearance > CONTACT_MARGIN_METERS) {
         continue;
       }
       // Same spot as a point we already have, like when two equal boxes are stacked.
