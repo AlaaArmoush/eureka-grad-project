@@ -441,10 +441,14 @@ export interface BoxBoxOverlap {
   readonly referenceIsA: boolean;
 }
 
+// Closing speeds closer than this are the same speed; parallel faces of a resting stack differ only by rounding.
+const CLOSING_SPEED_NOISE_METERS_PER_SECOND = 1e-6;
+
 // Separating axis test for two boxes; undefined means they are not touching. The contact direction is the axis of least
 // overlap. Where two axes are both that close to touching (within the contact margin), as at the join of two
 // platforms or a corner brushing past, the one the boxes are closing along least is the face they only graze, so
-// relativeVelocity (B's velocity minus A's) lets the boxes slide past each other instead of catching on the corner.
+// relativeVelocity (B's velocity minus A's, before the substep's own gravity) lets the boxes slide past each other instead of
+// catching on the corner.
 export function findBoxBoxOverlap(
   a: BoxState,
   b: BoxState,
@@ -486,7 +490,7 @@ export function findBoxBoxOverlap(
   const smallest = Math.min(...overlaps);
   let bestAxisIndex = overlaps.indexOf(smallest);
   for (let axisIndex = 0; axisIndex < allAxes.length; axisIndex += 1) {
-    if (overlaps[axisIndex]! <= CONTACT_MARGIN_METERS && closingSpeed(axisIndex) < closingSpeed(bestAxisIndex)) {
+    if (overlaps[axisIndex]! <= CONTACT_MARGIN_METERS && closingSpeed(axisIndex) < closingSpeed(bestAxisIndex) - CLOSING_SPEED_NOISE_METERS_PER_SECOND) {
       bestAxisIndex = axisIndex;
     }
   }

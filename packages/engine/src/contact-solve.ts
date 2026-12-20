@@ -2,6 +2,7 @@
 // (balls that just met, and at each substep end every box contact), welds a pair when a sticky hit calls for it,
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
 // take part as single rigid bodies, through the solver bodies constraints.ts gives them.
+import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
@@ -294,6 +295,7 @@ export function findBoxContacts(
   bodies: readonly MutableBodyState[],
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
+  startVelocities: ReadonlyMap<string, Velocity>,
 ): SolverContact[] {
   const contacts: SolverContact[] = [];
 
@@ -322,7 +324,7 @@ export function findBoxContacts(
         continue;
       }
 
-      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold));
+      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold, startVelocities));
     }
   }
 
@@ -334,12 +336,14 @@ export function contactsBetween(
   first: MutableBodyState,
   second: MutableBodyState,
   restitutionSpeedThreshold: number,
+  startVelocities?: ReadonlyMap<string, Velocity>,
 ): SolverContact[] {
   // Two boxes (a wall is a box too): up to two touching points.
   if (first.shape.kind === "box" && second.shape.kind === "box") {
     const firstBox: BoxState = { pose: first.pose, shape: first.shape };
     const secondBox: BoxState = { pose: second.pose, shape: second.shape };
-    const velocityOf = (body: MutableBodyState) => (body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : { x: 0, y: 0 });
+    // How they were moving when the substep began, if known: the contact normal is the face they are not closing along.
+    const velocityOf = (body: MutableBodyState) => startVelocities?.get(body.id)?.linearMetersPerSecond ?? { x: 0, y: 0 };
     const contact = boxBoxContact(firstBox, secondBox, { x: velocityOf(second).x - velocityOf(first).x, y: velocityOf(second).y - velocityOf(first).y });
     if (contact === undefined) {
       return [];

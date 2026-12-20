@@ -693,7 +693,7 @@ function advanceWorldSubstep(
 
   solveAndRecordContacts(
     [
-      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
+      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities),
       ...findWeldedContacts(bodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
     ],
     substepEndSeconds,
