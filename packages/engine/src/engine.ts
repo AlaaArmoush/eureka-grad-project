@@ -10,6 +10,7 @@ import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
 import { makeSnapshot } from "./snapshot.js";
+import { makeEnergyLedger, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
 
 export interface CommandAcceptance {
@@ -66,6 +67,7 @@ class EngineInstance implements Engine {
   #userInteractionWorkJoules = 0;
   #sinusoidalForceWorkJoules = 0; // work by scheduled pushes since start or Reset
   #collisionEnergyLosses = NO_LOSSES;
+  #energyTotals: EnergyTotals;
   #currentEvents: SnapshotEvent[] = [];
   #currentContacts: ContactObservation[] = [];
   #currentWelds: WeldObservation[] = [];
@@ -95,6 +97,7 @@ class EngineInstance implements Engine {
 
     this.#defaultMaximumForceNewtons = defaultMaximumForce;
     this.#world = createWorld(this.#scene);
+    this.#energyTotals = { startingJoules: storedEnergyJoules(this.#world) };
 
     // Preserve detached calls and callbacks supported by the original public functions.
     this.enqueue = this.enqueue.bind(this);
@@ -241,6 +244,7 @@ class EngineInstance implements Engine {
         draft.weldClusters,
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
+        makeEnergyLedger(draft, this.#energyTotals, step.value.collisionEnergyLosses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules),
       );
 
       if (!nextSnapshot.ok) {
@@ -296,6 +300,7 @@ class EngineInstance implements Engine {
         this.#world.weldClusters,
         this.#sinusoidalForceWorkJoules,
         this.#world.joints,
+        makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules),
       );
 
       if (!snapshot.ok) {
@@ -429,6 +434,7 @@ class EngineInstance implements Engine {
 
   #restart(): void {
     this.#world = createWorld(this.#scene);
+    this.#energyTotals = { startingJoules: storedEnergyJoules(this.#world) };
     this.#currentEvents = [];
     this.#currentContacts = [];
     this.#currentWelds = [];
