@@ -616,7 +616,8 @@ export function maximumSpringRate(springs: readonly SpringJoint[], bodies: reado
 }
 
 // Push both ends for part of a substep. Before the drift damping comes first, after it last, so the two halves mirror each other.
-export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean): void {
+// Gives back the energy the damping took.
+export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean): number {
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   const lines = springs.flatMap((spring) => {
     const bodyA = lookup.get(spring.bodyAId);
@@ -631,17 +632,23 @@ export function applySprings(springs: readonly SpringJoint[], bodies: readonly M
     pull();
     lines.reverse();
   }
+  let lostJoules = 0;
   for (const { spring, line } of lines) {
     const one = impulseBodyOf(line.body1, line.point1);
     const two = impulseBodyOf(line.body2, line.point2);
     const inverseMass = denominatorAlong(one, two, line.direction);
     // Exact for damping alone: the stretch speed shrinks by e^(−c·t·(1/mA + 1/mB)).
     const lostShare = -Math.expm1(-spring.dampingNewtonSecondsPerMeter * seconds * inverseMass);
-    pullPiece(line, speedAlong(one, two, line.direction) * lostShare / inverseMass);
+    const stretchSpeed = speedAlong(one, two, line.direction);
+    const impulse = stretchSpeed * lostShare / inverseMass;
+    pullPiece(line, impulse);
+    // The push times the average stretch speed it acted on: speed goes from s to s(1 − lostShare).
+    lostJoules += impulse * stretchSpeed * (1 - lostShare / 2);
   }
   if (beforeDrift) {
     pull();
   }
+  return lostJoules;
 }
 
 // Give each rod and taut rope, before the drift, the impulse that keeps its length through the drift (RATTLE). Pulling

@@ -5,10 +5,21 @@ import type { CollisionEnergyLosses, EnergyLedger } from "@eureka/contracts";
 import { kineticEnergy } from "./solver.js";
 import type { WorldState } from "./world.js";
 
+// Losses the ticks add up, beside the collision losses.
+export interface EnergyLosses {
+  readonly dragLossJoules: number;
+  readonly springDampingLossJoules: number;
+  readonly ropeLossJoules: number;
+}
+
 // Totals since the run began or was reset, carried by the engine and committed only with a successful tick.
-export interface EnergyTotals {
+export interface EnergyTotals extends EnergyLosses {
   // The world's stored energy when the run began; commands due at tick 0 count as edits.
   readonly startingJoules: number;
+}
+
+export function startingTotals(world: WorldState): EnergyTotals {
+  return { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, startingJoules: storedEnergyJoules(world) };
 }
 
 // Σ −m g·r over moving bodies, r from the origin to each centre.
@@ -55,14 +66,14 @@ export function makeEnergyLedger(
   const kineticJoules = kineticEnergy(world.bodies);
   const gravitationalPotentialJoules = gravitationalEnergy(world);
   const springPotentialJoules = springEnergy(world);
-  const lostJoules = collisionEnergyLosses.restitutionLossJoules + collisionEnergyLosses.frictionLossJoules + collisionEnergyLosses.weldLossJoules;
+  const lostJoules = collisionEnergyLosses.restitutionLossJoules + collisionEnergyLosses.frictionLossJoules + collisionEnergyLosses.weldLossJoules + totals.dragLossJoules + totals.springDampingLossJoules + totals.ropeLossJoules;
   return {
     kineticJoules,
     gravitationalPotentialJoules,
     springPotentialJoules,
-    dragLossJoules: 0,
-    springDampingLossJoules: 0,
-    ropeLossJoules: 0,
+    dragLossJoules: totals.dragLossJoules,
+    springDampingLossJoules: totals.springDampingLossJoules,
+    ropeLossJoules: totals.ropeLossJoules,
     editedEnergyJoules: 0,
     residualJoules: kineticJoules + gravitationalPotentialJoules + springPotentialJoules + lostJoules - totals.startingJoules - workJoules,
   };

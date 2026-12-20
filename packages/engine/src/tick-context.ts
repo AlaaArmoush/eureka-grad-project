@@ -48,6 +48,9 @@ export interface TickContext {
   readonly tickWelds: WeldObservation[];
   weldLossJoules: number;
   sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
+  dragLossJoules: number;
+  springDampingLossJoules: number;
+  ropeLossJoules: number;
   readonly joints: readonly JointState[];
 }
 

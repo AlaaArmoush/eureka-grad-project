@@ -5,6 +5,7 @@
 // engine.ts decides whether the draft becomes the real state.
 import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
+import type { EnergyLosses } from "./energy.js";
 import { advanceWeldClusters, aimLengths, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
@@ -29,6 +30,7 @@ interface TickObservations {
   readonly collisionEnergyLosses: CollisionEnergyLosses;
   readonly welds: WeldObservation[];
   readonly sinusoidalForceWorkJoules: number; // running total after this tick
+  readonly energyLosses: EnergyLosses; // running totals after this tick
 }
 
 // Translate a draft body's fields into the existing smooth-motion solver input.
@@ -224,6 +226,9 @@ function advanceBodySegment(
     maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, segment.segmentStartTimeSeconds + segment.segmentDurationSeconds, context);
   }
 
+  // Drag took this accepted motion's energy; previews and discarded plans never reach here.
+  context.dragLossJoules += nextMotion.dragLossJoules;
+
   //  Work done by the user's drag force over the accepted movement (gravity and drag are not user work).
   if (interactions.length > 0) {
     const force = nextMotion.interactionForceNewtons;
@@ -410,7 +415,7 @@ function advanceWorldSubstep(
   const freeLengths = context.joints
     .flatMap((state) => (state.kind === "rod" || (state.kind === "rope" && state.joint.pulley === undefined) ? [state] : []))
     .filter(({ joint }) => !weldedAtStart.has(joint.bodyAId) && !weldedAtStart.has(joint.bodyBId) && !onTouchingBody(joint));
-  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, true);
+  context.springDampingLossJoules += applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, true);
 
   const firstPushFailure = applyScheduledPushes(
     bodies.filter((body) => !weldedAtStart.has(body.id)),
@@ -617,8 +622,8 @@ function advanceWorldSubstep(
   if (lateJointFailure !== undefined) {
     return lateJointFailure;
   }
-  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, false);
-  applySprings(lateSprings, bodies, internalTimeStepSeconds, false);
+  context.springDampingLossJoules += applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, false);
+  context.springDampingLossJoules += applySprings(lateSprings, bodies, internalTimeStepSeconds, false);
 
   // Groups touch the world through their members but move as one rigid body.
   const groupOf = new Map<string, { cluster: WeldCluster; solverBody: MutableDynamicBody }>();
@@ -708,6 +713,7 @@ export function simulateTick(
   weldClusters: WeldCluster[],
   sinusoidalForceWorkJoules: number,
   joints: readonly JointState[],
+  energyLosses: EnergyLosses,
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -743,6 +749,9 @@ export function simulateTick(
     tickWelds: [],
     weldLossJoules: collisionEnergyLosses.weldLossJoules,
     sinusoidalForceWorkJoules,
+    dragLossJoules: energyLosses.dragLossJoules,
+    springDampingLossJoules: energyLosses.springDampingLossJoules,
+    ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
   };
 
@@ -775,6 +784,11 @@ export function simulateTick(
       },
       welds: context.tickWelds,
       sinusoidalForceWorkJoules: context.sinusoidalForceWorkJoules,
+      energyLosses: {
+        dragLossJoules: context.dragLossJoules,
+        springDampingLossJoules: context.springDampingLossJoules,
+        ropeLossJoules: context.ropeLossJoules,
+      },
     },
   };
 }
