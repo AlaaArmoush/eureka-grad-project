@@ -1,5 +1,5 @@
 import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
-import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
+import { ballShapeOf, type BallShape, ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 
@@ -91,6 +91,20 @@ interface PreviewMotion {
   readonly duration: number;
 }
 
+// A solid disk is a plain circle, a solid sphere has a highlight, a hollow ball is an open ring of the same outer size.
+function PreviewBall({ className, radius, shape }: { readonly className: string; readonly radius: number; readonly shape: BallShape }) {
+  if (shape === "hollow") {
+    return <circle className={`${className} is-hollow`} r={radius * .78} style={{ strokeWidth: radius * .44 }} />;
+  }
+
+  return (
+    <>
+      <circle className={className} r={radius} />
+      {shape === "solidSphere" && <path className="preview-shine" d={`M${(radius * Math.cos(3.5) * .76).toFixed(1)},${(radius * Math.sin(3.5) * .76).toFixed(1)}A${(radius * .76).toFixed(1)},${(radius * .76).toFixed(1)} 0 0 1 ${(radius * Math.cos(4.5) * .76).toFixed(1)},${(radius * Math.sin(4.5) * .76).toFixed(1)}`} />}
+    </>
+  );
+}
+
 // The one place a scene object is drawn. It branches on the object's shape kind from the contracts, so ground, platforms,
 // walls, ramps and moving boxes share one case. A later topic adds one case for each new shape kind, never per scene or question.
 function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
@@ -107,7 +121,8 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   const at = motion?.animate === false && end !== undefined ? end : { x: toX(body.pose.positionMeters.x), y: toY(body.pose.positionMeters.y) };
   const angle = motion?.animate === false ? motion.angles.at(-1) ?? body.pose.angleRadians : body.pose.angleRadians;
   const showMass = body.kind === "dynamic" && drawnSize(body, scale) >= ANNOTATE_SIZE;
-  const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : "preview-solid";
+  const ballShape = body.kind === "dynamic" && body.shape.kind === "circle" ? ballShapeOf(body.momentOfInertiaKilogramMetersSquared, body.massKilograms, body.shape.radiusMeters) : "solidDisk";
+  const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : body.id.toLowerCase().includes("ramp") ? "preview-ramp" : "preview-solid";
   const timing = { dur: `${motion?.duration ?? 0}s`, fill: "freeze" } as const;
 
   // The body is drawn at the origin of a moving group, turned inside it; its mass label moves with it but stays upright.
@@ -117,11 +132,11 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
       <g transform={`rotate(${screenDegrees(angle)})`}>
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
         {body.shape.kind === "circle"
-          ? <circle className={className} r={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} />
+          ? <PreviewBall className={className} radius={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} shape={ballShape} />
           : <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />}
       </g>
       {showMass && body.kind === "dynamic" && (
-        <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
+        <text className={`preview-mass series-${setupKey.toLowerCase()}${ballShape === "hollow" ? " is-hollow" : setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
       )}
     </g>
   );

@@ -760,8 +760,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-sky { fill: #f4f6f1; }
 .preview-grid { stroke: #e0e5dd; stroke-width: 1; }
 .preview-tick { fill: var(--text-3); font: 500 15px var(--font-sans); }
-.preview-ground { fill: #ddd8c6; stroke: #8f8a6d; stroke-width: 1.5; }
-.preview-solid { fill: #d6ddd5; stroke: #6f8078; stroke-width: 1.5; }
+.preview-ground { fill: #b4e0bc; stroke: #3f8f5b; stroke-width: 1.5; }
+.preview-solid { fill: #aee2ec; stroke: #2a8da0; stroke-width: 1.5; }
+.preview-ramp { fill: #fadf92; stroke: #b07d0e; stroke-width: 1.5; }
 .preview-rope { fill: none; stroke: #4b5a54; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-rope.is-rod { stroke-width: 4; }
 .preview-pin { fill: none; stroke: #4b5a54; stroke-width: 1.5; }
@@ -770,12 +771,16 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-trail.is-wide { stroke-width: 9; opacity: .35; }
 .preview-mass { fill: var(--series); font: 600 13px var(--font-sans); }
 .preview-mass.is-on-fill { fill: #fff; }
+.preview-mass.is-hollow { font-size: 10px; }
 .preview-arrow { fill: none; stroke: var(--series); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-start text { fill: var(--series); font: 600 14px var(--font-sans); opacity: .85; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .preview-start .preview-arrow { opacity: .85; }
 /* A ring that carries a label hides the path behind it. */
 .preview-ball.is-ring { fill: none; stroke: var(--series); stroke-width: 3; }
+.preview-ball.is-hollow { fill: none; stroke: var(--series); }
+.preview-shine { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; opacity: .85; }
 .preview-ball.is-ring.is-solid { fill: #f4f6f1; }
+.preview-ball.is-ring.is-solid.is-hollow { fill: none; }
 .preview-landing { opacity: 0; animation: reveal-landing .3s ease forwards; }
 .preview-landing circle { fill: var(--series); stroke: #fff; stroke-width: 2; }
 .preview-landing .preview-apex { fill: #fff; stroke: var(--series); stroke-width: 2; }
@@ -953,8 +958,9 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .swing-graph { --swing: #9a79d6; --kinetic: #5b8def; --potential: #c97a2b; }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: #18201d; fill: #18201d; }
 [data-theme="dark"] .preview-grid { stroke: #26322d; }
-[data-theme="dark"] .preview-ground { fill: #3a3627; stroke: #7d7759; }
-[data-theme="dark"] .preview-solid { fill: #2c3833; stroke: #6a7d74; }
+[data-theme="dark"] .preview-ground { fill: #2c5a3b; stroke: #66bd7d; }
+[data-theme="dark"] .preview-solid { fill: #1f525c; stroke: #5fc4d4; }
+[data-theme="dark"] .preview-ramp { fill: #6d5416; stroke: #e0b447; }
 [data-theme="dark"] .preview-rope, [data-theme="dark"] .preview-pin { stroke: #b9c7bf; }
 [data-theme="dark"] .collision-diagram { border-color: #3d4c46; filter: brightness(.86); }
 [data-theme="dark"] .diagram-push { stroke: #20302c; }
@@ -964,8 +970,9 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-landing .preview-apex { fill: var(--bg-2); }
 [data-theme="dark"] .preview-landing text, [data-theme="dark"] .preview-start text { stroke: var(--bg-2); }
 [data-theme="dark"] .preview-ball.is-ring.is-solid { fill: #18201d; }
+[data-theme="dark"] .preview-ball.is-ring.is-solid.is-hollow { fill: none; }
 /* Rings keep their setup colour; the halo above is for filled balls only. */
-[data-theme="dark"] .preview-ball.is-ring { stroke: var(--series); }
+[data-theme="dark"] .preview-ball.is-ring, [data-theme="dark"] .preview-ball.is-hollow { stroke: var(--series); }
 /* Light series colours carry dark ink rather than white. */
 [data-theme="dark"] .setup-key:not(.is-ring), [data-theme="dark"] .preview-mass.is-on-fill { color: #0f1a16; fill: #0f1a16; }
 [data-theme="dark"] select:not([multiple]) { background-color: var(--bg-2); }
