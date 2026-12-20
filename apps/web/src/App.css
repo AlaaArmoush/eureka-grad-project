@@ -142,7 +142,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* ── Lab: one window whose panels meet at single dividers ──────── */
 .lab-shell { padding: 0 16px 24px; }
 /* On short screens the canvas is about a screen tall, less the bars and a peek of the measurements, and the page scrolls; taller screens fit the window (below). */
-.lab-layout { --scene-width: 232px; --inspector-width: 284px; --scene-column: 0px; --inspector-column: var(--inspector-width); --canvas-height: clamp(380px, calc(100dvh - 270px), 1000px); overflow: clip; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg-2); box-shadow: var(--shadow-1); }
+.lab-layout { --drawer-min-height: 232px; --scene-width: 232px; --inspector-width: 284px; --scene-column: 0px; --inspector-column: var(--inspector-width); --canvas-height: clamp(380px, calc(100dvh - 270px), 1000px); overflow: clip; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg-2); box-shadow: var(--shadow-1); }
 /* Scene, canvas column and inspector in one row; closed docks ease their column to 0 so the canvas glides. */
 .lab-top { position: relative; display: grid; grid-template-columns: var(--scene-column) minmax(0, 1fr) var(--inspector-column); align-items: stretch; transition: grid-template-columns 280ms var(--ease-out); }
 .lab-layout.scene-open { --scene-column: var(--scene-width); }
@@ -635,7 +635,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .lab-top { flex: 1 1 0; min-height: 0; grid-template-rows: minmax(0, 1fr); }
   .workbench-column { min-height: 0; }
   .canvas { flex: 1 1 0; height: auto; min-height: 0; }
-  .drawer-body { height: var(--drawer-height, clamp(232px, 28vh, 260px)); }
+  .drawer-body { height: var(--drawer-height, var(--drawer-min-height)); }
   /* Here the divider sizes the drawer, so it has nothing to move while the drawer is folded. */
   .lab-layout:has(.measurement-drawer:not(.is-open)) :is(.drawer-resizer, .resize-corner) { display: none; }
 }

@@ -245,6 +245,7 @@ export function App() {
     const fitted = window.matchMedia("(min-width: 701px) and (min-height: 720px)").matches;
     const startCanvas = layout.querySelector(".canvas")?.getBoundingClientRect().height ?? 0;
     const startDrawer = layout.querySelector(".drawer-body")?.getBoundingClientRect().height ?? 0;
+    const minimumDrawer = parseFloat(getComputedStyle(layout).getPropertyValue("--drawer-min-height"));
     const startX = event.clientX;
     const startY = event.clientY;
     handle.setPointerCapture(event.pointerId);
@@ -258,8 +259,8 @@ export function App() {
       if (bottom) {
         const draggedY = moveEvent.clientY - startY;
         if (fitted) {
-          // 232 px is the fitted drawer's designed minimum (App.css); the canvas keeps at least 320 px.
-          layout.style.setProperty("--drawer-height", `${Math.max(Math.min(startDrawer - draggedY, startDrawer + startCanvas - 320), 232)}px`);
+          // The canvas keeps at least 320 px.
+          layout.style.setProperty("--drawer-height", `${Math.max(Math.min(startDrawer - draggedY, startDrawer + startCanvas - 320), minimumDrawer)}px`);
         } else {
           layout.style.setProperty("--canvas-height", `${Math.min(Math.max(startCanvas + draggedY, 380), 1000)}px`);
         }
