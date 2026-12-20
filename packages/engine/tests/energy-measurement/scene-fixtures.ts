@@ -1,7 +1,7 @@
 import { expect } from "vitest";
-import type { Body, DynamicCircleBody, Joint, SceneDefinition, SinusoidalForceDefinition } from "@eureka/contracts";
+import type { Body, DynamicCircleBody, EnergyLedger, Joint, SceneDefinition, SinusoidalForceDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { expectNear, unwrap } from "../test-support.js";
-import { createEngine } from "../../src/index.js";
+import { createEngine, type Engine } from "../../src/index.js";
 
 export const gravityMetersPerSecondSquared = 9.81;
 export const tickSeconds = 1 / 60;
@@ -103,4 +103,73 @@ export function advanceToWeld(scene: SceneDefinition, weldTick: number) {
 // |actual − expected| ≤ 1e-6·scale + 0.5%·max(|expected|, scale)
 export function expectClose(actual: number, expected: number, scale: number): void {
   expectNear(actual, expected, 1e-6 * scale + 0.005 * Math.max(Math.abs(expected), scale));
+}
+
+export function snapshotOf(engine: Engine): Snapshot {
+  return unwrap(engine.getSnapshot());
+}
+
+export function ball(engine: Engine, id: string): SnapshotBody {
+  const found = snapshotOf(engine).bodies.find((body) => body.id === id);
+  if (found === undefined) {
+    throw new Error(`No body ${id} in the snapshot.`);
+  }
+  return found;
+}
+
+export function advanceTo(engine: Engine, tick: number): void {
+  unwrap(engine.advance(tick - snapshotOf(engine).tick));
+}
+
+// A non-sticky ball: 1 kg, R = 0.25 m, e = 0, at rest unless overridden.
+export function makeFreeBall(id: string, x: number, y: number, overrides: Partial<DynamicCircleBody> = {}): DynamicCircleBody {
+  return { ...makeBall(id, x, y, 0), shape: { kind: "circle", radiusMeters: 0.25 }, material: { restitution: 0 }, ...overrides };
+}
+
+export function makeGround(material: Body["material"]): Body {
+  return { id: "ground", kind: "static", shape: { kind: "box", widthMeters: 20, heightMeters: 1 }, material, pose: { positionMeters: { x: 0, y: -0.5 }, angleRadians: 0 } };
+}
+
+// A ball hanging on a spring from a fixed support, in zero gravity: stretched by startOffsetMeters from the rest length.
+export function makeAnchoredSpringScene(id: string, restLengthMeters: number, stiffness: number, damping: number, startOffsetMeters: number): SceneDefinition {
+  const spring: Joint = { kind: "spring", id: "spring", bodyAId: "support", bodyBId: "ball", restLengthMeters, stiffnessNewtonsPerMeter: stiffness, dampingNewtonSecondsPerMeter: damping };
+  return makeScene(id, [makeSupport(0, 0), makeFreeBall("ball", restLengthMeters + startOffsetMeters, 0, { shape: { kind: "circle", radiusMeters: 0.1 } })], 0, { joints: [spring] });
+}
+
+export function ledgerOf(snapshot: Snapshot): EnergyLedger {
+  if (snapshot.energy === undefined) {
+    throw new Error(`Snapshot.energy is missing at tick ${snapshot.tick}.`);
+  }
+  return snapshot.energy;
+}
+
+// Each loss, work and edit total, in joules, by name.
+function channelsOf(snapshot: Snapshot) {
+  const ledger = ledgerOf(snapshot);
+  const losses = snapshot.collisionEnergyLosses;
+  return {
+    friction: losses?.frictionLossJoules ?? NaN,
+    restitution: losses?.restitutionLossJoules ?? NaN,
+    weld: losses?.weldLossJoules ?? NaN,
+    drag: ledger.dragLossJoules,
+    springDamping: ledger.springDampingLossJoules,
+    rope: ledger.ropeLossJoules,
+    edit: ledger.editedEnergyJoules,
+    userWork: snapshot.userInteractionWorkJoules ?? 0,
+    driveWork: snapshot.sinusoidalForceWorkJoules ?? NaN,
+  };
+}
+
+// The named channels hold their expected joules (0.5%); every other channel and the residual stay within 0.5% of scaleJoules.
+export function expectChannels(snapshot: Snapshot, expected: Partial<ReturnType<typeof channelsOf>>, scaleJoules: number): void {
+  const channels = channelsOf(snapshot);
+  for (const [name, actual] of Object.entries(channels)) {
+    const want = expected[name as keyof typeof channels];
+    if (want === undefined) {
+      expectNear(actual, 0, 0.005 * scaleJoules);
+    } else {
+      expectClose(actual, want, want);
+    }
+  }
+  expectNear(ledgerOf(snapshot).residualJoules, 0, 0.005 * scaleJoules);
 }

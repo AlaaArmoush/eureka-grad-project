@@ -1,9 +1,10 @@
 import { describe, it } from "vitest";
-import type { Snapshot, SnapshotBody } from "@eureka/contracts";
-import type { Engine } from "../../src/index.js";
+import type { Snapshot } from "@eureka/contracts";
 import { unwrap } from "../test-support.js";
 import {
+  advanceTo,
   advanceToWeld,
+  ball,
   expectClose,
   gravityMetersPerSecondSquared as g,
   makeClosingPairBodies,
@@ -13,28 +14,13 @@ import {
   makeSpringPairScene,
   makeThirdBallScene,
   pairWeldTick,
+  snapshotOf,
   tickSeconds,
 } from "./scene-fixtures.js";
 
 const groupMassKilograms = 2;
 // I = 2(½mR² + mR²): two 1 kg balls, R = 0.5 m, centres 0.5 m from the group's centre
 const groupInertia = 0.75;
-
-function snapshotOf(engine: Engine): Snapshot {
-  return unwrap(engine.getSnapshot());
-}
-
-function ball(engine: Engine, id: string): SnapshotBody {
-  const found = snapshotOf(engine).bodies.find((body) => body.id === id);
-  if (found === undefined) {
-    throw new Error(`No body ${id} in the snapshot.`);
-  }
-  return found;
-}
-
-function advanceTo(engine: Engine, tick: number): void {
-  unwrap(engine.advance(tick - snapshotOf(engine).tick));
-}
 
 describe("a welded pair of 1 kg balls", () => {
   // Drag b = 0.5 kg/s per ball acts as 1 kg/s on 2 kg: v = v0·e^(−2b·t/m), 0.7358 m/s after 2 s from 2 m/s.
