@@ -136,6 +136,13 @@ export function makeAnchoredSpringScene(id: string, restLengthMeters: number, st
   return makeScene(id, [makeSupport(0, 0), makeFreeBall("ball", restLengthMeters + startOffsetMeters, 0, { shape: { kind: "circle", radiusMeters: 0.1 } })], 0, { joints: [spring] });
 }
 
+// A ball 0.5 m from a fixed support, in zero gravity, on a plain rope of length 1.55 m, moving straight away at 2 m/s.
+export function makeSlackRopeScene(): SceneDefinition {
+  const rope: Joint = { kind: "rope", id: "rope", bodyAId: "support", bodyBId: "ball", lengthMeters: 1.55 };
+  const moving = { velocity: { linearMetersPerSecond: { x: 2, y: 0 }, angularRadiansPerSecond: 0 }, shape: { kind: "circle", radiusMeters: 0.1 } } as const;
+  return makeScene("slack-rope", [makeSupport(0, 0), makeFreeBall("ball", 0.5, 0, moving)], 0, { joints: [rope] });
+}
+
 export function ledgerOf(snapshot: Snapshot): EnergyLedger {
   if (snapshot.energy === undefined) {
     throw new Error(`Snapshot.energy is missing at tick ${snapshot.tick}.`);
