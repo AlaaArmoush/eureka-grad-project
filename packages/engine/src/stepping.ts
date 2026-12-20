@@ -309,9 +309,9 @@ function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[])
   return others.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
 }
 
-// The boxes at rest on something: touching it and moving less than gravity adds in one substep. Gravity alone must not
-// move them, or they creep before the contact can hold them. A box on a joint keeps the usual order, so both ends of
-// the joint feel gravity together.
+// The boxes at rest on the ground: touching only fixed bodies and moving less than gravity adds in one substep. Gravity
+// alone must not move them, or they creep before the contact can hold them. A box on a joint, or touching another
+// moving body, keeps the usual order: the solve of a stack or a joint pair needs every end to feel gravity together.
 function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
   const jointed = new Set(context.joints.flatMap((state) => (state.kind === "pin" ? [state.joint.bodyId] : [state.joint.bodyAId, state.joint.bodyBId, ...(state.kind === "rope" && state.joint.pulley !== undefined ? [state.joint.pulley.bodyId] : [])])));
   const gravity = context.settings.gravityMetersPerSecondSquared;
@@ -324,7 +324,13 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
       }
       const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
       const cornerSpeed = Math.abs(body.velocity.angularRadiansPerSecond) * Math.hypot(body.shape.widthMeters, body.shape.heightMeters) / 2;
-      return speed + cornerSpeed < kickMetersPerSecond && touchesAny(body, touchable) ? [body.id] : [];
+      if (speed + cornerSpeed >= kickMetersPerSecond) {
+        return [];
+      }
+      const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
+      const near = (other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - body.pose.positionMeters.x, other.pose.positionMeters.y - body.pose.positionMeters.y) <= reach(body) + reach(other) + 1e-6;
+      const touching = touchable.filter((other) => other !== body && near(other) && contactsBetween(body, other, 0).length > 0);
+      return touching.length > 0 && touching.every((other) => other.kind === "static") ? [body.id] : [];
     }),
   );
 }
