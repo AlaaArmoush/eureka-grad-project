@@ -1,17 +1,5 @@
 import { useState } from "react";
-import {
-  AudioWaveform,
-  Box,
-  Cable,
-  Circle,
-  CircleDot,
-  Pin,
-  RectangleHorizontal,
-  Search,
-  Slash,
-  Target,
-  TriangleRight,
-} from "lucide-react";
+import { Search } from "lucide-react";
 import { useStore } from "zustand";
 import {
   DEFAULT_MOVING_BOX_PROPERTIES,
@@ -22,9 +10,12 @@ import {
   DEFAULT_FRICTION,
   BALL_SHAPE_NAMES,
   isBallShape,
+  type BallShape,
 } from "./authoring.js";
 import { labStore } from "./store.js";
 import { NumberField } from "./NumberField.js";
+import { ObjectIcon } from "./ObjectIcons.js";
+import { Tooltip } from "./Tooltip.js";
 
 export function ObjectLibrary() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
@@ -37,6 +28,8 @@ export function ObjectLibrary() {
   }
 
   const [projectileMenuOpen, setProjectileMenuOpen] = useState(false);
+  // The Ball row shows the shape picked in its open form.
+  const [ballShape, setBallShape] = useState<BallShape>(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
   const [projectileFormError, setProjectileFormError] = useState<string | null>(
     null,
   );
@@ -97,26 +90,32 @@ export function ObjectLibrary() {
         }}
       >
         <li hidden={!matchesFilter("Ball projectile moving mass velocity collision", "bodies")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-expanded={projectileMenuOpen}
-            aria-pressed={
-              activeTool.kind === "place" &&
-              activeTool.entityKind === "projectile"
-            }
-            onClick={() => {
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              setBoxMenuOpen(false);
-              setProjectileMenuOpen((open) => !open);
-            }}
-          >
-            <Circle size={16} />
-            <strong>Ball</strong>
-            <span>A ball with mass and initial velocity.</span>
-          </button>
+          <Tooltip text="A ball with mass and initial velocity.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-expanded={projectileMenuOpen}
+                aria-pressed={
+                  activeTool.kind === "place" &&
+                  activeTool.entityKind === "projectile"
+                }
+                onClick={() => {
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setBallShape(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
+                  setProjectileMenuOpen((open) => !open);
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind={projectileMenuOpen ? ballShape : DEFAULT_PROJECTILE_PROPERTIES.ballShape} />
+                <strong>Ball</strong>
+              </button>
+            )}
+          </Tooltip>
 
           {projectileMenuOpen && (
             <form
@@ -208,7 +207,7 @@ export function ObjectLibrary() {
               <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
               <label>
                 <span>Shape</span>
-                <select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape}>
+                <select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape} onChange={(event) => isBallShape(event.currentTarget.value) && setBallShape(event.currentTarget.value)}>
                   {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
                 </select>
               </label>
@@ -237,23 +236,28 @@ export function ObjectLibrary() {
           )}
         </li>
         <li hidden={!matchesFilter("Moving box block mass velocity collision", "bodies")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-expanded={boxMenuOpen}
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "box"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              setBoxMenuOpen((open) => !open);
-            }}
-          >
-            <Box size={16} />
-            <strong>Box</strong>
-            <span>A moving box with mass and initial velocity.</span>
-          </button>
+          <Tooltip text="A moving box with mass and initial velocity.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-expanded={boxMenuOpen}
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "box"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  setBoxMenuOpen((open) => !open);
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="box" />
+                <strong>Box</strong>
+              </button>
+            )}
+          </Tooltip>
 
           {boxMenuOpen && (
             <form
@@ -334,26 +338,31 @@ export function ObjectLibrary() {
           )}
         </li>
         <li hidden={!matchesFilter("Wall / platform fixed rectangle collision surface", "surfaces")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-expanded={platformMenuOpen}
-            aria-pressed={
-              activeTool.kind === "place" &&
-              activeTool.entityKind === "platform"
-            }
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen((open) => !open);
-            }}
-          >
-            <RectangleHorizontal size={16} />
-            <strong>Wall / platform</strong>
-            <span>A fixed rectangular collision surface.</span>
-          </button>
+          <Tooltip text="A fixed rectangular collision surface.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-expanded={platformMenuOpen}
+                aria-pressed={
+                  activeTool.kind === "place" &&
+                  activeTool.entityKind === "platform"
+                }
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen((open) => !open);
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="platform" />
+                <strong>Wall / platform</strong>
+              </button>
+            )}
+          </Tooltip>
 
           {platformMenuOpen && (
             <form
@@ -442,25 +451,30 @@ export function ObjectLibrary() {
           )}
         </li>
         <li hidden={!matchesFilter("Ramp inclined plane surface", "surfaces")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-expanded={rampMenuOpen}
-            aria-pressed={
-              activeTool.kind === "place" && activeTool.entityKind === "ramp"
-            }
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setTargetMenuOpen(false);
-              setBoxMenuOpen(false);
-              setRampMenuOpen((open) => !open);
-            }}
-          >
-            <TriangleRight size={16} />
-            <strong>Ramp</strong>
-            <span>A fixed platform placed at an angle.</span>
-          </button>
+          <Tooltip text="A fixed platform placed at an angle.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-expanded={rampMenuOpen}
+                aria-pressed={
+                  activeTool.kind === "place" && activeTool.entityKind === "ramp"
+                }
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setRampMenuOpen((open) => !open);
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="ramp" />
+                <strong>Ramp</strong>
+              </button>
+            )}
+          </Tooltip>
 
           {rampMenuOpen && (
             <form
@@ -555,25 +569,30 @@ export function ObjectLibrary() {
         </li>
 
         <li hidden={!matchesFilter("Target zone sensor", "sensors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-expanded={targetMenuOpen}
-            aria-pressed={
-              activeTool.kind === "place" && activeTool.entityKind === "target"
-            }
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setBoxMenuOpen(false);
-              setTargetMenuOpen((open) => !open);
-            }}
-          >
-            <Target size={16} />
-            <strong>Target zone</strong>
-            <span>A pass-through circular sensor that detects entry.</span>
-          </button>
+          <Tooltip text="A pass-through circular sensor that detects entry.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-expanded={targetMenuOpen}
+                aria-pressed={
+                  activeTool.kind === "place" && activeTool.entityKind === "target"
+                }
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setTargetMenuOpen((open) => !open);
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="target" />
+                <strong>Target zone</strong>
+              </button>
+            )}
+          </Tooltip>
 
           {targetMenuOpen && (
             <form
@@ -636,99 +655,124 @@ export function ObjectLibrary() {
           )}
         </li>
         <li hidden={!matchesFilter("Pin hinge pivot joint rotate", "connectors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pin"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "pin" });
-            }}
-          >
-            <Pin size={16} />
-            <strong>Pin</strong>
-            <span>Click a ball or box: that point stays fixed, the body can still turn.</span>
-          </button>
+          <Tooltip text="Click a ball or box: that point stays fixed, the body can still turn.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pin"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  labStore.getState().setActiveTool({ kind: "place", entityKind: "pin" });
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="pin" />
+                <strong>Pin</strong>
+              </button>
+            )}
+          </Tooltip>
         </li>
         <li hidden={!matchesFilter("Rope string cord tension joint", "connectors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rope"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null });
-            }}
-          >
-            <Cable size={16} />
-            <strong>Rope</strong>
-            <span>Click two bodies to tie their centres; click a pulley between them to run it over the pulley.</span>
-          </button>
+          <Tooltip text="Click two bodies to tie their centres; click a pulley between them to run it over the pulley.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rope"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null });
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="rope" />
+                <strong>Rope</strong>
+              </button>
+            )}
+          </Tooltip>
         </li>
         <li hidden={!matchesFilter("Spring elastic oscillation stiffness joint", "connectors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "spring"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "spring", firstBodyId: null });
-            }}
-          >
-            <AudioWaveform size={16} />
-            <strong>Spring</strong>
-            <span>Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.</span>
-          </button>
+          <Tooltip text="Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "spring"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  labStore.getState().setActiveTool({ kind: "place", entityKind: "spring", firstBodyId: null });
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="spring" />
+                <strong>Spring</strong>
+              </button>
+            )}
+          </Tooltip>
         </li>
         <li hidden={!matchesFilter("Rod bar stick pendulum joint", "connectors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rod"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "rod", firstBodyId: null });
-            }}
-          >
-            <Slash size={16} />
-            <strong>Rod</strong>
-            <span>Click two bodies to hold their centres at a fixed distance. It pulls and pushes.</span>
-          </button>
+          <Tooltip text="Click two bodies to hold their centres at a fixed distance. It pulls and pushes.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rod"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  labStore.getState().setActiveTool({ kind: "place", entityKind: "rod", firstBodyId: null });
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="rod" />
+                <strong>Rod</strong>
+              </button>
+            )}
+          </Tooltip>
         </li>
         <li hidden={!matchesFilter("Pulley wheel rope tension inertia", "connectors")}>
-          <button
-            className="object-tool-button"
-            type="button"
-            aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pulley"}
-            onClick={() => {
-              setProjectileMenuOpen(false);
-              setBoxMenuOpen(false);
-              setPlatformMenuOpen(false);
-              setRampMenuOpen(false);
-              setTargetMenuOpen(false);
-              labStore.getState().setActiveTool({ kind: "place", entityKind: "pulley" });
-            }}
-          >
-            <CircleDot size={16} />
-            <strong>Pulley</strong>
-            <span>A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.</span>
-          </button>
+          <Tooltip text="A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.">
+            {(tip) => (
+              <button
+                className="object-tool-button"
+                type="button"
+                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pulley"}
+                onClick={() => {
+                  setProjectileMenuOpen(false);
+                  setBoxMenuOpen(false);
+                  setPlatformMenuOpen(false);
+                  setRampMenuOpen(false);
+                  setTargetMenuOpen(false);
+                  labStore.getState().setActiveTool({ kind: "place", entityKind: "pulley" });
+                }}
+                aria-describedby={tip.describedBy}
+                {...tip.anchor}
+              >
+                <ObjectIcon kind="pulley" />
+                <strong>Pulley</strong>
+              </button>
+            )}
+          </Tooltip>
         </li>
         <li className="catalog-empty" role="status">No matching objects.</li>
       </ul>
