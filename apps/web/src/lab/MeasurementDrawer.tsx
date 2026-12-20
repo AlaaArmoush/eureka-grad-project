@@ -1,8 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { Activity, ArrowLeftRight, ChevronDown, ChevronUp, Gauge, ListOrdered, TriangleAlert, type LucideIcon } from "lucide-react";
 import type { Body, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
-import { EventTimeline } from "./EventTimeline.js";
-import { ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
+import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
@@ -30,7 +29,7 @@ interface DrawerPreferences {
 }
 
 const PREFERENCES_KEY = "eureka-measurement-drawer";
-const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "swing", "collisions", "notes"];
+const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "swing", "notes"];
 const DEFAULT_PREFERENCES: DrawerPreferences = { open: true, tab: "readouts" };
 
 // The last open/closed state and tab this browser used.
@@ -87,9 +86,9 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
-    { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventTimeline events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} nowSeconds={snapshot.simulationTimeSeconds} /> },
-    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} hint={swingHint} /> },
+    { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} /> },
     { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} hint={swingHint} /> },
     { id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 
