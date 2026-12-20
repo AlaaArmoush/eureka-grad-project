@@ -398,7 +398,7 @@ function measureLosses(
       normalLoss -= contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
     }
     // Sticking friction only undoes the gravity kick of this substep, so only slipping contacts lose energy to it.
-    if (contact.slipping) {
+    if (contact.slipping || isHit(contact)) {
       frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
     }
   });
