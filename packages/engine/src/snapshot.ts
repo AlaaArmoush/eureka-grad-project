@@ -151,7 +151,7 @@ export function makeSnapshot(
       contractVersion: 1,
       engineVersion: "0.0.0",
       // new name whenever results can change
-      engineBuild: "energy-ledger-v1",
+      engineBuild: "energy-ledger-v2",
       tick,
       simulationTimeSeconds,
       bodies: snapshotBodies,
