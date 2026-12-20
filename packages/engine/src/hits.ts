@@ -5,6 +5,7 @@
 import type { Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { nearestOnTrack } from "./track.js";
 import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
 import { VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
@@ -253,13 +254,58 @@ function applyCircleSurfaceFriction(
   return impulse;
 }
 
+// A ball riding a track's arc is pushed before it drifts, just hard enough that the drift ends on the arc (as aimLengths
+// does for rods). Taking the inward velocity out only afterwards would cut the corner each substep and lose energy.
+// Returns each surface's push, which the end-of-substep support adds to the push it records.
+export function aimAtArcs(
+  body: MutableDynamicBody,
+  staticSurfaces: readonly MutableStaticBody[],
+  endAfterKick: (velocityChange: Vector2) => Vector2,
+  remainingTimeSeconds: number,
+  context: TickContext,
+): Map<string, number> {
+  const aimedImpulses = new Map<string, number>();
+  if (body.shape.kind !== "circle") return aimedImpulses;
+  const gravity = context.settings.gravityMetersPerSecondSquared;
+  const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / remainingTimeSeconds, Math.hypot(gravity.x, gravity.y) * remainingTimeSeconds);
+
+  for (const surface of staticSurfaces) {
+    const circle = movingCircleState(body);
+    if (surface.shape.kind !== "track" || !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc) {
+      continue;
+    }
+    const { clearanceMeters, normal } = surfaceContactGeometry(circle, surface);
+    const velocity = body.velocity.linearMetersPerSecond;
+    // A ball that is not touching, or is arriving fast, is a hit for the sweep, not a ride.
+    if (clearanceMeters > CONTACT_TOLERANCE_METERS || velocity.x * normal.x + velocity.y * normal.y < -restingSpeed) {
+      continue;
+    }
+    const endClearance = (kickMetersPerSecond: number) => surfaceContactGeometry({ ...circle, positionMeters: endAfterKick({ x: kickMetersPerSecond * normal.x, y: kickMetersPerSecond * normal.y }) }, surface).clearanceMeters;
+    if (endClearance(0) >= 0) {
+      continue;
+    }
+    // Each kick moves the end about its speed times the time along the normal; repeat for the turn.
+    let kick = 0;
+    for (let pass = 0; pass < 4; pass += 1) {
+      kick -= endClearance(kick) / remainingTimeSeconds;
+    }
+    velocity.x += kick * normal.x;
+    velocity.y += kick * normal.y;
+    aimedImpulses.set(surface.id, body.massKilograms * kick);
+  }
+
+  return aimedImpulses;
+}
+
 // Keep previously handled supports from accumulating penetration. For a resting ball this is the push that carries
-// its weight, so it is recorded like a hit.
+// its weight, so it is recorded like a hit. A support that aimed the ball (aimedImpulses) still holds it on the arc
+// when the drift ends on it, and its push counts too.
 export function maintainHandledSupports(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
   handledSurfaceIds: ReadonlySet<string>,
   timeSeconds: number,
+  aimedImpulses: ReadonlyMap<string, number>,
   context: TickContext,
 ): void {
   if (body.shape.kind !== "circle") return;
@@ -269,8 +315,9 @@ export function maintainHandledSupports(
     }
 
     const geometry = surfaceContactGeometry(movingCircleState(body), surface);
+    const aimedImpulse = aimedImpulses.get(surface.id) ?? 0;
 
-    if (geometry.clearanceMeters < 0) {
+    if (geometry.clearanceMeters < 0 || (aimedImpulse > 0 && geometry.clearanceMeters <= CONTACT_TOLERANCE_METERS)) {
       body.pose.positionMeters.x -=
         geometry.clearanceMeters * geometry.normal.x;
       body.pose.positionMeters.y -=
@@ -280,13 +327,14 @@ export function maintainHandledSupports(
         body.velocity.linearMetersPerSecond.x * geometry.normal.x +
         body.velocity.linearMetersPerSecond.y * geometry.normal.y;
 
-      if (inwardSpeed < 0) {
+      if (inwardSpeed < 0 || aimedImpulse > 0) {
+        const removedSpeed = Math.max(-inwardSpeed, 0);
         const ballBefore = copyVelocity(body);
-        body.velocity.linearMetersPerSecond.x -=
-          inwardSpeed * geometry.normal.x;
-        body.velocity.linearMetersPerSecond.y -=
-          inwardSpeed * geometry.normal.y;
-        const normalImpulse = -inwardSpeed * body.massKilograms;
+        body.velocity.linearMetersPerSecond.x +=
+          removedSpeed * geometry.normal.x;
+        body.velocity.linearMetersPerSecond.y +=
+          removedSpeed * geometry.normal.y;
+        const normalImpulse = removedSpeed * body.massKilograms + aimedImpulse;
         const tangentImpulse = applyCircleSurfaceFriction(body, surface, geometry.normal, normalImpulse, context);
         recordSurfacePush(body, surface.id, geometry.pointMeters, geometry.normal, timeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
       }
@@ -299,6 +347,7 @@ export interface PlannedBody {
   readonly body: MutableDynamicBody;
   readonly forces: BodyForces;
   readonly handledSurfaceIds: Set<string>;
+  readonly aimedImpulses: ReadonlyMap<string, number>; // pushes given before the drift, by surface
   plan: BodyMotionPlan; // updated after every hit
   eventAdvanceCount: number; // hits so far this substep
 }

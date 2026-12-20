@@ -213,7 +213,7 @@ function applyBodyCommand(
   const shape = payload.changes.shape;
 
   if (shape !== undefined) {
-    if (body.kind === "dynamic") {
+    if (body.kind === "dynamic" && shape.kind !== "track") {
       body.shape = { ...shape };
     } else if (shape.kind === "box") {
       //static

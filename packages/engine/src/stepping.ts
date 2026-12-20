@@ -11,9 +11,10 @@ import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
-import { applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
+import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy } from "./solver.js";
+import { trackLengthMeters } from "./track.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 
@@ -225,7 +226,7 @@ function advanceBodySegment(
     mover.handledSurfaceIds.add(staticContact.surface.id);
     mover.eventAdvanceCount += 1;
   } else {
-    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, segment.segmentStartTimeSeconds + segment.segmentDurationSeconds, context);
+    maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, segment.segmentStartTimeSeconds + segment.segmentDurationSeconds, mover.aimedImpulses, context);
   }
 
   // Drag took this accepted motion's energy; previews and discarded plans never reach here.
@@ -267,7 +268,7 @@ function checkBoxMotionLimit(
   for (const body of bodies) {
     if (body.shape.kind === "circle") {
       thinnestMeters = Math.min(thinnestMeters, 2 * body.shape.radiusMeters);
-    } else {
+    } else if (body.shape.kind === "box") {
       thinnestMeters = Math.min(
         thinnestMeters,
         body.shape.widthMeters,
@@ -328,7 +329,7 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
   const gravity = context.settings.gravityMetersPerSecondSquared;
   const kickMetersPerSecond = Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds;
   const touchable = context.settings.movingBodiesCollide ? bodies : context.staticSurfaces;
-  const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
+  const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : item.shape.kind === "track" ? trackLengthMeters(item.shape) : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
   const groupOf = new Map(context.weldClusters.flatMap((cluster) => cluster.members.map((member) => [member.bodyId, cluster.id] as const)));
   const keyOf = (item: MutableBodyState) => groupOf.get(item.id) ?? item.id;
   const slow = (speed: number, spin: number, reachMeters: number) => speed + Math.abs(spin) * reachMeters < kickMetersPerSecond;
@@ -549,6 +550,8 @@ function advanceWorldSubstep(
   const cards: PlannedBody[] = [];
   for (const body of movingBodies) {
     const forces = collectBodyForces(body, context);
+    const endAfterKick = (change: Vector2) => smoothMotion({ ...body, velocity: { ...body.velocity, linearMetersPerSecond: { x: body.velocity.linearMetersPerSecond.x + change.x, y: body.velocity.linearMetersPerSecond.y + change.y } } }, remainingTimeSeconds, settings, forces).positionMeters;
+    const aimedImpulses = aimAtArcs(body, staticSurfaces, endAfterKick, remainingTimeSeconds, context);
     const plan = planBodyMotion(body, forces, remainingTimeSeconds, context);
     if (!plan.ok) {
       return plan;
@@ -557,6 +560,7 @@ function advanceWorldSubstep(
       body,
       forces,
       handledSurfaceIds: new Set<string>(),
+      aimedImpulses,
       plan: plan.value,
       eventAdvanceCount: 0,
     });

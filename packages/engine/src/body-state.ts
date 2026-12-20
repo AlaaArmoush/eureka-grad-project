@@ -1,7 +1,7 @@
 // The engine's own working copy of each body. Scene bodies are read-only public data; these records are what the
 // simulation changes. They are copied at the start of every tick so a failed tick can be thrown away, and turned
 // back into scene bodies when the scene is saved.
-import type { Body, Material, BoxShape, CircleShape } from "@eureka/contracts";
+import type { Body, Material, BoxShape, CircleShape, TrackShape } from "@eureka/contracts";
 
 interface MutableBodyBase {
   readonly id: string;
@@ -33,11 +33,7 @@ export interface MutableDynamicBody extends MutableBodyBase {
 
 export interface MutableStaticBody extends MutableBodyBase {
   readonly kind: "static";
-  shape: {
-    readonly kind: "box";
-    readonly widthMeters: number;
-    readonly heightMeters: number;
-  };
+  shape: BoxShape | TrackShape;
 }
 
 export type MutableBodyState = MutableDynamicBody | MutableStaticBody;
@@ -160,11 +156,10 @@ export function describeBody(body: MutableBodyState): Body {
 
     return { ...movingBody, shape: { ...body.shape } };
   }
-  return {
-    id: body.id,
-    kind: "static",
-    shape: { ...body.shape },
-    material: { ...body.material },
-    pose,
-  };
+  const fixedBody = { id: body.id, kind: "static" as const, material: { ...body.material }, pose };
+  if (body.shape.kind === "track") {
+    return { ...fixedBody, shape: { ...body.shape } };
+  }
+
+  return { ...fixedBody, shape: { ...body.shape } };
 }

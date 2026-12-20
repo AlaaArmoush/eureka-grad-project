@@ -59,13 +59,44 @@ export interface DynamicBoxBody extends DynamicBodyProperties {
 }
 // A dynamic body may use either supported collision shape
 export type DynamicBody = DynamicCircleBody | DynamicBoxBody;
-export interface StaticBody {
+// A straight piece runs along the heading; length must be positive.
+export interface TrackStraightPiece {
+  readonly kind: "straight";
+  readonly lengthMeters: number;
+}
+
+// An arc piece turns the heading by turnRadians (counterclockwise positive, nonzero) on a circle of radiusMeters (positive).
+export interface TrackArcPiece {
+  readonly kind: "arc";
+  readonly radiusMeters: number;
+  readonly turnRadians: number;
+}
+
+export type TrackPiece = TrackStraightPiece | TrackArcPiece;
+
+// One surface line, not a solid. It starts at the body's position heading along the body's angle; each piece starts where
+// the one before ends, with the same heading, so joins are smooth. A body rides on the left of the travel direction; the right is solid.
+export interface TrackShape {
+  readonly kind: "track";
+  readonly pieces: readonly TrackPiece[];
+}
+
+interface StaticBodyProperties {
   readonly id: string;
   readonly kind: "static";
-  readonly shape: BoxShape;
   readonly material: Material;
   readonly pose: Pose;
 }
+
+export interface StaticBoxBody extends StaticBodyProperties {
+  readonly shape: BoxShape;
+}
+
+export interface StaticTrackBody extends StaticBodyProperties {
+  readonly shape: TrackShape;
+}
+
+export type StaticBody = StaticBoxBody | StaticTrackBody;
 
 export type Body = DynamicBody | StaticBody;
 
@@ -333,7 +364,7 @@ export interface EditBodyCommand {
     readonly material?: Material;
     readonly pose?: Pose;
     readonly velocity?: Velocity;
-    readonly shape?: CircleShape | BoxShape;
+    readonly shape?: CircleShape | BoxShape | TrackShape;
   };
 }
 

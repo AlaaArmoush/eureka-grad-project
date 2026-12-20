@@ -5,7 +5,7 @@
 import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
-import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import { boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import { createSolverContact, kineticEnergy, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
@@ -406,6 +406,18 @@ export function contactsBetween(
     );
   }
 
+  // A box on a track: one touching point at each corner on the line.
+  const boxBody = first.shape.kind === "box" ? first : second;
+  const trackBody = boxBody === first ? second : first;
+  if (boxBody.kind === "dynamic" && boxBody.shape.kind === "box" && trackBody.shape.kind === "track") {
+    const trackIsA = trackBody === first;
+    return boxTrackContacts({ pose: boxBody.pose, shape: boxBody.shape }, { pose: trackBody.pose, shape: trackBody.shape }).map((corner) => {
+      // The normal points from the track to the box; flip it when the box is A.
+      const normal = trackIsA ? corner.normal : { x: -corner.normal.x, y: -corner.normal.y };
+      return createSolverContact(first, second, corner.pointMeters, normal, corner.clearanceMeters, restitutionSpeedThreshold, corner.feature);
+    });
+  }
+
   // Two balls: one touching point.
   if (first.kind === "dynamic" && first.shape.kind === "circle" && second.kind === "dynamic" && second.shape.kind === "circle") {
     const geometry = circleCircleContactGeometry(movingCircleState(first), movingCircleState(second));
@@ -417,7 +429,7 @@ export function contactsBetween(
   // A ball and a box: one touching point.
   const ball = first.shape.kind === "circle" ? first : second;
   const box = ball === first ? second : first;
-  if (ball.kind !== "dynamic" || box.shape.kind !== "box") {
+  if (ball.kind !== "dynamic" || box.shape.kind === "circle") {
     return [];
   }
   const geometry = surfaceContactGeometry(movingCircleState(ball), { pose: box.pose, shape: box.shape });
