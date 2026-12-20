@@ -7,7 +7,7 @@
 import type { Joint, PinJoint, RodJoint, RodObservation, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { momentOfInertia, type ForceInteraction } from "./mechanics.js";
-import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS, type ImpulseBody } from "./solver.js";
+import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS } from "./solver.js";
 
 export interface WeldResult {
   readonly massKilograms: number;
@@ -379,8 +379,6 @@ interface PulleyGeometry {
   readonly tangentB: Vector2;
   readonly wrapMeters: number; // arc in contact with the pulley
 }
-
-const FIXED_POINT: ImpulseBody = { inverseMassPerKilogram: 0, inverseInertia: 0, linearVelocity: { x: 0, y: 0 }, angularVelocity: 0, offsetMeters: { x: 0, y: 0 } };
 
 // A rope shorter than this past its rest length still counts as taut.
 const ROPE_SLACK_TOLERANCE_METERS = 1e-6;
@@ -805,12 +803,23 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
       const total = state.kind === "rope" ? Math.max(wanted, 0) : wanted;
       const impulse = total - row.total;
       row.total = total;
+      // A pull on a welded member moves and turns its whole group, so every member's end moves with it.
+      const mates = bodies.filter((body) => body.kind === "dynamic" && body.weldGroup !== undefined && (body.weldGroup === groupOfBody(line.body1) || body.weldGroup === groupOfBody(line.body2)));
+      const before = mates.map((mate) => mate.velocity.linearMetersPerSecond);
       pullPiece(line, impulse);
-      // How far the pull moves each end along the line; at a welded member the group's turning counts too.
-      const move1 = scale(line.direction, impulse * denominatorAlong(one, FIXED_POINT, line.direction) * seconds);
-      const move2 = scale(line.direction, -impulse * denominatorAlong(two, FIXED_POINT, line.direction) * seconds);
-      endPositions.set(line.body1.id, { x: end1.x + move1.x, y: end1.y + move1.y });
-      endPositions.set(line.body2.id, { x: end2.x + move2.x, y: end2.y + move2.y });
+      mates.forEach((mate, index) => {
+        const from = endPositions.get(mate.id) ?? mate.pose.positionMeters;
+        const [was, now] = [before[index] ?? { x: 0, y: 0 }, mate.velocity.linearMetersPerSecond];
+        endPositions.set(mate.id, { x: from.x + (now.x - was.x) * seconds, y: from.y + (now.y - was.y) * seconds });
+      });
+      if (!mates.includes(line.body1)) {
+        const move1 = scale(line.direction, impulse * one.inverseMassPerKilogram * seconds);
+        endPositions.set(line.body1.id, { x: end1.x + move1.x, y: end1.y + move1.y });
+      }
+      if (!mates.includes(line.body2)) {
+        const move2 = scale(line.direction, -impulse * two.inverseMassPerKilogram * seconds);
+        endPositions.set(line.body2.id, { x: end2.x + move2.x, y: end2.y + move2.y });
+      }
     }
   }
   for (const { state, total } of lines) {
