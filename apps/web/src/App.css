@@ -735,8 +735,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .rail-question:hover { background: var(--bg-3); }
 .rail-question.is-active { background: transparent; }
 .rail-question.is-active:hover { background: var(--bg-3); }
-.rail-question.is-active .rail-note { margin: 0; padding: 0 10px; color: var(--text-3); font-size: 12px; }
-.rail-text strong { color: var(--accent-2); }
+.rail-question.is-active .rail-text strong { color: var(--accent-2); }
 .rail-number { position: relative; z-index: 2; display: grid; place-items: center; width: 24px; height: 24px; border: 1.5px solid var(--line-2); border-radius: 50%; background: var(--bg-1); color: var(--text-3); font-size: 12px; font-weight: 600; }
 .rail-number:has(svg) { border-color: var(--accent); background: var(--accent); color: var(--on-accent); }
 .rail-question.is-active .rail-number { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
@@ -794,7 +793,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 
 /* The setup bar under the picture: each setup's control, then the settings both share. */
 .setup-legend { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 32px; overflow: hidden; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--bg-0); }
-.investigation-note { margin: 0; padding: 10px 14px; border-top: 1px solid var(--line); background: var(--accent-wash); color: var(--accent-2); font-size: 13px; }
 .setup-chip { display: flex; align-items: center; gap: 8px; color: var(--text-2); font-size: 13px; }
 /* Each group starts with a hairline; the one at the start of a line is pushed outside the row and clipped. */
 .setup-chip, .shared-settings { margin-left: -17px; padding-left: 16px; border-left: 1px solid var(--line-2); }
@@ -840,7 +838,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .question-rail ol { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
   .question-rail li::before { display: none; }
   .rail-question { min-width: 160px; }
-  .rail-note { display: none; }
 }
 @media (max-width: 760px) {
   .curriculum-shell { padding: 16px 16px 48px; }

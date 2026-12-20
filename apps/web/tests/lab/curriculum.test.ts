@@ -71,7 +71,6 @@ it("explains and disables comparison when both setups are identical", () => {
     definition, state: { ...initialState(definition), comparison: definition.reference }, index: 0, total: 5,
     onChange: noop, onOpen: noop, onPrevious: null, onNext: noop,
   }));
-  expect(html).toContain("Both setups are identical");
   expect(html).toContain("Opens the one setup in the lab");
 });
 
@@ -87,8 +86,7 @@ it("presents Projectiles as a topic card with a drawn flight", () => {
 });
 
 // Discovery must not offer a dead challenge navigation action before the shared player exists.
-it("explains challenge availability without linking to an unimplemented player", () => {
-  expect(browserHtml).toContain("Related challenges are not available yet.");
+it("does not link to an unimplemented challenge player", () => {
   expect(browserHtml).not.toContain('href="/challenges');
   expect(browserHtml).not.toContain('href="#challenges');
 });

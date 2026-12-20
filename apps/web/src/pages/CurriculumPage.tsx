@@ -116,7 +116,6 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             </div>
           )}
         </figcaption>
-        {identical && <p className="investigation-note">Both setups are identical. Choose a different value for B to compare.</p>}
       </figure>
 
       <fieldset className="prediction">
@@ -201,7 +200,6 @@ export function ProjectilesBrowser({ demonstrations, heading, label = "Projectil
             );
           })}
         </ol>
-        <p className="rail-note">Related challenges are not available yet.</p>
       </nav>
       </div>
       <InvestigationPanel
