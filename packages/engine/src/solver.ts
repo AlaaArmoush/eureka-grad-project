@@ -88,11 +88,17 @@ export function mixFriction(a: number | undefined, b: number | undefined): numbe
   return Math.sqrt((a ?? 0) * (b ?? 0));
 }
 
+// A welded member stands for its group: a push on it moves the group, which turns about its own centre.
+function moverOf(body: MutableBodyState): MutableBodyState {
+  return body.kind === "dynamic" && body.weldGroup !== undefined ? body.weldGroup : body;
+}
+
 // Describe one side of a contact for the impulse formula; a static body can't be moved, so its inverses are 0.
 export function impulseBodyOf(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
 ): ImpulseBody {
+  const body = moverOf(member);
   const offsetMeters = {
     x: pointMeters.x - body.pose.positionMeters.x,
     y: pointMeters.y - body.pose.positionMeters.y,
@@ -123,10 +129,11 @@ export function impulseBodyOf(
 
 // Change one body's motion by an impulse at a point: Δv = J/m and Δω = (r × J)/I; static bodies never move.
 export function applyImpulseToBody(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
   impulse: Vector2,
 ): void {
+  const body = moverOf(member);
   if (body.kind === "static") {
     return;
   }
@@ -162,17 +169,31 @@ export interface SolverContact {
   readonly feature: string; // which point of the pair: "circle", or a box corner like "a2"
   readonly pointMeters: Vector2;
   readonly normal: Vector2;
-  readonly targetNormalSpeed: number; // separation speed the bounce must reach
+  targetNormalSpeed: number; // separation speed the bounce must reach
+  readonly restitution: number;
+  readonly restitutionSpeedThreshold: number;
   accumulatedNormalImpulse: number; // total push given so far
   readonly staticFriction: number;
   readonly kineticFriction: number;
   accumulatedTangentImpulse: number; // total friction push on B along t
+  slipping: boolean; // friction is at its sliding limit; sticking friction does no work
   readonly startSeparationMeters: number; // gap at the start
   readonly startPoseA: Pose;
   readonly startPoseB: Pose;
   // A welded side: the solver moves its whole group (bodyA/B), but records name this member.
   readonly memberA?: MutableDynamicBody;
   readonly memberB?: MutableDynamicBody;
+}
+
+// The separation speed a bounce must reach, from the speed A and B approach at (negative is approaching).
+function bounceTarget(normalSpeed: number, restitution: number, restitutionSpeedThreshold: number): number {
+  return normalSpeed < 0 && -normalSpeed >= restitutionSpeedThreshold ? -restitution * normalSpeed : 0;
+}
+
+// Take the bounce target again from the bodies' velocities now, after something else (a joint) changed them.
+export function refreshBounceTarget(contact: SolverContact): void {
+  const speed = speedAlong(impulseBodyOf(contact.bodyA, contact.pointMeters), impulseBodyOf(contact.bodyB, contact.pointMeters), contact.normal);
+  contact.targetNormalSpeed = bounceTarget(speed, contact.restitution, contact.restitutionSpeedThreshold);
 }
 
 // Prepare one touching point before solving; the bounce target comes from the speed at the moment of impact.
@@ -196,10 +217,7 @@ export function createSolverContact(
     bodyA.material.restitution,
     bodyB.material.restitution,
   );
-  let targetNormalSpeed = 0;
-  if (speed < 0 && -speed >= restitutionSpeedThreshold) {
-    targetNormalSpeed = -restitution * speed;
-  }
+  const targetNormalSpeed = bounceTarget(speed, restitution, restitutionSpeedThreshold);
 
   // Copy the poses, so later moves don't change the saved start.
   return {
@@ -209,6 +227,8 @@ export function createSolverContact(
     pointMeters: { ...pointMeters },
     normal: { ...normal },
     targetNormalSpeed,
+    restitution,
+    restitutionSpeedThreshold,
     accumulatedNormalImpulse: 0,
     staticFriction: mixFriction(
       bodyA.material.staticFrictionCoefficient,
@@ -219,6 +239,7 @@ export function createSolverContact(
       bodyB.material.kineticFrictionCoefficient,
     ),
     accumulatedTangentImpulse: 0,
+    slipping: false,
     startSeparationMeters: separationMeters,
     startPoseA: {
       positionMeters: { ...bodyA.pose.positionMeters },
@@ -241,7 +262,7 @@ export interface ContactLosses {
 // solveJoints runs the joint rows once per pass, before the contacts.
 export function solveContactVelocities(
   contacts: readonly SolverContact[],
-  isHit: boolean,
+  isHit: (contact: SolverContact) => boolean,
   solveJoints?: () => void,
 ): ContactLosses {
   const bodies = bodiesOf(contacts);
@@ -273,10 +294,8 @@ export function solveContactVelocities(
         contact.staticFriction * contact.accumulatedNormalImpulse;
       const kineticLimit =
         contact.kineticFriction * contact.accumulatedNormalImpulse;
-      const tangentTotal =
-        Math.abs(wanted) <= staticLimit
-          ? wanted
-          : Math.sign(wanted) * kineticLimit;
+      contact.slipping = Math.abs(wanted) > staticLimit;
+      const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
       const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
       contact.accumulatedTangentImpulse = tangentTotal;
       pushSide(a, -tangentApplied * tangent.x, -tangentApplied * tangent.y);
@@ -360,10 +379,10 @@ function contactSpeeds(contact: SolverContact): {
 
 // Split the energy change by the work each push does: push × average point speed
 // The parts add up to the exact total so the order of normal and friction never matters
-// Without a hit normal pushes only undo this substep's own gravity kick so that part is residual not physical loss
+// Outside a hit, normal pushes only undo this substep's own gravity kick, so that part is residual, not physical loss
 function measureLosses(
   contacts: readonly SolverContact[],
-  isHit: boolean,
+  isHit: (contact: SolverContact) => boolean,
   bodies: readonly MutableBodyState[],
   before: readonly Velocity[],
 ): ContactLosses {
@@ -382,14 +401,17 @@ function measureLosses(
       return;
     }
     // a push against the motion does negative work which is energy lost
-    normalLoss -=
-      contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
-    frictionLoss -=
-      contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
+    if (isHit(contact)) {
+      normalLoss -= contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
+    }
+    // Sticking friction only undoes the gravity kick of this substep, so only slipping contacts lose energy to it.
+    if (contact.slipping || isHit(contact)) {
+      frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
+    }
   });
 
   return {
-    restitutionJoules: isHit ? normalLoss : 0,
+    restitutionJoules: normalLoss,
     frictionJoules: frictionLoss,
   };
 }
@@ -521,10 +543,11 @@ function currentSeparation(contact: SolverContact): number {
 
 // Move one body: Δx = P/m, Δθ = (r × P)/I. Static bodies stay put.
 export function moveBody(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
   correction: Vector2,
 ): void {
+  const body = moverOf(member);
   if (body.kind === "static") {
     return;
   }

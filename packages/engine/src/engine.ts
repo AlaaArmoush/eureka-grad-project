@@ -10,6 +10,7 @@ import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
 import { makeSnapshot } from "./snapshot.js";
+import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
 
 export interface CommandAcceptance {
@@ -66,6 +67,7 @@ class EngineInstance implements Engine {
   #userInteractionWorkJoules = 0;
   #sinusoidalForceWorkJoules = 0; // work by scheduled pushes since start or Reset
   #collisionEnergyLosses = NO_LOSSES;
+  #energyTotals: EnergyTotals;
   #currentEvents: SnapshotEvent[] = [];
   #currentContacts: ContactObservation[] = [];
   #currentWelds: WeldObservation[] = [];
@@ -95,6 +97,7 @@ class EngineInstance implements Engine {
 
     this.#defaultMaximumForceNewtons = defaultMaximumForce;
     this.#world = createWorld(this.#scene);
+    this.#energyTotals = startingTotals(this.#world);
 
     // Preserve detached calls and callbacks supported by the original public functions.
     this.enqueue = this.enqueue.bind(this);
@@ -196,6 +199,7 @@ class EngineInstance implements Engine {
       let split = 1;
       let draft: WorldState;
       let applied: EngineResult<ReadonlySet<string>>;
+      let editedEnergyJoules: number;
       let step: ReturnType<typeof simulateTick>;
       while (true) {
         draft = copyWorld(this.#world);
@@ -203,6 +207,8 @@ class EngineInstance implements Engine {
         if (!applied.ok) {
           return applied;
         }
+        // Every kind of command counts: the energy it adds or takes is the stored energy after minus before.
+        editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft) - storedEnergyJoules(this.#world);
 
         const settings = this.#stepSettings(draft);
         step = simulateTick(
@@ -217,6 +223,7 @@ class EngineInstance implements Engine {
           draft.weldClusters,
           this.#sinusoidalForceWorkJoules,
           draft.joints,
+          this.#energyTotals,
         );
         if (step.ok || step.diagnostics[0]?.path !== "numericalProfile.substeps" || split >= MAXIMUM_SUBSTEP_SPLIT) {
           break;
@@ -227,6 +234,8 @@ class EngineInstance implements Engine {
       if (!step.ok) {
         return step;
       }
+
+      const totals: EnergyTotals = { ...this.#energyTotals, ...step.value.energyLosses, editedEnergyJoules: this.#energyTotals.editedEnergyJoules + editedEnergyJoules };
 
       // Validate the observations before committing the proposed physical state.
       const nextSnapshot = makeSnapshot(
@@ -241,6 +250,7 @@ class EngineInstance implements Engine {
         draft.weldClusters,
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
+        makeEnergyLedger(draft, totals, step.value.collisionEnergyLosses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules),
       );
 
       if (!nextSnapshot.ok) {
@@ -252,6 +262,7 @@ class EngineInstance implements Engine {
       draft.warmStarts = step.value.warmStarts;
       this.#world = draft;
       this.#collisionEnergyLosses = step.value.collisionEnergyLosses;
+      this.#energyTotals = totals;
       this.#currentEvents = step.value.events;
       this.#currentContacts = step.value.contacts;
       this.#currentWelds = step.value.welds;
@@ -296,6 +307,7 @@ class EngineInstance implements Engine {
         this.#world.weldClusters,
         this.#sinusoidalForceWorkJoules,
         this.#world.joints,
+        makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules),
       );
 
       if (!snapshot.ok) {
@@ -429,6 +441,7 @@ class EngineInstance implements Engine {
 
   #restart(): void {
     this.#world = createWorld(this.#scene);
+    this.#energyTotals = startingTotals(this.#world);
     this.#currentEvents = [];
     this.#currentContacts = [];
     this.#currentWelds = [];

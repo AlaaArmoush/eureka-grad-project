@@ -2,7 +2,7 @@
 // tensions and energy totals. Every value is checked to be finite first, so a tick that would show a broken
 // number is refused instead of reaching the screen, and the internal records are copied so the app can never
 // change engine state through what it reads.
-import type { CollisionEnergyLosses, ProjectileReadout, Snapshot, SnapshotBody, SnapshotEvent, ContactObservation, WeldClusterObservation, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, EnergyLedger, ProjectileReadout, Snapshot, SnapshotBody, SnapshotEvent, ContactObservation, WeldClusterObservation, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState } from "./body-state.js";
 import { failure, type EngineResult } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
@@ -20,6 +20,7 @@ export function makeSnapshot(
   weldClusters: readonly WeldCluster[],
   sinusoidalForceWorkJoules: number,
   joints: readonly JointState[],
+  energy: EnergyLedger,
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -150,7 +151,7 @@ export function makeSnapshot(
       contractVersion: 1,
       engineVersion: "0.0.0",
       // new name whenever results can change
-      engineBuild: "collision-solver-v1",
+      engineBuild: "energy-ledger-v5",
       tick,
       simulationTimeSeconds,
       bodies: snapshotBodies,
@@ -173,6 +174,8 @@ export function makeSnapshot(
       diagnostics: [],
       ropes,
       rods,
+      // Finite bodies can still have energies beyond the number range; then the ledger is unavailable, not the tick.
+      ...(Object.values(energy).every(Number.isFinite) ? { energy } : {}),
     },
   };
 }

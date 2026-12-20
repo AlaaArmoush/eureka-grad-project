@@ -34,6 +34,8 @@ interface SmoothMotionStepResult {
   readonly angularRadiansPerSecond: number;
   readonly interactionForceNewtons: Vector2;
   readonly interactionTorqueNewtonMeters: number;
+  // Kinetic energy the two exact drag half-steps removed.
+  readonly dragLossJoules: number;
 }
 // Resistance to spinning about the centre=
 export function momentOfInertia(
@@ -211,8 +213,15 @@ export function integrateSmoothMotion(
   // Start with the gravity result for the clean zero-drag path.
   let nextVelocityX = velocityAfterGravityX;
   let nextVelocityY = velocityAfterGravityY;
+  let dragLossJoules = 0;
 
   if (hasLinearDrag) {
+    // Each half-step keeps d² of the kinetic energy it starts with.
+    const keptEnergyShare = dragMultiplierForHalfStep ** 2;
+    dragLossJoules =
+      0.5 * input.massKilograms * (1 - keptEnergyShare) *
+      (input.velocityMetersPerSecond.x ** 2 + input.velocityMetersPerSecond.y ** 2 + velocityAfterGravityX ** 2 + velocityAfterGravityY ** 2);
+
     // Finish with the matching exact drag flow over the second half step.
     nextVelocityX *= dragMultiplierForHalfStep;
     nextVelocityY *= dragMultiplierForHalfStep;
@@ -234,5 +243,6 @@ export function integrateSmoothMotion(
       y: 0.5 * firstForce.y + 0.5 * lastForce.y,
     },
     interactionTorqueNewtonMeters: 0.5 * firstForce.torque + 0.5 * lastForce.torque,
+    dragLossJoules,
   };
 }

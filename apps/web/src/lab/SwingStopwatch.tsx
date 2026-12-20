@@ -2,9 +2,9 @@ import { Timer } from "lucide-react";
 import { TIMED_SWINGS, type SwingRecord } from "./oscillation-readings.js";
 
 // Times a swing as in a hands-on experiment, in simulation time: it starts at the body's first pass through equilibrium
-// in the positive direction, and counts a full swing at each later one.
-export function SwingStopwatch({ record }: { record: SwingRecord }) {
-  const { passTimesSeconds: passes, fullSwings } = record;
+// in the positive direction, and counts a full swing at each later one. Without a record it shows dashes in the same places.
+export function SwingStopwatch({ record }: { record: SwingRecord | undefined }) {
+  const passes = record?.passTimesSeconds ?? [];
   const latest = passes.at(-1);
   const previous = passes.at(-2);
   const first = passes.length > TIMED_SWINGS ? passes[0] : undefined;
@@ -12,7 +12,7 @@ export function SwingStopwatch({ record }: { record: SwingRecord }) {
 
   return (
     <dl className="swing-stopwatch" aria-label="Stopwatch">
-      <div><dt><Timer size={14} aria-hidden="true" />Full swings</dt><dd>{fullSwings}</dd></div>
+      <div><dt><Timer size={14} aria-hidden="true" />Full swings</dt><dd>{record?.fullSwings ?? "—"}</dd></div>
       <div><dt>Last period</dt><dd>{latest === undefined || previous === undefined ? "—" : `${(latest - previous).toFixed(3)} s`}</dd></div>
       {tenSeconds !== undefined && (
         <div>

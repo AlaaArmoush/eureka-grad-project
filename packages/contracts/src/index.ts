@@ -274,6 +274,24 @@ export interface CollisionEnergyLosses {
   readonly frictionLossJoules: number;
   readonly weldLossJoules: number;
 }
+// Where the scene's energy is and where it went. Losses and edit energy are totals since create or reset.
+export interface EnergyLedger {
+  // Σ ½m|v|² + ½Iω² over dynamic bodies, never negative. A welded body counts through its members; fixed bodies are left out.
+  readonly kineticJoules: number;
+  // Σ −m g·r, r from the origin to each body's centre. Signed: below y = 0 it is negative when gravity points along −y.
+  readonly gravitationalPotentialJoules: number;
+  // Σ ½k(d − L0)² over spring joints, never negative.
+  readonly springPotentialJoules: number;
+  readonly dragLossJoules: number;
+  readonly springDampingLossJoules: number;
+  // Taken from a slack rope when it is pulled taut.
+  readonly ropeLossJoules: number;
+  // Signed: energy after minus energy before each tick's commands, summed. Positive when an edit adds energy.
+  readonly editedEnergyJoules: number;
+  // E(t) + D(t) − E(0) − W(t) − X(t), signed: numerical error, never heat. D adds collisionEnergyLosses to the
+  // losses above, W adds the two work fields, X is editedEnergyJoules.
+  readonly residualJoules: number;
+}
 export interface Snapshot {
   readonly contractVersion: 1;
   readonly engineVersion: string;
@@ -301,6 +319,8 @@ export interface Snapshot {
   readonly ropes?: readonly RopeObservation[];
   // Missing means unavailable
   readonly rods?: readonly RodObservation[];
+  // Missing means unavailable; supported runs report it from tick 0.
+  readonly energy?: EnergyLedger;
 }
 
 export interface EditBodyCommand {

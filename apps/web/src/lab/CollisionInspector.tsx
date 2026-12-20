@@ -1,4 +1,4 @@
-import { useEffect, useState, type CSSProperties } from "react";
+import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
@@ -160,13 +160,54 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
   );
 }
 
-// One impact: the drawing and its key, every body's motion before and after with the pair's totals, then the push.
+// The table's header: one row of quantities, with a blank column for the before/after marks.
+function CollisionTableHead() {
+  return (
+    <thead>
+      <tr>
+        <th scope="col">Object</th>
+        <th scope="col">Mass <small>kg</small></th>
+        <th scope="col"><span className="visually-hidden">Moment</span></th>
+        <th scope="col">Velocity <small>m/s</small></th>
+        <th scope="col">Momentum <small>kg·m/s</small></th>
+        <th scope="col">Kinetic energy <small>J</small></th>
+      </tr>
+    </thead>
+  );
+}
+
+// One object's two rows, before the hit (dashed mark, as in the drawing) and after it (solid).
+function PhaseRows({ name, mass, before, after, total }: { name: ReactNode; mass: ReactNode; before: ReactNode; after: ReactNode; total?: boolean }) {
+  return (
+    <tbody className={total === true ? "is-total" : undefined}>
+      <tr>
+        <th scope="row" rowSpan={2}>{name}</th>
+        <td rowSpan={2}>{mass}</td>
+        <td className="is-group-start"><span className="key-line is-before" aria-hidden="true" />Before</td>
+        {before}
+      </tr>
+      <tr>
+        <td className="is-group-start"><span className="key-line" aria-hidden="true" />After</td>
+        {after}
+      </tr>
+    </tbody>
+  );
+}
+
+function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, ReactNode, boolean?])[] }) {
+  return (
+    <dl className="collision-facts">
+      {facts.map(([label, value, loss], index) => <div key={index}><dt>{label}</dt><dd className={loss === true ? "is-loss" : undefined}>{value}</dd></div>)}
+    </dl>
+  );
+}
+
+// One impact: the drawing, every body's motion before and after with the pair's totals, then the push.
 export function CollisionInspector({ collision }: { collision: RecordedCollision }) {
   const { contact } = collision;
   const reading = readCollision(contact, collision.bodies);
   const bodies = [reading.bodyA, reading.bodyB];
   const staticBody = bodies.find((body) => body.isStatic);
-  const pushed = pushedBody(contact, bodies);
   const momentum = (motion: MotionReading) => motion.quantities?.momentum;
   const total = (pick: (body: ContactBodyReading) => MotionReading) => ({
     momentum: sumMoving(bodies, (body) => momentum(pick(body)), addVectors, { x: 0, y: 0 }),
@@ -175,10 +216,11 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const before = total((body) => body.before);
   const after = total((body) => body.after);
   const force = contact.normalImpulseNewtonSeconds / collision.stepSeconds;
-  const columnHeads = <><th scope="col" className="is-group-start">Velocity <small>m/s</small></th><th scope="col">Momentum <small>kg·m/s</small></th><th scope="col">Kinetic energy <small>J</small></th></>;
+  // Red only when the hit really lost energy; a loss that displays as 0 is not one.
+  const lost = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
   const cells = (motion: MotionReading) => (
     <>
-      <td className="is-group-start">{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
+      <td>{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
       <td>{formatVector(momentum(motion))}</td>
       <td>{formatValue(kineticEnergy(motion))}</td>
     </>
@@ -194,63 +236,91 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
       <div className="collision-detail">
         <figure className="collision-figure">
           <CollisionDiagram contact={contact} readings={bodies} definitions={collision.bodies} />
-          <ul className="collision-key">
-            <li><span className="key-line is-before" aria-hidden="true" />Velocity before the hit</li>
-            <li><span className="key-line" aria-hidden="true" />Velocity after the hit</li>
-            <li><span className="key-line is-push" aria-hidden="true" />Push on {objectName(pushed.bodyId)}</li>
-          </ul>
         </figure>
         <div className="collision-numbers">
           <div className="collision-scroll">
             <table className="collision-table">
-              <thead>
-                <tr>
-                  <th scope="col" rowSpan={2}>Object</th>
-                  <th scope="col" rowSpan={2}>Mass <small>kg</small></th>
-                  <th scope="colgroup" colSpan={3} className="is-group-start">Before the hit</th>
-                  <th scope="colgroup" colSpan={3} className="is-group-start">After the hit</th>
-                </tr>
-                <tr>{columnHeads}{columnHeads}</tr>
-              </thead>
-              <tbody>
-                {bodies.map((body) => (
-                  <tr key={body.bodyId}>
-                    <th scope="row"><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</th>
-                    {body.isStatic
-                      ? <><td>—</td><td colSpan={3} className="is-group-start is-static"><Tooltip text={`${objectName(body.bodyId)} is fixed in place, so it takes momentum and the moving body's momentum is not kept.`}>{(tip) => <span tabIndex={0} aria-describedby={tip.describedBy} {...tip.anchor}>Fixed in place</span>}</Tooltip></td><td colSpan={3} className="is-group-start is-static">Fixed in place</td></>
-                      : <><td>{formatValue(body.massKilograms)}</td>{cells(body.before)}{cells(body.after)}</>}
-                  </tr>
-                ))}
-                {staticBody === undefined && (
-                  <tr className="is-total">
-                    <th scope="row">Both</th>
-                    <td>{formatValue((reading.bodyA.massKilograms ?? NaN) + (reading.bodyB.massKilograms ?? NaN))}</td>
-                    <td className="is-group-start" />
-                    <td>{formatVector(before.momentum)}</td>
-                    <td>{formatValue(before.energy)}</td>
-                    <td className="is-group-start" />
-                    <td>{formatVector(after.momentum)}</td>
-                    <td>{formatValue(after.energy)}</td>
-                  </tr>
-                )}
-              </tbody>
+              <CollisionTableHead />
+              {bodies.map((body) => {
+                const name = <><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</>;
+
+                return body.isStatic ? (
+                  <tbody key={body.bodyId}>
+                    <tr>
+                      <th scope="row">{name}</th>
+                      <td>—</td>
+                      <td colSpan={4} className="is-group-start is-static"><Tooltip text={`${objectName(body.bodyId)} is fixed in place, so it takes momentum and the moving body's momentum is not kept.`}>{(tip) => <span tabIndex={0} aria-describedby={tip.describedBy} {...tip.anchor}>Fixed in place</span>}</Tooltip></td>
+                    </tr>
+                  </tbody>
+                ) : <PhaseRows key={body.bodyId} name={name} mass={formatValue(body.massKilograms)} before={cells(body.before)} after={cells(body.after)} />;
+              })}
+              {staticBody === undefined && (
+                <PhaseRows
+                  total
+                  name="Both"
+                  mass={formatValue((reading.bodyA.massKilograms ?? NaN) + (reading.bodyB.massKilograms ?? NaN))}
+                  before={<><td /><td>{formatVector(before.momentum)}</td><td>{formatValue(before.energy)}</td></>}
+                  after={<><td /><td>{formatVector(after.momentum)}</td><td>{formatValue(after.energy)}</td></>}
+                />
+              )}
             </table>
           </div>
-          <dl className="collision-facts">
-            <div><dt>Push on {objectName(pushed.bodyId)}</dt><dd>{formatValue(contact.normalImpulseNewtonSeconds)} N·s</dd></div>
-            <div><dt>Contact time</dt><dd>{collision.stepSeconds.toFixed(3)} s</dd></div>
-            <div><dt>Average force</dt><dd>{formatValue(force)} N</dd></div>
-            <div><dt>Kinetic energy lost</dt><dd>{before.energy === undefined || after.energy === undefined ? "Unavailable" : `${formatValue(before.energy - after.energy)} J`}</dd></div>
-          </dl>
+          <CollisionFacts facts={[
+            [<><span className="key-line is-push" aria-hidden="true" />Push</>, `${formatValue(contact.normalImpulseNewtonSeconds)} N·s`],
+            ["Contact time", `${collision.stepSeconds.toFixed(3)} s`],
+            ["Average force", `${formatValue(force)} N`],
+            ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0],
+          ]} />
         </div>
       </div>
     </section>
   );
 }
 
+// The Collisions tab laid out empty: the list, the drawing outlined, the table's heads and the facts without values.
+function EmptyCollisions({ hint }: { hint: string }) {
+  const none = <><td>—</td><td>—</td><td>—</td></>;
+
+  return (
+    <div className="collisions-panel is-empty">
+      <ul className="impact-list" aria-label="Impacts in this run">
+        <li><span className="ghost-hint">{hint}</span></li>
+        {[0, 1].map((row) => <li key={row} className="ghost-item" aria-hidden="true"><span className="ghost-line" /><span className="ghost-line" /></li>)}
+      </ul>
+      <section className="collision-inspector" aria-hidden="true">
+        <div className="collision-detail">
+          <figure className="collision-figure">
+            <svg className="collision-diagram is-ghost" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`}>
+              <rect className="diagram-fixed" x={-90} y={-9} width={180} height={18} transform="translate(140 118) rotate(-32)" />
+              <circle className="diagram-body" cx={126} cy={95} r={BODY_PIXELS} />
+              <path className="diagram-arrow is-before" d="M56,46L100,78M91,79L100,78L96,70" />
+              <path className="diagram-arrow" d="M134,72L126,28M120,38L126,28L131,38" />
+              <path className="diagram-push" d="M152,130L137,112M137,121L137,112L146,113" />
+              <circle className="diagram-point" cx={135} cy={110} r={3} />
+            </svg>
+          </figure>
+          <div className="collision-numbers">
+            <div className="collision-scroll">
+              <table className="collision-table">
+                <CollisionTableHead />
+                <PhaseRows name={<span className="ghost-line" />} mass="—" before={none} after={none} />
+                <PhaseRows name={<span className="ghost-line" />} mass="—" before={none} after={none} />
+                <PhaseRows total name="Both" mass="—" before={none} after={none} />
+              </table>
+            </div>
+            <CollisionFacts facts={[[<><span className="key-line is-push" />Push</>, "—"], ["Contact time", "—"], ["Average force", "—"], ["Energy lost", "—"]]} />
+          </div>
+        </div>
+      </section>
+    </div>
+  );
+}
+
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
+export function CollisionsPanel({ impacts, runImpactCount, selectedEntityId, onChoose }: {
   impacts: readonly RecordedCollision[];
+  // Every impact of the run, to tell an empty run from an empty selection.
+  runImpactCount: number;
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
@@ -264,7 +334,7 @@ export function CollisionsPanel({ impacts, selectedEntityId, onChoose }: {
   }, [chosen]);
 
   if (chosen === undefined) {
-    return <p className="instrument-empty">{selectedEntityId === null ? "No impacts in this run yet." : `${objectName(selectedEntityId)} has no impacts in this run yet.`}</p>;
+    return <EmptyCollisions hint={selectedEntityId === null || runImpactCount === 0 ? "No impacts yet" : `No impacts for ${objectName(selectedEntityId)}`} />;
   }
 
   return (
