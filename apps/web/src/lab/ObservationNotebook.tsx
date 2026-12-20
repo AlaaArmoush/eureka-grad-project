@@ -175,10 +175,10 @@ export function EventLog({ events, runEventCount, selectedEntityId }: {
       {events.length === 0 ? (
         <ul className="event-list is-empty">
           <li>
-            <time>—</time>
+            <time aria-hidden="true"><span className="ghost-line" /></time>
             <div><strong>{selectedEntityId === null || runEventCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</strong><span className="ghost-line" /></div>
           </li>
-          {[0, 1].map((row) => <li key={row} aria-hidden="true"><time /><div><span className="ghost-line" /><span className="ghost-line" /></div></li>)}
+          {[0, 1].map((row) => <li key={row} aria-hidden="true"><time><span className="ghost-line" /></time><div><span className="ghost-line" /><span className="ghost-line" /></div></li>)}
         </ul>
       ) : (
         <ul className="event-list">

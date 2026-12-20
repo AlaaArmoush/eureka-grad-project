@@ -559,7 +559,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .event-list.is-empty li:nth-child(2) { opacity: .6; }
 .event-list.is-empty li:nth-child(3) { opacity: .3; }
 .event-list.is-empty li::after { background: var(--line); }
-.event-list.is-empty time { color: var(--text-3); }
+.event-list.is-empty time { display: grid; align-content: start; justify-items: end; padding-top: 6px; }
+.event-list.is-empty time .ghost-line { width: 40px; }
 .event-list.is-empty li > div { display: grid; gap: 8px; padding-top: 5px; }
 .event-list.is-empty strong { color: var(--text-3); font-weight: 500; }
 .event-list strong { display: block; font-size: 13px; font-weight: 600; line-height: 20px; }
@@ -627,7 +628,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .lab-diagnostics.is-empty { padding-left: 16px; color: var(--text-3); list-style: none; }
 .lab-diagnostics.is-empty li { display: flex; align-items: center; gap: 10px; min-height: 22px; }
 .lab-diagnostics.is-empty li > svg { color: var(--accent); }
-.lab-diagnostics.is-empty li:not(:first-child) { padding-left: 24px; }
+.lab-diagnostics.is-empty li:not(:first-child)::before { content: ""; flex: none; width: 12px; height: 12px; margin: 0 1px; border: 1.5px solid var(--line-2); border-radius: 50%; }
 .lab-diagnostics.is-empty li:not(:first-child) .ghost-line { width: 240px; }
 .lab-diagnostics.is-empty li:nth-child(3) .ghost-line { width: 160px; }
 
