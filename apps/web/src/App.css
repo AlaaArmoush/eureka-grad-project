@@ -610,6 +610,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-table td { font-weight: 500; }
 .collision-table td small { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .collision-table th small { color: var(--text-3); font-weight: 400; }
+.collision-table .key-line { display: inline-block; margin-right: 8px; vertical-align: middle; }
 .collision-table td.is-static { color: var(--text-3); font-weight: 400; }
 .collision-table tbody.is-total :is(th, td) { color: var(--text); font-weight: 600; }
 .collision-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--series); }
@@ -617,7 +618,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 0; margin: auto 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
 .collision-facts div { display: grid; align-content: start; gap: 2px; padding: 0 12px; border-left: 1px solid var(--line); }
 .collision-facts div:first-child { padding-left: 0; border-left: 0; }
-.collision-table .key-line { display: inline-block; margin-right: 8px; vertical-align: middle; }
 .collision-facts dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
 .collision-facts dd { margin: 2px 0 0; color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
 .collision-facts div:last-child dd { color: #b4573a; }
