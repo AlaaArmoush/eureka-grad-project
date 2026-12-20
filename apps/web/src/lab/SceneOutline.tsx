@@ -91,7 +91,6 @@ export function SceneOutline(props: {
         })}
         {entities.length > 0 && visibleEntities.length === 0 && <li className="outline-empty" role="status">No matching objects.</li>}
       </ul>
-      {entities.length === 0 && <p className="outline-hint">Add an object to begin your experiment.</p>}
     </aside>
   );
 }

@@ -7,6 +7,7 @@ import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
+import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_NAMES, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
@@ -501,10 +502,14 @@ export function PropertiesPanel(props: {
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
             <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
             <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
-            <label className="property-check">
-              <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-              <span className="property-check-inline"><strong>Sticky</strong><small>Joins whatever it hits.</small></span>
-            </label>
+            <Tooltip text="Joins whatever it hits.">
+              {(tip) => (
+                <label className="property-check" {...tip.anchor}>
+                  <input type="checkbox" name="edit-sticky" aria-describedby={tip.describedBy} defaultChecked={selectedMoving.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+                  <span className="property-check-inline"><strong>Sticky</strong></span>
+                </label>
+              )}
+            </Tooltip>
           </fieldset>
 
           {movingEditError !== null && (

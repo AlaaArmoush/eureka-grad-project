@@ -151,8 +151,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           <h4>Momentum and energy</h4>
           <ReadingRows readings={[
             { label: "Mass", symbol: "m", unit: "kg", value: mass },
-            { label: "Momentum", symbol: "m|v|", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
-            { label: "Kinetic energy", symbol: "½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
+            { label: "Momentum", symbol: "", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
+            { label: "Kinetic energy", symbol: "", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
           ]} />
         </section>
           </>
