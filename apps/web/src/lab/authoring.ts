@@ -264,10 +264,11 @@ export const BALL_SHAPE_FACTORS: Record<BallShape, number> = {
 
 // Dropdown text for each shape, in menu order.
 export const BALL_SHAPE_NAMES: Record<BallShape, string> = {
-  solidDisk: "Solid disk",
   solidSphere: "Solid sphere",
+  solidDisk: "Solid disk",
   hollow: "Hollow",
 };
+export const BALL_SHAPE_OPTIONS = Object.entries(BALL_SHAPE_NAMES).map(([value, label]) => ({ value, label }));
 
 // True when a form's text is one of the shapes.
 export function isBallShape(text: string): text is BallShape {
@@ -313,7 +314,7 @@ export interface ProjectilePlacementProperties extends MovingBodyProperties {
 export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   massKilograms: 1,
   radiusMeters: 0.5,
-  ballShape: "solidDisk",
+  ballShape: "solidSphere",
   launchSpeedMetersPerSecond: 20,
   launchAngleDegrees: 30,
   restitution: 0,

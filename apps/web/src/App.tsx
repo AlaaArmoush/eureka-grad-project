@@ -5,6 +5,8 @@ import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
+import { HoverTips } from "./lab/HoverTips.js";
+import { Select } from "./lab/Select.js";
 import {
   Atom,
   Moon,
@@ -85,7 +87,7 @@ const WORKSPACE_NAVIGATION = [
 
 const THEME_KEY = "eureka-theme";
 
-// A saved choice wins; otherwise follow the system setting.
+// A saved choice wins; otherwise the app starts light.
 function initialTheme(): "light" | "dark" {
   try {
     const saved = localStorage.getItem(THEME_KEY);
@@ -94,10 +96,10 @@ function initialTheme(): "light" | "dark" {
       return saved;
     }
   } catch {
-    // Storage can be blocked; fall back to the system setting.
+    // Storage can be blocked; start light.
   }
 
-  return window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
+  return "light";
 }
 
 export function App() {
@@ -107,7 +109,6 @@ export function App() {
     document.documentElement.dataset.theme = theme;
   }, [theme]);
 
-  // Only an explicit choice is saved, so an unset theme keeps following the system.
   function toggleTheme(): void {
     const next = theme === "dark" ? "light" : "dark";
     setTheme(next);
@@ -543,7 +544,7 @@ export function App() {
   function handleLabShortcut(event: ReactKeyboardEvent<HTMLElement>): void {
     const target = event.target as HTMLElement;
 
-    if (playbackState === null || event.altKey || target.closest("input, textarea, select, [contenteditable='true']") !== null) {
+    if (playbackState === null || event.altKey || target.closest("input, textarea, [role='combobox'], [contenteditable='true']") !== null) {
       return;
     }
 
@@ -607,7 +608,7 @@ export function App() {
       const target = event.target;
       if (target instanceof HTMLElement) {
         if (
-          target.matches("input, textarea, select") ||
+          target.matches("input, textarea, [role='combobox']") ||
           target.isContentEditable
         ) {
           return;
@@ -852,7 +853,7 @@ export function App() {
   return (
     <div className={`eureka-app${navigationOpen ? " navigation-open" : ""}`}>
       <aside id="eureka-navigation" className="site-rail" aria-label="Eureka">
-        <a className="brand" href="#/lab" aria-label="Eureka laboratory" title="Eureka laboratory" onClick={(event) => {
+        <a className="brand" href="#/lab" aria-label="Eureka laboratory" onClick={(event) => {
           event.preventDefault();
           navigateTo("laboratory");
         }}>
@@ -878,27 +879,27 @@ export function App() {
                   type="button"
                   aria-current={activePage === id || (id === "curriculum" && isTopicPage(activePage)) ? "page" : undefined}
                   aria-label={label}
-                  title={label}
+                  data-tip={label}
                   // From inside Curriculum the link goes to the topic list; from elsewhere it returns where you were.
                   onClick={() => navigateTo(id !== "curriculum" ? id : activePage === "curriculum" || isTopicPage(activePage) ? "curriculum" : lastCurriculumPageRef.current)}
                 ><Icon size={18} /><span>{label}</span></button>
               ) : (
-                <button key={id} className="rail-link" type="button" aria-label={label} title={label} disabled><Icon size={18} /><span>{label}</span></button>
+                <button key={id} className="rail-link" type="button" aria-label={label} data-tip={label} disabled><Icon size={18} /><span>{label}</span></button>
               ))}
             </div>
           ))}
         </nav>
         <div className="rail-bottom">
-          <button className="rail-link" type="button" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} title={theme === "dark" ? "Light mode" : "Dark mode"} onClick={toggleTheme}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}<span>{theme === "dark" ? "Light mode" : "Dark mode"}</span></button>
-          <button className="rail-link" type="button" aria-label="Help & guides" title="Help & guides" disabled><CircleHelp size={18} /><span>Help & guides</span></button>
-          <button className="rail-link" type="button" aria-label="Settings" title="Settings" disabled><Settings2 size={18} /><span>Settings</span></button>
+          <button className="rail-link" type="button" aria-label={theme === "dark" ? "Light mode" : "Dark mode"} data-tip={theme === "dark" ? "Light mode" : "Dark mode"} onClick={toggleTheme}>{theme === "dark" ? <Sun size={18} /> : <Moon size={18} />}<span>{theme === "dark" ? "Light mode" : "Dark mode"}</span></button>
+          <button className="rail-link" type="button" aria-label="Help & guides" data-tip="Help & guides" disabled><CircleHelp size={18} /><span>Help & guides</span></button>
+          <button className="rail-link" type="button" aria-label="Settings" data-tip="Settings" disabled><Settings2 size={18} /><span>Settings</span></button>
           <div className="rail-footer"><span className="guest-avatar"><UserRound size={17} /></span><span>Guest workspace<small>Local session</small></span></div>
         </div>
       </aside>
       <button className="navigation-backdrop" type="button" aria-label="Close navigation overlay" hidden={!navigationOpen} onClick={() => setNavigationOpen(false)} />
       <div className="workspace">
         <div className="workspace-topbar">
-          <button className="tool-btn navigation-toggle" type="button" aria-label="Toggle main navigation" title="Toggle main navigation" aria-expanded={navigationOpen} aria-controls="eureka-navigation" onClick={() => setNavigationOpen((open) => !open)}><PanelLeft size={18} /></button>
+          <button className="tool-btn navigation-toggle" type="button" aria-label="Toggle main navigation" data-tip="Toggle main navigation" aria-expanded={navigationOpen} aria-controls="eureka-navigation" onClick={() => setNavigationOpen((open) => !open)}><PanelLeft size={18} /></button>
           <div className="workspace-breadcrumb">
             {activePage === "laboratory" ? (
               openQuestionTitle !== null
@@ -963,7 +964,7 @@ export function App() {
               <div className="workbench-column">
                 <div className="playback-bar">
                   <div className="transport-controls">
-                    <span className="playback-action" title={playbackState?.playing ? "Pause (Space)" : "Run (Space)"}>
+                    <span className="playback-action" data-tip={playbackState?.playing ? "Pause (Space)" : "Run (Space)"}>
                       <button
                         className={`run-button${playbackState?.playing ? " is-running" : ""}`}
                         aria-label={playbackState?.playing ? "Pause" : "Play"} type="button"
@@ -973,7 +974,7 @@ export function App() {
                         {playbackState?.playing ? <Pause size={14} /> : <Play size={14} />}<span>{playbackState?.playing ? "Pause" : "Run"}</span>
                       </button>
                     </span>
-                    <span className="playback-action" title="Step one tick (.)">
+                    <span className="playback-action" data-tip="Step one tick (.)">
                       <button
                         aria-label="Step" type="button"
                         disabled={!playbackReady || playbackState?.playing === true}
@@ -982,7 +983,7 @@ export function App() {
                         <StepForward size={14} />
                       </button>
                     </span>
-                    <span className="playback-action" title="Reset (R)">
+                    <span className="playback-action" data-tip="Reset (R)">
                       <button
                         aria-label="Reset" type="button"
                         disabled={playbackState === null}
@@ -993,28 +994,25 @@ export function App() {
                     </span>
                     <span className="transport-divider" />
                     {/* Setup edits only: during a run, Reset is the way back. */}
-                    <span className="playback-action" title="Undo (Ctrl+Z)">
+                    <span className="playback-action" data-tip="Undo (Ctrl+Z)">
                       <button aria-label="Undo" type="button" disabled={!history.canUndo || !historyAvailable} onClick={() => handleHistory("undo")}>
                         <Undo2 size={14} />
                       </button>
                     </span>
-                    <span className="playback-action" title="Redo (Ctrl+Y)">
+                    <span className="playback-action" data-tip="Redo (Ctrl+Y)">
                       <button aria-label="Redo" type="button" disabled={!history.canRedo || !historyAvailable} onClick={() => handleHistory("redo")}>
                         <Redo2 size={14} />
                       </button>
                     </span>
                     <span className="transport-divider" />
                     <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
-                    <select
-                      id="simulation-speed" name="speed"
-                      value={playbackState?.speed ?? 1}
+                    <Select
+                      id="simulation-speed"
+                      value={String(playbackState?.speed ?? 1)}
                       disabled={playbackState === null}
-                      onChange={(event) => handleSpeedChange(event.currentTarget.value)}
-                    >
-                      {PLAYBACK_SPEEDS.map((speed) => (
-                        <option key={speed} value={speed}>{speed}×</option>
-                      ))}
-                    </select>
+                      options={PLAYBACK_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
+                      onChange={handleSpeedChange}
+                    />
                   </div>
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status">
                     <span className="status-dot" />
@@ -1029,25 +1027,25 @@ export function App() {
                   )}
                   <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
                   <div className="viewport-actions">
-                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" title="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
+                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
                     <button
                       ref={outlineToggleRef}
                       className="tool-btn"
                       type="button"
                       aria-label="Scene"
-                      title="Scene objects"
+                      data-tip="Scene objects"
                       aria-expanded={sceneOutlineOpen}
                       aria-controls="editor-panels"
                       onClick={toggleSceneOutline}
                     >
                       <PanelLeft size={14} /><span className="tool-label">Scene</span>
                     </button>
-                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" title="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
+                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
                     <button
                       className="tool-btn"
                       type="button"
                       aria-label={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
-                      title={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
+                      data-tip={viewportExpanded ? "Exit expanded viewport" : "Expand viewport"}
                       disabled={!document.fullscreenEnabled}
                       onClick={() => { void toggleViewportSize(); }}
                     >
@@ -1086,13 +1084,13 @@ export function App() {
                         {labError !== null && (
                           <p className="canvas-notice is-error" role="alert">
                             <span>{labError}</span>
-                            <button type="button" aria-label="Dismiss message" title="Dismiss" onClick={() => setLabError(null)}><X size={12} /></button>
+                            <button type="button" aria-label="Dismiss message" data-tip="Dismiss" onClick={() => setLabError(null)}><X size={12} /></button>
                           </p>
                         )}
                         {viewportError !== null && (
                           <p className="canvas-notice is-error" role="alert">
                             <span>{viewportError}</span>
-                            <button type="button" aria-label="Dismiss message" title="Dismiss" onClick={() => setViewportError(null)}><X size={12} /></button>
+                            <button type="button" aria-label="Dismiss message" data-tip="Dismiss" onClick={() => setViewportError(null)}><X size={12} /></button>
                           </p>
                         )}
                       </div>
@@ -1122,6 +1120,7 @@ export function App() {
           onCancel={() => setPendingLoad(null)}
         />
       )}
+      <HoverTips />
     </div>
   );
 }

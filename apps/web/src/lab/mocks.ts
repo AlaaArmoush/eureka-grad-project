@@ -56,6 +56,8 @@ const scene = {
         radiusMeters: 0.5,
       },
       massKilograms: 1,
+      // A solid sphere: I = ⅖mR².
+      momentOfInertiaKilogramMetersSquared: 0.1,
       // Bouncy, so the starting run can show ramp → platform → target. Each bounce uses the smaller of the two restitutions.
       material: {
         restitution: 0.9,

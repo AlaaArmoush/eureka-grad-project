@@ -8,7 +8,8 @@ import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
-import { BALL_SHAPE_NAMES, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { Select } from "./Select.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
 import { labStore } from "./store.js";
@@ -449,13 +450,12 @@ export function PropertiesPanel(props: {
                 <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
                 <label>
                   <span>Shape</span>
-                  <select
+                  <Select
                     name="edit-shape"
                     defaultValue={ballShapeOf(selectedMoving.momentOfInertiaKilogramMetersSquared, selectedMoving.massKilograms, selectedMoving.shape.radiusMeters)}
-                    onChange={(event) => event.currentTarget.form?.requestSubmit()}
-                  >
-                    {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
-                  </select>
+                    options={BALL_SHAPE_OPTIONS}
+                    onChange={(_shape, form) => form?.requestSubmit()}
+                  />
                 </label>
               </>
             )}

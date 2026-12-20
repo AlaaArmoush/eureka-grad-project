@@ -3,6 +3,7 @@ import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw 
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";
 import type { DemonstrationSelection } from "../lab/demo-loading.js";
+import { Select } from "../lab/Select.js";
 import { TOPIC_TITLES, type TopicPage } from "../navigation.js";
 import { runPreview } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
@@ -15,9 +16,7 @@ function OptionSelect({ control, value, label, onChange }: {
   onChange(value: string): void;
 }) {
   return (
-    <select aria-label={label} value={value} onChange={(event) => onChange(event.currentTarget.value)}>
-      {control.options.map((option) => <option key={option.value} value={option.value}>{option.label}</option>)}
-    </select>
+    <Select label={label} value={value} options={control.options} onChange={onChange} />
   );
 }
 
@@ -61,7 +60,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             <button
               className="open-lab"
               type="button"
-              title={identical ? "Opens the one setup in the lab" : "Opens setups A and B together in the lab"}
+              data-tip={identical ? "Opens the one setup in the lab" : "Opens setups A and B together in the lab"}
               onClick={() => onOpen(identical ? { groupId: definition.id, parameters: parametersA } : { groupId: definition.id, parameters: parametersA, comparison: parametersB })}
             >
               <FlaskConical size={14} />Open in lab

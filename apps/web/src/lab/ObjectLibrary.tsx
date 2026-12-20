@@ -1,5 +1,5 @@
-import { useState } from "react";
-import { Search } from "lucide-react";
+import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { ChevronDown, Search } from "lucide-react";
 import { useStore } from "zustand";
 import {
   DEFAULT_MOVING_BOX_PROPERTIES,
@@ -8,41 +8,133 @@ import {
   DEFAULT_RAMP_PROPERTIES,
   DEFAULT_TARGET_PROPERTIES,
   DEFAULT_FRICTION,
-  BALL_SHAPE_NAMES,
+  BALL_SHAPE_OPTIONS,
   isBallShape,
   type BallShape,
 } from "./authoring.js";
-import { labStore } from "./store.js";
+import { labStore, type LabTool } from "./store.js";
+import { Select } from "./Select.js";
 import { NumberField } from "./NumberField.js";
-import { ObjectIcon } from "./ObjectIcons.js";
+import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
+
+const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints" } as const;
+type Group = keyof typeof GROUP_NAMES;
+const GROUPS = Object.keys(GROUP_NAMES) as Group[];
+interface LibraryObject {
+  readonly id: string;
+  readonly name: string;
+  readonly group: Group;
+  readonly icon: ObjectIconKind;
+  readonly tip: string;
+  // The other words a student might type for it.
+  readonly words: string;
+  // Chosen straight away; an object without one opens its placement form.
+  readonly tool?: LabTool;
+}
+
+// To add an object: one entry here, and its form in `forms` below if it has one.
+const OBJECTS: readonly LibraryObject[] = [
+  { id: "projectile", name: "Ball", group: "bodies", icon: "solidSphere", tip: "A ball with mass and initial velocity.", words: "projectile sphere disk disc circle round puck marble shot throw" },
+  { id: "box", name: "Box", group: "bodies", icon: "box", tip: "A moving box with mass and initial velocity.", words: "block crate cube brick cart trolley sled square rectangle" },
+  { id: "platform", name: "Wall / platform", group: "surfaces", icon: "platform", tip: "A fixed rectangular collision surface.", words: "floor ground table shelf ledge barrier surface fixed rectangle" },
+  { id: "ramp", name: "Ramp", group: "surfaces", icon: "ramp", tip: "A fixed platform placed at an angle.", words: "slope incline inclined plane wedge hill slide" },
+  { id: "target", name: "Target zone", group: "sensors", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish" },
+  { id: "pin", name: "Pin", group: "connectors", icon: "pin", tip: "Click a ball or box: that point stays fixed, the body can still turn.", words: "hinge pivot joint axis nail anchor peg hook", tool: { kind: "place", entityKind: "pin" } },
+  { id: "rope", name: "Rope", group: "connectors", icon: "rope", tip: "Click two bodies to tie their centres; click a pulley between them to run it over the pulley.", words: "string cord cable thread wire chain line tension joint", tool: { kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null } },
+  { id: "spring", name: "Spring", group: "connectors", icon: "spring", tip: "Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.", words: "coil elastic bungee stretch stiffness oscillation joint", tool: { kind: "place", entityKind: "spring", firstBodyId: null } },
+  { id: "rod", name: "Rod", group: "connectors", icon: "rod", tip: "Click two bodies to hold their centres at a fixed distance. It pulls and pushes.", words: "bar stick pole beam link rigid pendulum joint", tool: { kind: "place", entityKind: "rod", firstBodyId: null } },
+  { id: "pulley", name: "Pulley", group: "connectors", icon: "pulley", tip: "A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.", words: "wheel sheave rope tension inertia", tool: { kind: "place", entityKind: "pulley" } },
+];
+
+const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
+
+// Lower is better; null is no match. Every word typed must match: first a word of the name, then one of the other words,
+// then any part of either. A trailing "s" is ignored, so "ropes" finds the rope.
+function matchScore(object: LibraryObject, query: readonly string[]): number | null {
+  const nameWords = wordsOf(object.name);
+  const otherWords = wordsOf(`${object.words} ${GROUP_NAMES[object.group]}`);
+  let total = 0;
+
+  for (const typed of query) {
+    const forms = typed.length > 3 ? [typed, typed.replace(/e?s$/, "")] : [typed];
+    const scores = forms.flatMap((form) => {
+      if (nameWords.some((word) => word.startsWith(form))) {
+        return [0];
+      }
+
+      if (otherWords.some((word) => word.startsWith(form))) {
+        return [1];
+      }
+
+      return form.length >= 3 && [...nameWords, ...otherWords].some((word) => word.includes(form)) ? [2] : [];
+    });
+
+    if (scores.length === 0) {
+      return null;
+    }
+
+    total += Math.min(...scores);
+  }
+
+  return total;
+}
 
 export function ObjectLibrary() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
+  const listId = useId();
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState("all");
-
-  // Keep filtering in the catalogue owner; the existing forms still own placement.
-  function matchesFilter(name: string, group: string): boolean {
-    return (category === "all" || category === group) && name.toLowerCase().includes(search.trim().toLowerCase());
-  }
-
-  const [projectileMenuOpen, setProjectileMenuOpen] = useState(false);
+  const [folded, setFolded] = useState<readonly Group[]>([]);
+  // The row Enter chooses; -1 when none is highlighted.
+  const [highlight, setHighlight] = useState(-1);
+  // Only one placement form is open at a time, and it takes the library's place.
+  const [openForm, setOpenForm] = useState<string | null>(null);
   // The Ball row shows the shape picked in its open form.
   const [ballShape, setBallShape] = useState<BallShape>(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
   const [projectileFormError, setProjectileFormError] = useState<string | null>(
     null,
   );
-  const [boxMenuOpen, setBoxMenuOpen] = useState(false);
   const [boxFormError, setBoxFormError] = useState<string | null>(null);
-  const [platformMenuOpen, setPlatformMenuOpen] = useState(false);
   const [platformFormError, setPlatformFormError] = useState<string | null>(
     null,
   );
-  const [rampMenuOpen, setRampMenuOpen] = useState(false);
   const [rampFormError, setRampFormError] = useState<string | null>(null);
-  const [targetMenuOpen, setTargetMenuOpen] = useState(false);
   const [targetFormError, setTargetFormError] = useState<string | null>(null);
+
+  // Groups in their usual order, or best match first while searching; the best match first inside each.
+  const typed = wordsOf(search);
+  const shown = GROUPS.map((group) => ({ group, rows: OBJECTS.filter((object) => object.group === group).flatMap((object) => { const score = matchScore(object, typed); return score === null ? [] : [{ object, score }]; }).sort((a, b) => a.score - b.score) }))
+    .filter(({ rows }) => rows.length > 0);
+
+  if (typed.length > 0) {
+    shown.sort((a, b) => (a.rows[0]?.score ?? 0) - (b.rows[0]?.score ?? 0));
+  }
+
+  // A folded group hides its rows, except while searching.
+  const isFolded = (group: Group) => typed.length === 0 && folded.includes(group);
+  const results = shown.flatMap(({ group, rows }) => isFolded(group) ? [] : rows.map(({ object }) => object));
+  const active = results[highlight];
+  const optionId = (object: LibraryObject) => `${listId}-${object.id}`;
+
+  useEffect(() => {
+    if (active !== undefined) {
+      document.getElementById(`${listId}-${active.id}`)?.scrollIntoView({ block: "nearest" });
+    }
+  }, [active, listId]);
+
+  function choose(object: LibraryObject): void {
+    if (object.tool !== undefined) {
+      setOpenForm(null);
+      labStore.getState().setActiveTool(object.tool);
+      return;
+    }
+
+    if (object.id === "projectile") {
+      setBallShape(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
+    }
+
+    setOpenForm((open) => open === object.id ? null : object.id);
+  }
 
   function restoreLibraryFocus(form: HTMLFormElement | null): void {
     if (form === null) {
@@ -58,13 +150,477 @@ export function ObjectLibrary() {
     });
   }
 
+  const forms: Record<string, ReactNode> = {
+    projectile: openForm === "projectile" && (
+      <form
+        className="placement-submenu"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          const form = new FormData(event.currentTarget);
+          const read = (name: string) =>
+            String(form.get(name) ?? "").trim();
+
+          const massText = read("mass");
+          const radiusText = read("radius");
+          const speedText = read("speed");
+          const angleText = read("angle");
+          const restitutionText = read("restitution");
+
+          if (
+            massText === "" ||
+            radiusText === "" ||
+            speedText === "" ||
+            angleText === "" ||
+            restitutionText === ""
+          ) {
+            setProjectileFormError("Every field is required.");
+            return;
+          }
+
+          const mass = Number(massText);
+          const radius = Number(radiusText);
+          const speed = Number(speedText);
+          const angle = Number(angleText);
+          const restitution = Number(restitutionText);
+
+          if (
+            !Number.isFinite(mass) ||
+            !Number.isFinite(radius) ||
+            !Number.isFinite(speed) ||
+            !Number.isFinite(angle) ||
+            !Number.isFinite(restitution)
+          ) {
+            setProjectileFormError("Every value must be a number.");
+            return;
+          }
+
+          if (mass <= 0 || radius <= 0 || speed < 0) {
+            setProjectileFormError(
+              "Mass and radius must be more than 0, and speed can't be negative.",
+            );
+            return;
+          }
+
+          if (restitution < 0 || restitution > 1) {
+            setProjectileFormError(
+              "Bounciness must be between 0 and 1.",
+            );
+            return;
+          }
+
+          const ballShape = read("shape");
+
+          if (!isBallShape(ballShape)) {
+            setProjectileFormError("Choose a ball shape.");
+            return;
+          }
+
+          labStore.getState().setActiveTool({
+            kind: "place",
+            entityKind: "projectile",
+            projectileProperties: {
+              massKilograms: mass,
+              radiusMeters: radius,
+              ballShape,
+              launchSpeedMetersPerSecond: speed,
+              launchAngleDegrees: angle,
+              restitution,
+              sticky: false,
+              bodyAngleDegrees: 0,
+              spinRadiansPerSecond: 0,
+              ...DEFAULT_FRICTION,
+            },
+          });
+
+          setProjectileFormError(null);
+          setOpenForm(null);
+        }}
+      >
+        <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
+        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
+        <label>
+          <span>Shape</span>
+          <Select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape} options={BALL_SHAPE_OPTIONS} onChange={(shape) => isBallShape(shape) && setBallShape(shape)} />
+        </label>
+        <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
+        <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
+        <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
+
+        {projectileFormError !== null && (
+          <p role="alert">{projectileFormError}</p>
+        )}
+
+        <div className="placement-submenu__actions">
+          <button
+            type="button"
+            onClick={() => {
+              setProjectileFormError(null);
+              setOpenForm(null);
+            }}
+          >
+            Cancel
+          </button>
+
+          <button type="submit">Place ball</button>
+        </div>
+      </form>
+    ),
+    box: openForm === "box" && (
+      <form
+        className="placement-submenu"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          const form = new FormData(event.currentTarget);
+          const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+
+          if (texts.some((text) => text === "")) {
+            setBoxFormError("Every field is required.");
+            return;
+          }
+
+          if (texts.some((text) => !Number.isFinite(Number(text)))) {
+            setBoxFormError("Every value must be a number.");
+            return;
+          }
+
+          const [mass = 0, width = 0, height = 0, bodyAngle = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
+
+          if (mass <= 0 || width <= 0 || height <= 0 || speed < 0) {
+            setBoxFormError("Mass, width and height must be more than 0, and speed can't be negative.");
+            return;
+          }
+
+          if (restitution < 0 || restitution > 1) {
+            setBoxFormError("Bounciness must be between 0 and 1.");
+            return;
+          }
+
+          labStore.getState().setActiveTool({
+            kind: "place",
+            entityKind: "box",
+            boxProperties: {
+              massKilograms: mass,
+              widthMeters: width,
+              heightMeters: height,
+              launchSpeedMetersPerSecond: speed,
+              launchAngleDegrees: angle,
+              restitution,
+              sticky: false,
+              bodyAngleDegrees: bodyAngle,
+              spinRadiansPerSecond: 0,
+              ...DEFAULT_FRICTION,
+            },
+          });
+
+          setBoxFormError(null);
+          setOpenForm(null);
+        }}
+      >
+        <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
+        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
+        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
+        <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
+        <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
+        <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
+
+        {boxFormError !== null && <p role="alert">{boxFormError}</p>}
+
+        <div className="placement-submenu__actions">
+          <button
+            type="button"
+            onClick={() => {
+              setBoxFormError(null);
+              setOpenForm(null);
+            }}
+          >
+            Cancel
+          </button>
+
+          <button type="submit">Place box</button>
+        </div>
+      </form>
+    ),
+    platform: openForm === "platform" && (
+      <form
+        className="placement-submenu"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          const form = new FormData(event.currentTarget);
+          const read = (name: string) =>
+            String(form.get(name) ?? "").trim();
+
+          const widthText = read("width");
+          const heightText = read("height");
+          const restitutionText = read("restitution");
+
+          if (
+            widthText === "" ||
+            heightText === "" ||
+            restitutionText === ""
+          ) {
+            setPlatformFormError("Every field is required.");
+            return;
+          }
+
+          const width = Number(widthText);
+          const height = Number(heightText);
+          const restitution = Number(restitutionText);
+
+          if (
+            !Number.isFinite(width) ||
+            !Number.isFinite(height) ||
+            !Number.isFinite(restitution)
+          ) {
+            setPlatformFormError("Every value must be a number.");
+            return;
+          }
+
+          if (width <= 0 || height <= 0) {
+            setPlatformFormError(
+              "Width and height must be more than 0.",
+            );
+            return;
+          }
+
+          if (restitution < 0 || restitution > 1) {
+            setPlatformFormError("Bounciness must be between 0 and 1.");
+            return;
+          }
+
+          labStore.getState().setActiveTool({
+            kind: "place",
+            entityKind: "platform",
+            platformProperties: {
+              widthMeters: width,
+              heightMeters: height,
+              restitution,
+            },
+          });
+
+          setPlatformFormError(null);
+          setOpenForm(null);
+        }}
+      >
+        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
+
+        {platformFormError !== null && (
+          <p role="alert">{platformFormError}</p>
+        )}
+
+        <div className="placement-submenu__actions">
+          <button
+            type="button"
+            onClick={() => {
+              setPlatformFormError(null);
+              setOpenForm(null);
+            }}
+          >
+            Cancel
+          </button>
+
+          <button type="submit">Place platform</button>
+        </div>
+      </form>
+    ),
+    ramp: openForm === "ramp" && (
+      <form
+        className="placement-submenu"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          const form = new FormData(event.currentTarget);
+          const read = (name: string) =>
+            String(form.get(name) ?? "").trim();
+
+          const widthText = read("width");
+          const heightText = read("height");
+          const angleText = read("angle");
+          const restitutionText = read("restitution");
+
+          if (
+            widthText === "" ||
+            heightText === "" ||
+            angleText === "" ||
+            restitutionText === ""
+          ) {
+            setRampFormError("Every field is required.");
+            return;
+          }
+
+          const width = Number(widthText);
+          const height = Number(heightText);
+          const angle = Number(angleText);
+          const restitution = Number(restitutionText);
+
+          if (
+            !Number.isFinite(width) ||
+            !Number.isFinite(height) ||
+            !Number.isFinite(angle) ||
+            !Number.isFinite(restitution)
+          ) {
+            setRampFormError("Every value must be a number.");
+            return;
+          }
+
+          if (width <= 0 || height <= 0) {
+            setRampFormError(
+              "Width and height must be more than 0.",
+            );
+            return;
+          }
+
+          if (restitution < 0 || restitution > 1) {
+            setRampFormError("Bounciness must be between 0 and 1.");
+            return;
+          }
+
+          labStore.getState().setActiveTool({
+            kind: "place",
+            entityKind: "ramp",
+            rampProperties: {
+              widthMeters: width,
+              heightMeters: height,
+              angleDegrees: angle,
+              restitution,
+              ...DEFAULT_FRICTION,
+            },
+          });
+
+          setRampFormError(null);
+          setOpenForm(null);
+        }}
+      >
+        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Surface angle (°)" name="angle" defaultValue={DEFAULT_RAMP_PROPERTIES.angleDegrees} />
+        <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
+
+        {rampFormError !== null && <p role="alert">{rampFormError}</p>}
+
+        <div className="placement-submenu__actions">
+          <button
+            type="button"
+            onClick={() => {
+              setRampFormError(null);
+              setOpenForm(null);
+            }}
+          >
+            Cancel
+          </button>
+
+          <button type="submit">Place ramp</button>
+        </div>
+      </form>
+    ),
+    target: openForm === "target" && (
+      <form
+        className="placement-submenu"
+        onSubmit={(event) => {
+          event.preventDefault();
+
+          const form = new FormData(event.currentTarget);
+          const radiusText = String(form.get("radius") ?? "").trim();
+
+          if (radiusText === "") {
+            setTargetFormError("Radius is required.");
+            return;
+          }
+
+          const radius = Number(radiusText);
+
+          if (!Number.isFinite(radius)) {
+            setTargetFormError("Radius must be a number.");
+            return;
+          }
+
+          if (radius <= 0) {
+            setTargetFormError("Radius must be more than 0.");
+            return;
+          }
+
+          labStore.getState().setActiveTool({
+            kind: "place",
+            entityKind: "target",
+            targetProperties: {
+              radiusMeters: radius,
+            },
+          });
+
+          setTargetFormError(null);
+          setOpenForm(null);
+        }}
+      >
+        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
+
+        {targetFormError !== null && (
+          <p role="alert">{targetFormError}</p>
+        )}
+
+        <div className="placement-submenu__actions">
+          <button
+            type="button"
+            onClick={() => {
+              setTargetFormError(null);
+              setOpenForm(null);
+            }}
+          >
+            Cancel
+          </button>
+
+          <button type="submit">Place target</button>
+        </div>
+      </form>
+    ),
+  };
+
   return (
     <>
       <h2>Object library</h2>
-      <label className="catalog-search"><Search size={14} /><span className="visually-hidden">Search object library</span><input type="search" placeholder="Search objects…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} /></label>
-      <label className="catalog-category"><span>Category</span><select aria-label="Object category" value={category} onChange={(event) => setCategory(event.currentTarget.value)}><option value="all">All objects</option><option value="bodies">Bodies</option><option value="surfaces">Surfaces</option><option value="sensors">Sensors</option><option value="connectors">Connectors</option></select></label>
+      <label className="catalog-search">
+        <Search size={14} />
+        <span className="visually-hidden">Search object library</span>
+        <input
+          type="search"
+          role="combobox"
+          aria-expanded={results.length > 0}
+          aria-controls={listId}
+          aria-autocomplete="list"
+          aria-activedescendant={active === undefined ? undefined : optionId(active)}
+          placeholder="Search objects…"
+          value={search}
+          onChange={(event) => {
+            setSearch(event.currentTarget.value);
+            setHighlight(wordsOf(event.currentTarget.value).length > 0 ? 0 : -1);
+          }}
+          onKeyDown={(event) => {
+            if ((event.key === "ArrowDown" || event.key === "ArrowUp") && results.length > 0) {
+              event.preventDefault();
+              const step = event.key === "ArrowDown" ? 1 : -1;
+              setHighlight((current) => current < 0 ? (step === 1 ? 0 : results.length - 1) : (current + step + results.length) % results.length);
+            } else if (event.key === "Enter" && active !== undefined) {
+              event.preventDefault();
+              choose(active);
+            } else if (event.key === "Escape" && search !== "") {
+              event.preventDefault();
+              event.stopPropagation();
+              setSearch("");
+              setHighlight(-1);
+            }
+          }}
+        />
+      </label>
+      <p className="catalog-empty" role="status">{shown.length === 0 ? <>Nothing called <q>{search.trim()}</q></> : null}</p>
       <ul
         className="tools"
+        id={listId}
+        role={openForm === null ? "listbox" : undefined}
+        aria-label="Objects"
         onClick={(event) => {
           if (event.target instanceof Element) {
             restoreLibraryFocus(event.target.closest("form"));
@@ -89,692 +645,40 @@ export function ObjectLibrary() {
           }
         }}
       >
-        <li hidden={!matchesFilter("Ball projectile moving mass velocity collision", "bodies")}>
-          <Tooltip text="A ball with mass and initial velocity.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-expanded={projectileMenuOpen}
-                aria-pressed={
-                  activeTool.kind === "place" &&
-                  activeTool.entityKind === "projectile"
-                }
-                onClick={() => {
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setBallShape(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
-                  setProjectileMenuOpen((open) => !open);
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind={projectileMenuOpen ? ballShape : DEFAULT_PROJECTILE_PROPERTIES.ballShape} />
-                <strong>Ball</strong>
+        {shown.map(({ group, rows }) => (
+          <Fragment key={group}>
+            <li className="catalog-group" role="presentation">
+              <button type="button" aria-expanded={!isFolded(group)} onClick={() => { setFolded((current) => current.includes(group) ? current.filter((other) => other !== group) : [...current, group]); setHighlight(-1); }}>
+                <ChevronDown size={14} aria-hidden="true" />
+                {GROUP_NAMES[group]}
               </button>
-            )}
-          </Tooltip>
-
-          {projectileMenuOpen && (
-            <form
-              className="placement-submenu"
-              onSubmit={(event) => {
-                event.preventDefault();
-
-                const form = new FormData(event.currentTarget);
-                const read = (name: string) =>
-                  String(form.get(name) ?? "").trim();
-
-                const massText = read("mass");
-                const radiusText = read("radius");
-                const speedText = read("speed");
-                const angleText = read("angle");
-                const restitutionText = read("restitution");
-
-                if (
-                  massText === "" ||
-                  radiusText === "" ||
-                  speedText === "" ||
-                  angleText === "" ||
-                  restitutionText === ""
-                ) {
-                  setProjectileFormError("Every field is required.");
-                  return;
-                }
-
-                const mass = Number(massText);
-                const radius = Number(radiusText);
-                const speed = Number(speedText);
-                const angle = Number(angleText);
-                const restitution = Number(restitutionText);
-
-                if (
-                  !Number.isFinite(mass) ||
-                  !Number.isFinite(radius) ||
-                  !Number.isFinite(speed) ||
-                  !Number.isFinite(angle) ||
-                  !Number.isFinite(restitution)
-                ) {
-                  setProjectileFormError("Every value must be a number.");
-                  return;
-                }
-
-                if (mass <= 0 || radius <= 0 || speed < 0) {
-                  setProjectileFormError(
-                    "Mass and radius must be more than 0, and speed can't be negative.",
-                  );
-                  return;
-                }
-
-                if (restitution < 0 || restitution > 1) {
-                  setProjectileFormError(
-                    "Bounciness must be between 0 and 1.",
-                  );
-                  return;
-                }
-
-                const ballShape = read("shape");
-
-                if (!isBallShape(ballShape)) {
-                  setProjectileFormError("Choose a ball shape.");
-                  return;
-                }
-
-                labStore.getState().setActiveTool({
-                  kind: "place",
-                  entityKind: "projectile",
-                  projectileProperties: {
-                    massKilograms: mass,
-                    radiusMeters: radius,
-                    ballShape,
-                    launchSpeedMetersPerSecond: speed,
-                    launchAngleDegrees: angle,
-                    restitution,
-                    sticky: false,
-                    bodyAngleDegrees: 0,
-                    spinRadiansPerSecond: 0,
-                    ...DEFAULT_FRICTION,
-                  },
-                });
-
-                setProjectileFormError(null);
-                setProjectileMenuOpen(false);
-              }}
-            >
-              <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
-              <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
-              <label>
-                <span>Shape</span>
-                <select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape} onChange={(event) => isBallShape(event.currentTarget.value) && setBallShape(event.currentTarget.value)}>
-                  {Object.entries(BALL_SHAPE_NAMES).map(([shape, name]) => <option key={shape} value={shape}>{name}</option>)}
-                </select>
-              </label>
-              <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
-              <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.launchAngleDegrees} />
-              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.restitution} rule="unitInterval" />
-
-              {projectileFormError !== null && (
-                <p role="alert">{projectileFormError}</p>
-              )}
-
-              <div className="placement-submenu__actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setProjectileFormError(null);
-                    setProjectileMenuOpen(false);
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit">Place ball</button>
-              </div>
-            </form>
-          )}
-        </li>
-        <li hidden={!matchesFilter("Moving box block mass velocity collision", "bodies")}>
-          <Tooltip text="A moving box with mass and initial velocity.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-expanded={boxMenuOpen}
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "box"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  setBoxMenuOpen((open) => !open);
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="box" />
-                <strong>Box</strong>
-              </button>
-            )}
-          </Tooltip>
-
-          {boxMenuOpen && (
-            <form
-              className="placement-submenu"
-              onSubmit={(event) => {
-                event.preventDefault();
-
-                const form = new FormData(event.currentTarget);
-                const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
-
-                if (texts.some((text) => text === "")) {
-                  setBoxFormError("Every field is required.");
-                  return;
-                }
-
-                if (texts.some((text) => !Number.isFinite(Number(text)))) {
-                  setBoxFormError("Every value must be a number.");
-                  return;
-                }
-
-                const [mass = 0, width = 0, height = 0, bodyAngle = 0, speed = 0, angle = 0, restitution = 0] = texts.map(Number);
-
-                if (mass <= 0 || width <= 0 || height <= 0 || speed < 0) {
-                  setBoxFormError("Mass, width and height must be more than 0, and speed can't be negative.");
-                  return;
-                }
-
-                if (restitution < 0 || restitution > 1) {
-                  setBoxFormError("Bounciness must be between 0 and 1.");
-                  return;
-                }
-
-                labStore.getState().setActiveTool({
-                  kind: "place",
-                  entityKind: "box",
-                  boxProperties: {
-                    massKilograms: mass,
-                    widthMeters: width,
-                    heightMeters: height,
-                    launchSpeedMetersPerSecond: speed,
-                    launchAngleDegrees: angle,
-                    restitution,
-                    sticky: false,
-                    bodyAngleDegrees: bodyAngle,
-                    spinRadiansPerSecond: 0,
-                    ...DEFAULT_FRICTION,
-                  },
-                });
-
-                setBoxFormError(null);
-                setBoxMenuOpen(false);
-              }}
-            >
-              <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
-              <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
-              <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
-              <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
-              <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
-              <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
-              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.restitution} rule="unitInterval" />
-
-              {boxFormError !== null && <p role="alert">{boxFormError}</p>}
-
-              <div className="placement-submenu__actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setBoxFormError(null);
-                    setBoxMenuOpen(false);
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit">Place box</button>
-              </div>
-            </form>
-          )}
-        </li>
-        <li hidden={!matchesFilter("Wall / platform fixed rectangle collision surface", "surfaces")}>
-          <Tooltip text="A fixed rectangular collision surface.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-expanded={platformMenuOpen}
-                aria-pressed={
-                  activeTool.kind === "place" &&
-                  activeTool.entityKind === "platform"
-                }
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen((open) => !open);
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="platform" />
-                <strong>Wall / platform</strong>
-              </button>
-            )}
-          </Tooltip>
-
-          {platformMenuOpen && (
-            <form
-              className="placement-submenu"
-              onSubmit={(event) => {
-                event.preventDefault();
-
-                const form = new FormData(event.currentTarget);
-                const read = (name: string) =>
-                  String(form.get(name) ?? "").trim();
-
-                const widthText = read("width");
-                const heightText = read("height");
-                const restitutionText = read("restitution");
-
-                if (
-                  widthText === "" ||
-                  heightText === "" ||
-                  restitutionText === ""
-                ) {
-                  setPlatformFormError("Every field is required.");
-                  return;
-                }
-
-                const width = Number(widthText);
-                const height = Number(heightText);
-                const restitution = Number(restitutionText);
-
-                if (
-                  !Number.isFinite(width) ||
-                  !Number.isFinite(height) ||
-                  !Number.isFinite(restitution)
-                ) {
-                  setPlatformFormError("Every value must be a number.");
-                  return;
-                }
-
-                if (width <= 0 || height <= 0) {
-                  setPlatformFormError(
-                    "Width and height must be more than 0.",
-                  );
-                  return;
-                }
-
-                if (restitution < 0 || restitution > 1) {
-                  setPlatformFormError("Bounciness must be between 0 and 1.");
-                  return;
-                }
-
-                labStore.getState().setActiveTool({
-                  kind: "place",
-                  entityKind: "platform",
-                  platformProperties: {
-                    widthMeters: width,
-                    heightMeters: height,
-                    restitution,
-                  },
-                });
-
-                setPlatformFormError(null);
-                setPlatformMenuOpen(false);
-              }}
-            >
-              <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
-              <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
-              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
-
-              {platformFormError !== null && (
-                <p role="alert">{platformFormError}</p>
-              )}
-
-              <div className="placement-submenu__actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlatformFormError(null);
-                    setPlatformMenuOpen(false);
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit">Place platform</button>
-              </div>
-            </form>
-          )}
-        </li>
-        <li hidden={!matchesFilter("Ramp inclined plane surface", "surfaces")}>
-          <Tooltip text="A fixed platform placed at an angle.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-expanded={rampMenuOpen}
-                aria-pressed={
-                  activeTool.kind === "place" && activeTool.entityKind === "ramp"
-                }
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setRampMenuOpen((open) => !open);
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="ramp" />
-                <strong>Ramp</strong>
-              </button>
-            )}
-          </Tooltip>
-
-          {rampMenuOpen && (
-            <form
-              className="placement-submenu"
-              onSubmit={(event) => {
-                event.preventDefault();
-
-                const form = new FormData(event.currentTarget);
-                const read = (name: string) =>
-                  String(form.get(name) ?? "").trim();
-
-                const widthText = read("width");
-                const heightText = read("height");
-                const angleText = read("angle");
-                const restitutionText = read("restitution");
-
-                if (
-                  widthText === "" ||
-                  heightText === "" ||
-                  angleText === "" ||
-                  restitutionText === ""
-                ) {
-                  setRampFormError("Every field is required.");
-                  return;
-                }
-
-                const width = Number(widthText);
-                const height = Number(heightText);
-                const angle = Number(angleText);
-                const restitution = Number(restitutionText);
-
-                if (
-                  !Number.isFinite(width) ||
-                  !Number.isFinite(height) ||
-                  !Number.isFinite(angle) ||
-                  !Number.isFinite(restitution)
-                ) {
-                  setRampFormError("Every value must be a number.");
-                  return;
-                }
-
-                if (width <= 0 || height <= 0) {
-                  setRampFormError(
-                    "Width and height must be more than 0.",
-                  );
-                  return;
-                }
-
-                if (restitution < 0 || restitution > 1) {
-                  setRampFormError("Bounciness must be between 0 and 1.");
-                  return;
-                }
-
-                labStore.getState().setActiveTool({
-                  kind: "place",
-                  entityKind: "ramp",
-                  rampProperties: {
-                    widthMeters: width,
-                    heightMeters: height,
-                    angleDegrees: angle,
-                    restitution,
-                    ...DEFAULT_FRICTION,
-                  },
-                });
-
-                setRampFormError(null);
-                setRampMenuOpen(false);
-              }}
-            >
-              <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
-              <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
-              <NumberField label="Surface angle (°)" name="angle" defaultValue={DEFAULT_RAMP_PROPERTIES.angleDegrees} />
-              <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
-
-              {rampFormError !== null && <p role="alert">{rampFormError}</p>}
-
-              <div className="placement-submenu__actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setRampFormError(null);
-                    setRampMenuOpen(false);
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit">Place ramp</button>
-              </div>
-            </form>
-          )}
-        </li>
-
-        <li hidden={!matchesFilter("Target zone sensor", "sensors")}>
-          <Tooltip text="A pass-through circular sensor that detects entry.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-expanded={targetMenuOpen}
-                aria-pressed={
-                  activeTool.kind === "place" && activeTool.entityKind === "target"
-                }
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setTargetMenuOpen((open) => !open);
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="target" />
-                <strong>Target zone</strong>
-              </button>
-            )}
-          </Tooltip>
-
-          {targetMenuOpen && (
-            <form
-              className="placement-submenu"
-              onSubmit={(event) => {
-                event.preventDefault();
-
-                const form = new FormData(event.currentTarget);
-                const radiusText = String(form.get("radius") ?? "").trim();
-
-                if (radiusText === "") {
-                  setTargetFormError("Radius is required.");
-                  return;
-                }
-
-                const radius = Number(radiusText);
-
-                if (!Number.isFinite(radius)) {
-                  setTargetFormError("Radius must be a number.");
-                  return;
-                }
-
-                if (radius <= 0) {
-                  setTargetFormError("Radius must be more than 0.");
-                  return;
-                }
-
-                labStore.getState().setActiveTool({
-                  kind: "place",
-                  entityKind: "target",
-                  targetProperties: {
-                    radiusMeters: radius,
-                  },
-                });
-
-                setTargetFormError(null);
-                setTargetMenuOpen(false);
-              }}
-            >
-              <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
-
-              {targetFormError !== null && (
-                <p role="alert">{targetFormError}</p>
-              )}
-
-              <div className="placement-submenu__actions">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setTargetFormError(null);
-                    setTargetMenuOpen(false);
-                  }}
-                >
-                  Cancel
-                </button>
-
-                <button type="submit">Place target</button>
-              </div>
-            </form>
-          )}
-        </li>
-        <li hidden={!matchesFilter("Pin hinge pivot joint rotate", "connectors")}>
-          <Tooltip text="Click a ball or box: that point stays fixed, the body can still turn.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pin"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  labStore.getState().setActiveTool({ kind: "place", entityKind: "pin" });
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="pin" />
-                <strong>Pin</strong>
-              </button>
-            )}
-          </Tooltip>
-        </li>
-        <li hidden={!matchesFilter("Rope string cord tension joint", "connectors")}>
-          <Tooltip text="Click two bodies to tie their centres; click a pulley between them to run it over the pulley.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rope"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  labStore.getState().setActiveTool({ kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null });
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="rope" />
-                <strong>Rope</strong>
-              </button>
-            )}
-          </Tooltip>
-        </li>
-        <li hidden={!matchesFilter("Spring elastic oscillation stiffness joint", "connectors")}>
-          <Tooltip text="Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "spring"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  labStore.getState().setActiveTool({ kind: "place", entityKind: "spring", firstBodyId: null });
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="spring" />
-                <strong>Spring</strong>
-              </button>
-            )}
-          </Tooltip>
-        </li>
-        <li hidden={!matchesFilter("Rod bar stick pendulum joint", "connectors")}>
-          <Tooltip text="Click two bodies to hold their centres at a fixed distance. It pulls and pushes.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "rod"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  labStore.getState().setActiveTool({ kind: "place", entityKind: "rod", firstBodyId: null });
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="rod" />
-                <strong>Rod</strong>
-              </button>
-            )}
-          </Tooltip>
-        </li>
-        <li hidden={!matchesFilter("Pulley wheel rope tension inertia", "connectors")}>
-          <Tooltip text="A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.">
-            {(tip) => (
-              <button
-                className="object-tool-button"
-                type="button"
-                aria-pressed={activeTool.kind === "place" && activeTool.entityKind === "pulley"}
-                onClick={() => {
-                  setProjectileMenuOpen(false);
-                  setBoxMenuOpen(false);
-                  setPlatformMenuOpen(false);
-                  setRampMenuOpen(false);
-                  setTargetMenuOpen(false);
-                  labStore.getState().setActiveTool({ kind: "place", entityKind: "pulley" });
-                }}
-                aria-describedby={tip.describedBy}
-                {...tip.anchor}
-              >
-                <ObjectIcon kind="pulley" />
-                <strong>Pulley</strong>
-              </button>
-            )}
-          </Tooltip>
-        </li>
-        <li className="catalog-empty" role="status">No matching objects.</li>
+            </li>
+            {!isFolded(group) && rows.map(({ object }) => (
+              <li key={object.id} role="presentation">
+                <Tooltip text={object.tip}>
+                  {(tip) => (
+                    <button
+                      className="object-tool-button"
+                      id={optionId(object)}
+                      type="button"
+                      {...(openForm === null
+                        ? { role: "option", "aria-selected": active === object, "aria-checked": activeTool.kind === "place" && activeTool.entityKind === object.id }
+                        : { "aria-expanded": openForm === object.id, "aria-pressed": activeTool.kind === "place" && activeTool.entityKind === object.id })}
+                      onClick={() => choose(object)}
+                      aria-describedby={tip.describedBy}
+                      {...tip.anchor}
+                    >
+                      <ObjectIcon kind={object.id === "projectile" && openForm === "projectile" ? ballShape : object.icon} />
+                      <strong>{object.name}</strong>
+                    </button>
+                  )}
+                </Tooltip>
+
+                {forms[object.id]}
+              </li>
+            ))}
+          </Fragment>
+        ))}
       </ul>
     </>
   );

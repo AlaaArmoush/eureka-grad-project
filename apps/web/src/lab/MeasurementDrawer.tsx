@@ -171,7 +171,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
           aria-expanded={open}
           aria-controls="measurement-panel"
           aria-label={open ? "Hide measurements" : "Show measurements"}
-          title={open ? "Hide measurements" : "Show measurements"}
+          data-tip={open ? "Hide measurements" : "Show measurements"}
           onClick={() => {
             setClosing(open);
             setPreferences((current) => ({ ...current, open: !current.open }));

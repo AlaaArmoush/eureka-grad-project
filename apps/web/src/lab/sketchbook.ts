@@ -8,7 +8,7 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
     text,
     eventMode: "none",
     style: {
-      fontFamily: "Kalam, cursive",
+      fontFamily: ['Kalam', '"Eureka Plex Sans"', "sans-serif"],
       fontSize: size,
       fill: color,
       stroke: { color: sceneColors.paper, width: 3 },

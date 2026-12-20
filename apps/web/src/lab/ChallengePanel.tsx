@@ -67,7 +67,7 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
     <aside className="scene-inspector challenge-panel" aria-label="Challenge">
       <header className="panel-heading">
         <h2>{definition.title}</h2>
-        <button className="tool-btn" type="button" aria-label="Leave the challenge" title="Leave the challenge" onClick={onExit}><X size={14} /></button>
+        <button className="tool-btn" type="button" aria-label="Leave the challenge" data-tip="Leave the challenge" onClick={onExit}><X size={14} /></button>
       </header>
       <div className="challenge-body">
         <p className="challenge-level">{LEVEL_LABEL[definition.level]} · {TOPIC_LABEL[definition.topic]}</p>

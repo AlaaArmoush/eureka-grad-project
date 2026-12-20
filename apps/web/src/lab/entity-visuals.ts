@@ -12,7 +12,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
   const selection = new Graphics({ eventMode: "none" });
-  // Only this layer turns with a ball or pulley; its shading stays put.
+  // Only this layer turns with a ball or pulley; its light stays put.
   const spin = new Graphics({ eventMode: "none" });
   const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "solidDisk";
   const isGround = entity.id.toLowerCase().includes("ground");

@@ -25,7 +25,6 @@ import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
-import { objectFills } from "./object-style.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -851,7 +850,10 @@ export function mountLabRenderer(
   function redrawJoints(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
     jointGraphic.clear();
 
-    for (const joint of shownScene().joints ?? []) {
+    const joints = shownScene().joints ?? [];
+
+    // Pins go on top of what they hold.
+    for (const joint of [...joints.filter(({ kind }) => kind !== "pin"), ...joints.filter(({ kind }) => kind === "pin")]) {
       if (joint.kind === "rope") {
         const bodyA = renderItems.get(joint.bodyAId);
         const bodyB = renderItems.get(joint.bodyBId);
@@ -872,7 +874,7 @@ export function mountLabRenderer(
         // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
         const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
         // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
-        strokeRope(jointGraphic, (pen) => pen.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y));
+        jointGraphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
         continue;
       }
 
@@ -911,26 +913,17 @@ export function mountLabRenderer(
     }
   }
 
-  // A rope is hemp inside an ink outline. Pixi starts a new path after each stroke, so the path is traced once per stroke.
-  function strokeRope(graphic: Graphics, trace: (pen: Graphics) => Graphics): void {
-    trace(graphic).stroke({ color: sceneColors.ink, width: 4.6, cap: "round", join: "round" });
-    trace(graphic).stroke({ color: objectFills.rope, width: 2.6, cap: "round", join: "round" });
-  }
-
-  // A spring is an ink zigzag over a wash of its own colour laid a little off the line.
   function strokeSpring(graphic: Graphics, a: Vector2, b: Vector2): void {
-    const points = springZigzag(a, b, 8);
-    graphic.poly(points.map((point) => ({ x: point.x - 1.2, y: point.y + 1.3 })), false).stroke({ color: objectFills.spring, width: 5, alpha: 0.6, cap: "round", join: "round" });
-    graphic.poly(points, false).stroke({ color: sceneColors.ink, width: 1.8, cap: "round", join: "round" });
+    graphic.poly(springZigzag(a, b, 8), false).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
   }
 
-  // A rod is a washed bar in an ink outline, with a hole at each end.
+  // A wooden bar with a pivot hole at each end.
   function strokeRod(graphic: Graphics, a: Vector2, b: Vector2): void {
-    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 9, cap: "round" });
-    graphic.moveTo(a.x - 0.8, a.y + 0.8).lineTo(b.x - 0.8, b.y + 0.8).stroke({ color: objectFills.rod, width: 6, cap: "round" });
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: 0x7a5530, width: 9, cap: "round" });
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: 0xd9ad72, width: 6.6, cap: "round" });
 
     for (const end of [a, b]) {
-      graphic.circle(end.x, end.y, 2).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1.1 });
+      graphic.circle(end.x, end.y, 1.8).fill({ color: 0x7a5530 });
     }
   }
 
@@ -955,15 +948,14 @@ export function mountLabRenderer(
     const centre = worldToScreen(pulleyItem.positionMeters, viewport);
     const tangentA = worldToScreen(path.tangentA, viewport);
     // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
-    strokeRope(graphic, (pen) => pen.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
+    graphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
       .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, wrap === "counterclockwise")
-      .lineTo(b.x, b.y));
+      .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
   }
 
   function drawPinRing(graphic: Graphics, pivot: Vector2): void {
-    graphic.circle(pivot.x, pivot.y, 6.2).fill({ color: objectFills.pin, alpha: 0.85 }).stroke({ color: sceneColors.ink, width: 1.5 });
-    graphic.circle(pivot.x, pivot.y, 3.1).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1 });
-    graphic.circle(pivot.x, pivot.y, 1.2).fill({ color: sceneColors.ink });
+    graphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
+    graphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
   }
 
   // A protractor at the fixed end of the selected pendulum (or of its rod), 0° where it hangs at rest. It follows a drag,
@@ -1274,8 +1266,7 @@ export function mountLabRenderer(
     }
 
     const a = worldToScreen(bodyA.positionMeters, viewport);
-    const pointer = previewPointerPixels;
-    strokeRope(ropePreview, (pen) => pen.moveTo(a.x, a.y).lineTo(pointer.x, pointer.y));
+    ropePreview.moveTo(a.x, a.y).lineTo(previewPointerPixels.x, previewPointerPixels.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
   }
 
   // The next step of a pin, rope, spring or rod, beside the pointer (at the centre of the view when there is none, as for the keyboard).
@@ -1949,7 +1940,8 @@ export function mountLabRenderer(
   const initialize = async (): Promise<void> => {
     // The local handwriting font must be ready before Pixi measures captions.
     try {
-      await document.fonts.load('17px "Kalam"');
+      // Plex draws the few symbols the handwriting lacks, such as θ.
+      await Promise.all([document.fonts.load('17px "Kalam"'), document.fonts.load('17px "Eureka Plex Sans"', "θ")]);
     } catch {
       // Retain a usable canvas if the local font fails to load.
     }
