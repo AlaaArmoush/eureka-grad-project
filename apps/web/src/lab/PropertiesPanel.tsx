@@ -208,7 +208,7 @@ export function PropertiesPanel(props: {
     }
 
     const next = event.relatedTarget;
-    refocusNameRef.current = next instanceof HTMLInputElement && event.currentTarget.contains(next) ? next.name : null;
+    refocusNameRef.current = (next instanceof HTMLInputElement || next instanceof HTMLSelectElement) && event.currentTarget.contains(next) ? next.name : null;
     event.currentTarget.requestSubmit();
   }
 
@@ -273,7 +273,7 @@ export function PropertiesPanel(props: {
 
         // Accepted edits replace the form with the next scene revision.
         queueMicrotask(() => {
-          panelRef.current?.querySelector<HTMLInputElement>(`input[name="${CSS.escape(name)}"]`)?.focus();
+          panelRef.current?.querySelector<HTMLElement>(`[name="${CSS.escape(name)}"]`)?.focus();
         });
       }}
     >

@@ -6,6 +6,9 @@ import { labStore } from "./store.js";
 // Half the guide bubble's widest size, used to keep it inside the window.
 const GUIDE_HALF_WIDTH_PIXELS = 110;
 
+// An accepted edit replaces its form, so the new field takes the focus its predecessor had.
+let fieldToFocusNext: string | null = null;
+
 export function NumberField(props: {
   label: string;
   name: string;
@@ -48,6 +51,30 @@ export function NumberField(props: {
 
     return () => cancelAnimationFrame(frame);
   }, [guide]);
+
+  useEffect(() => {
+    if (fieldToFocusNext === props.name) {
+      fieldToFocusNext = null;
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+  }, [props.name]);
+
+  // Inspector forms have no submit button and save as soon as an edit is done; forms with one (placing an object, the environment) wait for it.
+  function hasSubmitButton(input: HTMLInputElement): boolean {
+    return input.form?.querySelector('button[type="submit"]') != null;
+  }
+
+  function saveForm(input: HTMLInputElement): void {
+    fieldToFocusNext = document.activeElement === input ? props.name : null;
+    // A save that is rejected keeps this field; an accepted one replaces it before the next task.
+    window.setTimeout(() => { fieldToFocusNext = null; }, 0);
+    input.form?.requestSubmit();
+  }
+
+  function isDirty(form: HTMLFormElement): boolean {
+    return Array.from(form.elements).some((element) => element instanceof HTMLInputElement && element.type === "text" && element.value !== element.defaultValue);
+  }
 
   // The bubble shows once, then removes itself when its fade-out ends.
   function endGuide(): void {
@@ -112,6 +139,29 @@ export function NumberField(props: {
       aria-invalid={error !== null}
       aria-describedby={describedBy === "" ? undefined : describedBy}
       onKeyDown={(event) => {
+        const input = event.currentTarget;
+
+        if (event.key === "Enter" && input.form !== null && !event.nativeEvent.isComposing) {
+          if (hasSubmitButton(input)) {
+            // The browser submits; the field is still found again afterwards.
+            fieldToFocusNext = props.name;
+            window.setTimeout(() => { fieldToFocusNext = null; }, 0);
+            return;
+          }
+
+          event.preventDefault();
+
+          if (isDirty(input.form)) {
+            saveForm(input);
+          }
+
+          if (input.isConnected) {
+            input.select();
+          }
+
+          return;
+        }
+
         // Escape undoes an unsaved change; on an unchanged field it is left for the panel or menu around it.
         if (event.key === "Escape" && (props.compact || event.currentTarget.value !== event.currentTarget.defaultValue)) {
           event.preventDefault();
