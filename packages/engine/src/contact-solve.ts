@@ -339,7 +339,8 @@ export function contactsBetween(
   if (first.shape.kind === "box" && second.shape.kind === "box") {
     const firstBox: BoxState = { pose: first.pose, shape: first.shape };
     const secondBox: BoxState = { pose: second.pose, shape: second.shape };
-    const contact = boxBoxContact(firstBox, secondBox);
+    const velocityOf = (body: MutableBodyState) => (body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : { x: 0, y: 0 });
+    const contact = boxBoxContact(firstBox, secondBox, { x: velocityOf(second).x - velocityOf(first).x, y: velocityOf(second).y - velocityOf(first).y });
     if (contact === undefined) {
       return [];
     }
