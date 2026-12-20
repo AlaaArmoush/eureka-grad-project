@@ -376,8 +376,16 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-editor-inline > [role="alert"] { margin-top: 10px; }
 /* The unit sits inside the right end of the field; the padding leaves room for its characters. */
 .number-field-box { position: relative; display: block; min-width: 0; }
-.property-editor-inline label .number-field-box input { padding-right: calc(var(--unit-chars, 1) * 7px + 14px); }
+.property-editor-inline label .number-field-box.has-unit input { padding-right: calc(var(--unit-chars, 1) * 7px + 14px); }
 .number-field-unit { position: absolute; top: 50%; right: 8px; translate: 0 -50%; color: var(--text-3); font-size: 12px; pointer-events: none; }
+.number-field-inline .number-field-box { width: 112px; }
+/* Step arrows show over the right end of an enabled field on hover or focus, in place of its unit. */
+.number-field-steps { position: absolute; top: 2px; right: 2px; bottom: 2px; display: none; width: 16px; flex-direction: column; }
+.number-field-box:has(input:enabled):is(:hover, :focus-within) .number-field-steps { display: flex; }
+.number-field-box:has(input:enabled):is(:hover, :focus-within) .number-field-unit, .coordinate-editor:is(:hover, :focus-within) .coordinate-unit { visibility: hidden; }
+.property-editor-inline label .number-field-box:not(.has-unit):is(:hover, :focus-within) input { padding-right: 22px; }
+.number-field-steps > span { display: grid; flex: 1; place-items: center; border-radius: 3px; color: var(--text-3); cursor: pointer; }
+.number-field-steps > span:hover { background: var(--line); color: var(--text); }
 .placement-submenu__actions, .property-editor-inline__actions { display: flex; gap: 8px; margin-top: 4px; }
 .placement-submenu__actions button, .property-editor-inline__actions button { display: inline-flex; flex: 1; align-items: center; justify-content: center; height: var(--h-md); padding: 0 12px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 13px; font-weight: 500; box-shadow: var(--shadow-1); }
 .placement-submenu__actions button:hover:enabled, .property-editor-inline__actions button:hover:enabled { border-color: var(--line-3); }

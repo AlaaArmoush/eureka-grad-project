@@ -516,8 +516,8 @@ export function PropertiesPanel(props: {
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
-            <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
-            <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+            <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedMoving.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+            <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedMoving.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
             <label className="property-check">
               <input type="checkbox" name="edit-sticky" defaultChecked={selectedMoving.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
               <span className="property-check-inline"><strong>Sticky</strong><small>Joins whatever it hits.</small></span>
@@ -658,8 +658,8 @@ export function PropertiesPanel(props: {
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Surface</legend>
               <NumberField label="Bounciness e (0–1)" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
-              <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" />
-              <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" />
+              <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+              <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
             </fieldset>
 
             {staticBodyEditError !== null && (

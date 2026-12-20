@@ -2,6 +2,7 @@ import { useState } from "react";
 import { Lock, Play, RotateCcw, X } from "lucide-react";
 import type { ChallengeDefinition, ChallengeSample, ChallengeStatus, CriterionResult } from "@eureka/contracts";
 import { TOPIC_LABEL, valueKey } from "./challenge-player.js";
+import { steppedText } from "./number-steps.js";
 import type { ChallengeSession } from "./useChallengeSession.js";
 
 const LEVEL_LABEL = { guided: "Guided", independent: "Independent", application: "Application" } as const;
@@ -50,9 +51,7 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
   const hints = definition.hints.slice(0, session.hintsShown);
 
   // Accept the typed value into the scene, or keep the last accepted value and say why not.
-  function commit(key: string): void {
-    const draft = drafts[key];
-
+  function commit(key: string, draft: string | undefined = drafts[key]): void {
     if (draft === undefined) {
       return;
     }
@@ -99,6 +98,16 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
                       if (event.key === "Enter") {
                         event.preventDefault();
                         commit(key);
+                      }
+
+                      if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                        event.preventDefault();
+                        const next = steppedText(event.currentTarget.value, event.key === "ArrowUp" ? 1 : -1, event.shiftKey, undefined, undefined);
+
+                        // A challenge's values are not in Undo, so each step applies at once.
+                        if (next !== null && Number(next) >= item.minimum && Number(next) <= item.maximum) {
+                          commit(key, next);
+                        }
                       }
                     }}
                   />

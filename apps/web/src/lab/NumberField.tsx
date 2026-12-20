@@ -1,10 +1,14 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import { useStore } from "zustand";
+import { steppedText, type NumberRule } from "./number-steps.js";
 import { labStore } from "./store.js";
 
 // Half the guide bubble's widest size, used to keep it inside the window.
 const GUIDE_HALF_WIDTH_PIXELS = 110;
+// A series of arrow steps saves once, this long after the last one.
+const STEP_SAVE_DELAY_MILLISECONDS = 500;
 
 // An accepted edit replaces its form, so the new field takes the focus its predecessor had.
 let fieldToFocusNext: string | null = null;
@@ -13,7 +17,9 @@ export function NumberField(props: {
   label: string;
   name: string;
   defaultValue: number | string;
-  rule?: "finite" | "positive" | "nonnegative" | "unitInterval";
+  rule?: NumberRule;
+  // The step when the value has no decimals to size it from, as for a coefficient that starts at 0.
+  step?: number;
   autoFocus?: boolean;
   compact?: boolean;
   // Shown inside the box; screen readers hear it as part of the label.
@@ -23,6 +29,7 @@ export function NumberField(props: {
   const errorId = useId();
   const guideId = useId();
   const [error, setError] = useState<string | null>(null);
+  const saveTimerRef = useRef<number | null>(null);
   // An opened Curriculum question can point the learner at this field, once.
   const guide = useStore(labStore, (state) => {
     const fieldGuide = state.fieldGuide;
@@ -60,12 +67,22 @@ export function NumberField(props: {
     }
   }, [props.name]);
 
+  function cancelStepSave(): void {
+    if (saveTimerRef.current !== null) {
+      window.clearTimeout(saveTimerRef.current);
+      saveTimerRef.current = null;
+    }
+  }
+
+  useEffect(() => cancelStepSave, []);
+
   // Inspector forms have no submit button and save as soon as an edit is done; forms with one (placing an object, the environment) wait for it.
   function hasSubmitButton(input: HTMLInputElement): boolean {
     return input.form?.querySelector('button[type="submit"]') != null;
   }
 
   function saveForm(input: HTMLInputElement): void {
+    cancelStepSave();
     fieldToFocusNext = document.activeElement === input ? props.name : null;
     // A save that is rejected keeps this field; an accepted one replaces it before the next task.
     window.setTimeout(() => { fieldToFocusNext = null; }, 0);
@@ -74,6 +91,39 @@ export function NumberField(props: {
 
   function isDirty(form: HTMLFormElement): boolean {
     return Array.from(form.elements).some((element) => element instanceof HTMLInputElement && element.type === "text" && element.value !== element.defaultValue);
+  }
+
+  function showText(input: HTMLInputElement, text: string): void {
+    input.value = text;
+    input.setCustomValidity(describeError(text) ?? "");
+    setError(null);
+
+    // The learner has found the setting, so the guide is done.
+    if (guide !== null) {
+      endGuide();
+    }
+  }
+
+  function step(input: HTMLInputElement, direction: 1 | -1, tenfold: boolean): void {
+    const next = steppedText(input.value, direction, tenfold, props.rule, props.step);
+
+    if (next === null || next === input.value) {
+      return;
+    }
+
+    showText(input, next);
+    input.select();
+    cancelStepSave();
+
+    if (!hasSubmitButton(input)) {
+      saveTimerRef.current = window.setTimeout(() => {
+        saveTimerRef.current = null;
+
+        if (input.isConnected && input.form !== null && input.value !== input.defaultValue) {
+          saveForm(input);
+        }
+      }, STEP_SAVE_DELAY_MILLISECONDS);
+    }
   }
 
   // The bubble shows once, then removes itself when its fade-out ends.
@@ -138,8 +188,15 @@ export function NumberField(props: {
       required
       aria-invalid={error !== null}
       aria-describedby={describedBy === "" ? undefined : describedBy}
+      onBlur={cancelStepSave}
       onKeyDown={(event) => {
         const input = event.currentTarget;
+
+        if ((event.key === "ArrowUp" || event.key === "ArrowDown") && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          step(input, event.key === "ArrowUp" ? 1 : -1, event.shiftKey);
+          return;
+        }
 
         if (event.key === "Enter" && input.form !== null && !event.nativeEvent.isComposing) {
           if (hasSubmitButton(input)) {
@@ -171,15 +228,7 @@ export function NumberField(props: {
           setError(null);
         }
       }}
-      onChange={(event) => {
-        event.currentTarget.setCustomValidity(describeError(event.currentTarget.value) ?? "");
-        setError(null);
-
-        // The learner has found the setting, so the guide is done.
-        if (guide !== null) {
-          endGuide();
-        }
-      }}
+      onChange={(event) => showText(event.currentTarget, event.currentTarget.value)}
       onInvalid={(event) => {
         event.preventDefault();
 
@@ -207,9 +256,28 @@ export function NumberField(props: {
   return (
     <label className={props.compact ? "number-field-inline" : undefined}>
       <span className={props.compact ? "visually-hidden" : undefined}>{props.label}{props.unit !== undefined && <span className="visually-hidden"> ({props.unit})</span>}</span>
-      {props.unit === undefined ? input : (
-        <span className="number-field-box" style={{ "--unit-chars": props.unit.length } as CSSProperties}>{input}<span className="number-field-unit" aria-hidden="true">{props.unit}</span></span>
-      )}
+      <span className={props.unit === undefined ? "number-field-box" : "number-field-box has-unit"} style={props.unit === undefined ? undefined : { "--unit-chars": props.unit.length } as CSSProperties}>
+        {input}
+        {props.unit !== undefined && <span className="number-field-unit" aria-hidden="true">{props.unit}</span>}
+        {/* The keyboard has the arrow keys; these are for the mouse, so they stay out of the tab order and the accessibility tree. */}
+        <span className="number-field-steps" aria-hidden="true">
+          {([1, -1] as const).map((direction) => (
+            <span
+              key={direction}
+              onMouseDown={(event) => {
+                event.preventDefault();
+
+                if (inputRef.current !== null) {
+                  inputRef.current.focus();
+                  step(inputRef.current, direction, event.shiftKey);
+                }
+              }}
+            >
+              {direction === 1 ? <ChevronUp size={10} /> : <ChevronDown size={10} />}
+            </span>
+          ))}
+        </span>
+      </span>
       {error !== null && <span id={errorId} role="alert">{error}</span>}
       {/* Rendered at the page level so no panel edge can cut it off. */}
       {guide !== null && guidePosition !== null && createPortal(

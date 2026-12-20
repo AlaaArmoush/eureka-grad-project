@@ -49,6 +49,11 @@ export function CanvasTools() {
             zoomTo(value);
           }}>
             <input aria-label="Zoom percentage" aria-invalid={zoomError !== null} aria-describedby={zoomError === null ? undefined : "zoom-error"} inputMode="decimal" value={zoomDraft ?? String(Math.round(percent))} onChange={(event) => setZoomDraft(event.currentTarget.value)} onBlur={() => { setZoomDraft(null); setZoomError(null); }} onKeyDown={(event) => {
+              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
+                event.preventDefault();
+                zoomTo(event.key === "ArrowUp" ? largerZoom : smallerZoom);
+              }
+
               if (event.key === "Escape") {
                 event.stopPropagation();
                 setZoomDraft(null);
