@@ -1,5 +1,7 @@
 import type { Body, TargetTrigger } from "@eureka/contracts";
 import { BufferImageSource, Graphics, Texture } from "pixi.js";
+import type { BallShape } from "./authoring.js";
+import { crescentPoints, derivePigment, ellipsePoints, lensPoints, objectFills, shadeHatch, type Pigment } from "./object-style.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -185,24 +187,19 @@ function paintTarget(g: Graphics, radius: number, paint: TargetPaint): void {
 }
 
 // One pigment per ball, so several balls in a scene can be told apart. The first is the original orange.
-export interface BallPigment {
-  readonly fill: number;
-  readonly shade: number;
-  readonly light: number;
-  readonly edge: number;
+export interface BallPigment extends Pigment {
   // The nearest coloured circle, for places that show only text, such as a window's title.
   readonly emoji: string;
 }
 
-const ORANGE_PIGMENT: BallPigment = { fill: 0xf36b3f, shade: 0xb13b2b, light: 0xffc76d, edge: 0xbe432b, emoji: "🟠" };
-
 export const BALL_PIGMENTS: readonly BallPigment[] = [
-  ORANGE_PIGMENT,
-  { fill: 0x8a63d2, shade: 0x4e2d91, light: 0xd2bfff, edge: 0x5d3aa6, emoji: "🟣" },
-  { fill: 0x1fa79a, shade: 0x0e5d55, light: 0x9ff0e4, edge: 0x137a70, emoji: "🟢" },
-  { fill: 0xd9478f, shade: 0x8f2156, light: 0xffb3d6, edge: 0xa52a66, emoji: "🔴" },
-  { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a, emoji: "🟡" },
+  { ...derivePigment(objectFills.ball), emoji: "🟠" },
+  { ...derivePigment(0x8a63d2), emoji: "🟣" },
+  { ...derivePigment(0x1fa79a), emoji: "🟢" },
+  { ...derivePigment(0xd9478f), emoji: "🔴" },
+  { ...derivePigment(0xe0a21a), emoji: "🟡" },
 ];
+const ORANGE_PIGMENT = BALL_PIGMENTS[0] as BallPigment;
 
 // The nth ball in a scene gets the nth pigment, repeating after the last.
 export function ballPigment(index: number): BallPigment {
@@ -231,102 +228,165 @@ export function objectColor(entity: Body | TargetTrigger, ballIndex: number): nu
   return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : sceneColors.platform;
 }
 
-function paintBall(g: Graphics, radius: number, pigment: BallPigment): void {
+// Enough corners that a large ball's curved edges stay smooth at any zoom.
+const cornersFor = (radius: number): number => Math.min(120, Math.max(16, Math.ceil(radius / 4)));
+
+// Wash on paper: the whole shape lightly, then denser pigment that stops short of the upper-left edge, so the colour looks
+// laid slightly off the line. Both stay inside the true outline, which is exact.
+function washCircle(g: Graphics, radius: number, fill: number, offset: number): void {
+  g.circle(0, 0, radius).fill({ color: fill, alpha: .55 });
+  g.poly(lensPoints(radius, offset, offset, cornersFor(radius))).fill({ color: fill, alpha: .95 });
+}
+
+function washRect(g: Graphics, width: number, height: number, fill: number, offset: number, alpha = .92): void {
+  g.rect(-width / 2, -height / 2, width, height).fill({ color: fill, alpha: alpha * .55 });
+  g.rect(-width / 2 + offset, -height / 2 + offset, width - offset, height - offset).fill({ color: fill, alpha });
+}
+
+function hatchSegments(g: Graphics, segments: readonly number[], color: number, width = .8, alpha = .5): void {
+  for (let index = 0; index < segments.length; index += 4) {
+    g.moveTo(segments[index] as number, segments[index + 1] as number).lineTo(segments[index + 2] as number, segments[index + 3] as number);
+  }
+  g.stroke({ color, width, alpha, cap: "round" });
+}
+
+function polyline(g: Graphics, points: readonly number[]): Graphics {
+  g.moveTo(points[0] as number, points[1] as number);
+
+  for (let index = 2; index < points.length; index += 2) {
+    g.lineTo(points[index] as number, points[index + 1] as number);
+  }
+  return g;
+}
+
+// A ball is a true circle in ink. The disk is flat, the sphere shaded, the hollow ball an open ring. Only `spin` turns with the
+// body, so the mark shows the rotation while the shade and highlight keep the light on the upper left.
+function paintBall(g: Graphics, spin: Graphics | undefined, radius: number, pigment: Pigment, shape: BallShape): void {
   // Fine pencil texture cannot fit inside a sub-ten-pixel ball.
   if (radius < 5) {
     g.circle(0, 0, radius).fill(pigment.fill)
       .stroke({ color: pigment.edge, width: Math.min(.8, radius * .4) });
     return;
   }
-  g.ellipse(1, radius + 2, radius * 1.05, Math.max(1, radius * .22)).fill({ color: 0x7b6550, alpha: .06 });
-  g.circle(0, 0, radius).fill(pigment.fill);
-  // A quiet shaded rim and upper-left wash give the pigment some depth.
-  g.moveTo(0, -radius).arc(0, 0, radius, -Math.PI / 2, Math.PI / 2)
-    .quadraticCurveTo(radius * .65, 0, 0, -radius).closePath().fill({ color: pigment.shade, alpha: .23 });
-  g.ellipse(-radius * .18, -radius * .20, radius * .62, radius * .66).fill({ color: pigment.light, alpha: .55 });
-  // Colored-pencil strokes stay inside the mathematically circular body.
-  for (let index = 0; index < 6; index++) {
-    const y = radius * (-.15 + index * .17);
-    const extent = Math.sqrt(Math.max(0, radius * radius - y * y)) * .82;
-    pencilLine(g, -.05 * radius, y, extent, y - .16 * radius, pigment.edge, .65, .28);
-  }
-  pencilEllipse(g, 0, 0, radius, radius, pigment.edge, 1.3);
-  g.arc(-radius * .03, -radius * .03, radius * .7, Math.PI * 1.04, Math.PI * 1.48).stroke({ color: 0xffdfae, width: 1.2, alpha: .7, cap: "round" });
-}
+  const ink = sceneColors.ink;
+  const weight = radius < 14 ? 1.2 : 1.5;
+  const offset = Math.min(2.2, Math.max(.8, radius * .08));
 
-// A grey wheel with a groove for the rope, a hub and spokes; the spokes turn with the body, so its spin shows.
-function paintPulley(g: Graphics, radius: number): void {
-  const metal = 0xd6d0c2;
-  if (radius < 5) {
-    g.circle(0, 0, radius).fill(metal).stroke({ color: sceneColors.ink, width: Math.min(.8, radius * .4) });
+  if (shape === "hollow") {
+    const inner = radius * .56;
+    const corners = cornersFor(radius);
+    const shift = radius * .3;
+    // The same offset wash as the other balls, with the hole cut out of each layer.
+    g.circle(0, 0, radius).fill({ color: pigment.fill, alpha: .55 }).circle(0, 0, inner).cut();
+    g.poly(lensPoints(radius, offset, offset, corners)).fill({ color: pigment.fill, alpha: .95 }).circle(0, 0, inner).cut();
+    g.poly(crescentPoints(radius, -shift, -shift, corners)).fill({ color: pigment.shade, alpha: .4 }).circle(0, 0, inner).cut();
+    g.poly(ellipsePoints(-radius * .55, -radius * .55, radius * .24, radius * .09, -Math.PI / 4, 0, 2 * Math.PI, corners)).fill({ color: pigment.light, alpha: .7 });
+    g.circle(0, 0, inner).stroke({ color: ink, width: weight });
+    pencilEllipse(g, 0, 0, radius, radius, ink, weight);
+    spin?.moveTo(inner, 0).lineTo(radius, 0).stroke({ color: ink, width: weight * 1.9 });
     return;
   }
-  g.ellipse(1, radius + 2, radius * 1.05, Math.max(1, radius * .22)).fill({ color: 0x7b6550, alpha: .06 });
-  g.circle(0, 0, radius).fill(metal);
-  g.circle(0, 0, radius * .78).fill({ color: 0xbfb8a8, alpha: .6 });
-  for (let index = 0; index < 3; index++) {
-    const angle = index * Math.PI / 3;
-    const x = Math.cos(angle) * radius * .78;
-    const y = Math.sin(angle) * radius * .78;
-    pencilLine(g, -x, -y, x, y, sceneColors.ink, 1.1, .7);
+
+  washCircle(g, radius, pigment.fill, offset);
+
+  if (shape === "solidSphere") {
+    const shift = radius * .3;
+    g.poly(crescentPoints(radius, -shift, -shift, cornersFor(radius))).fill({ color: pigment.shade, alpha: .5 });
+    hatchSegments(g, shadeHatch(radius, Math.max(2.6, radius * .1), .35), pigment.shade, .8, .6);
+    g.poly(ellipsePoints(-radius * .3, -radius * .33, radius * .4, radius * .25, -.7, 0, 2 * Math.PI, cornersFor(radius))).fill({ color: pigment.light, alpha: .65 });
+    pencilEllipse(g, 0, 0, radius, radius, ink, weight);
+    // A seam turning with the ball; its far half is faint.
+    if (spin !== undefined) {
+      polyline(spin, ellipsePoints(0, 0, radius * .97, radius * .36, 0, 0, Math.PI, cornersFor(radius))).stroke({ color: ink, width: weight * .85, cap: "round", join: "round" });
+      polyline(spin, ellipsePoints(0, 0, radius * .97, radius * .36, 0, Math.PI, 2 * Math.PI, cornersFor(radius))).stroke({ color: ink, width: weight * .7, alpha: .3 });
+      spin.circle(radius * .48, radius * .31, weight * .95).fill(ink);
+    }
+    return;
   }
-  g.circle(0, 0, radius * .28).fill(metal);
-  pencilEllipse(g, 0, 0, radius * .28, radius * .28, sceneColors.ink, 1);
-  pencilEllipse(g, 0, 0, radius * .78, radius * .78, sceneColors.ink, 1);
-  pencilEllipse(g, 0, 0, radius, radius, sceneColors.ink, 1.3);
+
+  // Flat disk: hatched on its lower-right, a face ring, and a radius that turns.
+  hatchSegments(g, shadeHatch(radius, Math.max(2.8, radius * .12), .35), pigment.shade, .8, .5);
+  g.circle(0, 0, radius * .78).stroke({ color: ink, width: .7, alpha: .45 });
+  pencilEllipse(g, 0, 0, radius, radius, ink, weight);
+  spin?.moveTo(0, 0).lineTo(radius * .78, 0).stroke({ color: ink, width: weight, cap: "round" });
+  spin?.circle(0, 0, weight * .95).fill(ink);
+}
+
+// A wheel with a groove for the rope, a hub and spokes; the spokes turn with the body, so its spin shows.
+function paintPulley(g: Graphics, spin: Graphics | undefined, radius: number, pigment: Pigment): void {
+  const ink = sceneColors.ink;
+  if (radius < 5) {
+    g.circle(0, 0, radius).fill(pigment.fill).stroke({ color: ink, width: Math.min(.8, radius * .4) });
+    return;
+  }
+  washCircle(g, radius, pigment.fill, Math.min(2.2, Math.max(.8, radius * .08)));
+  hatchSegments(g, shadeHatch(radius, Math.max(2.8, radius * .12), .45), pigment.shade, .8, .4);
+  g.circle(0, 0, radius * .74).stroke({ color: ink, width: .9, alpha: .55 });
+  pencilEllipse(g, 0, 0, radius, radius, ink, 1.4);
+
+  if (spin !== undefined) {
+    for (let index = 0; index < 3; index++) {
+      const angle = index * Math.PI / 3;
+      spin.moveTo(-Math.cos(angle) * radius * .74, -Math.sin(angle) * radius * .74).lineTo(Math.cos(angle) * radius * .74, Math.sin(angle) * radius * .74);
+    }
+    spin.stroke({ color: ink, width: 1.2 });
+    spin.circle(0, 0, radius * .24).fill(sceneColors.paper).stroke({ color: ink, width: 1.2 });
+    spin.circle(0, 0, radius * .07).fill(ink);
+  }
 }
 
 function paintGround(g: Graphics, width: number, height: number, visible?: PaintBounds): void {
+  const pigment = derivePigment(objectFills.ground);
   g.rect(-width / 2, -height / 2 + 3, width, height).fill({ color: 0x74654a, alpha: .04 });
-  g.rect(-width / 2, -height / 2, width, height).fill({ color: 0x66bd7d, alpha: .95 });
-  g.rect(-width / 2, -height / 2 + 2, width, height * .24).fill({ color: 0xc4ed86, alpha: .5 });
+  g.rect(-width / 2, -height / 2, width, height).fill({ color: pigment.fill, alpha: .95 });
+  g.rect(-width / 2, -height / 2 + 2, width, height * .24).fill({ color: pigment.light, alpha: .5 });
   paintPigmentGrain(g, width, height, sceneColors.ground);
   hatchRect(g, width, height, sceneColors.ground, 10, visible);
-  g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ground, width: 1, alpha: .9 });
-  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: sceneColors.ground, width: 1.6, alpha: 1 });
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ink, width: 1, alpha: .75 });
+  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: sceneColors.ink, width: 1.6, alpha: .9 });
 }
 
 function paintSurface(g: Graphics, width: number, height: number, ramp: boolean, visible?: PaintBounds): void {
-  const edge = ramp ? sceneColors.ramp : sceneColors.platform;
-  const pigment = ramp ? 0xf5b82f : 0x32b6c7;
+  const pigment = derivePigment(ramp ? objectFills.ramp : objectFills.platform);
   g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x6d6251, alpha: .05 });
-  g.rect(-width / 2, -height / 2, width, height).fill({ color: pigment, alpha: .92 });
+  washRect(g, width, height, pigment.fill, Math.min(1.8, height / 4));
   if (width > 2 && height > 2) {
-    g.rect(-width / 2 + 1, -height / 2 + 1, width - 2, Math.min(height - 2, Math.max(1, height * .25))).fill({ color: ramp ? 0xffe77f : 0xa2f1e3, alpha: .55 });
+    g.rect(-width / 2 + 1, -height / 2 + 1, width - 2, Math.min(height - 2, Math.max(1, height * .25))).fill({ color: pigment.light, alpha: .5 });
   }
-  paintPigmentGrain(g, width, height, edge);
-  hatchRect(g, width, height, edge, 8, visible);
-  g.rect(-width / 2, -height / 2, width, height).stroke({ color: edge, width: 1.1, alpha: .85 });
-  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: edge, width: 1.4, alpha: .9 });
+  paintPigmentGrain(g, width, height, pigment.edge);
+  hatchRect(g, width, height, pigment.edge, 8, visible);
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ink, width: 1.2, alpha: .85 });
+  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: sceneColors.ink, width: 1.5, alpha: .9 });
   if (width > 38 && height > 9) {
     for (const x of [-width / 2 + 7, width / 2 - 7]) {
-      g.circle(x, 0, 1.4).fill({ color: edge, alpha: .65 });
+      g.circle(x, 0, 1.4).fill({ color: sceneColors.ink, alpha: .6 });
     }
   }
 }
 
 // A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
-function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment): void {
-  g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x7b6550, alpha: .06 });
-  g.rect(-width / 2, -height / 2, width, height).fill(pigment.fill);
-  g.rect(-width / 2, -height / 2, width, height * .3).fill({ color: pigment.light, alpha: .45 });
-  g.rect(-width / 2, height / 5, width, height * .3).fill({ color: pigment.shade, alpha: .2 });
-  g.rect(-width / 2, -height / 2, width, height).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
+function paintMovingBox(g: Graphics, width: number, height: number, pigment: Pigment, visible?: PaintBounds): void {
+  washRect(g, width, height, pigment.fill, Math.min(2, Math.min(width, height) / 6));
+  g.rect(-width / 2, -height / 2, width, height * .3).fill({ color: pigment.light, alpha: .4 });
+  hatchRect(g, width, height, pigment.shade, 8, visible);
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ink, width: 1.4, alpha: .9 });
 }
 
-export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT, pulley = false): void {
+// `spin` is the layer that turns with a ball or pulley; shading and outline stay in `g`.
+export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: Pigment = ORANGE_PIGMENT, pulley = false, spin?: Graphics, ballShape: BallShape = "solidDisk"): void {
   g.clear();
+  spin?.clear();
   const shape = entity.shape;
   if (shape.kind === "circle") {
     const radius = shape.radiusMeters * pixelsPerMeter;
     if (entity.kind === "target") paintTarget(g, radius, targetPaint);
-    else if (pulley) paintPulley(g, radius);
-    else paintBall(g, radius, pigment);
+    else if (pulley) paintPulley(g, spin, radius, derivePigment(objectFills.pulley));
+    else paintBall(g, spin, radius, pigment, ballShape);
     return;
   }
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
-  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment);
+  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment, visible);
   else if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
   else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible);
 }
