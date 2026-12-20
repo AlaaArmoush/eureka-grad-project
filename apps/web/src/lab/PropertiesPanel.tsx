@@ -1,15 +1,15 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
 // Supplies the scene and displayed snapshot records.
-import type { DynamicBody, RodJoint, SceneDefinition, Snapshot, SpringJoint } from "@eureka/contracts";
+import type { RodJoint, SceneDefinition, Snapshot, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
-import { BALL_SHAPE_NAMES, ballInertia, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { BALL_SHAPE_NAMES, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
-import { freeBodyFor, type FreeBodyReading } from "./free-body.js";
+import { freeBodyFor } from "./free-body.js";
 import { labStore } from "./store.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -67,33 +67,9 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
   return { ok: true, friction: { staticFrictionCoefficient: staticCoefficient, kineticFrictionCoefficient: kineticCoefficient } };
 }
 
-const FREE_BODY_NOTES: Record<FreeBodyReading["source"], string> = {
-  engine: "From the engine's last tick. A pulley shows the tension on each side; a rod or spring that pushes is negative.",
-  none: "Step or run to see the forces.",
-};
-
 // One value per rope side, rod, spring or push.
 function newtonsText(values: readonly number[]): string {
   return `${values.length === 0 ? "0.00" : values.map((value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2).replace("-", "−")).join(" / ")} N`;
-}
-
-const BALL_FACTOR_TEXT: Record<BallShape, string> = { solidDisk: "½", solidSphere: "⅖", hollow: "" };
-
-// "Inertia I" with its formula; a value the scene declared itself has no formula.
-function inertiaLabel(body: DynamicBody): string {
-  if (body.shape.kind === "box") {
-    return "Inertia I = m(w² + h²)/12";
-  }
-
-  const m = body.massKilograms;
-  const r = body.shape.radiusMeters;
-  const shape = ballShapeOf(body.momentOfInertiaKilogramMetersSquared, m, r);
-
-  if (Math.abs(ballInertia(shape, m, r) - momentOfInertia(body)) > 1e-12) {
-    return "Inertia I";
-  }
-
-  return `Inertia I = ${BALL_FACTOR_TEXT[shape]}mR²`;
 }
 
 export function PropertiesPanel(props: {
@@ -301,7 +277,16 @@ export function PropertiesPanel(props: {
             <Fragment key={`${selectedDefinition.id}-${axis}`}>
               <dt>{axis.toUpperCase()}</dt>
               <dd>
-                {props.playing ? `${selectedPose.positionMeters[axis].toFixed(3)} m` : (
+                {props.playing ? (
+                  // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
+                  <div className="coordinate-editor">
+                    <label className="number-field-inline">
+                      <span className="visually-hidden">{axis.toUpperCase()} position (m)</span>
+                      <span className="number-field-box"><input type="text" disabled value={selectedPose.positionMeters[axis].toFixed(3)} /></span>
+                    </label>
+                    <span className="coordinate-unit">m</span>
+                  </div>
+                ) : (
                   <form
                     className="coordinate-editor"
                     aria-label={`Edit ${axis.toUpperCase()} position`}
@@ -328,7 +313,6 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {props.playing === true && selectedDefinition !== undefined && <p className="property-note">Pause the run to change these values.</p>}
       {selectedMoving !== undefined && (
         <form
           className="property-editor-inline"
@@ -475,7 +459,7 @@ export function PropertiesPanel(props: {
               </>
             )}
             <div className="property-readout">
-              <span>{inertiaLabel(selectedMoving)}</span>
+              <span>Inertia I</span>
               <output>{Number(momentOfInertia(selectedMoving).toPrecision(4))} kg·m²</output>
             </div>
           </fieldset>
@@ -511,7 +495,6 @@ export function PropertiesPanel(props: {
               <span>Angular accel. α</span>
               <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared).toFixed(2)} rad/s²`}</output>
             </div>
-            <p className="property-note">{FREE_BODY_NOTES[freeBody.source]}</p>
           </fieldset>}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>

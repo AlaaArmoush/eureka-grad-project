@@ -350,12 +350,12 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-group legend + * { clear: both; }
 .property-group-title { margin: 12px 0 6px; }
 .property-group:disabled input { opacity: .55; cursor: not-allowed; }
-.property-note { margin: 2px 0 8px; color: var(--text-3); font-size: 12px; }
 .property-position { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 4px 10px; margin: 0 0 10px; font-size: 13px; }
 .property-position dt { color: var(--text-2); }
 .property-position dd { margin: 0; min-height: var(--h-sm); display: flex; align-items: center; justify-content: flex-end; color: var(--text); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .coordinate-editor { position: relative; margin: 0; }
 .coordinate-editor .number-field-inline input { padding-right: 22px; }
+.coordinate-editor input:disabled { opacity: .55; cursor: not-allowed; }
 .number-field-inline { display: block; min-width: 0; }
 .coordinate-unit { position: absolute; top: 14px; right: 8px; translate: 0 -50%; color: var(--text-3); font-size: 12px; pointer-events: none; }
 .number-field-inline [role="alert"], .coordinate-error { display: block; margin: 4px 0; color: var(--red); font-size: 12px; line-height: 1.4; text-align: left; }

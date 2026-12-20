@@ -76,7 +76,6 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
             <NumberField label="End" unit="s" name="edit-drive-end" defaultValue={drive.endTimeSeconds} rule="positive" />
           </>
         )}
-        {started && <p className="property-note">Press Reset to change the drive.</p>}
       </fieldset>
       {error !== null && <p role="alert">{error}</p>}
     </form>
