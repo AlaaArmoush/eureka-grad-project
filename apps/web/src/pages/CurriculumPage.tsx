@@ -116,7 +116,6 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             </div>
           )}
         </figcaption>
-        {identical && <p className="investigation-note">Both setups are identical. Choose a different value for B to compare.</p>}
       </figure>
 
       <fieldset className="prediction">
@@ -195,13 +194,12 @@ export function ProjectilesBrowser({ demonstrations, heading, label = "Projectil
                   onClick={() => setActiveIndex(itemIndex)}
                 >
                   <span className="rail-number">{explored ? <Check size={13} aria-label="explored" /> : itemIndex + 1}</span>
-                  <span className="rail-text"><strong>{item.title}</strong><small>{item.question}</small></span>
+                  <span className="rail-text"><strong>{item.title}</strong></span>
                 </button>
               </li>
             );
           })}
         </ol>
-        <p className="rail-note">Related challenges are not available yet.</p>
       </nav>
       </div>
       <InvestigationPanel
@@ -276,8 +274,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
         <span className="topic-kicker">{card.kicker}</span>
         <strong>{TOPIC_TITLES[topic]}</strong>
         <span>{card.blurb}</span>
-        <span className="topic-meta">{demonstrations.length} questions to predict, run and compare</span>
-        <span className="topic-start">Start exploring <ArrowRight size={14} /></span>
+        <span className="topic-meta">{demonstrations.length} questions</span>
       </span>
     </button>
   );
@@ -326,7 +323,6 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
         <h1 id="curriculum-title" ref={headingRef} tabIndex={-1}>
           {topicOpen ? TOPIC_TITLES[topic] : "Curriculum"}
         </h1>
-        <p>{topicOpen ? "Make a prediction, run the experiment, then change something and see what happens." : "Pick a topic. Each one is a handful of questions you answer by predicting, then testing."}</p>
       </div>
       <div className="curriculum-actions">
         {onRestoreDemonstration !== null && (

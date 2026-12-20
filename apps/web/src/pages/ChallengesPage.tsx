@@ -60,7 +60,6 @@ export function ChallengesPage({ visible, error, onPlay }: {
       <header className="curriculum-heading">
         <div>
           <h1 id="challenges-title" ref={headingRef} tabIndex={-1}>Challenges</h1>
-          <p>Short missions in the lab. Choose a launch, run it, and see why it worked or missed.</p>
         </div>
       </header>
       {error !== null && <p className="curriculum-error" role="alert">{error}</p>}

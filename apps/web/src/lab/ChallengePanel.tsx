@@ -116,7 +116,6 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
               );
             })}
           </div>
-          {playing && <p>Pause or reset to change a value.</p>}
           <div className="challenge-actions">
             <button className="tool-btn challenge-launch" type="button" disabled={!canLaunch || playing} onClick={onLaunch}>
               <Play size={13} />{session.phase === "finished" ? "Launch again" : "Launch"}
@@ -141,12 +140,12 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
             </section>
           )}
         </div>
-        <section aria-label="Hints">
-          <h3>Hints</h3>
-          {hints.length === 0
-            ? <p>A hint appears after an attempt that is not a success.</p>
-            : <ol className="challenge-hints">{hints.map((hint) => <li key={hint.text}>{hint.text}</li>)}</ol>}
-        </section>
+        {hints.length > 0 && (
+          <section aria-label="Hints">
+            <h3>Hints</h3>
+            <ol className="challenge-hints">{hints.map((hint) => <li key={hint.text}>{hint.text}</li>)}</ol>
+          </section>
+        )}
         <section aria-label="Locked values">
           <h3>Locked</h3>
           <ul className="challenge-locks">
@@ -154,11 +153,9 @@ export function ChallengePanel({ session, playing, canLaunch, onSetValue, onLaun
               <li key={valueKey(lock)}><Lock size={12} aria-hidden="true" /><span><strong>{lock.label}: {formatValue(lock.value)} {lock.unit}.</strong> {lock.reason}</span></li>
             ))}
           </ul>
-          <p>Everything else in the scene is locked too.</p>
         </section>
         {samples.length > 0 && <details className="challenge-samples">
           <summary>Review sample verdicts</summary>
-          <p>Each sample is a reviewed attempt calculated from formulas. Choose one to see how it would be judged, and why.</p>
           <ul>
             {samples.map((sample) => (
               <li key={sample.id}><button className="tool-btn" type="button" onClick={() => onShowSample(sample)}>{sample.label}</button></li>
