@@ -3,15 +3,17 @@
 // handled, and the rest of the substep is replanned, so fast balls never pass through anything. Scheduled pushes
 // and springs land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
 // engine.ts decides whether the draft becomes the real state.
-import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { advanceWeldClusters, aimLengths, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
+import type { EnergyLosses } from "./energy.js";
+import { aimLengths, applySprings, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
+import { applyImpulseToBody, kineticEnergy } from "./solver.js";
 
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
 
@@ -29,6 +31,7 @@ interface TickObservations {
   readonly collisionEnergyLosses: CollisionEnergyLosses;
   readonly welds: WeldObservation[];
   readonly sinusoidalForceWorkJoules: number; // running total after this tick
+  readonly energyLosses: EnergyLosses; // running totals after this tick
 }
 
 // Translate a draft body's fields into the existing smooth-motion solver input.
@@ -36,19 +39,19 @@ function smoothMotion(
   body: MutableDynamicBody,
   timeStepSeconds: number,
   settings: StepSettings,
-  interactions: readonly ForceInteraction[],
+  forces: BodyForces,
 ) {
   return integrateSmoothMotion({
     positionMeters: body.pose.positionMeters,
     velocityMetersPerSecond: body.velocity.linearMetersPerSecond,
     massKilograms: body.massKilograms,
-    gravityMetersPerSecondSquared: settings.gravityMetersPerSecondSquared,
+    gravityMetersPerSecondSquared: forces.gravityAfterDrift ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared,
     linearDragKilogramsPerSecond: settings.linearDragKilogramsPerSecond,
     timeStepSeconds,
     angleRadians: body.pose.angleRadians,
     angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
     momentOfInertiaKilogramMetersSquared: momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared),
-    interactions,
+    interactions: forces.interactions,
   });
 }
 
@@ -91,6 +94,7 @@ function collectBodyForces(
 
   return {
     interactions,
+    gravityAfterDrift: context.supportedBoxIds.has(body.id),
     maximumInteractionAcceleration,
     interactionDampingRate,
   };
@@ -134,7 +138,7 @@ function planBodyMotion(
     body,
     remainingTimeSeconds,
     settings,
-    forces.interactions,
+    forces,
   );
 
   // Reject a bad force before passing its trajectory to swept geometry.
@@ -156,7 +160,7 @@ function planBodyMotion(
       fullMotion,
       maximumSpeedMetersPerSecond,
       positionAtTime: (timeSeconds: number) =>
-        smoothMotion(body, timeSeconds, settings, forces.interactions)
+        smoothMotion(body, timeSeconds, settings, forces)
           .positionMeters,
     },
   };
@@ -184,7 +188,7 @@ function advanceBodySegment(
       body,
       segment.segmentDurationSeconds,
       settings,
-      interactions,
+      mover.forces,
     );
   }
 
@@ -223,6 +227,9 @@ function advanceBodySegment(
   } else {
     maintainHandledSupports(body, staticSurfaces, mover.handledSurfaceIds, segment.segmentStartTimeSeconds + segment.segmentDurationSeconds, context);
   }
+
+  // Drag took this accepted motion's energy; previews and discarded plans never reach here.
+  context.dragLossJoules += nextMotion.dragLossJoules;
 
   //  Work done by the user's drag force over the accepted movement (gravity and drag are not user work).
   if (interactions.length > 0) {
@@ -299,34 +306,84 @@ function checkBoxMotionLimit(
   return undefined;
 }
 
+// Whether the body, or any member of the group it is welded into, touches something outside that group.
 function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[]): boolean {
-  return others.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
+  const group = body.kind === "dynamic" ? body.weldGroup : undefined;
+  const inGroup = (other: MutableBodyState) => group !== undefined && other.kind === "dynamic" && other.weldGroup === group;
+  return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && contactsBetween(mate, other, 0).length > 0));
+}
+
+// The boxes and welded groups at rest on something: touching it and moving less than gravity adds in one substep.
+// Gravity alone must not move them, or they creep before the contact can hold them. Everything in a touching group
+// changes order together, so a stack never has some boxes feel gravity before the solve and others after it: one fast
+// box, a ball, or a box on a joint keeps the whole group in the usual order. A group is named by its own id.
+function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
+  const jointed = new Set(context.joints.flatMap((state) => {
+    if (state.kind === "pin") {
+      return [state.joint.bodyId];
+    }
+    // A slack rope holds nothing, so the body on it is as free as any other.
+    return state.kind === "rope" && state.slackAtStart.every(Boolean) ? [] : [state.joint.bodyAId, state.joint.bodyBId, ...(state.kind === "rope" && state.joint.pulley !== undefined ? [state.joint.pulley.bodyId] : [])];
+  }));
+  const gravity = context.settings.gravityMetersPerSecondSquared;
+  const kickMetersPerSecond = Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds;
+  const touchable = context.settings.movingBodiesCollide ? bodies : context.staticSurfaces;
+  const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
+  const groupOf = new Map(context.weldClusters.flatMap((cluster) => cluster.members.map((member) => [member.bodyId, cluster.id] as const)));
+  const keyOf = (item: MutableBodyState) => groupOf.get(item.id) ?? item.id;
+  const slow = (speed: number, spin: number, reachMeters: number) => speed + Math.abs(spin) * reachMeters < kickMetersPerSecond;
+
+  // Each candidate with the bodies it is made of.
+  const candidates = new Map<string, readonly MutableBodyState[]>();
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.shape.kind === "box" && !groupOf.has(body.id) && !jointed.has(body.id) && slow(Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y), body.velocity.angularRadiansPerSecond, reach(body))) {
+      candidates.set(body.id, [body]);
+    }
+  }
+  for (const cluster of context.weldClusters) {
+    const parts = bodies.filter((body) => groupOf.get(body.id) === cluster.id);
+    const { velocity } = cluster.body;
+    const reachMeters = Math.max(...cluster.members.map((member) => Math.hypot(member.offsetMeters.x, member.offsetMeters.y) + reach(parts.find((part) => part.id === member.bodyId) ?? cluster.body)));
+    if (!parts.some((part) => jointed.has(part.id)) && slow(Math.hypot(velocity.linearMetersPerSecond.x, velocity.linearMetersPerSecond.y), velocity.angularRadiansPerSecond, reachMeters)) {
+      candidates.set(cluster.id, parts);
+    }
+  }
+
+  const resting = new Map<string, readonly MutableBodyState[]>();
+  for (const [key, parts] of candidates) {
+    const near = (part: MutableBodyState, other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - part.pose.positionMeters.x, other.pose.positionMeters.y - part.pose.positionMeters.y) <= reach(part) + reach(other) + 1e-3;
+    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => near(part, other) && contactsBetween(part, other, 0).length > 0));
+    if (touching.length > 0) {
+      resting.set(key, touching);
+    }
+  }
+  // Drop every box that touches a moving body outside the group, until the group is closed.
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [key, touching] of resting) {
+      if (touching.some((other) => other.kind === "dynamic" && !resting.has(keyOf(other)))) {
+        resting.delete(key);
+        changed = true;
+      }
+    }
+  }
+  return new Set(resting.keys());
 }
 
 // Free bodies take half their scheduled push before the drift and half after (kick-drift-kick).
 // Bodies touching something take it all after the drift, just before the contact solve, so friction can hold against it.
+// A push on a welded member acts on its group, at the member's centre plus the offset.
 function applyScheduledPushes(
   bodies: readonly MutableBodyState[],
-  welded: ReadonlySet<string>,
   fromSeconds: number,
   toSeconds: number,
   beforeDrift: boolean,
   context: TickContext,
-): EngineFailure | undefined {
+): void {
   for (const force of context.settings.sinusoidalForces) {
     const fullImpulse = sinusoidalImpulse(force, fromSeconds, toSeconds);
     if (fullImpulse.x === 0 && fullImpulse.y === 0) {
       continue;
-    }
-
-    // welded groups cannot take a push yet
-    if (welded.has(force.bodyId)) {
-      return failure(
-        "UNSUPPORTED_SCENE_FEATURE",
-        "sinusoidalForces",
-        `Welded body "${force.bodyId}" cannot take a scheduled force yet.`,
-        force.bodyId,
-      );
     }
 
     const body = bodies.find((candidate) => candidate.id === force.bodyId);
@@ -338,42 +395,90 @@ function applyScheduledPushes(
     const impulse = { x: share * fullImpulse.x, y: share * fullImpulse.y };
 
     // Δv = J / m, Δω = (r × J) / I; the work is the kinetic energy it adds
-    const before = body.velocity.linearMetersPerSecond;
-    const after = {
-      x: before.x + impulse.x / body.massKilograms,
-      y: before.y + impulse.y / body.massKilograms,
-    };
     const offset = force.applicationOffsetMeters ?? { x: 0, y: 0 };
-    const inertia = momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
-    const spinBefore = body.velocity.angularRadiansPerSecond;
-    const spinAfter = spinBefore + (offset.x * impulse.y - offset.y * impulse.x) / inertia;
-    body.velocity.linearMetersPerSecond = after;
-    body.velocity.angularRadiansPerSecond = spinAfter;
-    context.sinusoidalForceWorkJoules +=
-      0.5 * body.massKilograms * (after.x ** 2 + after.y ** 2 - before.x ** 2 - before.y ** 2) +
-      0.5 * inertia * (spinAfter ** 2 - spinBefore ** 2);
+    const mover = body.weldGroup ?? body;
+    const before = kineticEnergy([mover]);
+    applyImpulseToBody(body, { x: body.pose.positionMeters.x + offset.x, y: body.pose.positionMeters.y + offset.y }, impulse);
+    context.sinusoidalForceWorkJoules += kineticEnergy([mover]) - before;
   }
-
-  return undefined;
 }
 
-// Refuse springs and rods on welded groups, and ask for more substeps when a spring acts too fast for this one.
-function checkSpringsAndRods(
+// Ask for more substeps when a spring acts too fast for this one.
+function checkSprings(
   springs: readonly SpringJoint[],
-  rods: readonly RodJoint[],
   bodies: readonly MutableBodyState[],
-  welded: ReadonlySet<string>,
   substepSeconds: number,
   tick: number,
 ): EngineFailure | undefined {
-  const onGroup = [...springs, ...rods].find((joint) => welded.has(joint.bodyAId) || welded.has(joint.bodyBId));
-  if (onGroup !== undefined) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", "joints", `The ${onGroup.kind} "${onGroup.id}" cannot hold a welded body yet.`, onGroup.id);
-  }
   const phase = Math.sqrt(maximumSpringRate(springs, bodies, (spring) => spring.stiffnessNewtonsPerMeter)) * substepSeconds;
   const decay = maximumSpringRate(springs, bodies, (spring) => spring.dampingNewtonSecondsPerMeter) * substepSeconds;
   if (phase > MAXIMUM_SPRING_PHASE_PER_SUBSTEP || decay > MAXIMUM_SPRING_DECAY_PER_SUBSTEP) {
     return failure("UNSUPPORTED_SCENE_FEATURE", "numericalProfile.substeps", `Advancing tick ${tick + 1}: a spring is too stiff or too strongly damped for its masses to follow accurately.`);
+  }
+  return undefined;
+}
+
+// Where a welded group ends the rest of the substep as one body: gravity, the pulls on its members and the drag on
+// each member (exact over each half, like a free body's). Nothing is changed, so a preview and the move agree.
+function stepGroup(cluster: WeldCluster, endTimeSeconds: number, context: TickContext) {
+  const { body } = cluster;
+  const { settings } = context;
+  const seconds = endTimeSeconds - cluster.poseTimeSeconds;
+  const drag = settings.linearDragKilogramsPerSecond;
+  const inertia = momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+  const energy = (velocity: Vector2, spin: number) => 0.5 * body.massKilograms * (velocity.x ** 2 + velocity.y ** 2) + 0.5 * inertia * spin ** 2;
+  const decayed = (angle: number, velocity: Vector2, spin: number) =>
+    drag > 0 ? dragGroupMotion(cluster, angle, velocity, spin, drag, seconds / 2) : { velocityMetersPerSecond: velocity, angularRadiansPerSecond: spin };
+
+  const start = body.velocity;
+  const first = decayed(body.pose.angleRadians, start.linearMetersPerSecond, start.angularRadiansPerSecond);
+  const moved = integrateSmoothMotion({
+    positionMeters: body.pose.positionMeters,
+    velocityMetersPerSecond: first.velocityMetersPerSecond,
+    massKilograms: body.massKilograms,
+    gravityMetersPerSecondSquared: context.supportedBoxIds.has(cluster.id) ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared,
+    linearDragKilogramsPerSecond: 0,
+    timeStepSeconds: seconds,
+    angleRadians: body.pose.angleRadians,
+    angularRadiansPerSecond: first.angularRadiansPerSecond,
+    momentOfInertiaKilogramMetersSquared: inertia,
+    interactions: groupInteractions(cluster, context.interactions),
+  });
+  const last = decayed(moved.angleRadians, moved.velocityMetersPerSecond, moved.angularRadiansPerSecond);
+  return {
+    moved,
+    last,
+    dragLossJoules:
+      energy(start.linearMetersPerSecond, start.angularRadiansPerSecond) - energy(first.velocityMetersPerSecond, first.angularRadiansPerSecond) +
+      energy(moved.velocityMetersPerSecond, moved.angularRadiansPerSecond) - energy(last.velocityMetersPerSecond, last.angularRadiansPerSecond),
+  };
+}
+
+// Move every welded group to the substep end and place its members.
+function advanceWeldGroups(endTimeSeconds: number, context: TickContext): EngineFailure | undefined {
+  const dynamicBodies = context.bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic");
+  for (const cluster of context.weldClusters) {
+    if (endTimeSeconds - cluster.poseTimeSeconds <= 0) {
+      continue;
+    }
+    const { body } = cluster;
+    const { moved, last, dragLossJoules } = stepGroup(cluster, endTimeSeconds, context);
+    if (!isFiniteMotion(moved) || !Number.isFinite(dragLossJoules) || !Number.isFinite(last.angularRadiansPerSecond)) {
+      return failure("NONFINITE_STATE", "", `Advancing tick ${context.tick + 1} produced a nonfinite value for the welded group "${cluster.id}".`, cluster.id);
+    }
+
+    // Work of the pulls on the group's members over the accepted movement.
+    const force = moved.interactionForceNewtons;
+    context.userInteractionWorkJoules +=
+      force.x * (moved.positionMeters.x - body.pose.positionMeters.x) +
+      force.y * (moved.positionMeters.y - body.pose.positionMeters.y) +
+      moved.interactionTorqueNewtonMeters * (moved.angleRadians - body.pose.angleRadians);
+    context.dragLossJoules += dragLossJoules;
+
+    body.pose = { positionMeters: { ...moved.positionMeters }, angleRadians: moved.angleRadians };
+    body.velocity = { linearMetersPerSecond: { ...last.velocityMetersPerSecond }, angularRadiansPerSecond: last.angularRadiansPerSecond };
+    cluster.poseTimeSeconds = endTimeSeconds;
+    placeWeldMembers(cluster, dynamicBodies);
   }
   return undefined;
 }
@@ -388,6 +493,7 @@ function advanceWorldSubstep(
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
   const handledPairs = new Set<string>();
+  context.hitBodyIds = new Set();
   context.substepStartVelocities = new Map(
     bodies.map((body) => [body.id, recordedVelocity(body)]),
   );
@@ -395,34 +501,31 @@ function advanceWorldSubstep(
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
+  const jointBodies = context.jointBodies;
+  noteSlackPieces(context.joints, jointBodies);
+  context.supportedBoxIds = restingBoxes(bodies, context);
+  const substepStartSeconds = tick * settings.fixedTimeStepSeconds + substepIndex * internalTimeStepSeconds;
+  const substepEndSeconds = tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds;
+  for (const cluster of context.weldClusters) {
+    context.substepStartVelocities.set(cluster.id, recordedVelocity(cluster.body));
+  }
 
   const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
-  const rods = context.joints.flatMap((state) => (state.kind === "rod" ? [state.joint] : []));
-  const jointFailure = checkSpringsAndRods(springs, rods, bodies, weldedAtStart, internalTimeStepSeconds, tick);
+  const jointFailure = checkSprings(springs, jointBodies, internalTimeStepSeconds, tick);
   if (jointFailure !== undefined) {
     return jointFailure;
   }
   // Like scheduled pushes, a joint on a touching body acts only after the drift, so friction can hold against it.
-  const touchable = settings.movingBodiesCollide ? bodies : staticSurfaces;
-  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => bodies.some((body) => body.kind === "dynamic" && (body.id === joint.bodyAId || body.id === joint.bodyBId) && touchesAny(body, touchable));
+  const touchable = settings.movingBodiesCollide ? jointBodies : staticSurfaces;
+  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => jointBodies.some((body) => body.kind === "dynamic" && (body.id === joint.bodyAId || body.id === joint.bodyBId) && touchesAny(body, touchable));
   const lateSprings = springs.filter(onTouchingBody);
   const splitSprings = springs.filter((spring) => !lateSprings.includes(spring));
   const freeLengths = context.joints
     .flatMap((state) => (state.kind === "rod" || (state.kind === "rope" && state.joint.pulley === undefined) ? [state] : []))
-    .filter(({ joint }) => !weldedAtStart.has(joint.bodyAId) && !weldedAtStart.has(joint.bodyBId) && !onTouchingBody(joint));
-  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, true);
+    .filter(({ joint }) => !onTouchingBody(joint));
+  context.springDampingLossJoules += applySprings(splitSprings, jointBodies, internalTimeStepSeconds / 2, true);
 
-  const firstPushFailure = applyScheduledPushes(
-    bodies.filter((body) => !weldedAtStart.has(body.id)),
-    weldedAtStart,
-    tick * settings.fixedTimeStepSeconds + substepIndex * internalTimeStepSeconds,
-    tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds,
-    true,
-    context,
-  );
-  if (firstPushFailure !== undefined) {
-    return firstPushFailure;
-  }
+  applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, context);
   const movingBodies: MutableDynamicBody[] = [];
   for (const body of bodies) {
     if (body.kind === "dynamic" && !weldedAtStart.has(body.id)) {
@@ -432,8 +535,14 @@ function advanceWorldSubstep(
   movingBodies.sort((left, right) => left.id.localeCompare(right.id));
 
   if (freeLengths.length > 0) {
-    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context).interactions).positionMeters]));
-    aimLengths(freeLengths, bodies, endPositions, internalTimeStepSeconds);
+    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context)).positionMeters]));
+    for (const cluster of context.weldClusters) {
+      const { moved } = stepGroup(cluster, substepEndSeconds, context);
+      for (const member of cluster.members) {
+        endPositions.set(member.bodyId, memberPosition(member, moved.positionMeters, moved.angleRadians));
+      }
+    }
+    aimLengths(freeLengths, jointBodies, endPositions, internalTimeStepSeconds);
   }
 
   //  Make one card per moving body, with its first plan.
@@ -552,6 +661,9 @@ function advanceWorldSubstep(
           card.eventAdvanceCount += 1;
         }
       }
+      // Bodies the hit welded follow their group from here on, which moves them at the substep end.
+      const welded = weldedBodyIds(context.weldClusters);
+      cards.splice(0, cards.length, ...cards.filter((card) => !welded.has(card.body.id)));
     }
 
     //  Use up the time of this segment; stop if nothing happened.
@@ -579,17 +691,8 @@ function advanceWorldSubstep(
     }
   }
 
-  // Boxes are not swept, so solve all their touching points together once the substep is done.
-  const substepEndSeconds =
-    tick * settings.fixedTimeStepSeconds +
-    (substepIndex + 1) * internalTimeStepSeconds;
-
   // groups move as rigid bodies to the substep end; members follow
-  const clusterFailure = advanceWeldClusters(
-    bodies,
-    substepEndSeconds,
-    context,
-  );
+  const clusterFailure = advanceWeldGroups(substepEndSeconds, context);
   if (clusterFailure !== undefined) {
     return clusterFailure;
   }
@@ -598,56 +701,49 @@ function advanceWorldSubstep(
   const weldedNow = weldedBodyIds(context.weldClusters);
   const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
 
+  // a box or group at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
+  for (const body of freeBodies) {
+    if (body.kind === "dynamic" && context.supportedBoxIds.has(body.id)) {
+      body.velocity.linearMetersPerSecond.x += settings.gravityMetersPerSecondSquared.x * internalTimeStepSeconds;
+      body.velocity.linearMetersPerSecond.y += settings.gravityMetersPerSecondSquared.y * internalTimeStepSeconds;
+    }
+  }
+  for (const cluster of context.weldClusters) {
+    if (context.supportedBoxIds.has(cluster.id)) {
+      cluster.body.velocity.linearMetersPerSecond.x += settings.gravityMetersPerSecondSquared.x * internalTimeStepSeconds;
+      cluster.body.velocity.linearMetersPerSecond.y += settings.gravityMetersPerSecondSquared.y * internalTimeStepSeconds;
+      placeWeldMembers(cluster, bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic"));
+    }
+  }
+
   // scheduled pushes land just before the contact solve so friction can hold against them
-  const substepStartSeconds =
-    tick * settings.fixedTimeStepSeconds +
-    substepIndex * internalTimeStepSeconds;
-  const pushFailure = applyScheduledPushes(
-    freeBodies,
-    weldedNow,
-    substepStartSeconds,
-    substepEndSeconds,
-    false,
-    context,
-  );
-  if (pushFailure !== undefined) {
-    return pushFailure;
-  }
-  const lateJointFailure = checkSpringsAndRods(springs, rods, bodies, weldedNow, internalTimeStepSeconds, tick);
-  if (lateJointFailure !== undefined) {
-    return lateJointFailure;
-  }
-  applySprings(splitSprings, bodies, internalTimeStepSeconds / 2, false);
-  applySprings(lateSprings, bodies, internalTimeStepSeconds, false);
+  applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, context);
+  context.springDampingLossJoules += applySprings(splitSprings, context.jointBodies, internalTimeStepSeconds / 2, false);
+  context.springDampingLossJoules += applySprings(lateSprings, context.jointBodies, internalTimeStepSeconds, false);
 
   // Groups touch the world through their members but move as one rigid body.
-  const groupOf = new Map<string, { cluster: WeldCluster; solverBody: MutableDynamicBody }>();
+  const groupOf = new Map<string, WeldCluster>();
   for (const cluster of context.weldClusters) {
-    const group = { cluster, solverBody: clusterSolverBody(cluster) };
     for (const member of cluster.members) {
-      groupOf.set(member.bodyId, group);
+      groupOf.set(member.bodyId, cluster);
     }
   }
   const dynamicBodies = bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic");
 
   solveAndRecordContacts(
     [
-      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
+      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities),
       ...findWeldedContacts(bodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
     ],
     substepEndSeconds,
     context,
     () => {
-      // Copy each group's solved motion back and move its members with it.
-      for (const { cluster, solverBody } of new Set(groupOf.values())) {
-        cluster.centerOfMassMeters = { ...solverBody.pose.positionMeters };
-        cluster.angleRadians = solverBody.pose.angleRadians;
-        cluster.centerVelocityMetersPerSecond = { ...solverBody.velocity.linearMetersPerSecond };
-        cluster.angularRadiansPerSecond = solverBody.velocity.angularRadiansPerSecond;
+      // Move each group's members with it, groups made by this solve included.
+      for (const cluster of context.weldClusters) {
         placeWeldMembers(cluster, dynamicBodies);
       }
     },
-    bodies,
+    true,
   );
 
   // Keep only this substep's pushes; pairs that came apart are forgotten.
@@ -708,6 +804,7 @@ export function simulateTick(
   weldClusters: WeldCluster[],
   sinusoidalForceWorkJoules: number,
   joints: readonly JointState[],
+  energyLosses: EnergyLosses,
 ): EngineResult<TickObservations> {
   const staticSurfaces: MutableStaticBody[] = [];
 
@@ -737,13 +834,20 @@ export function simulateTick(
     warmStarts,
     nextWarmStarts: new Map(),
     substepStartVelocities: new Map(),
+    hitBodyIds: new Set(),
     restitutionLossJoules: collisionEnergyLosses.restitutionLossJoules,
     frictionLossJoules: collisionEnergyLosses.frictionLossJoules,
     weldClusters,
     tickWelds: [],
     weldLossJoules: collisionEnergyLosses.weldLossJoules,
     sinusoidalForceWorkJoules,
+    dragLossJoules: energyLosses.dragLossJoules,
+    springDampingLossJoules: energyLosses.springDampingLossJoules,
+    ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
+    bodies,
+    jointBodies: withGroupViews(bodies, weldClusters),
+    supportedBoxIds: new Set(),
   };
 
   for (
@@ -775,6 +879,11 @@ export function simulateTick(
       },
       welds: context.tickWelds,
       sinusoidalForceWorkJoules: context.sinusoidalForceWorkJoules,
+      energyLosses: {
+        dragLossJoules: context.dragLossJoules,
+        springDampingLossJoules: context.springDampingLossJoules,
+        ropeLossJoules: context.ropeLossJoules,
+      },
     },
   };
 }

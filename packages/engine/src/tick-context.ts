@@ -4,7 +4,7 @@
 // each other.
 import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { type JointState, type WeldCluster } from "./constraints.js";
+import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
 import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
 
@@ -42,13 +42,25 @@ export interface TickContext {
   warmStarts: ReadonlyMap<string, WarmStartImpulse>; // saved last substep
   nextWarmStarts: Map<string, WarmStartImpulse>; // saved this substep
   substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
+  hitBodyIds: Set<string>; // bodies a hit moved earlier in this substep, so what stops them at its end is a hit too
   restitutionLossJoules: number;
   frictionLossJoules: number;
   readonly weldClusters: WeldCluster[];
   readonly tickWelds: WeldObservation[];
   weldLossJoules: number;
   sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
+  dragLossJoules: number;
+  springDampingLossJoules: number;
+  ropeLossJoules: number;
   readonly joints: readonly JointState[];
+  readonly bodies: readonly MutableBodyState[];
+  jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
+  supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
+}
+
+// Read the bodies again for joints and pushes after the welded groups changed.
+export function refreshGroupViews(context: TickContext): void {
+  context.jointBodies = withGroupViews(context.bodies, context.weldClusters);
 }
 
 export interface SelectedStaticContact {
@@ -128,6 +140,8 @@ export function bodyPairKey(firstId: string, secondId: string): string {
 // The user forces that push one body during this substep, collected once.
 export interface BodyForces {
   readonly interactions: ForceInteraction[];
+  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves.
+  readonly gravityAfterDrift: boolean;
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
 }

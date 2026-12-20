@@ -6,6 +6,11 @@ import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, Pose } from "@
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
 
+// Boxes this close count as touching, and so does a corner this close to the other box. A resting box sits a hair
+// apart and leans by a hair; without this margin its contact comes and goes, or only the lower corner touches, and a
+// stack shakes itself apart.
+export const CONTACT_MARGIN_METERS = 5e-4;
+
 export interface MovingCircleState {
   readonly id: string;
   readonly radiusMeters: number;
@@ -436,51 +441,75 @@ export interface BoxBoxOverlap {
   readonly referenceIsA: boolean;
 }
 
-// Separating axis test for two boxes; undefined means they are not touching.
+// Closing speeds closer than this are the same speed; parallel faces of a resting stack differ only by rounding.
+const CLOSING_SPEED_NOISE_METERS_PER_SECOND = 1e-6;
+
+// Separating axis test for two boxes; undefined means they are not touching. The contact direction is the axis of least
+// overlap. Where two axes are both that close to touching (within the contact margin), as at the join of two
+// platforms or a corner brushing past, the one the boxes are closing along least is the face they only graze, so
+// the velocities of A and B before the substep's own gravity let the boxes slide past each other instead of
+// catching on the corner.
 export function findBoxBoxOverlap(
   a: BoxState,
   b: BoxState,
+  velocityA?: Vector2,
+  velocityB?: Vector2,
 ): BoxBoxOverlap | undefined {
   const cornersA = boxCorners(a);
   const cornersB = boxCorners(b);
 
   // A's two axes first, then B's, in a fixed order so ties pick the same axis every run.
   const allAxes = [...boxAxes(a), ...boxAxes(b)];
+  const overlaps: number[] = [];
 
-  let bestOverlap = Infinity;
-  let bestAxis: Vector2 = { x: 1, y: 0 };
-  let bestAxisIndex = 0;
-
-  for (let axisIndex = 0; axisIndex < allAxes.length; axisIndex += 1) {
-    const axis = allAxes[axisIndex]!;
+  for (const axis of allAxes) {
     const overlap = intervalOverlap(
       projectBox(cornersA, axis),
       projectBox(cornersB, axis),
     );
 
-    // A gap on any axis means the boxes are apart; the tolerance keeps exactly-touching boxes in contact.
-    if (overlap < -CONTACT_TOLERANCE_METERS) {
+    // A gap on any axis means the boxes are apart; the margin keeps boxes resting a hair apart in contact.
+    if (overlap < -CONTACT_MARGIN_METERS) {
       return undefined;
     }
+    overlaps.push(overlap);
+  }
 
-    // The smallest overlap is the side where they really touch; "<" keeps the earlier axis on a tie.
-    if (overlap < bestOverlap) {
-      bestOverlap = overlap;
-      bestAxis = axis;
+  // The smallest overlap is the side where they really touch; the earlier axis wins a tie.
+  let bestAxisIndex = 0;
+  let touchingAxes = 0;
+  for (let axisIndex = 0; axisIndex < overlaps.length; axisIndex += 1) {
+    if (overlaps[axisIndex]! < overlaps[bestAxisIndex]!) {
       bestAxisIndex = axisIndex;
+    }
+    if (overlaps[axisIndex]! <= CONTACT_MARGIN_METERS) {
+      touchingAxes += 1;
     }
   }
 
-  // Flip the axis if needed so the normal points from A's centre toward B's centre.
+  // Flip an axis if needed so the normal points from A's centre toward B's centre.
   const towardBX = b.pose.positionMeters.x - a.pose.positionMeters.x;
   const towardBY = b.pose.positionMeters.y - a.pose.positionMeters.y;
-  let normal = bestAxis;
-  if (bestAxis.x * towardBX + bestAxis.y * towardBY < 0) {
-    normal = { x: -bestAxis.x, y: -bestAxis.y };
+  const pointingAxis = (axisIndex: number): Vector2 => {
+    const axis = allAxes[axisIndex]!;
+    return axis.x * towardBX + axis.y * towardBY < 0 ? { x: -axis.x, y: -axis.y } : axis;
+  };
+
+  // Only when several faces touch does the way the boxes were moving matter.
+  if (velocityA !== undefined && velocityB !== undefined && touchingAxes > 1) {
+    const closingSpeed = (axisIndex: number): number => {
+      const normal = pointingAxis(axisIndex);
+      return -((velocityB.x - velocityA.x) * normal.x + (velocityB.y - velocityA.y) * normal.y);
+    };
+    for (let axisIndex = 0; axisIndex < allAxes.length; axisIndex += 1) {
+      if (overlaps[axisIndex]! <= CONTACT_MARGIN_METERS && closingSpeed(axisIndex) < closingSpeed(bestAxisIndex) - CLOSING_SPEED_NOISE_METERS_PER_SECOND) {
+        bestAxisIndex = axisIndex;
+      }
+    }
   }
 
   // Axes 0 and 1 came from A; axes 2 and 3 came from B.
-  return { normal, depthMeters: bestOverlap, referenceIsA: bestAxisIndex < 2 };
+  return { normal: pointingAxis(bestAxisIndex), depthMeters: overlaps[bestAxisIndex]!, referenceIsA: bestAxisIndex < 2 };
 }
 
 // Where two boxes touch: one point (corner on a face) or two (flat side on flat side).
@@ -500,9 +529,11 @@ export interface BoxContactPoint {
 export function boxBoxContact(
   a: BoxState,
   b: BoxState,
+  velocityA?: Vector2,
+  velocityB?: Vector2,
 ): BoxBoxContact | undefined {
   // even if they are touching using SAT
-  const overlap = findBoxBoxOverlap(a, b);
+  const overlap = findBoxBoxOverlap(a, b, velocityA, velocityB);
   if (overlap === undefined) {
     return undefined;
   }
@@ -522,7 +553,7 @@ export function boxBoxContact(
       ).clearanceMeters;
 
       // Floating above the other box: not a contact point.
-      if (clearance > CONTACT_TOLERANCE_METERS) {
+      if (clearance > CONTACT_MARGIN_METERS) {
         continue;
       }
       // Same spot as a point we already have, like when two equal boxes are stacked.
