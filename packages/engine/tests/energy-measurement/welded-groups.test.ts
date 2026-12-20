@@ -112,11 +112,13 @@ describe("a welded pair of 1 kg balls", () => {
     ["rod", (snapshot: Snapshot) => snapshot.rods?.[0]?.tensionNewtons],
     ["rope", (snapshot: Snapshot) => snapshot.ropes?.[0]?.tensionANewtons],
   ] as const)("hangs from a %s holding twice one ball's weight", (joint, tension) => {
-    const engine = advanceToWeld(makeHangingPairScene(joint), 15);
-    advanceTo(engine, 15 + 60);
+    const engine = advanceToWeld(makeHangingPairScene(joint), 6);
+    // A rope goes slack for 2·0.069/g = 0.014 s as the hit lifts the pair 0.24 mm, so one second on it has settled.
+    advanceTo(engine, 6 + 60);
 
     expectClose(tension(snapshotOf(engine)) ?? NaN, groupMassKilograms * g, 20);
-    expectClose(ball(engine, "lower").pose.positionMeters.y, 1, 1);
+    expectClose(ball(engine, "upper").pose.positionMeters.y, 1, 1);
+    expectClose(ball(engine, "lower").pose.positionMeters.y, 0, 1);
   });
 
   // A 3 m/s ball into the resting pair along its line: p = 3 kg·m/s over 3 kg gives 1 m/s,

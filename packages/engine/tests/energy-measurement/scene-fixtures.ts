@@ -78,10 +78,11 @@ export function makeSpringPairScene(): SceneDefinition {
   return makeScene("welded-spring", [makeSupport(-2, 0), makeBall("left", 0, 0, 0), makeBall("right", 1.54, 0, -2)], 0, { joints: [spring] });
 }
 
-// "lower" hangs at rest 2 m below the support; "upper" falls 0.3 m onto it (0.247 s, tick 15), welds, and the joint must hold both.
+// "upper" hangs at rest 2 m below the support; "lower" rises at 1 m/s from 0.05 m short of touching it, slowing to
+// √(1 − 2g·0.05) = 0.138 m/s at the hit (0.088 s, tick 6), and welds under it. The joint must hold both.
 export function makeHangingPairScene(joint: "rod" | "rope"): SceneDefinition {
-  const hold: Joint = { kind: joint, id: joint, bodyAId: "support", bodyBId: "lower", lengthMeters: 2 };
-  return makeScene(`welded-${joint}`, [makeSupport(0, 3), makeBall("lower", 0, 1, 0), makeBall("upper", 0, 2.3, 0)], -gravityMetersPerSecondSquared, { joints: [hold] });
+  const hold: Joint = { kind: joint, id: joint, bodyAId: "support", bodyBId: "upper", lengthMeters: 2 };
+  return makeScene(`welded-${joint}`, [makeSupport(0, 3), makeBall("upper", 0, 1, 0), makeBall("lower", 0, -0.05, 0, 1)], -gravityMetersPerSecondSquared, { joints: [hold] });
 }
 
 // The pair at rest, then a third sticky ball arrives at 3 m/s along the line, well after the pair has welded.
