@@ -14,12 +14,14 @@ export interface EnergyLosses {
 
 // Totals since the run began or was reset, carried by the engine and committed only with a successful tick.
 export interface EnergyTotals extends EnergyLosses {
+  // Energy after minus before the commands of each tick, summed.
+  readonly editedEnergyJoules: number;
   // The world's stored energy when the run began; commands due at tick 0 count as edits.
   readonly startingJoules: number;
 }
 
 export function startingTotals(world: WorldState): EnergyTotals {
-  return { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, startingJoules: storedEnergyJoules(world) };
+  return { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, editedEnergyJoules: 0, startingJoules: storedEnergyJoules(world) };
 }
 
 // Σ −m g·r over moving bodies, r from the origin to each centre.
@@ -74,7 +76,7 @@ export function makeEnergyLedger(
     dragLossJoules: totals.dragLossJoules,
     springDampingLossJoules: totals.springDampingLossJoules,
     ropeLossJoules: totals.ropeLossJoules,
-    editedEnergyJoules: 0,
-    residualJoules: kineticJoules + gravitationalPotentialJoules + springPotentialJoules + lostJoules - totals.startingJoules - workJoules,
+    editedEnergyJoules: totals.editedEnergyJoules,
+    residualJoules: kineticJoules + gravitationalPotentialJoules + springPotentialJoules + lostJoules - totals.startingJoules - workJoules - totals.editedEnergyJoules,
   };
 }

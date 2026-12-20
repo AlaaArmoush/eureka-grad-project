@@ -10,7 +10,7 @@ import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
 import { makeSnapshot } from "./snapshot.js";
-import { makeEnergyLedger, startingTotals, type EnergyTotals } from "./energy.js";
+import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
 
 export interface CommandAcceptance {
@@ -199,6 +199,7 @@ class EngineInstance implements Engine {
       let split = 1;
       let draft: WorldState;
       let applied: EngineResult<ReadonlySet<string>>;
+      let editedEnergyJoules: number;
       let step: ReturnType<typeof simulateTick>;
       while (true) {
         draft = copyWorld(this.#world);
@@ -206,6 +207,8 @@ class EngineInstance implements Engine {
         if (!applied.ok) {
           return applied;
         }
+        // Every kind of command counts: the energy it adds or takes is the stored energy after minus before.
+        editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft) - storedEnergyJoules(this.#world);
 
         const settings = this.#stepSettings(draft);
         step = simulateTick(
@@ -232,7 +235,7 @@ class EngineInstance implements Engine {
         return step;
       }
 
-      const totals: EnergyTotals = { ...this.#energyTotals, ...step.value.energyLosses };
+      const totals: EnergyTotals = { ...this.#energyTotals, ...step.value.energyLosses, editedEnergyJoules: this.#energyTotals.editedEnergyJoules + editedEnergyJoules };
 
       // Validate the observations before committing the proposed physical state.
       const nextSnapshot = makeSnapshot(
