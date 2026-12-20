@@ -1,10 +1,9 @@
-import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import type { Body, Diagnostic, Snapshot, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
-import { describeDiagnostic, describeEvent, eventLimitNote, objectName, pullWorkText } from "./lab-messages.js";
-import { RUN_EVENT_LIMIT } from "./controller.js";
+import { describeDiagnostic, objectName, pullWorkText } from "./lab-messages.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
@@ -162,34 +161,22 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   );
 }
 
-// The Events tab: the run's events for the selection. The run keeps at most RUN_EVENT_LIMIT, so a full log says so.
-export function EventLog({ events, runEventCount }: {
-  events: readonly SnapshotEvent[];
-  runEventCount: number;
-}) {
-  return (
-    <div className="event-log">
-      {events.length === 0 ? <p className="instrument-empty">No events reported for this selection.</p> : (
-        <ul className="event-list">
-          {events.map((event) => {
-            const description = describeEvent(event);
-
-            return (
-              <li key={event.id}>
-                <div><strong>{description.title}</strong><span>{description.detail}</span></div>
-                <time title={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</time>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {runEventCount >= RUN_EVENT_LIMIT && <p className="instrument-empty">{eventLimitNote(RUN_EVENT_LIMIT)}</p>}
-    </div>
-  );
-}
-
-// The Notes tab: the engine's notes about the displayed tick, in learner wording.
+// The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, a quiet sheet and one line.
 export function SimulationNotes({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
+  if (diagnostics.length === 0) {
+    return (
+      <div className="notes-empty">
+        <svg viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
+          <rect className="notes-sheet" x={14} y={8} width={36} height={48} rx={4} />
+          <path className="notes-rule" d="M22,22H42M22,30H42M22,38H32" />
+          <circle className="notes-seal" cx={44} cy={44} r={10} />
+          <path className="notes-check" d="M39.5,44.5L43,48L49,40.5" />
+        </svg>
+        <p>No notes</p>
+      </div>
+    );
+  }
+
   return (
     <ul className="lab-diagnostics">
       {diagnostics.map((item, index) => <li key={index}>{describeDiagnostic(item)}</li>)}
