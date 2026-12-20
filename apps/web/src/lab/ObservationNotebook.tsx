@@ -222,7 +222,7 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
 
             return (
               <tr key={event.id} className={event.kind === "targetEntered" ? "is-enter" : "is-hit"}>
-                <td title={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</td>
+                <td data-tip={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</td>
                 <td>{previous === undefined ? "–" : `+${(event.timeSeconds - previous.timeSeconds).toFixed(3)} s`}</td>
                 <td>
                   <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
