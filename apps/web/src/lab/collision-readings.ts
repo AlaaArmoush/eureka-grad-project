@@ -1,4 +1,4 @@
-import type { Body, CollisionEnergyLosses, ContactObservation, DynamicBody, Vector2, Velocity } from "@eureka/contracts";
+import type { Body, CollisionEnergyLosses, ContactObservation, DynamicBody, GroundContactEvent, Vector2, Velocity } from "@eureka/contracts";
 
 // Momentum and kinetic energy of one body on one side of the contact.
 export interface MotionQuantities {
@@ -99,6 +99,24 @@ export interface RecordedCollision {
   readonly losses: CollisionEnergyLosses | undefined;
   // The tick length the impulse was delivered over.
   readonly stepSeconds: number;
+}
+
+// The impact recorded with a hit: the same two bodies within one tick of the hit's time.
+export function impactForHit(collisions: readonly RecordedCollision[], hit: GroundContactEvent): RecordedCollision | undefined {
+  return collisions.find(({ contact, stepSeconds }) =>
+    Math.abs(contact.timeSeconds - hit.timeSeconds) <= stepSeconds &&
+    ((contact.bodyAId === hit.bodyId && contact.bodyBId === hit.surfaceBodyId) || (contact.bodyBId === hit.bodyId && contact.bodyAId === hit.surfaceBodyId)));
+}
+
+// One body's speed just before and after an impact, and the bounce ratio e = −(relative normal speed after) / (before).
+export function impactSpeeds(contact: ContactObservation, bodyId: string): { readonly before: number; readonly after: number; readonly bounce: number | undefined } {
+  const isA = contact.bodyAId === bodyId;
+  const before = (isA ? contact.bodyAVelocityBefore : contact.bodyBVelocityBefore).linearMetersPerSecond;
+  const after = (isA ? contact.bodyAVelocityAfter : contact.bodyBVelocityAfter).linearMetersPerSecond;
+  const relativeNormal = (a: Vector2, b: Vector2) => (b.x - a.x) * contact.normal.x + (b.y - a.y) * contact.normal.y;
+  const approach = relativeNormal(contact.bodyAVelocityBefore.linearMetersPerSecond, contact.bodyBVelocityBefore.linearMetersPerSecond);
+  const separation = relativeNormal(contact.bodyAVelocityAfter.linearMetersPerSecond, contact.bodyBVelocityAfter.linearMetersPerSecond);
+  return { before: Math.hypot(before.x, before.y), after: Math.hypot(after.x, after.y), bounce: Math.abs(approach) > 1e-9 ? -separation / approach : undefined };
 }
 
 // The impacts one body took part in; every impact when no body is given.

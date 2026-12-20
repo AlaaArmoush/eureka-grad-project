@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { Activity, ArrowLeftRight, ChevronDown, ChevronUp, Gauge, ListOrdered, TriangleAlert, type LucideIcon } from "lucide-react";
+import { ChevronDown, ChevronUp } from "lucide-react";
 import type { Body, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
@@ -13,10 +13,25 @@ const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 // Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
 type InstrumentId = "readouts" | "events" | "swing" | "collisions" | "notes";
 
+// Each tool's drawing, in the object icons' line and tint: a dial, a stopwatch, a ball in front of an impact burst, a pendulum, a note.
+function InstrumentIcon({ id }: { readonly id: InstrumentId }) {
+  const tint = { fill: "currentColor", fillOpacity: .2 } as const;
+  let drawing: ReactNode;
+
+  switch (id) {
+    case "readouts": drawing = <><path d="M3.5 17A8.5 8.5 0 1 1 20.5 17" /><path d="M12 17L16 10.5" /><circle cx="12" cy="17" r="1.6" fill="currentColor" stroke="none" /></>; break;
+    case "events": drawing = <><circle cx="12" cy="13.5" r="7.5" {...tint} /><path d="M10 2.5H14M12 2.5V6M12 13.5V9.5M18.2 6.6L19.6 5.2" /></>; break;
+    case "collisions": drawing = <><path d="M14.0 1.5L15.5 5.8L19.5 3.5L17.9 7.8L22.4 8.5L18.4 10.8L21.4 14.2L16.9 13.4L16.9 18.0L14.0 14.5L11.1 18.0L11.1 13.4L6.6 14.2L9.6 10.8L5.6 8.5L10.1 7.8L8.5 3.5L12.5 5.8Z" {...tint} /><circle cx="7.5" cy="16" r="5" style={{ fill: "var(--bg-2)" }} /><circle cx="7.5" cy="16" r="5" {...tint} /></>; break;
+    case "swing": drawing = <><path d="M8 3H16M12 3L16.2 14.5" /><circle cx="17.1" cy="17.1" r="2.8" {...tint} /><path d="M6.9 17.1A15 15 0 0 0 14.1 17.85" strokeDasharray="1.5 2.2" opacity=".6" /></>; break;
+    case "notes": drawing = <><path d="M6 3H14L18 7V21H6Z" {...tint} /><path d="M14 3V7H18M9 12H15M9 16H13" /></>; break;
+  }
+
+  return <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawing}</svg>;
+}
+
 interface Instrument {
   readonly id: InstrumentId;
   readonly label: string;
-  readonly Icon: LucideIcon;
   readonly count?: number;
   // Problems use the warning look.
   readonly alert?: boolean;
@@ -72,24 +87,26 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   collisions?: readonly RecordedCollision[] | undefined;
   // Each oscillating body's swing.
   swings?: ReadonlyMap<string, SwingRecord> | undefined;
-  // Choosing an impact pauses the lab (D55).
+  // Choosing an impact or an event pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
 }) {
   const [preferences, setPreferences] = useState(loadPreferences);
+  // The impact an Events row opened, chosen when the Collisions tab shows.
+  const [openedImpactId, setOpenedImpactId] = useState<string | null>(null);
   const open = preferences.open;
 
   const events = selectionEvents(runEvents, selectedEntityId);
-  const readouts: Instrument = { id: "readouts", label: "Readouts", Icon: Gauge, content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
+  const readouts: Instrument = { id: "readouts", label: "Readouts", content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
   // Selecting the spring or rod shows the body it holds.
   const swing = [...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId);
   const swingHint = swings.size === 0 ? "Nothing in this scene swings" : selectedEntityId === null ? "Select what swings" : `${objectName(selectedEntityId)} doesn't swing`;
   const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
-    { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} /> },
-    { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
-    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} hint={swingHint} /> },
-    { id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
+    { id: "events", label: "Events", count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
+    { id: "collisions", label: "Collisions", count: impacts.length, content: <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "swing", label: "Swing", content: <SwingGraph record={swing} hint={swingHint} /> },
+    { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 
   const active = instruments.find((instrument) => instrument.id === preferences.tab) ?? readouts;
@@ -118,6 +135,11 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
     setPreferences((current) => ({ ...current, tab, open: true }));
   }
 
+  function openImpact(contactId: string): void {
+    setOpenedImpactId(contactId);
+    chooseTab("collisions");
+  }
+
   function handleTabKeys(event: KeyboardEvent<HTMLDivElement>): void {
     const index = instruments.findIndex((instrument) => instrument.id === active.id);
     const nextIndex = event.key === "ArrowRight" ? (index + 1) % instruments.length
@@ -140,7 +162,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
     <section className={`measurement-drawer${open ? " is-open" : ""}`} aria-label="Measurements">
       <div className="drawer-strip">
         <div className="drawer-tabs" role="tablist" aria-label="Measurement tools" onKeyDown={handleTabKeys}>
-          {instruments.map(({ id, label, Icon, count, alert }) => (
+          {instruments.map(({ id, label, count, alert }) => (
             <button
               key={id}
               id={`drawer-tab-${id}`}
@@ -152,7 +174,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
               tabIndex={active.id === id ? 0 : -1}
               onClick={() => chooseTab(id)}
             >
-              <Icon size={14} aria-hidden="true" /><span>{label}</span>{count !== undefined && <span className="count-badge" data-empty={count === 0 ? "" : undefined}>{count > 99 ? "99+" : count}</span>}
+              <InstrumentIcon id={id} /><span>{label}</span>{count !== undefined && <span className="count-badge" data-empty={count === 0 ? "" : undefined}>{count > 99 ? "99+" : count}</span>}
             </button>
           ))}
         </div>

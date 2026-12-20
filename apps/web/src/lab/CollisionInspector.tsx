@@ -317,14 +317,15 @@ function EmptyCollisions({ hint }: { hint: string }) {
 }
 
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export function CollisionsPanel({ impacts, runImpactCount, selectedEntityId, onChoose }: {
+export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, selectedEntityId, onChoose }: {
+  initialChosenId?: string | null;
   impacts: readonly RecordedCollision[];
   // Every impact of the run, to tell an empty run from an empty selection.
   runImpactCount: number;
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [chosenId, setChosenId] = useState<string | null>(initialChosenId);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
   const chosen = impacts.find(({ contact }) => contact.id === chosenId) ?? impacts[0];
 

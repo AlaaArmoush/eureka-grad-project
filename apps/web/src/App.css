@@ -546,28 +546,24 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .energy-bars dl { grid-template-columns: repeat(3, 1fr); }
 }
 
-/* Events: a timeline; the time, then a marker and the line to the next event in one column, then what happened. */
-.event-log { --hit: #c26a12; padding: 12px 8px; }
-.event-list { display: grid; max-width: 760px; margin: 0; padding: 0; list-style: none; }
-.event-list li { display: grid; grid-template-columns: 72px 12px minmax(0, 1fr); column-gap: 14px; padding: 8px; border-radius: var(--r-sm); }
-.event-list:not(.is-empty) li:hover { background: var(--bg-3); }
-.event-list time { color: var(--text-2); font-size: 13px; font-weight: 500; font-variant-numeric: tabular-nums; line-height: 20px; text-align: right; white-space: nowrap; }
-.event-list li > div { grid-column: 3; grid-row: 1; min-width: 0; }
-.event-list li::before, .event-list li::after { content: ""; grid-column: 2; grid-row: 1; justify-self: center; }
-.event-list li::before { z-index: 1; width: 12px; height: 12px; margin-top: 4px; border: 2.5px solid var(--accent); border-radius: 50%; background: var(--bg-2); }
-.event-list li.is-hit::before { border-color: var(--hit); }
-/* The line runs from under this marker to the next one, through both rows' padding. */
-.event-list li:not(:last-child)::after { align-self: stretch; width: 2px; margin: 16px 0 -24px; background: var(--line); }
-.event-list.is-empty li::before { border-color: var(--line-3); }
-.event-list.is-empty li:nth-child(2) { opacity: .6; }
-.event-list.is-empty li:nth-child(3) { opacity: .3; }
-.event-list.is-empty time { display: grid; align-content: start; justify-items: end; padding-top: 6px; }
-.event-list.is-empty time .ghost-line { width: 40px; }
-.event-list.is-empty li > div { display: grid; gap: 8px; padding-top: 5px; }
-.event-list.is-empty strong { color: var(--text-3); font-weight: 500; }
-.event-list strong { display: block; font-size: 13px; font-weight: 600; line-height: 20px; }
-.event-list span { display: block; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
-.event-limit { margin: 4px 0 0; padding: 8px 8px 8px 108px; color: var(--text-3); font-size: 12px; }
+/* Events: one dense row per event; the numbers line up in columns across the drawer. */
+.event-log { --hit: #c26a12; height: 100%; overflow-y: auto; }
+.drawer-body:has(> .event-log) { overflow: hidden; }
+.event-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.event-table th { position: sticky; top: 0; z-index: 1; padding: 6px 12px; background: var(--bg-2); border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; font-weight: 500; text-align: right; white-space: nowrap; }
+.event-table td { padding: 0 12px; height: 28px; color: var(--text-2); text-align: right; white-space: nowrap; }
+.event-table :is(th, td):nth-child(3) { width: 100%; text-align: left; }
+.event-name { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 500; }
+/* The kind's mark: a ring for a hit, a diamond for entering a target. */
+.event-name::before { content: ""; width: 8px; height: 8px; border: 2px solid var(--hit); border-radius: 50%; }
+.event-table tr.is-enter .event-name::before { border-color: var(--accent); border-radius: 1px; transform: rotate(45deg); }
+/* A hit row carries a chip beside its name, naming the tab it opens. */
+.event-open { display: inline-flex; align-items: center; gap: 2px; height: 18px; margin-left: 10px; padding: 0 4px 0 8px; border: 0; border-radius: 9px; background: var(--accent-wash); color: var(--accent-2); font-size: 11px; font-weight: 500; vertical-align: middle; }
+.event-open:hover { background: var(--accent); color: var(--bg-2); }
+.event-table.is-empty td { text-align: left; color: var(--text-3); }
+.event-table.is-empty tr:nth-child(2) { opacity: .6; }
+.event-table.is-empty tr:nth-child(3) { opacity: .3; }
+.event-limit { margin: 0; padding: 6px 12px; color: var(--text-3); font-size: 12px; }
 /* Collisions: the impact list beside the chosen impact, each scrolling on its own inside the drawer. */
 .collisions-panel { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); height: 100%; }
 .impact-list { display: grid; align-content: start; gap: 1px; margin: 0; padding: 8px; border-right: 1px solid var(--line); list-style: none; overflow-y: auto; }
