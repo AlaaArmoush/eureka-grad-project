@@ -256,7 +256,8 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
       onClick={onOpen}
       onPointerEnter={() => { setPlaying(true); setPlays((count) => count + 1); }}
       onPointerLeave={() => setPlaying(false)}
-      onFocus={() => { setPlaying(true); setPlays((count) => count + 1); }}
+      // A mouse press also focuses the card; replaying then would swap the picture under the pointer and lose the click.
+      onFocus={(event) => { if (event.currentTarget.matches(":focus-visible")) { setPlaying(true); setPlays((count) => count + 1); } }}
       onBlur={() => setPlaying(false)}
     >
       <span className="topic-preview" aria-hidden="true">
