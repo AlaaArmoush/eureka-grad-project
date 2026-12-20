@@ -30,12 +30,12 @@ export function CanvasTools() {
       <div className="canvas-toolbar" aria-label="Canvas tools">
         <div className="canvas-tool-group">
           {tools.map(({ kind, label, Icon }) => (
-            <button key={kind} type="button" className="tool-btn" aria-label={label} title={label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
+            <button key={kind} type="button" className="tool-btn" aria-label={label} data-tip={label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
           ))}
         </div>
         <span className="toolbar-divider" />
         <div className="canvas-tool-group">
-          <button type="button" className="tool-btn" aria-label="Zoom out" title="Zoom out" disabled={percent <= CAMERA_ZOOM.minimumPercent} onClick={() => zoomTo(smallerZoom)}><Minus size={14} /></button>
+          <button type="button" className="tool-btn" aria-label="Zoom out" data-tip="Zoom out" disabled={percent <= CAMERA_ZOOM.minimumPercent} onClick={() => zoomTo(smallerZoom)}><Minus size={14} /></button>
           <form className="zoom-form" onSubmit={(event) => {
             event.preventDefault();
             const text = (zoomDraft ?? String(percent)).trim().replace(/%$/, "");
@@ -61,8 +61,8 @@ export function CanvasTools() {
               }
             }} /><span>%</span>
           </form>
-          <button type="button" className="tool-btn" aria-label="Zoom in" title="Zoom in" disabled={percent >= CAMERA_ZOOM.maximumPercent} onClick={() => zoomTo(largerZoom)}><Plus size={14} /></button>
-          <button type="button" className="tool-btn" aria-label="Fit scene" title="Fit scene" onClick={() => { labStore.getState().fitCamera(); setZoomDraft(null); setZoomError(null); }}><Scan size={14} /></button>
+          <button type="button" className="tool-btn" aria-label="Zoom in" data-tip="Zoom in" disabled={percent >= CAMERA_ZOOM.maximumPercent} onClick={() => zoomTo(largerZoom)}><Plus size={14} /></button>
+          <button type="button" className="tool-btn" aria-label="Fit scene" data-tip="Fit scene" onClick={() => { labStore.getState().fitCamera(); setZoomDraft(null); setZoomError(null); }}><Scan size={14} /></button>
         </div>
       </div>
       {zoomError !== null && <p id="zoom-error" role="alert" className="zoom-error">{zoomError}</p>}

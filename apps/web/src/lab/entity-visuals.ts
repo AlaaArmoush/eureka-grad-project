@@ -2,6 +2,7 @@
 import type { Body, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel } from "./sketchbook.js";
+import { ballShapeOf } from "./authoring.js";
 import { ballPigment, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type PaintBounds } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 
@@ -11,12 +12,15 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
   const selection = new Graphics({ eventMode: "none" });
+  // Only this layer turns with a ball or pulley; its light stays put.
+  const spin = new Graphics({ eventMode: "none" });
+  const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "solidDisk";
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
   const name = entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
-  graphic.addChild(selection, geometry, caption);
+  graphic.addChild(selection, geometry, spin, caption);
   let paintKey = "";
   let lastCaptionColor: number = color;
   let hitScale = Number.NaN;
@@ -52,7 +56,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
     const selectionWash = selectionColor;
     if (key !== paintKey) {
       paintKey = key;
-      paintEntity(geometry, entity, scale, entered, visible, targetPaint, pigment, pulley);
+      paintEntity(geometry, entity, scale, entered, visible, targetPaint, pigment, pulley, spin, ballShape);
       selection.clear();
       if (selected && shape.kind === "circle") {
         const radius = shape.radiusMeters * scale + 8;
@@ -66,7 +70,8 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
       }
     }
     // Only the geometry rotates. Labels and their pixel offsets remain upright.
-    geometry.rotation = selection.rotation = -angle;
+    geometry.rotation = shape.kind === "box" ? -angle : 0;
+    spin.rotation = selection.rotation = -angle;
     graphic.position.set(position.x, position.y);
     if (scale !== hitScale || angle !== hitAngle) {
       hitScale = scale;

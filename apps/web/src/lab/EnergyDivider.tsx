@@ -54,7 +54,7 @@ export function EnergyDivider({ size, onChange }: { size: EnergyPanelSize; onCha
       aria-valuemin={0}
       aria-valuemax={WIDEST_PIXELS}
       aria-valuenow={size.open ? Math.round(size.widthPixels) : 0}
-      title="Drag to resize. Double-click to hide or show the energy bars."
+      data-tip="Drag to resize. Double-click to hide or show the energy bars."
       onPointerDown={(event) => {
         if (event.button === 0) {
           event.currentTarget.setPointerCapture(event.pointerId);

@@ -21,7 +21,7 @@ import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
-import { objectName } from "./lab-messages.js";
+import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
@@ -142,7 +142,7 @@ interface TrailPoint {
 }
 function visualKey(entity: Body | TargetTrigger, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.shape, entity.massKilograms, entity.material, colourIndex, pulley]
+    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, colourIndex, pulley]
     : entity.kind === "static" ? [entity.kind, entity.shape, entity.material] : [entity.kind, entity.shape]);
 }
 
@@ -407,15 +407,14 @@ export function mountLabRenderer(
     // The first click of a rope, spring or rod only remembers body A; the second click places it.
     if ("firstBodyId" in tool && tool.firstBodyId === null) {
       const body = findBodyAt(shownScene(), positionMeters);
-      const name = objectName(tool.entityKind);
 
       if (body === undefined) {
-        labStore.getState().selectEntity(null, `${name}: click the first body to join.`);
+        labStore.getState().selectEntity(null);
         return;
       }
 
       labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
-      labStore.getState().selectEntity(body.id, tool.entityKind === "rope" ? "Rope: click a pulley to go over, or the second body." : `${name}: now click the second body.`);
+      labStore.getState().selectEntity(body.id);
       return;
     }
 
@@ -425,7 +424,7 @@ export function mountLabRenderer(
 
       if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
         labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
-        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
+        labStore.getState().selectEntity(body.id);
         return;
       }
     }
@@ -435,7 +434,7 @@ export function mountLabRenderer(
     // A placed joint has already switched to Select; a refused one starts again from its first end.
     if ("firstBodyId" in tool && labStore.getState().activeTool.kind === "place") {
       labStore.getState().setActiveTool(tool.entityKind === "rope" ? { ...tool, firstBodyId: null, pulleyId: null } : { ...tool, firstBodyId: null });
-      labStore.getState().selectEntity(labStore.getState().selectedEntityId, `${objectName(tool.entityKind)}: click the first body to join.`);
+      labStore.getState().selectEntity(labStore.getState().selectedEntityId);
     }
   }
 
@@ -851,7 +850,10 @@ export function mountLabRenderer(
   function redrawJoints(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
     jointGraphic.clear();
 
-    for (const joint of shownScene().joints ?? []) {
+    const joints = shownScene().joints ?? [];
+
+    // Pins go on top of what they hold.
+    for (const joint of [...joints.filter(({ kind }) => kind !== "pin"), ...joints.filter(({ kind }) => kind === "pin")]) {
       if (joint.kind === "rope") {
         const bodyA = renderItems.get(joint.bodyAId);
         const bodyB = renderItems.get(joint.bodyBId);
@@ -915,8 +917,14 @@ export function mountLabRenderer(
     graphic.poly(springZigzag(a, b, 8), false).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
   }
 
+  // A wooden bar with a pivot hole at each end.
   function strokeRod(graphic: Graphics, a: Vector2, b: Vector2): void {
-    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 6, cap: "round" });
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: 0x7a5530, width: 9, cap: "round" });
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: 0xd9ad72, width: 6.6, cap: "round" });
+
+    for (const end of [a, b]) {
+      graphic.circle(end.x, end.y, 1.8).fill({ color: 0x7a5530 });
+    }
   }
 
   // A rope from A up to the pulley, round its rim and down to B; nothing when the pulley is gone or a point is inside it.
@@ -1261,6 +1269,23 @@ export function mountLabRenderer(
     ropePreview.moveTo(a.x, a.y).lineTo(previewPointerPixels.x, previewPointerPixels.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
   }
 
+  // The next step of a pin, rope, spring or rod, beside the pointer (at the centre of the view when there is none, as for the keyboard).
+  const stepLabel = notebookLabel("", sceneColors.ink, 15);
+  stepLabel.visible = false;
+
+  function redrawStepLabel(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
+    const step = panState === null ? placementStep(activeTool, previewPointerPixels === null) : null;
+    stepLabel.visible = step !== null;
+
+    if (step === null) {
+      return;
+    }
+
+    const at = previewPointerPixels ?? { x: viewport.widthPixels / 2, y: viewport.heightPixels / 2 };
+    stepLabel.text = step;
+    stepLabel.position.set(Math.max(8, Math.min(viewport.widthPixels - stepLabel.width - 8, at.x + 16)), Math.max(8, Math.min(viewport.heightPixels - stepLabel.height - 8, at.y + 18)));
+  }
+
   function hidePlacementPreview(): void {
     previewPointerPixels = null;
     requestRender();
@@ -1276,6 +1301,7 @@ export function mountLabRenderer(
   const arrowOverlays: readonly Overlay[] = [
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: ropePreview, draw: redrawRopePreview },
+    { graphic: stepLabel, draw: redrawStepLabel },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
@@ -1914,7 +1940,8 @@ export function mountLabRenderer(
   const initialize = async (): Promise<void> => {
     // The local handwriting font must be ready before Pixi measures captions.
     try {
-      await document.fonts.load('17px "Kalam"');
+      // Plex draws the few symbols the handwriting lacks, such as θ.
+      await Promise.all([document.fonts.load('17px "Kalam"'), document.fonts.load('17px "Eureka Plex Sans"', "θ")]);
     } catch {
       // Retain a usable canvas if the local font fails to load.
     }

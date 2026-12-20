@@ -1,6 +1,7 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SnapshotEvent, SpringJoint } from "@eureka/contracts";
+import type { LabTool } from "./store.js";
 
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
@@ -8,6 +9,33 @@ type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers
 export function objectName(id: string): string {
   const words = id.replaceAll("-", " ");
   return words.charAt(0).toUpperCase() + words.slice(1);
+}
+
+// What the next click does while a pin, rope, spring or rod is being placed. With no pointer (the keyboard), Enter picks at the centre of the view.
+export function placementStep(tool: LabTool, keyboard: boolean): string | null {
+  if (tool.kind !== "place") {
+    return null;
+  }
+
+  const pick = keyboard ? "Press Enter on" : "Click";
+
+  if (tool.entityKind === "pin") {
+    return `${pick} a ball or box`;
+  }
+
+  if (!("firstBodyId" in tool)) {
+    return null;
+  }
+
+  if (tool.firstBodyId === null) {
+    return `${pick} the first body`;
+  }
+
+  if (tool.entityKind === "rope") {
+    return tool.pulleyId === null ? `${pick} the second body or a pulley` : `${pick} the body on the other side`;
+  }
+
+  return `${pick} the second body`;
 }
 
 // What kind of thing an object is, in the words the lab uses for it.

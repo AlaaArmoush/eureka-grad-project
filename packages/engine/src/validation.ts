@@ -375,6 +375,14 @@ export function validateCommand(command: Command): EngineFailure | undefined {
         }
       }
 
+      if (changes.momentOfInertiaKilogramMetersSquared !== undefined) {
+        const inertiaFailure = checkPositive(changes.momentOfInertiaKilogramMetersSquared, "payload.changes.momentOfInertiaKilogramMetersSquared");
+
+        if (inertiaFailure !== undefined) {
+          return inertiaFailure;
+        }
+      }
+
       if (changes.material !== undefined) {
         const materialFailure = validateMaterial(
           changes.material,

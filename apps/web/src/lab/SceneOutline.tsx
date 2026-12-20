@@ -1,21 +1,37 @@
-import { useEffect, useRef, useState, type CSSProperties } from "react";
-import type { Body, SceneDefinition } from "@eureka/contracts";
-import { AudioWaveform, Layers, Search, Slash } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
+import type { Joint, SceneDefinition } from "@eureka/contracts";
+import { Layers, Search } from "lucide-react";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
-import { swatchColor } from "./materials.js";
+import { ballPigment } from "./materials.js";
+import { ballShapeOf, isPulley } from "./authoring.js";
+import { ObjectIcon } from "./ObjectIcons.js";
+import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
 import { objectName, objectSummary } from "./lab-messages.js";
 
 type SceneEntity = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
-// A small swatch in the object's canvas colour: a ball in its own colour, a target ring as it looks before a hit,
-// and a surface bar tilted to its angle.
-function swatchStyle(entity: SceneEntity, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): CSSProperties {
-  const angleDegrees = entity.kind === "static" ? -entity.pose.angleRadians * 180 / Math.PI : 0;
+// A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
+function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Extract<Joint, { kind: "spring" | "rod" }>; scene: SceneDefinition; ballColours: ReadonlyMap<string, number> }) {
+  if (entity.kind === "spring" || entity.kind === "rod" || entity.kind === "target") {
+    return <ObjectIcon kind={entity.kind} size={20} />;
+  }
 
-  return { "--swatch": swatchColor(entity, bodies, ballColours), transform: angleDegrees === 0 ? undefined : `rotate(${angleDegrees}deg)` } as CSSProperties;
+  if (entity.kind === "static") {
+    const id = entity.id.toLowerCase();
+    return id.includes("ramp") ? <ObjectIcon kind="ramp" size={20} /> : <ObjectIcon kind="platform" size={20} color={id.includes("ground") ? objectFills.ground : undefined} />;
+  }
+
+  if (isPulley(scene, entity)) {
+    const carriesRope = (scene.joints ?? []).some((joint) => joint.kind === "rope" && (joint.pulley?.bodyId === entity.id || joint.bodyAId === entity.id || joint.bodyBId === entity.id));
+    return <ObjectIcon kind={carriesRope ? "pulley" : "wheel"} size={20} />;
+  }
+
+  // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
+  const color = ballPigment(ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).fill;
+  return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={20} color={color} />;
 }
 
 // List the current scene independently of the property form and canvas lifetime.
@@ -71,7 +87,7 @@ export function SceneOutline(props: {
             <li key={entity.id}>
               <button
                 type="button"
-                title={entity.id}
+                data-tip={entity.id}
                 aria-pressed={entity.id === props.selectedEntityId}
                 onClick={() => {
                   // Clicking the selected object again clears the selection.
@@ -81,9 +97,7 @@ export function SceneOutline(props: {
                   }
                 }}
               >
-                {entity.kind === "spring" ? <AudioWaveform size={16} aria-hidden="true" /> : entity.kind === "rod" ? <Slash size={16} aria-hidden="true" /> : (
-                  <span className={`object-swatch is-${entity.kind}`} style={swatchStyle(entity, props.scene.bodies, ballColours)} aria-hidden="true" />
-                )}
+                <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
                 <span>{objectName(entity.id)}<small>{objectSummary(entity)}</small></span>
               </button>
             </li>

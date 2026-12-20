@@ -1,5 +1,7 @@
 import type { Body, TargetTrigger } from "@eureka/contracts";
-import { BufferImageSource, Graphics, Texture } from "pixi.js";
+import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
+import type { BallShape } from "./authoring.js";
+import { cssColor } from "./object-style.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -111,9 +113,7 @@ export function pencilLine(g: Graphics, x1: number, y1: number, x2: number, y2: 
 }
 
 export function pencilEllipse(g: Graphics, x: number, y: number, radiusX: number, radiusY: number, color: number, width = 1.2): void {
-  // Soft ink follows the exact ellipse without a second, uneven perimeter.
-  g.ellipse(x, y, radiusX, radiusY).stroke({ color, width: width + 1.2, alpha: .10 });
-  g.ellipse(x, y, radiusX, radiusY).stroke({ color, width, alpha: .78 });
+  g.ellipse(x, y, radiusX, radiusY).stroke({ color, width });
 }
 
 function hatchRect(g: Graphics, width: number, height: number, color: number, spacing = 9, visible?: PaintBounds): void {
@@ -138,34 +138,12 @@ function hatchRect(g: Graphics, width: number, height: number, color: number, sp
   g.stroke({ color, width: .75, alpha: .24, cap: "round" });
 }
 
-// Ground and static bodies share uneven pigment deposits within their exact rectangle.
-function paintPigmentGrain(g: Graphics, width: number, height: number, color: number): void {
-  if (width < 6 || height < 5) {
-    return;
-  }
-  for (let index = 0; index < 9; index++) {
-    const fraction = (index + .5) / 9;
-    const y = -height / 2 + 2 + fraction * (height - 4);
-    const inset = 1 + (Math.sin(index * 2.4) + 1) * Math.min(6, width * .035);
-    const thickness = Math.min(2.5, Math.max(.5, height / 28));
-    const lift = Math.min(thickness, height / 2 - 1 - y);
-    g.poly([
-      -width / 2 + inset, y,
-      -width * .18, y - thickness * .4,
-      width * .21, y + thickness * .25,
-      width / 2 - inset, y - thickness * .2,
-      width / 2 - inset, y + lift,
-      -width / 2 + inset, y + lift,
-    ]).fill({ color: index % 3 === 0 ? 0xfff4cf : color, alpha: index % 3 === 0 ? .12 : .045 });
-  }
-}
-
 // A challenge zone's target: red until reached, green once reached, amber when too close to call.
 export const zoneColors = {
-  waiting: { ink: 0xb3372b, wash: 0xe8705f, inner: 0xf3b0a3 },
-  missed: { ink: 0xb3372b, wash: 0xe8705f, inner: 0xf3b0a3 },
-  reached: { ink: sceneColors.target, wash: 0x2fc98d, inner: 0x91e6a8 },
-  borderline: { ink: 0xa86d06, wash: 0xf0b443, inner: 0xf6d891 },
+  waiting: { ink: 0xb3372b, wash: 0xe8705f },
+  missed: { ink: 0xb3372b, wash: 0xe8705f },
+  reached: { ink: sceneColors.target, wash: 0x2fc98d },
+  borderline: { ink: 0xa86d06, wash: 0xf0b443 },
 } as const;
 
 export type TargetPaint = (typeof zoneColors)[keyof typeof zoneColors];
@@ -175,13 +153,13 @@ function paintTarget(g: Graphics, radius: number, paint: TargetPaint): void {
   const green = paint.ink;
   // A translucent watercolor ring keeps the projectile visible inside the sensor.
   g.circle(0, 0, radius).fill({ color: paint.wash, alpha: .28 });
-  g.circle(0, 0, radius * .7).fill({ color: paint.inner, alpha: .2 });
   pencilEllipse(g, 0, 0, radius, radius, green, 1.6);
   g.circle(0, 0, radius * .46).stroke({ color: green, width: 1, alpha: .8 });
   for (let index = 0; index < 4; index++) {
     const angle = index * Math.PI / 2;
-    pencilLine(g, Math.cos(angle) * (radius - 2), Math.sin(angle) * (radius - 2), Math.cos(angle) * (radius + 6), Math.sin(angle) * (radius + 6), green, 1);
+    g.moveTo(Math.cos(angle) * (radius - 4), Math.sin(angle) * (radius - 4)).lineTo(Math.cos(angle) * (radius + 5), Math.sin(angle) * (radius + 5));
   }
+  g.stroke({ color: green, width: 1.4, cap: "round" });
 }
 
 // One pigment per ball, so several balls in a scene can be told apart. The first is the original orange.
@@ -231,56 +209,81 @@ export function objectColor(entity: Body | TargetTrigger, ballIndex: number): nu
   return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : sceneColors.platform;
 }
 
-function paintBall(g: Graphics, radius: number, pigment: BallPigment): void {
+// A wash of one colour that fades out, so light and shade have no edge. Each is relative to the shape it fills, so one per
+// colour serves every size and zoom.
+const washes = new Map<string, FillGradient>();
+
+function wash(color: number, alpha: number, kind: "spot" | "lowerRight" | "down"): FillGradient {
+  const key = `${kind}:${color}:${alpha}`;
+  let gradient = washes.get(key);
+
+  if (gradient === undefined) {
+    const full = `${cssColor(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
+    const clear = `${cssColor(color)}00`;
+    gradient = kind === "spot"
+      ? new FillGradient({ type: "radial", center: { x: .5, y: .5 }, innerRadius: 0, outerCenter: { x: .5, y: .5 }, outerRadius: .5, colorStops: [{ offset: 0, color: full }, { offset: .5, color: full }, { offset: 1, color: clear }], textureSpace: "local" })
+      : kind === "down"
+        ? new FillGradient({ type: "linear", start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: full }, { offset: 1, color: clear }], textureSpace: "local" })
+        : new FillGradient({ type: "linear", start: { x: .15, y: .15 }, end: { x: .85, y: .85 }, colorStops: [{ offset: 0, color: clear }, { offset: .4, color: clear }, { offset: 1, color: full }], textureSpace: "local" });
+    washes.set(key, gradient);
+  }
+  return gradient;
+}
+
+// A true circle: the sphere has a soft light on its upper left, the disk a flat face, the hollow ball an open ring. Only the disk's
+// radius line is on `spin` and turns with the body.
+function paintBall(g: Graphics, spin: Graphics | undefined, radius: number, pigment: BallPigment, shape: BallShape): void {
   // Fine pencil texture cannot fit inside a sub-ten-pixel ball.
   if (radius < 5) {
     g.circle(0, 0, radius).fill(pigment.fill)
       .stroke({ color: pigment.edge, width: Math.min(.8, radius * .4) });
     return;
   }
-  g.ellipse(1, radius + 2, radius * 1.05, Math.max(1, radius * .22)).fill({ color: 0x7b6550, alpha: .06 });
+  const inner = shape === "hollow" ? radius * .56 : 0;
+  const hole = () => { if (inner > 0) g.circle(0, 0, inner).cut(); };
   g.circle(0, 0, radius).fill(pigment.fill);
-  // A quiet shaded rim and upper-left wash give the pigment some depth.
-  g.moveTo(0, -radius).arc(0, 0, radius, -Math.PI / 2, Math.PI / 2)
-    .quadraticCurveTo(radius * .65, 0, 0, -radius).closePath().fill({ color: pigment.shade, alpha: .23 });
-  g.ellipse(-radius * .18, -radius * .20, radius * .62, radius * .66).fill({ color: pigment.light, alpha: .55 });
-  // Colored-pencil strokes stay inside the mathematically circular body.
-  for (let index = 0; index < 6; index++) {
-    const y = radius * (-.15 + index * .17);
-    const extent = Math.sqrt(Math.max(0, radius * radius - y * y)) * .82;
-    pencilLine(g, -.05 * radius, y, extent, y - .16 * radius, pigment.edge, .65, .28);
+  hole();
+  g.circle(0, 0, radius).fill(wash(pigment.shade, .34, "lowerRight"));
+  hole();
+
+  if (shape === "solidSphere") {
+    g.ellipse(-radius * .18, -radius * .2, radius * .74, radius * .74).fill(wash(pigment.light, .74, "spot"));
+  } else if (shape === "solidDisk") {
+    g.circle(0, 0, radius * .76).fill({ color: pigment.light, alpha: .5 });
+    pencilEllipse(g, 0, 0, radius * .76, radius * .76, pigment.edge, .8);
+  } else {
+    pencilEllipse(g, 0, 0, inner, inner, pigment.edge, 1.2);
   }
   pencilEllipse(g, 0, 0, radius, radius, pigment.edge, 1.3);
-  g.arc(-radius * .03, -radius * .03, radius * .7, Math.PI * 1.04, Math.PI * 1.48).stroke({ color: 0xffdfae, width: 1.2, alpha: .7, cap: "round" });
+
+  if (shape === "solidDisk" && spin !== undefined) {
+    spin.moveTo(0, 0).lineTo(-radius * .76, 0).stroke({ color: pigment.edge, width: 1.2 });
+    spin.circle(0, 0, Math.max(1.4, radius * .07)).fill(pigment.edge);
+  }
 }
 
 // A grey wheel with a groove for the rope, a hub and spokes; the spokes turn with the body, so its spin shows.
-function paintPulley(g: Graphics, radius: number): void {
+function paintPulley(g: Graphics, spin: Graphics | undefined, radius: number): void {
   const metal = 0xd6d0c2;
   if (radius < 5) {
     g.circle(0, 0, radius).fill(metal).stroke({ color: sceneColors.ink, width: Math.min(.8, radius * .4) });
     return;
   }
-  g.ellipse(1, radius + 2, radius * 1.05, Math.max(1, radius * .22)).fill({ color: 0x7b6550, alpha: .06 });
   g.circle(0, 0, radius).fill(metal);
   g.circle(0, 0, radius * .78).fill({ color: 0xbfb8a8, alpha: .6 });
-  for (let index = 0; index < 3; index++) {
+  for (let index = 0; spin !== undefined && index < 3; index++) {
     const angle = index * Math.PI / 3;
     const x = Math.cos(angle) * radius * .78;
     const y = Math.sin(angle) * radius * .78;
-    pencilLine(g, -x, -y, x, y, sceneColors.ink, 1.1, .7);
+    pencilLine(spin, -x, -y, x, y, sceneColors.ink, 1.1, .7);
   }
-  g.circle(0, 0, radius * .28).fill(metal);
-  pencilEllipse(g, 0, 0, radius * .28, radius * .28, sceneColors.ink, 1);
   pencilEllipse(g, 0, 0, radius * .78, radius * .78, sceneColors.ink, 1);
   pencilEllipse(g, 0, 0, radius, radius, sceneColors.ink, 1.3);
 }
 
 function paintGround(g: Graphics, width: number, height: number, visible?: PaintBounds): void {
-  g.rect(-width / 2, -height / 2 + 3, width, height).fill({ color: 0x74654a, alpha: .04 });
   g.rect(-width / 2, -height / 2, width, height).fill({ color: 0x66bd7d, alpha: .95 });
-  g.rect(-width / 2, -height / 2 + 2, width, height * .24).fill({ color: 0xc4ed86, alpha: .5 });
-  paintPigmentGrain(g, width, height, sceneColors.ground);
+  g.rect(-width / 2, -height / 2, width, Math.min(height * .6, 24)).fill(wash(0xc4ed86, .75, "down"));
   hatchRect(g, width, height, sceneColors.ground, 10, visible);
   g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ground, width: 1, alpha: .9 });
   g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: sceneColors.ground, width: 1.6, alpha: 1 });
@@ -289,44 +292,38 @@ function paintGround(g: Graphics, width: number, height: number, visible?: Paint
 function paintSurface(g: Graphics, width: number, height: number, ramp: boolean, visible?: PaintBounds): void {
   const edge = ramp ? sceneColors.ramp : sceneColors.platform;
   const pigment = ramp ? 0xf5b82f : 0x32b6c7;
-  g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x6d6251, alpha: .05 });
   g.rect(-width / 2, -height / 2, width, height).fill({ color: pigment, alpha: .92 });
   if (width > 2 && height > 2) {
-    g.rect(-width / 2 + 1, -height / 2 + 1, width - 2, Math.min(height - 2, Math.max(1, height * .25))).fill({ color: ramp ? 0xffe77f : 0xa2f1e3, alpha: .55 });
+    g.rect(-width / 2, -height / 2, width, Math.min(height * .7, 24)).fill(wash(ramp ? 0xffe77f : 0xa2f1e3, .8, "down"));
   }
-  paintPigmentGrain(g, width, height, edge);
   hatchRect(g, width, height, edge, 8, visible);
   g.rect(-width / 2, -height / 2, width, height).stroke({ color: edge, width: 1.1, alpha: .85 });
   g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: edge, width: 1.4, alpha: .9 });
-  if (width > 38 && height > 9) {
-    for (const x of [-width / 2 + 7, width / 2 - 7]) {
-      g.circle(x, 0, 1.4).fill({ color: edge, alpha: .65 });
-    }
-  }
 }
 
 // A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
-function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment): void {
-  g.rect(-width / 2 + 1, -height / 2 + 2, width, height).fill({ color: 0x7b6550, alpha: .06 });
+function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment, visible?: PaintBounds): void {
   g.rect(-width / 2, -height / 2, width, height).fill(pigment.fill);
-  g.rect(-width / 2, -height / 2, width, height * .3).fill({ color: pigment.light, alpha: .45 });
-  g.rect(-width / 2, height / 5, width, height * .3).fill({ color: pigment.shade, alpha: .2 });
+  g.rect(-width / 2, -height / 2, width, height * .6).fill(wash(pigment.light, .7, "down"));
+  hatchRect(g, width, height, pigment.edge, 8, visible);
   g.rect(-width / 2, -height / 2, width, height).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
 }
 
-export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT, pulley = false): void {
+// `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.
+export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPerMeter: number, targetEntered: boolean, visible?: PaintBounds, targetPaint: TargetPaint = zoneColors.reached, pigment: BallPigment = ORANGE_PIGMENT, pulley = false, spin?: Graphics, ballShape: BallShape = "solidDisk"): void {
   g.clear();
+  spin?.clear();
   const shape = entity.shape;
   if (shape.kind === "circle") {
     const radius = shape.radiusMeters * pixelsPerMeter;
     if (entity.kind === "target") paintTarget(g, radius, targetPaint);
-    else if (pulley) paintPulley(g, radius);
-    else paintBall(g, radius, pigment);
+    else if (pulley) paintPulley(g, spin, radius);
+    else paintBall(g, spin, radius, pigment, ballShape);
     return;
   }
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
-  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment);
+  if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment, visible);
   else if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
   else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible);
 }

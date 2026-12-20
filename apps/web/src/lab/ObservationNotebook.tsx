@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import type { Body, Diagnostic, Snapshot, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
@@ -24,7 +25,7 @@ function formatMeasurement(value: number | undefined, decimals = 4): string {
 
 interface Reading {
   readonly label: string;
-  readonly symbol: string;
+  readonly symbol: ReactNode;
   readonly unit: string;
   readonly value: number | undefined;
   readonly decimals?: number;
@@ -40,7 +41,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
           <div key={reading.label}>
             <dt>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
-            <dd title={available ? `${reading.value} ${reading.unit}` : undefined}>
+            <dd data-tip={available ? `${reading.value} ${reading.unit}` : undefined}>
               {formatMeasurement(reading.value, reading.decimals)}
               <small>{available ? reading.unit : ""}</small>
             </dd>
@@ -139,8 +140,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           <h4>Velocity</h4>
           <DirectionDial velocity={velocity} />
           <ReadingRows readings={[
-            { label: "Velocity X", symbol: "vₓ", unit: "m/s", value: velocity?.x },
-            { label: "Velocity Y", symbol: "vᵧ", unit: "m/s", value: velocity?.y },
+            { label: "Velocity X", symbol: <>v<sub>x</sub></>, unit: "m/s", value: velocity?.x },
+            { label: "Velocity Y", symbol: <>v<sub>y</sub></>, unit: "m/s", value: velocity?.y },
             { label: "Speed", symbol: "|v|", unit: "m/s", value: speed },
             { label: "Direction", symbol: "θ", unit: "°", value: velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(velocity.y, velocity.x) * 180 / Math.PI },
             { label: "Spin", symbol: "ω", unit: "rad/s", value: spin },

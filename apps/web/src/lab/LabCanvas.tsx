@@ -12,7 +12,9 @@ import { createLabController, type LabController, type LabSceneView, type Playba
 // Owns the mounted renderer.
 import { mountLabRenderer, type ContextMenuRequest, type LabRenderer, type PullHandlers } from "./renderer.js";
 // Names a failed tick so App can tell it apart from other rejected actions.
-import { PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
+import { placementStep, PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
+import { labStore } from "./store.js";
+import { useStore } from "zustand";
 
 // Supply browser facilities and forward failures from scheduled playback.
 function createPlaybackBrowser(
@@ -62,6 +64,8 @@ export function LabCanvas(props: LabCanvasProps) {
   // Keep the same Pixi application across sources.
   const rendererRef = useRef<LabRenderer | null>(null);
   const controllerRef = useRef<LabController | null>(null);
+  // The next step of a joint being placed, for screen readers; sighted users see it beside the pointer.
+  const placementHint = useStore(labStore, (state) => placementStep(state.activeTool, true));
   // Callbacks are read at call time, so a new callback never recreates the engine.
   const latest = useRef(props);
 
@@ -220,7 +224,7 @@ export function LabCanvas(props: LabCanvasProps) {
           width: "100%",
         }}
       />
-
+      <p className="visually-hidden" role="status">{placementHint}</p>
     </>
   );
 }

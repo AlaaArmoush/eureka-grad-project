@@ -1,0 +1,38 @@
+import type { ReactNode } from "react";
+import type { BallShape } from "./authoring.js";
+import { cssColor, objectFills } from "./object-style.js";
+
+export type ObjectIconKind = BallShape | "box" | "platform" | "ramp" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel";
+
+const DEFAULT_FILL: Record<ObjectIconKind, number> = {
+  solidDisk: objectFills.ball, solidSphere: objectFills.ball, hollow: objectFills.ball, box: objectFills.box, platform: objectFills.platform, ramp: objectFills.ramp,
+  target: objectFills.target, pin: objectFills.pin, rope: objectFills.rope, spring: objectFills.spring, rod: objectFills.rod, pulley: objectFills.pulley, wheel: objectFills.pulley,
+};
+
+// The drawing of one kind of object, for the library, the outline and anywhere else a small picture is needed: one line
+// weight and a flat tint in the object's own colour, whatever `color` is.
+export function ObjectIcon({ kind, size = 22, color }: { readonly kind: ObjectIconKind; readonly size?: number; readonly color?: number | undefined }) {
+  const tint = { fill: "currentColor", fillOpacity: .3 } as const;
+  const solid = { fill: "currentColor", stroke: "none" } as const;
+  const ends = (x1: number, y1: number, x2: number, y2: number): ReactNode => <><circle cx={x1} cy={y1} r="2.2" {...solid} /><circle cx={x2} cy={y2} r="2.2" {...solid} /></>;
+  let drawing: ReactNode;
+
+  switch (kind) {
+    case "solidDisk": drawing = <><circle cx="12" cy="12" r="9" {...tint} /><path d="M12 12L18.4 5.6" /></>; break;
+    case "solidSphere": drawing = <><circle cx="12" cy="12" r="9" {...tint} /><path d="M18.4 5.6A9 9 0 1 1 5.6 18.4A13 13 0 0 0 18.4 5.6Z" fill="currentColor" fillOpacity=".35" stroke="none" /></>; break;
+    case "hollow": drawing = <><path d="M12 3A9 9 0 1 0 12 21A9 9 0 1 0 12 3ZM12 7.5A4.5 4.5 0 1 1 12 16.5A4.5 4.5 0 1 1 12 7.5Z" {...tint} fillRule="evenodd" /></>; break;
+    case "box": drawing = <rect x="4" y="4" width="16" height="16" rx="1" {...tint} />; break;
+    case "platform": drawing = <rect x="2" y="9" width="20" height="6" rx="1" {...tint} />; break;
+    case "ramp": drawing = <path d="M2.5 19L21.5 7V19Z" {...tint} />; break;
+    case "target": drawing = <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" {...tint} /><circle cx="12" cy="12" r="1.5" {...solid} /></>; break;
+    case "pin": drawing = <><path d="M8.5 3H15.5L14.7 9.5C16.6 10.3 17.5 11.8 17.5 14H6.5C6.5 11.8 7.4 10.3 9.3 9.5Z" {...tint} /><path d="M12 14V21.5" /></>; break;
+    case "rope": drawing = <><path d="M3.5 6C6 21 18 21 20.5 6" />{ends(3.5, 5.5, 20.5, 5.5)}</>; break;
+    case "spring": drawing = <><path d="M3 12H5L7 6.5L10 17.5L13 6.5L16 17.5L18 12H21" />{ends(2.8, 12, 21.2, 12)}</>; break;
+    case "rod": drawing = <><path d="M4.5 19.5L19.5 4.5" strokeWidth="2.6" />{ends(4.2, 19.8, 19.8, 4.2)}</>; break;
+    // A pulley has its rope over it; a wheel pinned at its centre with no rope is only the wheel.
+    case "pulley": drawing = <><circle cx="12" cy="10" r="5.5" {...tint} /><circle cx="12" cy="10" r="1.4" {...solid} /><path d="M4 21.5V10A8 8 0 0 1 20 10V21.5" /></>; break;
+    case "wheel": drawing = <><circle cx="12" cy="12" r="9" {...tint} /><path d="M12 3V21M4.2 7.5L19.8 16.5M4.2 16.5L19.8 7.5" /></>; break;
+  }
+
+  return <svg className="object-icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" style={{ color: cssColor(color ?? DEFAULT_FILL[kind]) }} aria-hidden="true" focusable="false">{drawing}</svg>;
+}

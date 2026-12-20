@@ -204,7 +204,7 @@ export function EventTimeline({ events, runEventCount, selectedEntityId, nowSeco
           <>
             <svg className="event-kind" width={16} height={16} viewBox="-8 -8 16 16" aria-hidden="true"><KindShape kind={shown.kind} /></svg>
             <div>
-              <strong>{description.title}<time title={`${shown.timeSeconds} s, tick ${shown.tick}`}>{shown.timeSeconds.toFixed(3)} s</time></strong>
+              <strong>{description.title}<time data-tip={`${shown.timeSeconds} s, tick ${shown.tick}`}>{shown.timeSeconds.toFixed(3)} s</time></strong>
               <span>{description.detail}</span>
             </div>
             {shownMark !== undefined && shownMark.indexes.length > 1 && (
