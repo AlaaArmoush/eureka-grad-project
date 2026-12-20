@@ -555,6 +555,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .event-list li::before { z-index: 1; width: 12px; height: 12px; margin-top: 4px; border: 2.5px solid var(--accent); border-radius: 50%; background: var(--bg-2); }
 /* The line runs from under this marker to the next one, through both rows' padding. */
 .event-list li:not(:last-child)::after { align-self: stretch; width: 2px; margin: 16px 0 -24px; background: var(--accent-line); }
+.event-list.is-empty li::before { border-color: var(--line-3); }
+.event-list.is-empty li:nth-child(2) { opacity: .6; }
+.event-list.is-empty li:nth-child(3) { opacity: .3; }
+.event-list.is-empty li::after { background: var(--line); }
+.event-list.is-empty time { color: var(--text-3); }
+.event-list.is-empty li > div { display: grid; gap: 8px; padding-top: 5px; }
+.event-list.is-empty strong { color: var(--text-3); font-weight: 500; }
 .event-list strong { display: block; font-size: 13px; font-weight: 600; line-height: 20px; }
 .event-list span { display: block; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
 

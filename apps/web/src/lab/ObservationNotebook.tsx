@@ -1,4 +1,5 @@
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import { Check } from "lucide-react";
 import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
@@ -163,13 +164,23 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
 }
 
 // The Events tab: the run's events for the selection. The run keeps at most RUN_EVENT_LIMIT, so a full log says so.
-export function EventLog({ events, runEventCount }: {
+// Empty, the timeline is drawn without events, its first row carrying the one line.
+export function EventLog({ events, runEventCount, selectedEntityId }: {
   events: readonly SnapshotEvent[];
   runEventCount: number;
+  selectedEntityId: string | null;
 }) {
   return (
     <div className="event-log">
-      {events.length === 0 ? <p className="instrument-empty">No events reported for this selection.</p> : (
+      {events.length === 0 ? (
+        <ul className="event-list is-empty">
+          <li>
+            <time>—</time>
+            <div><strong>{selectedEntityId === null || runEventCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</strong><span className="ghost-line" /></div>
+          </li>
+          {[0, 1].map((row) => <li key={row} aria-hidden="true"><time /><div><span className="ghost-line" /><span className="ghost-line" /></div></li>)}
+        </ul>
+      ) : (
         <ul className="event-list">
           {events.map((event) => {
             const description = describeEvent(event);
@@ -188,8 +199,17 @@ export function EventLog({ events, runEventCount }: {
   );
 }
 
-// The Notes tab: the engine's notes about the displayed tick, in learner wording.
+// The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, one clear row and two empty ones.
 export function SimulationNotes({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
+  if (diagnostics.length === 0) {
+    return (
+      <ul className="lab-diagnostics is-empty">
+        <li><Check size={14} aria-hidden="true" />No notes</li>
+        {[0, 1].map((row) => <li key={row} aria-hidden="true"><span className="ghost-line" /></li>)}
+      </ul>
+    );
+  }
+
   return (
     <ul className="lab-diagnostics">
       {diagnostics.map((item, index) => <li key={index}>{describeDiagnostic(item)}</li>)}
