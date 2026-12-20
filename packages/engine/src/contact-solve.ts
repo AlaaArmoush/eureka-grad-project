@@ -1,13 +1,13 @@
 // Solves groups of touching bodies together and writes a record of each contact. It gathers the touching points
 // (balls that just met, and at each substep end every box contact), welds a pair when a sticky hit calls for it,
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
-// take part as single rigid bodies, through the solver bodies constraints.ts gives them.
+// take part as single rigid bodies, and a sticky hit on one joins the body that hit it to the group.
 import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
-import { createWeldCluster, jointsAroundHit, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
+import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import { createSolverContact, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
-import { type WarmStartImpulse, type TickContext, movingCircleState, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
+import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
 // One name per touching point: both bodies plus which point.
@@ -62,29 +62,27 @@ function contactsOfHits(contacts: readonly SolverContact[], context: TickContext
 }
 
 function shouldWeld(
-  bodyA: MutableDynamicBody,
-  bodyB: MutableDynamicBody,
   contact: SolverContact,
   context: TickContext,
 ): boolean {
-  // D54: either sticky material welds.
-  if (bodyA.material.sticky !== true && bodyB.material.sticky !== true) {
-    return false;
-  }
-
-  const alreadyJoined = context.weldClusters.some((cluster) =>
-    cluster.members.some(
-      (member) => member.bodyId === bodyA.id || member.bodyId === bodyB.id,
-    ),
-  );
-  if (alreadyJoined) {
+  // D54: either sticky material welds; for a group, the member that was hit.
+  if ((contact.memberA ?? contact.bodyA).material.sticky !== true && (contact.memberB ?? contact.bodyB).material.sticky !== true) {
     return false;
   }
 
   return isImpact(contact, context);
 }
 
-// Join the pair, store the group, add the loss, and save B's impulse
+// The real bodies behind one side of a hit: the body itself, or every member of the group it stands for.
+function membersOf(body: MutableDynamicBody, context: TickContext): MutableDynamicBody[] {
+  const cluster = context.weldClusters.find((candidate) => candidate.body === body);
+  if (cluster === undefined) {
+    return [body];
+  }
+  return context.bodies.filter((candidate): candidate is MutableDynamicBody => candidate.kind === "dynamic" && cluster.members.some((member) => member.bodyId === candidate.id));
+}
+
+// Join the two sides of a hit (free bodies or groups) into one group, add the loss, and save B's impulse
 function weldAtContact(
   contact: SolverContact,
   bodyA: MutableDynamicBody,
@@ -93,7 +91,7 @@ function weldAtContact(
   context: TickContext,
 ): void {
   const bBefore = bodyB.velocity.linearMetersPerSecond;
-  const weld = createWeldCluster(bodyA, bodyB, timeSeconds);
+  const weld = createWeldCluster([bodyA, bodyB], [...membersOf(bodyA, context), ...membersOf(bodyB, context)], timeSeconds);
   const bAfter = bodyB.velocity.linearMetersPerSecond;
 
   // Impulse on B is its momentum change: J = m (v_after − v_before).
@@ -104,17 +102,52 @@ function weldAtContact(
   contact.accumulatedTangentImpulse =
     -impulseX * normal.y + impulseY * normal.x;
 
+  // A group that took part is replaced by the bigger one.
+  for (const joined of [bodyA, bodyB]) {
+    const index = context.weldClusters.findIndex((cluster) => cluster.body === joined);
+    if (index >= 0) {
+      context.weldClusters.splice(index, 1);
+    }
+  }
   context.weldClusters.push(weld.cluster);
+  placeWeldMembers(weld.cluster, context.bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic"));
+  refreshGroupViews(context);
+  // What stops it at the substep end is part of this hit.
+  context.substepStartVelocities.set(weld.cluster.id, recordedVelocity(weld.cluster.body));
+  context.hitBodyIds.add(weld.cluster.id);
   context.weldLossJoules += weld.energyLossJoules;
   context.tickWelds.push({
     id: `${weld.cluster.id}@${context.tick + 1}`,
     tick: context.tick + 1,
     timeSeconds,
-    bodyAId: bodyA.id,
-    bodyBId: bodyB.id,
+    bodyAId: (contact.memberA ?? bodyA).id,
+    bodyBId: (contact.memberB ?? bodyB).id,
     clusterId: weld.cluster.id,
     energyLossJoules: weld.energyLossJoules,
   });
+}
+
+// A weld earlier in this solve puts a contact's bodies in a new group, which takes the push in their place.
+function followWelds(contact: SolverContact, context: TickContext): SolverContact {
+  const side = (body: MutableBodyState, member: MutableDynamicBody | undefined) => {
+    const real = member ?? body;
+    const cluster = context.weldClusters.find((candidate) => candidate.members.some((place) => place.bodyId === real.id));
+    return cluster === undefined || cluster.body === body ? { body, member } : { body: cluster.body, member: real.kind === "dynamic" ? real : undefined };
+  };
+  const sideA = side(contact.bodyA, contact.memberA);
+  const sideB = side(contact.bodyB, contact.memberB);
+  if (sideA.body === contact.bodyA && sideB.body === contact.bodyB) {
+    return contact;
+  }
+  return {
+    ...contact,
+    bodyA: sideA.body,
+    bodyB: sideB.body,
+    startPoseA: { positionMeters: { ...sideA.body.pose.positionMeters }, angleRadians: sideA.body.pose.angleRadians },
+    startPoseB: { positionMeters: { ...sideB.body.pose.positionMeters }, angleRadians: sideB.body.pose.angleRadians },
+    ...(sideA.member === undefined ? {} : { memberA: sideA.member }),
+    ...(sideB.member === undefined ? {} : { memberB: sideB.member }),
+  };
 }
 
 function contactBodyIds(contact: SolverContact): string[] {
@@ -128,8 +161,8 @@ export function solveAndRecordContacts(
   context: TickContext,
   // Moves welded members to their group's new motion before the "after" values are read.
   afterSolve?: () => void,
-  // Given at the substep end: the joints are solved with these contacts.
-  jointBodies?: readonly MutableBodyState[],
+  // True at the substep end: the joints are solved with these contacts.
+  settleJoints = false,
 ): void {
   const entries = contacts.map((contact) => ({
     contact,
@@ -139,16 +172,14 @@ export function solveAndRecordContacts(
 
   // Sticky hits join first; they never bounce, so they are left out of the solve below.
   const bouncing: SolverContact[] = [];
-  for (const contact of contacts) {
-    const bodyA = contact.bodyA;
-    const bodyB = contact.bodyB;
-    if (
-      bodyA.kind === "dynamic" &&
-      bodyB.kind === "dynamic" &&
-      contact.memberA === undefined &&
-      contact.memberB === undefined &&
-      shouldWeld(bodyA, bodyB, contact, context)
-    ) {
+  for (const entry of entries) {
+    const contact = followWelds(entry.contact, context);
+    entry.contact = contact;
+    const { bodyA, bodyB } = contact;
+    if (bodyA === bodyB) {
+      continue;
+    }
+    if (bodyA.kind === "dynamic" && bodyB.kind === "dynamic" && shouldWeld(contact, context)) {
       weldAtContact(contact, bodyA, bodyB, timeSeconds, context);
     } else {
       bouncing.push(contact);
@@ -156,7 +187,7 @@ export function solveAndRecordContacts(
   }
 
   // A box only bounces if it was already approaching when the substep began; gravity's own push into a support is not an impact.
-  if (jointBodies !== undefined) {
+  if (settleJoints) {
     for (const contact of bouncing) {
       if (!isImpact(contact, context)) {
         contact.targetNormalSpeed = 0;
@@ -173,16 +204,16 @@ export function solveAndRecordContacts(
     }
   }
 
-  // A hit inside a substep (no jointBodies) answers for the joints of the bodies it moves, so a held ball is never
+  // A hit inside a substep answers for the joints of the bodies it moves, so a held ball is never
   // pushed along its rod; the substep end then settles every joint with the box contacts.
-  const joints = jointBodies === undefined ? [] : context.joints;
-  const hit = jointBodies === undefined && bouncing.length > 0 ? jointsAroundHit(context.joints, context.bodies, bouncing.flatMap(contactBodyIds)) : undefined;
+  const joints = settleJoints ? context.joints : [];
+  const hit = !settleJoints && bouncing.length > 0 ? jointsAroundHit(context.joints, context.jointBodies, bouncing.flatMap(contactBodyIds)) : undefined;
   if (bouncing.length > 0 || joints.length > 0) {
     const hits = contactsOfHits(bouncing, context);
     if (hits.size > 0) {
       bouncing.forEach((contact) => contactBodyIds(contact).forEach((id) => context.hitBodyIds.add(id)));
     }
-    const jointRows = hit?.rows ?? startJointRows(joints, jointBodies ?? []);
+    const jointRows = hit?.rows ?? startJointRows(joints, context.jointBodies);
     // What holds a hit body takes its share first, so a bounce is measured on the motion the joints allow.
     if (hit !== undefined) {
       solveJointVelocities(jointRows);
@@ -194,7 +225,7 @@ export function solveAndRecordContacts(
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing, () => solveJointPositions(joints, jointBodies ?? []));
+    solveContactPositions(bouncing, () => solveJointPositions(joints, context.jointBodies));
   }
   afterSolve?.();
 
@@ -381,10 +412,10 @@ export function contactsBetween(
 }
 
 // Touching points between welded members and anything outside their group. Each is measured on the member
-// (its material, shape and point speed), then handed to its group's solver body.
+// (its material, shape and point speed), then handed to its group's body.
 export function findWeldedContacts(
   bodies: readonly MutableBodyState[],
-  groupOf: ReadonlyMap<string, { readonly cluster: WeldCluster; readonly solverBody: MutableDynamicBody }>,
+  groupOf: ReadonlyMap<string, WeldCluster>,
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
 ): SolverContact[] {
@@ -408,8 +439,8 @@ export function findWeldedContacts(
       }
 
       for (const contact of contactsBetween(first, second, restitutionSpeedThreshold)) {
-        const bodyA = groupA?.solverBody ?? contact.bodyA;
-        const bodyB = groupB?.solverBody ?? contact.bodyB;
+        const bodyA = groupA?.body ?? contact.bodyA;
+        const bodyB = groupB?.body ?? contact.bodyB;
         contacts.push({
           ...contact,
           bodyA,

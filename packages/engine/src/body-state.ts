@@ -27,6 +27,8 @@ export interface MutableDynamicBody extends MutableBodyBase {
     readonly launchPositionXMeters: number;
     readonly firstContactTimeSeconds: number | undefined;
   };
+  // Only on a welded member as joints and pushes see it: the group body that takes every push on it.
+  readonly weldGroup?: MutableDynamicBody;
 }
 
 export interface MutableStaticBody extends MutableBodyBase {

@@ -138,7 +138,7 @@ export function applyStaticContact(
 // passes as a contact at a substep end, so the joint reaction is never mistaken for the wall's push.
 function resolveWallHit(body: MutableDynamicBody, surface: MutableStaticBody, normal: Vector2, context: TickContext): { normalImpulse: number; normalBefore: number } {
   const normalSpeed = () => body.velocity.linearMetersPerSecond.x * normal.x + body.velocity.linearMetersPerSecond.y * normal.y;
-  const held = normalSpeed() < 0 ? jointsAroundHit(context.joints, context.bodies, [body.id]) : undefined;
+  const held = normalSpeed() < 0 ? jointsAroundHit(context.joints, context.jointBodies, [body.id]) : undefined;
   const restitution = Math.min(body.material.restitution, surface.material.restitution);
 
   if (held === undefined || held.rows.length === 0) {

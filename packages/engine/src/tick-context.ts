@@ -4,7 +4,7 @@
 // each other.
 import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { type JointState, type WeldCluster } from "./constraints.js";
+import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
 import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
 
@@ -54,7 +54,13 @@ export interface TickContext {
   ropeLossJoules: number;
   readonly joints: readonly JointState[];
   readonly bodies: readonly MutableBodyState[];
+  jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
+}
+
+// Read the bodies again for joints and pushes after the welded groups changed.
+export function refreshGroupViews(context: TickContext): void {
+  context.jointBodies = withGroupViews(context.bodies, context.weldClusters);
 }
 
 export interface SelectedStaticContact {

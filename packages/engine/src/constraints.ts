@@ -1,4 +1,4 @@
-// Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds two bodies into one
+// Rules that tie bodies to each other instead of letting them only touch. A sticky hit welds bodies into one
 // rigid group that from then on moves as a single body. A pin holds a body to a fixed point while it turns, and a
 // rope pulls its ends together once stretched, optionally over a pulley whose inertia makes the two sides pull
 // differently. A rod holds its ends at a fixed distance, pulling or pushing. Pins, ropes and rods are solved inside
@@ -6,12 +6,11 @@
 // after each drift.
 import type { Joint, PinJoint, RodJoint, RodObservation, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
-import { failure, type EngineFailure } from "./diagnostics.js";
-import { momentOfInertia } from "./mechanics.js";
-import type { TickContext } from "./tick-context.js";
-import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS } from "./solver.js";
+import { momentOfInertia, type ForceInteraction } from "./mechanics.js";
+import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS, type ImpulseBody } from "./solver.js";
 
 export interface WeldResult {
+  readonly massKilograms: number;
   readonly centerOfMassMeters: Vector2;
   readonly centerVelocityMetersPerSecond: Vector2;
   readonly angularRadiansPerSecond: number;
@@ -72,6 +71,7 @@ export function weldBodies(bodies: readonly MutableDynamicBody[]): WeldResult {
     0.5 * groupInertia * spin ** 2;
 
   return {
+    massKilograms: totalMass,
     centerOfMassMeters: center,
     centerVelocityMetersPerSecond: centerVelocity,
     angularRadiansPerSecond: spin,
@@ -93,69 +93,61 @@ export interface WeldMember {
 export interface WeldCluster {
   readonly id: string;
   readonly members: readonly WeldMember[];
-  readonly massKilograms: number;
-  readonly inertiaKilogramMetersSquared: number;
-
-  // These change every substep.
-  centerOfMassMeters: Vector2;
-  angleRadians: number;
-  centerVelocityMetersPerSecond: Vector2;
-  angularRadiansPerSecond: number;
+  // The group as one rigid body at its centre of mass. Every push on a member lands here.
+  readonly body: MutableDynamicBody;
+  // The time the group's motion is brought up to; a weld inside a substep starts it there.
   poseTimeSeconds: number;
 }
 export interface NewWeld {
   readonly cluster: WeldCluster;
   readonly energyLossJoules: number;
 }
-// Join two bodies that just hit: give them one shared rigid motion and build the group record
+// Join bodies that just hit. Parts are what moves as one (free bodies and the group bodies they hit); members
+// are every real body that ends up in the new group.
 export function createWeldCluster(
-  bodyA: MutableDynamicBody,
-  bodyB: MutableDynamicBody,
+  parts: readonly MutableDynamicBody[],
+  members: readonly MutableDynamicBody[],
   timeSeconds: number,
 ): NewWeld {
-  const bodies = [bodyA, bodyB];
-
   //measure first the "before" values.
-  const result = weldBodies(bodies);
+  const result = weldBodies(parts);
   const center = result.centerOfMassMeters;
   const centerVelocity = result.centerVelocityMetersPerSecond;
   const spin = result.angularRadiansPerSecond;
 
-  //  remember where each body sits in the group
-  const members: WeldMember[] = bodies.map((body) => {
-    return {
-      bodyId: body.id,
-      offsetMeters: {
-        x: body.pose.positionMeters.x - center.x,
-        y: body.pose.positionMeters.y - center.y,
-      },
-      angleOffsetRadians: body.pose.angleRadians,
-    };
-  });
-
-  //  every body now moves with the group: v = V + ω × r, and spins with ω.
-  for (const body of bodies) {
-    const armX = body.pose.positionMeters.x - center.x;
-    const armY = body.pose.positionMeters.y - center.y;
-    body.velocity.linearMetersPerSecond = {
+  //  every part now moves with the group: v = V + ω × r, and spins with ω.
+  for (const part of parts) {
+    const armX = part.pose.positionMeters.x - center.x;
+    const armY = part.pose.positionMeters.y - center.y;
+    part.velocity.linearMetersPerSecond = {
       x: centerVelocity.x - spin * armY,
       y: centerVelocity.y + spin * armX,
     };
-    body.velocity.angularRadiansPerSecond = spin;
+    part.velocity.angularRadiansPerSecond = spin;
   }
 
   // a stable ID built from the sorted body IDs, the same on every run
-  const id = "weld:" + [bodyA.id, bodyB.id].sort().join("+");
+  const id = "weld:" + members.map((body) => body.id).sort().join("+");
   return {
     cluster: {
       id,
-      members,
-      massKilograms: bodyA.massKilograms + bodyB.massKilograms,
-      inertiaKilogramMetersSquared: result.inertiaKilogramMetersSquared,
-      centerOfMassMeters: center,
-      angleRadians: 0,
-      centerVelocityMetersPerSecond: centerVelocity,
-      angularRadiansPerSecond: spin,
+      //  remember where each body sits in the group
+      members: members.map((body) => ({
+        bodyId: body.id,
+        offsetMeters: { x: body.pose.positionMeters.x - center.x, y: body.pose.positionMeters.y - center.y },
+        angleOffsetRadians: body.pose.angleRadians,
+      })),
+      body: {
+        id,
+        kind: "dynamic",
+        material: { restitution: 0 },
+        shape: { kind: "circle", radiusMeters: 0 },
+        massKilograms: result.massKilograms,
+        declaredMomentOfInertiaKilogramMetersSquared: result.inertiaKilogramMetersSquared,
+        pose: { positionMeters: { ...center }, angleRadians: 0 },
+        velocity: { linearMetersPerSecond: { ...centerVelocity }, angularRadiansPerSecond: spin },
+        flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
+      },
       poseTimeSeconds: timeSeconds,
     },
     energyLossJoules: result.energyLossJoules,
@@ -181,38 +173,20 @@ function rotate(vector: Vector2, angleRadians: number): Vector2 {
   };
 }
 
-// Move a group as one rigid body to a later time
-export function moveWeldCluster(
-  cluster: WeldCluster,
-  timeSeconds: number,
-  gravity: Vector2,
-): void {
-  const duration = timeSeconds - cluster.poseTimeSeconds;
-  if (duration <= 0) {
-    return;
-  }
-
-  const center = cluster.centerOfMassMeters;
-  const velocity = cluster.centerVelocityMetersPerSecond;
-  cluster.centerOfMassMeters = {
-    x: center.x + velocity.x * duration + 0.5 * gravity.x * duration ** 2,
-    y: center.y + velocity.y * duration + 0.5 * gravity.y * duration ** 2,
-  };
-  cluster.centerVelocityMetersPerSecond = {
-    x: velocity.x + gravity.x * duration,
-    y: velocity.y + gravity.y * duration,
-  };
-  cluster.angleRadians += cluster.angularRadiansPerSecond * duration;
-  cluster.poseTimeSeconds = timeSeconds;
+// Where a member sits when its group's centre is at `center`, turned to `angleRadians`.
+export function memberPosition(member: WeldMember, center: Vector2, angleRadians: number): Vector2 {
+  const arm = rotate(member.offsetMeters, angleRadians);
+  return { x: center.x + arm.x, y: center.y + arm.y };
 }
 
+// Put every member where its group says it is, moving with it.
 export function placeWeldMembers(
   cluster: WeldCluster,
   bodies: readonly MutableDynamicBody[],
 ): void {
-  const center = cluster.centerOfMassMeters;
-  const velocity = cluster.centerVelocityMetersPerSecond;
-  const spin = cluster.angularRadiansPerSecond;
+  const { pose, velocity } = cluster.body;
+  const center = pose.positionMeters;
+  const spin = velocity.angularRadiansPerSecond;
 
   for (const member of cluster.members) {
     const body = bodies.find((candidate) => candidate.id === member.bodyId);
@@ -220,12 +194,12 @@ export function placeWeldMembers(
       continue;
     }
 
-    const arm = rotate(member.offsetMeters, cluster.angleRadians);
-    body.pose.positionMeters = { x: center.x + arm.x, y: center.y + arm.y };
-    body.pose.angleRadians = cluster.angleRadians + member.angleOffsetRadians;
+    const arm = rotate(member.offsetMeters, pose.angleRadians);
+    body.pose.positionMeters = memberPosition(member, center, pose.angleRadians);
+    body.pose.angleRadians = pose.angleRadians + member.angleOffsetRadians;
     body.velocity.linearMetersPerSecond = {
-      x: velocity.x - spin * arm.y,
-      y: velocity.y + spin * arm.x,
+      x: velocity.linearMetersPerSecond.x - spin * arm.y,
+      y: velocity.linearMetersPerSecond.y + spin * arm.x,
     };
     body.velocity.angularRadiansPerSecond = spin;
   }
@@ -242,64 +216,111 @@ export function weldedBodyIds(clusters: readonly WeldCluster[]): Set<string> {
   return ids;
 }
 
-// Move every group to the substep end and place its members; refuse what groups can't do yet
-export function advanceWeldClusters(
-  bodies: readonly MutableBodyState[],
-  endTimeSeconds: number,
-  context: TickContext,
-): EngineFailure | undefined {
-  if (context.weldClusters.length === 0) {
-    return undefined;
-  }
-  const welded = weldedBodyIds(context.weldClusters);
-
-  // groups feel only gravity for now
-  if (context.settings.linearDragKilogramsPerSecond !== 0) {
-    return failure(
-      "UNSUPPORTED_SCENE_FEATURE",
-      "environment.linearDragKilogramsPerSecond",
-      "Welded groups do not yet support linear drag.",
-    );
-  }
-  for (const interaction of context.interactions) {
-    if (welded.has(interaction.bodyId)) {
-      return failure(
-        "UNSUPPORTED_SCENE_FEATURE",
-        "",
-        `Welded body "${interaction.bodyId}" cannot take a force interaction yet.`,
-        interaction.bodyId,
-      );
-    }
-  }
-
-  const dynamicBodies = bodies.filter(
-    (body): body is MutableDynamicBody => body.kind === "dynamic",
-  );
-  for (const cluster of context.weldClusters) {
-    moveWeldCluster(
-      cluster,
-      endTimeSeconds,
-      context.settings.gravityMetersPerSecondSquared,
-    );
-    placeWeldMembers(cluster, dynamicBodies);
-  }
-
-  return undefined;
+// The group a body belongs to, if any, as a member's stand-in sees it.
+function groupOfBody(body: MutableBodyState): MutableDynamicBody | undefined {
+  return body.kind === "dynamic" ? body.weldGroup : undefined;
 }
 
-// A group stands in the solver as one rigid body at its centre of mass, so a push on any member moves and turns the whole group.
-export function clusterSolverBody(cluster: WeldCluster): MutableDynamicBody {
+// The bodies as joints and pushes read them: a welded member keeps its own place but moves with its group and takes
+// the group's mass and inertia, so a push on it is a push on the whole group.
+export function withGroupViews(bodies: readonly MutableBodyState[], clusters: readonly WeldCluster[]): MutableBodyState[] {
+  const views = new Map<string, MutableDynamicBody>();
+  for (const cluster of clusters) {
+    for (const place of cluster.members) {
+      const member = bodies.find((body) => body.id === place.bodyId);
+      if (member?.kind === "dynamic") {
+        views.set(member.id, memberView(member, cluster.body, place));
+      }
+    }
+  }
+  return bodies.map((body) => views.get(body.id) ?? body);
+}
+
+function memberView(member: MutableDynamicBody, group: MutableDynamicBody, place: WeldMember): MutableDynamicBody {
+  const arm = () => rotate(place.offsetMeters, group.pose.angleRadians);
   return {
-    id: cluster.id,
-    kind: "dynamic",
-    material: { restitution: 0 },
-    shape: { kind: "circle", radiusMeters: 0 },
-    massKilograms: cluster.massKilograms,
-    declaredMomentOfInertiaKilogramMetersSquared: cluster.inertiaKilogramMetersSquared,
-    pose: { positionMeters: { ...cluster.centerOfMassMeters }, angleRadians: cluster.angleRadians },
-    velocity: { linearMetersPerSecond: { ...cluster.centerVelocityMetersPerSecond }, angularRadiansPerSecond: cluster.angularRadiansPerSecond },
-    flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
+    ...member,
+    massKilograms: group.massKilograms,
+    declaredMomentOfInertiaKilogramMetersSquared: group.declaredMomentOfInertiaKilogramMetersSquared,
+    weldGroup: group,
+    get pose() {
+      const { x, y } = arm();
+      return { positionMeters: { x: group.pose.positionMeters.x + x, y: group.pose.positionMeters.y + y }, angleRadians: group.pose.angleRadians + place.angleOffsetRadians };
+    },
+    get velocity() {
+      const { x, y } = arm();
+      const spin = group.velocity.angularRadiansPerSecond;
+      return { linearMetersPerSecond: { x: group.velocity.linearMetersPerSecond.x - spin * y, y: group.velocity.linearMetersPerSecond.y + spin * x }, angularRadiansPerSecond: spin };
+    },
   };
+}
+
+// The pulls on a group's members as pulls on the group: each anchor measured from the group's centre in the group's frame.
+export function groupInteractions(cluster: WeldCluster, interactions: readonly ForceInteraction[]): ForceInteraction[] {
+  return interactions.flatMap((interaction) => {
+    const member = cluster.members.find((candidate) => candidate.bodyId === interaction.bodyId);
+    if (member === undefined) {
+      return [];
+    }
+    const anchor = rotate(interaction.localAnchorMeters, member.angleOffsetRadians);
+    return [{ ...interaction, bodyId: cluster.id, localAnchorMeters: { x: member.offsetMeters.x + anchor.x, y: member.offsetMeters.y + anchor.y } }];
+  });
+}
+
+type Matrix3 = readonly (readonly number[])[];
+
+function multiply(left: Matrix3, right: Matrix3): number[][] {
+  return left.map((row) => [0, 1, 2].map((column) => row.reduce((sum, value, index) => sum + value * (right[index]?.[column] ?? 0), 0)));
+}
+
+// e^X for a small 3×3 matrix: halve X until it is tiny, sum its first terms, square back.
+function exponential(matrix: Matrix3): number[][] {
+  const norm = Math.max(...matrix.map((row) => row.reduce((sum, value) => sum + Math.abs(value), 0)));
+  const halvings = norm > 0.1 ? Math.ceil(Math.log2(norm / 0.1)) : 0;
+  const small = matrix.map((row) => row.map((value) => value / 2 ** halvings));
+  let term: number[][] = [[1, 0, 0], [0, 1, 0], [0, 0, 1]];
+  let sum = term;
+  for (let power = 1; power <= 6; power += 1) {
+    term = multiply(term, small).map((row) => row.map((value) => value / power));
+    sum = sum.map((row, index) => row.map((value, column) => value + (term[index]?.[column] ?? 0)));
+  }
+  for (let count = 0; count < halvings; count += 1) {
+    sum = multiply(sum, sum);
+  }
+  return sum;
+}
+
+// The group's velocity and spin after `seconds` of drag −b·v on every member (b per member). With S the sum of the
+// members' arms from the centre and Q the sum of their squares, the drag on the group is b·[n, 0, −Sy; 0, n, Sx;
+// −Sy, Sx, Q] on (Vx, Vy, ω), which couples spin and drift unless the members balance about the centre.
+export function dragGroupMotion(
+  cluster: WeldCluster,
+  angleRadians: number,
+  velocity: Vector2,
+  spin: number,
+  dragKilogramsPerSecond: number,
+  seconds: number,
+): { velocityMetersPerSecond: Vector2; angularRadiansPerSecond: number } {
+  let sumX = 0;
+  let sumY = 0;
+  let sumSquares = 0;
+  for (const member of cluster.members) {
+    const arm = rotate(member.offsetMeters, angleRadians);
+    sumX += arm.x;
+    sumY += arm.y;
+    sumSquares += arm.x * arm.x + arm.y * arm.y;
+  }
+  const rate = (dragKilogramsPerSecond * seconds) / cluster.body.massKilograms;
+  const spinRate = (dragKilogramsPerSecond * seconds) / (cluster.body.declaredMomentOfInertiaKilogramMetersSquared ?? 1);
+  const count = cluster.members.length;
+  const decay = exponential([
+    [-rate * count, 0, rate * sumY],
+    [0, -rate * count, -rate * sumX],
+    [spinRate * sumY, -spinRate * sumX, -spinRate * sumSquares],
+  ]);
+  const state = [velocity.x, velocity.y, spin];
+  const next = decay.map((row) => row.reduce((sum, value, index) => sum + value * (state[index] ?? 0), 0));
+  return { velocityMetersPerSecond: { x: next[0] ?? 0, y: next[1] ?? 0 }, angularRadiansPerSecond: next[2] ?? 0 };
 }
 
 // A joint during a run; impulses carry over to start the next substep.
@@ -359,6 +380,8 @@ interface PulleyGeometry {
   readonly wrapMeters: number; // arc in contact with the pulley
 }
 
+const FIXED_POINT: ImpulseBody = { inverseMassPerKilogram: 0, inverseInertia: 0, linearVelocity: { x: 0, y: 0 }, angularVelocity: 0, offsetMeters: { x: 0, y: 0 } };
+
 // A rope shorter than this past its rest length still counts as taut.
 const ROPE_SLACK_TOLERANCE_METERS = 1e-6;
 
@@ -392,7 +415,9 @@ function pulleyGeometry(pulley: MutableBodyState, radius: number, wrap: RopeJoin
 function piece(body1: MutableBodyState, point1: Vector2, body2: MutableBodyState, point2: Vector2, restMeters: number): RopePiece | undefined {
   const offset = subtract(point2, point1);
   const lengthMeters = Math.hypot(offset.x, offset.y);
-  if (lengthMeters <= ROPE_SLACK_TOLERANCE_METERS) {
+  // Two points of one welded group cannot move against each other, so a line between them holds nothing.
+  const group = groupOfBody(body1);
+  if (lengthMeters <= ROPE_SLACK_TOLERANCE_METERS || (group !== undefined && group === groupOfBody(body2))) {
     return undefined;
   }
   return { body1, point1, body2, point2, direction: scale(offset, 1 / lengthMeters), lengthMeters, restMeters };
@@ -581,7 +606,19 @@ export function jointsAroundHit(states: readonly JointState[], bodies: readonly 
       }
       chosen.push(state);
       grew = true;
-      ids.filter((id) => lookup.get(id)?.kind === "dynamic").forEach((id) => reached.add(id));
+      for (const id of ids) {
+        const held = lookup.get(id);
+        if (held?.kind !== "dynamic") {
+          continue;
+        }
+        reached.add(id);
+        // A welded group is hit as a whole, so what holds any of its members answers too.
+        for (const other of bodies) {
+          if (held.weldGroup !== undefined && groupOfBody(other) === held.weldGroup) {
+            reached.add(other.id);
+          }
+        }
+      }
     }
   }
   const fresh = chosen.map((state): JointState => {
@@ -769,8 +806,9 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
       const impulse = total - row.total;
       row.total = total;
       pullPiece(line, impulse);
-      const move1 = scale(line.direction, impulse * one.inverseMassPerKilogram * seconds);
-      const move2 = scale(line.direction, -impulse * two.inverseMassPerKilogram * seconds);
+      // How far the pull moves each end along the line; at a welded member the group's turning counts too.
+      const move1 = scale(line.direction, impulse * denominatorAlong(one, FIXED_POINT, line.direction) * seconds);
+      const move2 = scale(line.direction, -impulse * denominatorAlong(two, FIXED_POINT, line.direction) * seconds);
       endPositions.set(line.body1.id, { x: end1.x + move1.x, y: end1.y + move1.y });
       endPositions.set(line.body2.id, { x: end2.x + move2.x, y: end2.y + move2.y });
     }

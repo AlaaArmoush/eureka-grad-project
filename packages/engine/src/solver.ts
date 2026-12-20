@@ -88,11 +88,17 @@ export function mixFriction(a: number | undefined, b: number | undefined): numbe
   return Math.sqrt((a ?? 0) * (b ?? 0));
 }
 
+// A welded member stands for its group: a push on it moves the group, which turns about its own centre.
+function moverOf(body: MutableBodyState): MutableBodyState {
+  return body.kind === "dynamic" && body.weldGroup !== undefined ? body.weldGroup : body;
+}
+
 // Describe one side of a contact for the impulse formula; a static body can't be moved, so its inverses are 0.
 export function impulseBodyOf(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
 ): ImpulseBody {
+  const body = moverOf(member);
   const offsetMeters = {
     x: pointMeters.x - body.pose.positionMeters.x,
     y: pointMeters.y - body.pose.positionMeters.y,
@@ -123,10 +129,11 @@ export function impulseBodyOf(
 
 // Change one body's motion by an impulse at a point: Δv = J/m and Δω = (r × J)/I; static bodies never move.
 export function applyImpulseToBody(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
   impulse: Vector2,
 ): void {
+  const body = moverOf(member);
   if (body.kind === "static") {
     return;
   }
@@ -536,10 +543,11 @@ function currentSeparation(contact: SolverContact): number {
 
 // Move one body: Δx = P/m, Δθ = (r × P)/I. Static bodies stay put.
 export function moveBody(
-  body: MutableBodyState,
+  member: MutableBodyState,
   pointMeters: Vector2,
   correction: Vector2,
 ): void {
+  const body = moverOf(member);
   if (body.kind === "static") {
     return;
   }
