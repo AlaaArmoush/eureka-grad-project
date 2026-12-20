@@ -32,7 +32,7 @@ export function placementStep(tool: LabTool, keyboard: boolean): string | null {
   }
 
   if (tool.entityKind === "rope") {
-    return tool.pulleyId === null ? `${pick} the second body, or a pulley to go over` : `${pick} the body on the other side`;
+    return tool.pulleyId === null ? `${pick} the second body or a pulley` : `${pick} the body on the other side`;
   }
 
   return `${pick} the second body`;
