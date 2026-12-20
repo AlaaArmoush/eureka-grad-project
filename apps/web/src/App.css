@@ -769,16 +769,16 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-ball { fill: var(--series); stroke: #fff; stroke-width: 2; }
 .preview-trail { fill: none; stroke: var(--series); stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; opacity: .9; }
 .preview-trail.is-wide { stroke-width: 9; opacity: .35; }
-.preview-mass { fill: var(--series); font: 600 13px var(--font-sans); }
-.preview-mass.is-on-fill { fill: #fff; }
-.preview-mass.is-hollow { font-size: 10px; }
+.preview-mass { fill: var(--series); font: 600 13px var(--font-sans); paint-order: stroke; stroke: #f4f6f1; stroke-width: 3px; stroke-linejoin: round; }
+.preview-mass.is-on-fill { fill: #fff; stroke: var(--series); }
 .preview-arrow { fill: none; stroke: var(--series); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-start text { fill: var(--series); font: 600 14px var(--font-sans); opacity: .85; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .preview-start .preview-arrow { opacity: .85; }
 /* A ring that carries a label hides the path behind it. */
 .preview-ball.is-ring { fill: none; stroke: var(--series); stroke-width: 3; }
 .preview-ball.is-hollow { fill: none; stroke: var(--series); }
-.preview-shine { fill: none; stroke: #fff; stroke-width: 2.5; stroke-linecap: round; opacity: .85; }
+.preview-shade { fill: #0f1a16; opacity: .45; }
+.preview-shade.is-ring { fill: var(--series); opacity: .6; }
 .preview-ball.is-ring.is-solid { fill: #f4f6f1; }
 .preview-ball.is-ring.is-solid.is-hollow { fill: none; }
 .preview-landing { opacity: 0; animation: reveal-landing .3s ease forwards; }
@@ -973,6 +973,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-ball.is-ring.is-solid.is-hollow { fill: none; }
 /* Rings keep their setup colour; the halo above is for filled balls only. */
 [data-theme="dark"] .preview-ball.is-ring, [data-theme="dark"] .preview-ball.is-hollow { stroke: var(--series); }
+[data-theme="dark"] .preview-mass { stroke: #18201d; }
+[data-theme="dark"] .preview-mass.is-on-fill { stroke: var(--series); }
 /* Light series colours carry dark ink rather than white. */
 [data-theme="dark"] .setup-key:not(.is-ring), [data-theme="dark"] .preview-mass.is-on-fill { color: #0f1a16; fill: #0f1a16; }
 [data-theme="dark"] select:not([multiple]) { background-color: var(--bg-2); }

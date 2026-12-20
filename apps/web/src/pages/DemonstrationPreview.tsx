@@ -2,6 +2,7 @@ import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ballShapeOf, type BallShape, ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
+import { crescentPoints } from "../lab/object-style.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
@@ -91,8 +92,9 @@ interface PreviewMotion {
   readonly duration: number;
 }
 
-// A solid disk is a plain circle, a solid sphere has a highlight, a hollow ball is an open ring of the same outer size.
-function PreviewBall({ className, radius, shape }: { readonly className: string; readonly radius: number; readonly shape: BallShape }) {
+// A solid disk is a plain circle, a solid sphere has a crescent of shade on its lower right (as on the canvas), a hollow ball
+// is an open ring of the same outer size.
+function PreviewBall({ className, radius, shape, setupKey }: { readonly className: string; readonly radius: number; readonly shape: BallShape; readonly setupKey: "A" | "B" }) {
   if (shape === "hollow") {
     return <circle className={`${className} is-hollow`} r={radius * .78} style={{ strokeWidth: radius * .44 }} />;
   }
@@ -100,9 +102,19 @@ function PreviewBall({ className, radius, shape }: { readonly className: string;
   return (
     <>
       <circle className={className} r={radius} />
-      {shape === "solidSphere" && <path className="preview-shine" d={`M${(radius * Math.cos(3.5) * .76).toFixed(1)},${(radius * Math.sin(3.5) * .76).toFixed(1)}A${(radius * .76).toFixed(1)},${(radius * .76).toFixed(1)} 0 0 1 ${(radius * Math.cos(4.5) * .76).toFixed(1)},${(radius * Math.sin(4.5) * .76).toFixed(1)}`} />}
+      {shape === "solidSphere" && <polygon className={`preview-shade series-${setupKey.toLowerCase()}${setupKey === "B" ? " is-ring" : ""}`} points={crescentPoints(radius, -radius * .28, -radius * .28, 24).map((value) => value.toFixed(1)).join(" ")} />}
     </>
   );
+}
+
+// A mass label has room inside a ball, or inside a hollow ball's hole when the text fits; otherwise it sits above the ball.
+function massLabelY(shape: BallShape, radius: number, text: string): number {
+  if (shape !== "hollow") {
+    return 0;
+  }
+
+  const halfWidth = text.length * 3.2;
+  return Math.hypot(halfWidth, 6) + 1 <= radius * .56 ? 0 : -(radius + 9);
 }
 
 // The one place a scene object is drawn. It branches on the object's shape kind from the contracts, so ground, platforms,
@@ -123,6 +135,8 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   const showMass = body.kind === "dynamic" && drawnSize(body, scale) >= ANNOTATE_SIZE;
   const ballShape = body.kind === "dynamic" && body.shape.kind === "circle" ? ballShapeOf(body.momentOfInertiaKilogramMetersSquared, body.massKilograms, body.shape.radiusMeters) : "solidDisk";
   const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : body.id.toLowerCase().includes("ramp") ? "preview-ramp" : "preview-solid";
+  const drawnRadius = body.shape.kind === "circle" ? body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0) : 0;
+  const massText = body.kind === "dynamic" ? `${body.massKilograms} kg` : "";
   const timing = { dur: `${motion?.duration ?? 0}s`, fill: "freeze" } as const;
 
   // The body is drawn at the origin of a moving group, turned inside it; its mass label moves with it but stays upright.
@@ -132,11 +146,11 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
       <g transform={`rotate(${screenDegrees(angle)})`}>
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
         {body.shape.kind === "circle"
-          ? <PreviewBall className={className} radius={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} shape={ballShape} />
+          ? <PreviewBall className={className} radius={drawnRadius} shape={ballShape} setupKey={setupKey} />
           : <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />}
       </g>
       {showMass && body.kind === "dynamic" && (
-        <text className={`preview-mass series-${setupKey.toLowerCase()}${ballShape === "hollow" ? " is-hollow" : setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
+        <text className={`preview-mass series-${setupKey.toLowerCase()}${ballShape !== "hollow" && setupKey === "A" ? " is-on-fill" : ""}`} y={massLabelY(ballShape, drawnRadius, massText)} textAnchor="middle" dominantBaseline="central">{massText}</text>
       )}
     </g>
   );
