@@ -5,7 +5,8 @@
 import type { Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
-import { mixFriction, resolveStaticContactVelocity } from "./solver.js";
+import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
+import { VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
@@ -110,36 +111,59 @@ export function applyStaticContact(
     normal: { ...candidate.normal },
   });
 
-  const resolvedVelocity = resolveStaticContactVelocity(
-    body.velocity.linearMetersPerSecond,
-    candidate.normal,
-    body.material.restitution,
-    surface.material.restitution,
-  );
-  body.velocity.linearMetersPerSecond.x = resolvedVelocity.x;
-  body.velocity.linearMetersPerSecond.y = resolvedVelocity.y;
-
-  // Push the wall gave the ball along the wall-to-ball normal: J = m × (v_after − v_before) · n.
+  // Push the wall gave the ball along the wall-to-ball normal: J = m × (v_after − v_before) · n, or what the
+  // solve below gave when joints hold the ball.
   const wallToBall = candidate.normal;
-  const changeX = resolvedVelocity.x - ballBefore.linearMetersPerSecond.x;
-  const changeY = resolvedVelocity.y - ballBefore.linearMetersPerSecond.y;
-  const normalImpulse =
-    body.massKilograms * (changeX * wallToBall.x + changeY * wallToBall.y);
+  const { normalImpulse, normalBefore } = resolveWallHit(body, surface, wallToBall, context);
+  const normalAfter = body.velocity.linearMetersPerSecond.x * wallToBall.x + body.velocity.linearMetersPerSecond.y * wallToBall.y;
   const tangentImpulse = applyCircleSurfaceFriction(body, surface, wallToBall, normalImpulse, context);
 
-  // A real hit loses ½m(vn_before² − vn_after²); a resting ball's touch is numerical.
+  // A real hit loses the wall push times the average normal speed it acted on: −J(vn_before + vn_after)/2; a resting ball's touch is numerical.
   const start = context.substepStartVelocities.get(body.id)
     ?.linearMetersPerSecond ?? { x: 0, y: 0 };
   if (
     start.x * wallToBall.x + start.y * wallToBall.y <
     -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
   ) {
-    const normalBefore = ballBefore.linearMetersPerSecond.x * wallToBall.x + ballBefore.linearMetersPerSecond.y * wallToBall.y;
-    const normalAfter = normalBefore + normalImpulse / body.massKilograms;
-    context.restitutionLossJoules += 0.5 * body.massKilograms * (normalBefore ** 2 - normalAfter ** 2);
+    context.restitutionLossJoules -= 0.5 * normalImpulse * (normalBefore + normalAfter);
   }
 
   recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
+}
+
+// Answer a ball's hit on a fixed surface: set its new velocity and give back the push the wall gave along the normal
+// and the normal speed it started from.
+// When joints hold the ball (or hold what holds it), the wall and those joints are solved together, with the same
+// passes as a contact at a substep end, so the joint reaction is never mistaken for the wall's push.
+function resolveWallHit(body: MutableDynamicBody, surface: MutableStaticBody, normal: Vector2, context: TickContext): { normalImpulse: number; normalBefore: number } {
+  const normalSpeed = () => body.velocity.linearMetersPerSecond.x * normal.x + body.velocity.linearMetersPerSecond.y * normal.y;
+  const held = normalSpeed() < 0 ? jointsAroundHit(context.joints, context.bodies, [body.id]) : undefined;
+  const restitution = Math.min(body.material.restitution, surface.material.restitution);
+
+  if (held === undefined || held.rows.length === 0) {
+    const before = { ...body.velocity.linearMetersPerSecond };
+    const resolved = resolveStaticContactVelocity(before, normal, body.material.restitution, surface.material.restitution);
+    body.velocity.linearMetersPerSecond.x = resolved.x;
+    body.velocity.linearMetersPerSecond.y = resolved.y;
+    // J = m × (v_after − v_before) · n
+    return { normalImpulse: body.massKilograms * ((resolved.x - before.x) * normal.x + (resolved.y - before.y) * normal.y), normalBefore: before.x * normal.x + before.y * normal.y };
+  }
+
+  // What holds the ball takes its share first, so the bounce is measured on the motion the joints allow.
+  solveJointVelocities(held.rows);
+  const approach = normalSpeed();
+  // Only the total push is clamped, so the wall may take back some of its push but never pulls.
+  let pushed = 0;
+  for (let pass = 0; approach < 0 && pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJointVelocities(held.rows);
+    const total = Math.max(pushed + body.massKilograms * (-restitution * approach - normalSpeed()), 0);
+    body.velocity.linearMetersPerSecond.x += ((total - pushed) * normal.x) / body.massKilograms;
+    body.velocity.linearMetersPerSecond.y += ((total - pushed) * normal.y) / body.massKilograms;
+    pushed = total;
+  }
+  held.finish();
+  context.ropeLossJoules += ropeSnapLossJoules(held.rows);
+  return { normalImpulse: pushed, normalBefore: approach };
 }
 
 // Write down one push a fixed surface gave a ball; the ball already has its new velocity.
