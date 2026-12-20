@@ -194,10 +194,10 @@ function PhaseRows({ name, mass, before, after, total }: { name: ReactNode; mass
   );
 }
 
-function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, ReactNode])[] }) {
+function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, ReactNode, boolean?])[] }) {
   return (
     <dl className="collision-facts">
-      {facts.map(([label, value], index) => <div key={index}><dt>{label}</dt><dd>{value}</dd></div>)}
+      {facts.map(([label, value, loss], index) => <div key={index}><dt>{label}</dt><dd className={loss === true ? "is-loss" : undefined}>{value}</dd></div>)}
     </dl>
   );
 }
@@ -216,6 +216,8 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const before = total((body) => body.before);
   const after = total((body) => body.after);
   const force = contact.normalImpulseNewtonSeconds / collision.stepSeconds;
+  // Red only when the hit really lost energy; a loss that displays as 0 is not one.
+  const lost = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
   const cells = (motion: MotionReading) => (
     <>
       <td>{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
@@ -267,7 +269,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
             [<><span className="key-line is-push" aria-hidden="true" />Push</>, `${formatValue(contact.normalImpulseNewtonSeconds)} N·s`],
             ["Contact time", `${collision.stepSeconds.toFixed(3)} s`],
             ["Average force", `${formatValue(force)} N`],
-            ["Energy lost", before.energy === undefined || after.energy === undefined ? "Unavailable" : `${formatValue(before.energy - after.energy)} J`],
+            ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0],
           ]} />
         </div>
       </div>

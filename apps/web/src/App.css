@@ -622,7 +622,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-facts div:first-child { padding-left: 0; border-left: 0; }
 .collision-facts dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
 .collision-facts dd { margin: 2px 0 0; color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
-.collision-facts div:last-child dd { color: #b4573a; }
+.collision-facts dd.is-loss { color: #b4573a; }
 /* Notes: the engine's problems with the displayed tick. */
 .lab-diagnostics { display: grid; gap: 8px; margin: 0; padding: 14px 16px 14px 32px; color: var(--red); font-size: 13px; line-height: 1.5; }
 /* Nothing noted: the same list with a check in place of the warnings, and two empty rows. */
@@ -996,7 +996,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .collision-diagram { border-color: #3d4c46; filter: brightness(.86); }
 [data-theme="dark"] .diagram-push { stroke: #20302c; }
 [data-theme="dark"] .diagram-point { fill: #20302c; }
-[data-theme="dark"] .collision-facts div:last-child dd { color: #e8a08f; }
+[data-theme="dark"] .collision-facts dd.is-loss { color: #e8a08f; }
 [data-theme="dark"] .preview-ball, [data-theme="dark"] .preview-landing circle, [data-theme="dark"] .preview-landing .preview-apex { stroke: var(--bg-2); }
 [data-theme="dark"] .preview-landing .preview-apex { fill: var(--bg-2); }
 [data-theme="dark"] .preview-landing text, [data-theme="dark"] .preview-start text { stroke: var(--bg-2); }
