@@ -309,30 +309,49 @@ function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[])
   return others.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
 }
 
-// The boxes at rest on the ground: touching only fixed bodies and moving less than gravity adds in one substep. Gravity
-// alone must not move them, or they creep before the contact can hold them. A box on a joint, or touching another
-// moving body, keeps the usual order: the solve of a stack or a joint pair needs every end to feel gravity together.
+// The boxes at rest on something: touching it and moving less than gravity adds in one substep. Gravity alone must not
+// move them, or they creep before the contact can hold them. Everything in a touching group changes order together, so a
+// stack never has some boxes feel gravity before the solve and others after it: one fast box, a ball, or a box on a joint
+// keeps the whole group in the usual order.
 function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
-  const jointed = new Set(context.joints.flatMap((state) => (state.kind === "pin" ? [state.joint.bodyId] : [state.joint.bodyAId, state.joint.bodyBId, ...(state.kind === "rope" && state.joint.pulley !== undefined ? [state.joint.pulley.bodyId] : [])])));
+  const jointed = new Set(context.joints.flatMap((state) => {
+    if (state.kind === "pin") {
+      return [state.joint.bodyId];
+    }
+    // A slack rope holds nothing, so the body on it is as free as any other.
+    return state.kind === "rope" && state.slackAtStart.every(Boolean) ? [] : [state.joint.bodyAId, state.joint.bodyBId, ...(state.kind === "rope" && state.joint.pulley !== undefined ? [state.joint.pulley.bodyId] : [])];
+  }));
   const gravity = context.settings.gravityMetersPerSecondSquared;
   const kickMetersPerSecond = Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds;
   const touchable = context.settings.movingBodiesCollide ? bodies : context.staticSurfaces;
-  return new Set(
-    bodies.flatMap((body) => {
-      if (body.kind !== "dynamic" || body.shape.kind !== "box" || jointed.has(body.id)) {
-        return [];
+  const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
+  const slowBoxes = bodies.filter((body): body is MutableDynamicBody => {
+    if (body.kind !== "dynamic" || body.shape.kind !== "box" || jointed.has(body.id)) {
+      return false;
+    }
+    const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
+    return speed + Math.abs(body.velocity.angularRadiansPerSecond) * reach(body) < kickMetersPerSecond;
+  });
+
+  const resting = new Map<string, readonly MutableBodyState[]>();
+  for (const body of slowBoxes) {
+    const near = (other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - body.pose.positionMeters.x, other.pose.positionMeters.y - body.pose.positionMeters.y) <= reach(body) + reach(other) + 1e-3;
+    const touching = touchable.filter((other) => other !== body && near(other) && contactsBetween(body, other, 0).length > 0);
+    if (touching.length > 0) {
+      resting.set(body.id, touching);
+    }
+  }
+  // Drop every box that touches a moving body outside the group, until the group is closed.
+  for (let changed = true; changed; ) {
+    changed = false;
+    for (const [id, touching] of resting) {
+      if (touching.some((other) => other.kind === "dynamic" && !resting.has(other.id))) {
+        resting.delete(id);
+        changed = true;
       }
-      const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
-      const cornerSpeed = Math.abs(body.velocity.angularRadiansPerSecond) * Math.hypot(body.shape.widthMeters, body.shape.heightMeters) / 2;
-      if (speed + cornerSpeed >= kickMetersPerSecond) {
-        return [];
-      }
-      const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
-      const near = (other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - body.pose.positionMeters.x, other.pose.positionMeters.y - body.pose.positionMeters.y) <= reach(body) + reach(other) + 1e-6;
-      const touching = touchable.filter((other) => other !== body && near(other) && contactsBetween(body, other, 0).length > 0);
-      return touching.length > 0 && touching.every((other) => other.kind === "static") ? [body.id] : [];
-    }),
-  );
+    }
+  }
+  return new Set(resting.keys());
 }
 
 // Free bodies take half their scheduled push before the drift and half after (kick-drift-kick).
