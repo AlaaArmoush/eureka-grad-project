@@ -88,7 +88,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
     readouts,
     { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} /> },
     { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} hint={swingHint} /> },
-    { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
     { id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 

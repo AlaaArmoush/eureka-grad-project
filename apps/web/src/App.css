@@ -567,13 +567,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .impact-list strong { font-weight: 500; overflow-wrap: anywhere; }
 .impact-list i { display: inline-block; width: 8px; height: 8px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--series, var(--line-3)); vertical-align: middle; }
 .impact-list span { color: var(--text-3); font-size: 12px; }
-.collision-inspector { min-width: 0; padding: 12px 16px; overflow-y: auto; }
+.collision-inspector { min-width: 0; padding: 10px 16px; overflow-y: auto; }
 /* The chosen impact is already named and timed, highlighted, in the list beside it; the heading stays for screen readers. */
 .collision-heading { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .collision-heading h3 { margin: 0; color: var(--text); font-size: 15px; font-weight: 600; }
 .collision-heading span { color: var(--text-3); font-size: 12px; font-weight: 500; }
-.collision-detail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 20px; align-items: start; }
-.collision-figure { display: grid; gap: 8px; margin: 0; }
+.collision-detail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; height: 100%; }
+.collision-figure { display: grid; align-content: start; gap: 8px; margin: 0; }
 .collision-diagram { display: block; width: 100%; height: auto; border: 1px solid #e6d9b8; border-radius: var(--r-md); background-color: #fff6df; background-image: linear-gradient(#70a6b833 1px, transparent 1px), linear-gradient(90deg, #70a6b833 1px, transparent 1px); background-size: 20px 20px; background-position: -1px -1px; }
 .diagram-body { fill: var(--series); fill-opacity: .22; stroke: var(--series); stroke-width: 2; }
 .diagram-fixed { fill: color-mix(in srgb, var(--series, #8f9d95) 30%, #fff); stroke: var(--series, #6f8078); stroke-width: 1.5; }
@@ -583,33 +583,35 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .diagram-arrow.is-before { stroke-dasharray: 5 4; opacity: .65; }
 .diagram-push { fill: none; stroke: var(--text); stroke-width: 3; stroke-linecap: round; stroke-linejoin: round; }
 .diagram-point { fill: var(--text); }
-.collision-key { display: grid; gap: 2px; margin: 0; padding: 0; color: var(--text-2); font-size: 12px; list-style: none; }
-.collision-key li { display: flex; align-items: center; gap: 8px; }
-.key-line { width: 20px; height: 0; border-top: 2px solid var(--text-2); }
+.collision-diagram.is-ghost { --series: var(--text-3); }
+.collision-diagram.is-ghost :is(.diagram-body, .diagram-fixed) { fill: none; stroke-dasharray: 4 4; opacity: .7; }
+.collision-diagram.is-ghost :is(.diagram-arrow, .diagram-push, .diagram-point) { opacity: .5; }
+.impact-list .ghost-item { display: grid; gap: 6px; padding: 10px 8px; }
+.impact-list .ghost-hint { display: block; padding: 7px 8px; line-height: 1.3; }
+.collisions-panel.is-empty :is(.collision-table :is(td, th[scope="row"]), .collision-facts dd) { color: var(--text-3); }
+.key-line { width: 16px; height: 0; border-top: 2px solid var(--text-2); }
 .key-line.is-before { border-top-style: dashed; opacity: .7; }
 .key-line.is-push { border-color: var(--text); border-top-width: 3px; }
-.collision-numbers { display: grid; gap: 12px; min-width: 0; }
+.collision-numbers { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
 .collision-scroll { overflow-x: auto; }
 .collision-table { width: 100%; border-collapse: collapse; }
-.collision-table th, .collision-table td { height: var(--h-sm); padding: 0 10px; border-bottom: 1px solid var(--line); text-align: left; white-space: nowrap; }
-.collision-table thead th { height: 24px; color: var(--text-3); font-size: 12px; font-weight: 500; vertical-align: bottom; padding-bottom: 4px; }
-.collision-table thead th[scope="colgroup"] { color: var(--text); font-size: 13px; font-weight: 600; }
-.collision-table thead th[scope="colgroup"]::before { content: ""; display: inline-block; width: 18px; margin: 0 8px 3px 0; border-top: 2.5px dashed var(--text-2); vertical-align: middle; opacity: .7; }
-.collision-table thead th[scope="colgroup"]:last-child::before { border-top-style: solid; opacity: 1; }
-.collision-table tbody tr:last-child > * { border-bottom: 0; }
+.collision-table th, .collision-table td { height: 20px; padding: 0 8px; text-align: left; white-space: nowrap; }
+.collision-table thead th { height: 24px; border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; font-weight: 500; }
+.collision-table tbody + tbody > tr:first-child > * { border-top: 1px solid var(--line); }
 .collision-table .is-group-start { border-left: 1px solid var(--line); }
-.collision-table tbody th { font-weight: 500; }
+.collision-table tbody th { font-weight: 500; vertical-align: middle; }
 .collision-table td { font-weight: 500; }
-.collision-table td small { display: block; color: var(--text-3); font-size: 12px; font-weight: 400; }
+.collision-table td small { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .collision-table th small { color: var(--text-3); font-weight: 400; }
 .collision-table td.is-static { color: var(--text-3); font-weight: 400; }
-.collision-table tr.is-total th, .collision-table tr.is-total td { color: var(--text); font-weight: 600; }
+.collision-table tbody.is-total :is(th, td) { color: var(--text); font-weight: 600; }
 .collision-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--series); }
 .collision-swatch.is-static { height: 6px; border-radius: 2px; }
-.collision-facts { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 12px 0; margin: 0; padding-top: 12px; border-top: 1px solid var(--line); }
-.collision-facts div { display: grid; align-content: start; gap: 2px; padding: 0 16px; border-left: 1px solid var(--line); }
+.collision-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px 0; margin: auto 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+.collision-facts div { display: grid; align-content: start; gap: 2px; padding: 0 12px; border-left: 1px solid var(--line); }
 .collision-facts div:first-child { padding-left: 0; border-left: 0; }
-.collision-facts dt { color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
+.collision-table .key-line { display: inline-block; margin-right: 8px; vertical-align: middle; }
+.collision-facts dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
 .collision-facts dd { margin: 2px 0 0; color: var(--text); font-size: 18px; font-weight: 600; letter-spacing: -.01em; }
 .collision-facts div:last-child dd { color: #b4573a; }
 /* Notes: the engine's problems with the displayed tick. */
