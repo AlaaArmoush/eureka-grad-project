@@ -21,10 +21,11 @@ import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
 import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
 import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
-import { objectName } from "./lab-messages.js";
+import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
+import { objectFills } from "./object-style.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -142,7 +143,7 @@ interface TrailPoint {
 }
 function visualKey(entity: Body | TargetTrigger, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.shape, entity.massKilograms, entity.material, colourIndex, pulley]
+    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, colourIndex, pulley]
     : entity.kind === "static" ? [entity.kind, entity.shape, entity.material] : [entity.kind, entity.shape]);
 }
 
@@ -407,15 +408,14 @@ export function mountLabRenderer(
     // The first click of a rope, spring or rod only remembers body A; the second click places it.
     if ("firstBodyId" in tool && tool.firstBodyId === null) {
       const body = findBodyAt(shownScene(), positionMeters);
-      const name = objectName(tool.entityKind);
 
       if (body === undefined) {
-        labStore.getState().selectEntity(null, `${name}: click the first body to join.`);
+        labStore.getState().selectEntity(null);
         return;
       }
 
       labStore.getState().setActiveTool({ ...tool, firstBodyId: body.id });
-      labStore.getState().selectEntity(body.id, tool.entityKind === "rope" ? "Rope: click a pulley to go over, or the second body." : `${name}: now click the second body.`);
+      labStore.getState().selectEntity(body.id);
       return;
     }
 
@@ -425,7 +425,7 @@ export function mountLabRenderer(
 
       if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
         labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
-        labStore.getState().selectEntity(body.id, "Rope: now click the body on the other side of the pulley.");
+        labStore.getState().selectEntity(body.id);
         return;
       }
     }
@@ -435,7 +435,7 @@ export function mountLabRenderer(
     // A placed joint has already switched to Select; a refused one starts again from its first end.
     if ("firstBodyId" in tool && labStore.getState().activeTool.kind === "place") {
       labStore.getState().setActiveTool(tool.entityKind === "rope" ? { ...tool, firstBodyId: null, pulleyId: null } : { ...tool, firstBodyId: null });
-      labStore.getState().selectEntity(labStore.getState().selectedEntityId, `${objectName(tool.entityKind)}: click the first body to join.`);
+      labStore.getState().selectEntity(labStore.getState().selectedEntityId);
     }
   }
 
@@ -872,7 +872,7 @@ export function mountLabRenderer(
         // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
         const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
         // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
-        jointGraphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
+        strokeRope(jointGraphic, (pen) => pen.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y));
         continue;
       }
 
@@ -911,12 +911,27 @@ export function mountLabRenderer(
     }
   }
 
-  function strokeSpring(graphic: Graphics, a: Vector2, b: Vector2): void {
-    graphic.poly(springZigzag(a, b, 8), false).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+  // A rope is hemp inside an ink outline. Pixi starts a new path after each stroke, so the path is traced once per stroke.
+  function strokeRope(graphic: Graphics, trace: (pen: Graphics) => Graphics): void {
+    trace(graphic).stroke({ color: sceneColors.ink, width: 4.6, cap: "round", join: "round" });
+    trace(graphic).stroke({ color: objectFills.rope, width: 2.6, cap: "round", join: "round" });
   }
 
+  // A spring is an ink zigzag over a wash of its own colour laid a little off the line.
+  function strokeSpring(graphic: Graphics, a: Vector2, b: Vector2): void {
+    const points = springZigzag(a, b, 8);
+    graphic.poly(points.map((point) => ({ x: point.x - 1.2, y: point.y + 1.3 })), false).stroke({ color: objectFills.spring, width: 5, alpha: 0.6, cap: "round", join: "round" });
+    graphic.poly(points, false).stroke({ color: sceneColors.ink, width: 1.8, cap: "round", join: "round" });
+  }
+
+  // A rod is a washed bar in an ink outline, with a hole at each end.
   function strokeRod(graphic: Graphics, a: Vector2, b: Vector2): void {
-    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 6, cap: "round" });
+    graphic.moveTo(a.x, a.y).lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 9, cap: "round" });
+    graphic.moveTo(a.x - 0.8, a.y + 0.8).lineTo(b.x - 0.8, b.y + 0.8).stroke({ color: objectFills.rod, width: 6, cap: "round" });
+
+    for (const end of [a, b]) {
+      graphic.circle(end.x, end.y, 2).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1.1 });
+    }
   }
 
   // A rope from A up to the pulley, round its rim and down to B; nothing when the pulley is gone or a point is inside it.
@@ -940,14 +955,15 @@ export function mountLabRenderer(
     const centre = worldToScreen(pulleyItem.positionMeters, viewport);
     const tangentA = worldToScreen(path.tangentA, viewport);
     // The arc ends at B's tangent point. Screen y points down, so world angles flip sign and clockwise in the world is anticlockwise on screen.
-    graphic.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
+    strokeRope(graphic, (pen) => pen.moveTo(a.x, a.y).lineTo(tangentA.x, tangentA.y)
       .arc(centre.x, centre.y, radius * viewport.pixelsPerMeter, -path.angleA, -path.angleB, wrap === "counterclockwise")
-      .lineTo(b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round", join: "round" });
+      .lineTo(b.x, b.y));
   }
 
   function drawPinRing(graphic: Graphics, pivot: Vector2): void {
-    graphic.circle(pivot.x, pivot.y, 6).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 2 });
-    graphic.circle(pivot.x, pivot.y, 2).fill({ color: sceneColors.ink });
+    graphic.circle(pivot.x, pivot.y, 6.2).fill({ color: objectFills.pin, alpha: 0.85 }).stroke({ color: sceneColors.ink, width: 1.5 });
+    graphic.circle(pivot.x, pivot.y, 3.1).fill({ color: sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1 });
+    graphic.circle(pivot.x, pivot.y, 1.2).fill({ color: sceneColors.ink });
   }
 
   // A protractor at the fixed end of the selected pendulum (or of its rod), 0° where it hangs at rest. It follows a drag,
@@ -1258,7 +1274,25 @@ export function mountLabRenderer(
     }
 
     const a = worldToScreen(bodyA.positionMeters, viewport);
-    ropePreview.moveTo(a.x, a.y).lineTo(previewPointerPixels.x, previewPointerPixels.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
+    const pointer = previewPointerPixels;
+    strokeRope(ropePreview, (pen) => pen.moveTo(a.x, a.y).lineTo(pointer.x, pointer.y));
+  }
+
+  // The next step of a pin, rope, spring or rod, beside the pointer (at the centre of the view when there is none, as for the keyboard).
+  const stepLabel = notebookLabel("", sceneColors.ink, 15);
+  stepLabel.visible = false;
+
+  function redrawStepLabel(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
+    const step = panState === null ? placementStep(activeTool, previewPointerPixels === null) : null;
+    stepLabel.visible = step !== null;
+
+    if (step === null) {
+      return;
+    }
+
+    const at = previewPointerPixels ?? { x: viewport.widthPixels / 2, y: viewport.heightPixels / 2 };
+    stepLabel.text = step;
+    stepLabel.position.set(Math.max(8, Math.min(viewport.widthPixels - stepLabel.width - 8, at.x + 16)), Math.max(8, Math.min(viewport.heightPixels - stepLabel.height - 8, at.y + 18)));
   }
 
   function hidePlacementPreview(): void {
@@ -1276,6 +1310,7 @@ export function mountLabRenderer(
   const arrowOverlays: readonly Overlay[] = [
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: ropePreview, draw: redrawRopePreview },
+    { graphic: stepLabel, draw: redrawStepLabel },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
