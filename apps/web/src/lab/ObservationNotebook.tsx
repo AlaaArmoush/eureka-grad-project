@@ -1,5 +1,4 @@
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
-import { Check } from "lucide-react";
 import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
@@ -199,14 +198,19 @@ export function EventLog({ events, runEventCount, selectedEntityId }: {
   );
 }
 
-// The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, one clear row and two empty ones.
+// The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, a quiet sheet and one line.
 export function SimulationNotes({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
   if (diagnostics.length === 0) {
     return (
-      <ul className="lab-diagnostics is-empty">
-        <li><Check size={14} aria-hidden="true" />No notes</li>
-        {[0, 1].map((row) => <li key={row} aria-hidden="true"><span className="ghost-line" /></li>)}
-      </ul>
+      <div className="notes-empty">
+        <svg viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
+          <rect className="notes-sheet" x={14} y={8} width={36} height={48} rx={4} />
+          <path className="notes-rule" d="M22,22H42M22,30H42M22,38H32" />
+          <circle className="notes-seal" cx={44} cy={44} r={10} />
+          <path className="notes-check" d="M39.5,44.5L43,48L49,40.5" />
+        </svg>
+        <p>No notes</p>
+      </div>
     );
   }
 

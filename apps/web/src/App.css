@@ -625,13 +625,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-facts dd.is-loss { color: #b4573a; }
 /* Notes: the engine's problems with the displayed tick. */
 .lab-diagnostics { display: grid; gap: 8px; margin: 0; padding: 14px 16px 14px 32px; color: var(--red); font-size: 13px; line-height: 1.5; }
-/* Nothing noted: the same list with a check in place of the warnings, and two empty rows. */
-.lab-diagnostics.is-empty { padding-left: 16px; color: var(--text-3); list-style: none; }
-.lab-diagnostics.is-empty li { display: flex; align-items: center; gap: 10px; min-height: 22px; }
-.lab-diagnostics.is-empty li > svg { color: var(--accent); }
-.lab-diagnostics.is-empty li:not(:first-child)::before { content: ""; flex: none; width: 12px; height: 12px; margin: 0 1px; border: 1.5px solid var(--line-2); border-radius: 50%; }
-.lab-diagnostics.is-empty li:not(:first-child) .ghost-line { width: 240px; }
-.lab-diagnostics.is-empty li:nth-child(3) .ghost-line { width: 160px; }
+/* Nothing noted: a quiet sheet with a seal, and one line. */
+.notes-empty { display: grid; place-content: center; justify-items: center; gap: 4px; height: 100%; }
+.notes-empty p { margin: 0; color: var(--text-3); font-size: 13px; }
+.notes-sheet { fill: var(--bg-2); stroke: var(--line-3); stroke-width: 1.5; }
+.notes-rule { stroke: var(--line-2); stroke-width: 2; stroke-linecap: round; }
+.notes-seal { fill: var(--accent-wash); stroke: var(--accent); stroke-width: 1.5; }
+.notes-check { fill: none; stroke: var(--accent); stroke-width: 2.2; stroke-linecap: round; stroke-linejoin: round; }
 
 @container (max-width: 760px) {
   .readout-cards { grid-template-columns: minmax(0, 1fr); }
