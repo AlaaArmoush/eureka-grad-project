@@ -238,10 +238,14 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
       continue;
     }
 
-    const changes: { massKilograms?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape } = {};
+    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape } = {};
 
     if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.massKilograms !== previous.massKilograms) {
       changes.massKilograms = entity.massKilograms;
+    }
+
+    if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.momentOfInertiaKilogramMetersSquared !== undefined && entity.momentOfInertiaKilogramMetersSquared !== previous.momentOfInertiaKilogramMetersSquared) {
+      changes.momentOfInertiaKilogramMetersSquared = entity.momentOfInertiaKilogramMetersSquared;
     }
 
     if (!same(previous.material, entity.material)) {

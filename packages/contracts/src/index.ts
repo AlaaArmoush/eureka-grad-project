@@ -308,6 +308,8 @@ export interface EditBodyCommand {
   readonly bodyId: string;
   readonly changes: {
     readonly massKilograms?: number;
+    // A moving body's moment of inertia, for a ball that changes shape, mass or size.
+    readonly momentOfInertiaKilogramMetersSquared?: number;
     readonly material?: Material;
     readonly pose?: Pose;
     readonly velocity?: Velocity;

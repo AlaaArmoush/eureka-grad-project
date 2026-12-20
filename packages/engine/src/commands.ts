@@ -104,6 +104,7 @@ export function findReferenceFailure(
       payload.kind === "setForceInteraction" ||
       (payload.kind === "editBody" &&
         (payload.changes.massKilograms !== undefined ||
+          payload.changes.momentOfInertiaKilogramMetersSquared !== undefined ||
           payload.changes.velocity !== undefined)))
   ) {
     return failure(
@@ -182,6 +183,10 @@ function applyBodyCommand(
 
   if (payload.changes.massKilograms !== undefined && body.kind === "dynamic") {
     body.massKilograms = payload.changes.massKilograms;
+  }
+
+  if (payload.changes.momentOfInertiaKilogramMetersSquared !== undefined && body.kind === "dynamic") {
+    body.declaredMomentOfInertiaKilogramMetersSquared = payload.changes.momentOfInertiaKilogramMetersSquared;
   }
 
   if (payload.changes.material !== undefined) {
