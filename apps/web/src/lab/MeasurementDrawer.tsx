@@ -152,7 +152,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
               tabIndex={active.id === id ? 0 : -1}
               onClick={() => chooseTab(id)}
             >
-              <Icon size={14} aria-hidden="true" /><span>{label}</span>{count !== undefined && <span className="count-badge">{count > 99 ? "99+" : count}</span>}
+              <Icon size={14} aria-hidden="true" /><span>{label}</span>{count !== undefined && <span className="count-badge" data-empty={count === 0 ? "" : undefined}>{count > 99 ? "99+" : count}</span>}
             </button>
           ))}
         </div>
