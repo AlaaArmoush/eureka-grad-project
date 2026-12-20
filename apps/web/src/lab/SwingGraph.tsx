@@ -152,7 +152,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
           {valueTicks.map((value) => (
             <g key={value}>
               <line className={value === 0 ? "swing-equilibrium" : "swing-grid"} x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={toY(value)} y2={toY(value)} />
-              {(!waiting || value === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(value)} textAnchor="end" dominantBaseline="central">{signed(value, tickDecimals)}</text>}
+              {(!waiting || value === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(value)} textAnchor="end" dominantBaseline="central">{signed(value, waiting ? 0 : tickDecimals)}</text>}
             </g>
           ))}
           {timeTicks.map((seconds) => (
