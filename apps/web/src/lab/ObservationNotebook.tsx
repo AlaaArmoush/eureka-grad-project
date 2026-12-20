@@ -1,10 +1,9 @@
-import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import type { Body, Diagnostic, Snapshot, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
-import { describeDiagnostic, describeEvent, eventLimitNote, objectName, pullWorkText } from "./lab-messages.js";
-import { RUN_EVENT_LIMIT } from "./controller.js";
+import { describeDiagnostic, objectName, pullWorkText } from "./lab-messages.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
@@ -158,42 +157,6 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           </>
         )}
       </div>
-    </div>
-  );
-}
-
-// The Events tab: the run's events for the selection. The run keeps at most RUN_EVENT_LIMIT, so a full log says so.
-// Empty, the timeline is drawn without events, its first row carrying the one line.
-export function EventLog({ events, runEventCount, selectedEntityId }: {
-  events: readonly SnapshotEvent[];
-  runEventCount: number;
-  selectedEntityId: string | null;
-}) {
-  return (
-    <div className="event-log">
-      {events.length === 0 ? (
-        <ul className="event-list is-empty">
-          <li>
-            <time aria-hidden="true"><span className="ghost-line" /></time>
-            <div><strong>{selectedEntityId === null || runEventCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</strong><span className="ghost-line" /></div>
-          </li>
-          {[0, 1].map((row) => <li key={row} aria-hidden="true"><time><span className="ghost-line" /></time><div><span className="ghost-line" /><span className="ghost-line" /></div></li>)}
-        </ul>
-      ) : (
-        <ul className="event-list">
-          {events.map((event) => {
-            const description = describeEvent(event);
-
-            return (
-              <li key={event.id}>
-                <div><strong>{description.title}</strong><span>{description.detail}</span></div>
-                <time title={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</time>
-              </li>
-            );
-          })}
-        </ul>
-      )}
-      {runEventCount >= RUN_EVENT_LIMIT && <p className="instrument-empty">{eventLimitNote(RUN_EVENT_LIMIT)}</p>}
     </div>
   );
 }
