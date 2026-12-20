@@ -132,6 +132,15 @@ export function solveAndRecordContacts(
     }
   }
 
+  // A box only bounces if it was already approaching when the substep began; gravity's own push into a support is not an impact.
+  if (jointBodies !== undefined) {
+    for (const contact of bouncing) {
+      if (!isImpact(contact, context)) {
+        contact.targetNormalSpeed = 0;
+      }
+    }
+  }
+
   // Start each contact from last substep's push, if it was touching then.
   for (const contact of bouncing) {
     const saved = context.warmStarts.get(warmStartKey(contact));
