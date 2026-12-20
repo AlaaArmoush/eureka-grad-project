@@ -46,7 +46,7 @@ describe("a hit on a ball held by a joint", () => {
   // so u = −4: it returns at (−4, 0) and keeps its 8 J.
   it("a fixed wall turns a swinging bob straight back", () => {
     const engine = unwrap(createEngine(makeWalledBobScene()));
-    advanceTo(engine, 8);
+    advanceTo(engine, 7);
 
     expectVelocity(velocityAfter(snapshotOf(engine), "bob"), -4, 0);
 

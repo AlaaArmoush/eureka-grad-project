@@ -176,7 +176,7 @@ export function makeWalledBobScene(): SceneDefinition {
     material: elastic,
     pose: { positionMeters: { x: contact.x + wallHalfWidth / Math.SQRT2, y: contact.y + wallHalfWidth / Math.SQRT2 }, angleRadians: wallAngle },
   };
-  const bob = makeBob(-bobLengthMeters * Math.sin(start), bobSupportY - bobLengthMeters * Math.cos(start), { x: 4 * Math.cos(start), y: 4 * Math.sin(start) });
+  const bob = makeBob(-bobLengthMeters * Math.sin(start), bobSupportY - bobLengthMeters * Math.cos(start), { x: 4 * Math.cos(start), y: -4 * Math.sin(start) });
   const rod: Joint = { kind: "rod", id: "rod", bodyAId: "support", bodyBId: "bob", lengthMeters: bobLengthMeters };
   return makeScene("walled-bob", [makeSupport(0, bobSupportY), bob, wall], 0, { joints: [rod] });
 }
