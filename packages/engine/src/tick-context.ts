@@ -42,6 +42,7 @@ export interface TickContext {
   warmStarts: ReadonlyMap<string, WarmStartImpulse>; // saved last substep
   nextWarmStarts: Map<string, WarmStartImpulse>; // saved this substep
   substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
+  hitBodyIds: Set<string>; // bodies a hit moved earlier in this substep, so what stops them at its end is a hit too
   restitutionLossJoules: number;
   frictionLossJoules: number;
   readonly weldClusters: WeldCluster[];

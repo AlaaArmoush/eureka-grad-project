@@ -126,6 +126,7 @@ export function applyStaticContact(
     -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
   ) {
     context.restitutionLossJoules -= 0.5 * normalImpulse * (normalBefore + normalAfter);
+    context.hitBodyIds.add(body.id);
   }
 
   recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, normalImpulse, tangentImpulse, ballBefore, context);

@@ -56,7 +56,8 @@ function contactsOfHits(contacts: readonly SolverContact[], context: TickContext
       parent.set(root(first), root(second));
     }
   }
-  const hitRoots = new Set(contacts.filter((contact) => isImpact(contact, context)).flatMap((contact) => dynamicIds(contact).map(root)));
+  const struck = (contact: SolverContact) => isImpact(contact, context) || dynamicIds(contact).some((id) => context.hitBodyIds.has(id));
+  const hitRoots = new Set(contacts.filter(struck).flatMap((contact) => dynamicIds(contact).map(root)));
   return new Set(contacts.filter((contact) => dynamicIds(contact).some((id) => hitRoots.has(root(id)))));
 }
 
@@ -178,6 +179,9 @@ export function solveAndRecordContacts(
   const hit = jointBodies === undefined && bouncing.length > 0 ? jointsAroundHit(context.joints, context.bodies, bouncing.flatMap(contactBodyIds)) : undefined;
   if (bouncing.length > 0 || joints.length > 0) {
     const hits = contactsOfHits(bouncing, context);
+    if (hits.size > 0) {
+      bouncing.forEach((contact) => contactBodyIds(contact).forEach((id) => context.hitBodyIds.add(id)));
+    }
     const jointRows = hit?.rows ?? startJointRows(joints, jointBodies ?? []);
     // What holds a hit body takes its share first, so a bounce is measured on the motion the joints allow.
     if (hit !== undefined) {

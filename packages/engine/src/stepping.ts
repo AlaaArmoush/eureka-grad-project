@@ -439,6 +439,7 @@ function advanceWorldSubstep(
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
   const handledPairs = new Set<string>();
+  context.hitBodyIds = new Set();
   context.substepStartVelocities = new Map(
     bodies.map((body) => [body.id, recordedVelocity(body)]),
   );
@@ -799,6 +800,7 @@ export function simulateTick(
     warmStarts,
     nextWarmStarts: new Map(),
     substepStartVelocities: new Map(),
+    hitBodyIds: new Set(),
     restitutionLossJoules: collisionEnergyLosses.restitutionLossJoules,
     frictionLossJoules: collisionEnergyLosses.frictionLossJoules,
     weldClusters,
