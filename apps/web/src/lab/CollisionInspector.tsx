@@ -81,8 +81,8 @@ function roomAlong(from: Vector2, direction: Vector2): number {
 
 // The hit drawn at its contact point, not to scale in size: a fixed body as a band along the surface, a moving one as its shape,
 // A on one side and B on the other. Each moving body's velocity before arrives at its edge (dashed) and its velocity after
-// leaves from it (solid). Two moving bodies are drawn apart with the contact point between them, each with its arrows in a lane
-// just off the centre line. Arrow lengths share one scale, as long as fits inside the drawing.
+// leaves from it (solid). Two moving bodies are drawn touching at the contact point, as at the moment of the hit, each with its
+// arrows in a lane just off the centre line. Arrow lengths share one scale, as long as fits inside the drawing.
 function CollisionDiagram({ contact, readings, definitions }: { contact: ContactObservation; readings: readonly ContactBodyReading[]; definitions: readonly Body[] }) {
   const pushed = pushedBody(contact, readings);
   const point = { x: DIAGRAM_WIDTH / 2, y: DIAGRAM_HEIGHT / 2 };
@@ -90,7 +90,6 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
   const normal = { x: contact.normal.x, y: -contact.normal.y };
   const across = { x: -normal.y, y: normal.x };
   const moving = readings.filter((body) => !body.isStatic);
-  const gap = moving.length > 1 ? 56 : 0;
   const screen = (vector: Vector2): Vector2 => ({ x: vector.x, y: -vector.y });
   const unit = (vector: Vector2): Vector2 => {
     const length = Math.hypot(vector.x, vector.y) || 1;
@@ -99,7 +98,7 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
 
   const layout = readings.map((body, index) => {
     const side = index === 0 ? -1 : 1;
-    const centre = { x: point.x + side * normal.x * (BODY_PIXELS + gap / 2), y: point.y + side * normal.y * (BODY_PIXELS + gap / 2) };
+    const centre = { x: point.x + side * normal.x * BODY_PIXELS, y: point.y + side * normal.y * BODY_PIXELS };
     const offset = moving.length > 1 ? side * 9 : 0;
     const lane = { x: centre.x + offset * across.x, y: centre.y + offset * across.y };
     const reach = Math.sqrt(Math.max(BODY_PIXELS ** 2 - offset ** 2, 0)) + 3;
@@ -115,21 +114,19 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
     };
   });
 
-  // The longest an arrow may be per m/s: each one must end inside the drawing, and between two bodies inside the gap.
-  const limits = layout.filter(({ body }) => !body.isStatic).flatMap(({ arrival, departure, before, after, into, out, side }) => {
+  // The longest an arrow may be per m/s: each one must end inside the drawing.
+  const limits = layout.filter(({ body }) => !body.isStatic).flatMap(({ arrival, departure, before, after, into, out }) => {
     const speedBefore = Math.hypot(before.x, before.y);
     const speedAfter = Math.hypot(after.x, after.y);
-    const towardOther = -side * (out.x * normal.x + out.y * normal.y);
     return [
       speedBefore > 0 ? roomAlong(arrival, { x: -into.x, y: -into.y }) / speedBefore : Infinity,
       speedAfter > 0 ? roomAlong(departure, out) / speedAfter : Infinity,
-      gap > 0 && towardOther > 0 && speedAfter > 0 ? (gap - 8) / (speedAfter * towardOther) : Infinity,
     ];
   });
   const fastest = Math.max(...layout.filter(({ body }) => !body.isStatic).flatMap(({ before, after }) => [Math.hypot(before.x, before.y), Math.hypot(after.x, after.y)]), 1e-9);
   const scale = Math.min(LONGEST_ARROW / fastest, ...limits);
   const impulse = { x: pushed.sign * (contact.normal.x * contact.normalImpulseNewtonSeconds - contact.normal.y * contact.tangentImpulseNewtonSeconds), y: pushed.sign * (contact.normal.y * contact.normalImpulseNewtonSeconds + contact.normal.x * contact.tangentImpulseNewtonSeconds) };
-  const impulseScale = (gap > 0 ? 20 : 32) / Math.max(Math.hypot(impulse.x, impulse.y), 1e-9);
+  const impulseScale = 32 / Math.max(Math.hypot(impulse.x, impulse.y), 1e-9);
 
   return (
     <svg className="collision-diagram" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`} role="img" aria-label={`Velocities before and after the hit, and the push on ${objectName(pushed.bodyId)}`}>
@@ -153,8 +150,8 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
           </g>
         );
       })}
-      {/* The push ends at the contact point from the side that gives it; between two moving bodies it starts there, inside the gap. */}
-      <Arrow from={gap > 0 ? point : { x: point.x - impulse.x * impulseScale, y: point.y + impulse.y * impulseScale }} vector={impulse} scale={impulseScale} className="diagram-push" />
+      {/* The push ends at the contact point, coming from the side that gives it. */}
+      <Arrow from={{ x: point.x - impulse.x * impulseScale, y: point.y + impulse.y * impulseScale }} vector={impulse} scale={impulseScale} className="diagram-push" />
       <circle className="diagram-point" cx={point.x} cy={point.y} r={3} />
     </svg>
   );
@@ -317,14 +314,15 @@ function EmptyCollisions({ hint }: { hint: string }) {
 }
 
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export function CollisionsPanel({ impacts, runImpactCount, selectedEntityId, onChoose }: {
+export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, selectedEntityId, onChoose }: {
+  initialChosenId?: string | null;
   impacts: readonly RecordedCollision[];
   // Every impact of the run, to tell an empty run from an empty selection.
   runImpactCount: number;
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
-  const [chosenId, setChosenId] = useState<string | null>(null);
+  const [chosenId, setChosenId] = useState<string | null>(initialChosenId);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
   const chosen = impacts.find(({ contact }) => contact.id === chosenId) ?? impacts[0];
 

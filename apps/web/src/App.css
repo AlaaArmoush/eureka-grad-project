@@ -546,33 +546,24 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .energy-bars dl { grid-template-columns: repeat(3, 1fr); }
 }
 
-/* Events: one time line across the tab in the Swing plot's grid and ticks, the details of one event under it. */
-.event-timeline { --hit: #c26a12; --enter: var(--accent); position: relative; display: grid; grid-template-rows: minmax(0, 1fr) auto; height: 100%; }
-.event-plot { min-height: 0; overflow: hidden; }
-.event-plot svg { display: block; }
-.event-plot:focus-visible { outline-offset: -3px; }
-.event-stem { stroke: var(--line-3); stroke-width: 1; }
-.event-mark { cursor: pointer; }
-.event-mark.is-chosen .event-stem { stroke: var(--text-2); stroke-width: 2; }
-.event-hit-area { fill: transparent; }
-.event-glyph { stroke: var(--bg-2); stroke-width: 1.5; }
-.event-glyph.is-hit { fill: var(--hit); }
-.event-glyph.is-enter { fill: var(--enter); }
-.event-chip { fill: var(--bg-2); stroke: var(--text-2); stroke-width: 1.5; }
-.event-chip.is-hit { stroke: var(--hit); }
-.event-chip.is-enter { stroke: var(--enter); }
-.event-count { fill: var(--text); font-size: 11px; font-weight: 600; }
-.event-ring { fill: none; stroke: var(--text); stroke-width: 2; }
-.event-now { fill: var(--text-2); stroke: var(--bg-2); stroke-width: 2; }
-.event-detail { display: flex; align-items: flex-start; gap: 10px; height: 68px; padding: 10px 16px; border-top: 1px solid var(--line); overflow-y: auto; }
-.event-kind { flex: none; margin-top: 2px; }
-.event-detail > div:not(.event-group) { min-width: 0; }
-.event-detail strong { display: flex; align-items: baseline; gap: 12px; font-size: 13px; font-weight: 600; line-height: 20px; }
-.event-detail time { color: var(--text-2); font-weight: 500; }
-.event-detail span { display: block; color: var(--text-3); font-size: 12px; overflow-wrap: anywhere; }
-.event-group { display: flex; align-items: center; gap: 4px; margin-left: auto; color: var(--text-3); font-size: 12px; white-space: nowrap; }
-.event-group button { display: grid; place-items: center; width: var(--h-sm); height: var(--h-sm); padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text-2); }
-.event-group button:hover { background: var(--bg-3); color: var(--text); }
+/* Events: one dense row per event; the numbers line up in columns across the drawer. */
+.event-log { --hit: #c26a12; height: 100%; overflow-y: auto; }
+.drawer-body:has(> .event-log) { overflow: hidden; }
+.event-table { width: 100%; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
+.event-table th { position: sticky; top: 0; z-index: 1; padding: 6px 12px; background: var(--bg-2); border-bottom: 1px solid var(--line); color: var(--text-3); font-size: 12px; font-weight: 500; text-align: right; white-space: nowrap; }
+.event-table td { padding: 0 12px; height: 28px; color: var(--text-2); text-align: right; white-space: nowrap; }
+.event-table :is(th, td):nth-child(3) { width: 100%; text-align: left; }
+.event-name { display: inline-flex; align-items: center; gap: 8px; color: var(--text); font-weight: 500; }
+/* The kind's mark: a ring for a hit, a diamond for entering a target. */
+.event-name::before { content: ""; width: 8px; height: 8px; border: 2px solid var(--hit); border-radius: 50%; }
+.event-table tr.is-enter .event-name::before { border-color: var(--accent); border-radius: 1px; transform: rotate(45deg); }
+/* A hit row carries a chip beside its name, naming the tab it opens. */
+.event-open { display: inline-flex; align-items: center; gap: 2px; height: 18px; margin-left: 10px; padding: 0 4px 0 8px; border: 0; border-radius: 9px; background: var(--accent-wash); color: var(--accent-2); font-size: 11px; font-weight: 500; vertical-align: middle; }
+.event-open:hover { background: var(--accent); color: var(--bg-2); }
+.event-table.is-empty td { text-align: left; color: var(--text-3); }
+.event-table.is-empty tr:nth-child(2) { opacity: .6; }
+.event-table.is-empty tr:nth-child(3) { opacity: .3; }
+.event-limit { margin: 0; padding: 6px 12px; color: var(--text-3); font-size: 12px; }
 /* Collisions: the impact list beside the chosen impact, each scrolling on its own inside the drawer. */
 .collisions-panel { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); height: 100%; }
 .impact-list { display: grid; align-content: start; gap: 1px; margin: 0; padding: 8px; border-right: 1px solid var(--line); list-style: none; overflow-y: auto; }
@@ -1015,7 +1006,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .diagram-push { stroke: #20302c; }
 [data-theme="dark"] .diagram-point { fill: #20302c; }
 [data-theme="dark"] .collision-facts dd.is-loss { color: #e8a08f; }
-[data-theme="dark"] .event-timeline { --hit: #c97a2b; }
+[data-theme="dark"] .event-log { --hit: #c97a2b; }
 [data-theme="dark"] .preview-ball, [data-theme="dark"] .preview-landing circle, [data-theme="dark"] .preview-landing .preview-apex { stroke: var(--bg-2); }
 [data-theme="dark"] .preview-landing .preview-apex { fill: var(--bg-2); }
 [data-theme="dark"] .preview-landing text, [data-theme="dark"] .preview-start text { stroke: var(--bg-2); }

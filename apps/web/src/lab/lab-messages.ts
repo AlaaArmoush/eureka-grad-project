@@ -1,6 +1,6 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
-import type { Diagnostic, RodJoint, SceneDefinition, SnapshotEvent, SpringJoint } from "@eureka/contracts";
+import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { LabTool } from "./store.js";
 
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
@@ -59,20 +59,10 @@ export const PULL_FAILED = "Couldn't pull the ball";
 // The controller's reason when a pull starts without a playing run.
 export const PULL_NEEDS_RUN = "Press Run first, then drag a ball to pull it.";
 
-// Three decimals for event values, so -0.000 never appears.
-function threeDecimals(value: number): string {
-  const text = value.toFixed(3);
-  return text === "-0.000" ? "0.000" : text;
-}
-
-// One recorded event as a plain sentence.
-export function describeEvent(event: SnapshotEvent): { readonly title: string; readonly detail: string } {
-  if (event.kind === "targetEntered") {
-    return { title: "Entered a target", detail: `${objectName(event.bodyId)} passed into ${objectName(event.targetId)}` };
-  }
-
-  const point = `x = ${threeDecimals(event.pointMeters.x)} m, y = ${threeDecimals(event.pointMeters.y)} m`;
-  return { title: "Hit a surface", detail: `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)} at ${point}` };
+// A hit's point to two decimals, so -0.00 never appears.
+export function pointText({ x, y }: Vector2): string {
+  const text = (value: number) => (value.toFixed(2) === "-0.00" ? "0.00" : value.toFixed(2));
+  return `${text(x)}, ${text(y)} m`;
 }
 
 // The engine's signed work total for the pointer pull since the run started or was reset.

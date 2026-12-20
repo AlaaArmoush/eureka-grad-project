@@ -1,10 +1,12 @@
-import type { ReactNode } from "react";
-import type { Body, Diagnostic, Snapshot, TargetTrigger } from "@eureka/contracts";
+import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { ChevronRight } from "lucide-react";
+import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
-import { momentOfInertia } from "./collision-readings.js";
+import { impactForHit, impactSpeeds, momentOfInertia, type RecordedCollision } from "./collision-readings.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
-import { describeDiagnostic, objectName, pullWorkText } from "./lab-messages.js";
+import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
+import { RUN_EVENT_LIMIT } from "./controller.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
@@ -158,6 +160,84 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           </>
         )}
       </div>
+    </div>
+  );
+}
+
+// The Events tab: the run's events for the selection, one row each with the hit's measured speeds and bounce.
+// A hit row has a button beside its name that opens that impact in the Collisions tab. The log keeps the newest event in view while scrolled to the bottom.
+export function EventLog({ events, runEventCount, selectedEntityId, collisions, onOpenImpact, onChoose }: {
+  events: readonly SnapshotEvent[];
+  runEventCount: number;
+  selectedEntityId: string | null;
+  collisions: readonly RecordedCollision[];
+  onOpenImpact: (contactId: string) => void;
+  onChoose?: (() => void) | undefined;
+}) {
+  const logRef = useRef<HTMLDivElement>(null);
+  const following = useRef(true);
+
+  useLayoutEffect(() => {
+    const log = logRef.current;
+
+    if (log !== null && following.current) {
+      log.scrollTop = log.scrollHeight;
+    }
+  }, [events.length]);
+
+  const head = (
+    <thead>
+      <tr><th>Time</th><th>Since last</th><th>Event</th><th>Where</th><th>Speed before</th><th>Speed after</th><th>Bounce</th></tr>
+    </thead>
+  );
+
+  if (events.length === 0) {
+    return (
+      <div className="event-log">
+        <table className="event-table is-empty">
+          {head}
+          <tbody>
+            <tr><td colSpan={7}>{selectedEntityId === null || runEventCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</td></tr>
+            {[0, 1].map((row) => <tr key={row} aria-hidden="true"><td colSpan={7}><span className="ghost-line" /></td></tr>)}
+          </tbody>
+        </table>
+      </div>
+    );
+  }
+
+  return (
+    <div className="event-log" ref={logRef} onScroll={({ currentTarget: log }) => { following.current = log.scrollHeight - log.scrollTop - log.clientHeight < 8; }}>
+      <table className="event-table">
+        {head}
+        <tbody>
+          {events.map((event, index) => {
+            const previous = events[index - 1];
+            const impact = event.kind === "groundContact" ? impactForHit(collisions, event) : undefined;
+            const speeds = impact === undefined ? undefined : impactSpeeds(impact.contact, event.bodyId);
+            const open = impact === undefined ? undefined : () => {
+              labStore.getState().selectEntity(event.bodyId);
+              onChoose?.();
+              onOpenImpact(impact.contact.id);
+            };
+
+            return (
+              <tr key={event.id} className={event.kind === "targetEntered" ? "is-enter" : "is-hit"}>
+                <td title={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</td>
+                <td>{previous === undefined ? "–" : `+${(event.timeSeconds - previous.timeSeconds).toFixed(3)} s`}</td>
+                <td>
+                  <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
+                  {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
+                </td>
+                <td>{event.kind === "groundContact" ? pointText(event.pointMeters) : "–"}</td>
+                <td>{speeds === undefined ? "–" : `${speeds.before.toFixed(2)} m/s`}</td>
+                <td>{speeds === undefined ? "–" : `${speeds.after.toFixed(2)} m/s`}</td>
+                <td>{speeds?.bounce === undefined ? "–" : speeds.bounce.toFixed(2)}</td>
+              </tr>
+            );
+          })}
+        </tbody>
+      </table>
+      {runEventCount >= RUN_EVENT_LIMIT && <p className="event-limit">{eventLimitNote(RUN_EVENT_LIMIT)}</p>}
     </div>
   );
 }
