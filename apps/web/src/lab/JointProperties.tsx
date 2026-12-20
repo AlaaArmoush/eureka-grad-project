@@ -2,7 +2,7 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import type { RodJoint, SpringJoint } from "@eureka/contracts";
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
-import { describeProblem, LAB_NOT_READY, objectName, shortened } from "./lab-messages.js";
+import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
 
 // A selected spring's or rod's values. They change only before a run. The caller keys it by joint and scene revision,
 // so an accepted edit starts it fresh.
@@ -54,7 +54,6 @@ export function JointProperties({ joint, controllerRef, started, lengthNowMeters
         setError(null);
       }}
     >
-      {started && <p className="property-note">Press Reset to change these values.</p>}
       <fieldset className="property-group" disabled={started}>
         <legend>{joint.kind === "spring" ? "Spring" : "Rod"}</legend>
         {joint.kind === "spring" ? (
@@ -70,7 +69,6 @@ export function JointProperties({ joint, controllerRef, started, lengthNowMeters
         ) : (
           <NumberField label="Length" unit="m" name="edit-rod-length" defaultValue={shortened(joint.lengthMeters)} rule="positive" />
         )}
-        <p className="property-note">Joins {objectName(joint.bodyAId)} and {objectName(joint.bodyBId)}.</p>
       </fieldset>
       {error !== null && <p role="alert">{error}</p>}
     </form>

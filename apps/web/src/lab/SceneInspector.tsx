@@ -1,6 +1,7 @@
 import { useState, type ComponentProps } from "react";
 import { X } from "lucide-react";
 import { useStore } from "zustand";
+import { Tooltip } from "./Tooltip.js";
 import { NumberField } from "./NumberField.js";
 import { PropertiesPanel } from "./PropertiesPanel.js";
 import { OVERLAY_KEYS } from "@eureka/contracts";
@@ -134,10 +135,14 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
             <h3 className="property-group-title">Physics</h3>
             <NumberField label="Gravity" unit="m/s²" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
             <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
-            <label className="property-check">
-              <input type="checkbox" name="environment-collide" defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-              <span><strong>Body collisions</strong><small>Off: moving bodies pass through each other.</small></span>
-            </label>
+            <Tooltip text="Off: moving bodies pass through each other.">
+              {(tip) => (
+                <label className="property-check" {...tip.anchor}>
+                  <input type="checkbox" name="environment-collide" aria-describedby={tip.describedBy} defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+                  <span><strong>Body collisions</strong></span>
+                </label>
+              )}
+            </Tooltip>
             <details className="gravity-direction">
               <summary>Gravity direction</summary>
               <NumberField label="Direction" unit="°" name="environment-direction" defaultValue={gravityDirectionDegrees} />
@@ -154,13 +159,16 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
       </div>
       <div id="inspector-display" className="display-panel" role="tabpanel" aria-labelledby="inspector-tab-display" hidden={activeTab !== "display"}>
         <h3>Viewport overlays</h3>
-        <p>Choose what the experiment reveals.</p>
         <div className="display-options">
           {OVERLAY_KEYS.map((key) => (
-            <label key={key}>
-              <input type="checkbox" checked={overlayVisibility[key]} onChange={(event) => labStore.getState().setOverlayVisible(key, event.currentTarget.checked)} />
-              <span><strong><i className={`overlay-key overlay-key-${key}`} aria-hidden="true" />{OVERLAY_OPTIONS[key].label}</strong><small>{OVERLAY_OPTIONS[key].description}</small></span>
-            </label>
+            <Tooltip key={key} text={OVERLAY_OPTIONS[key].description}>
+              {(tip) => (
+                <label {...tip.anchor}>
+                  <input type="checkbox" aria-describedby={tip.describedBy} checked={overlayVisibility[key]} onChange={(event) => labStore.getState().setOverlayVisible(key, event.currentTarget.checked)} />
+                  <span><strong><i className={`overlay-key overlay-key-${key}`} aria-hidden="true" />{OVERLAY_OPTIONS[key].label}</strong></span>
+                </label>
+              )}
+            </Tooltip>
           ))}
         </div>
       </div>

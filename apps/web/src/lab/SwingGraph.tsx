@@ -133,7 +133,6 @@ export function SwingGraph({ record }: { record: SwingRecord | undefined }) {
       <header className="readouts-head">
         <div>
           <strong>{objectName(record.oscillator.bodyId)}</strong>
-          <span>{name} · {upright ? "up" : "right"} is +</span>
         </div>
         <div className="readouts-clock">
           <span>Now <b>{signed(current, decimals)}</b> {unit}</span>

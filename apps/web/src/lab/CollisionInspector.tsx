@@ -3,6 +3,7 @@ import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
+import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
 
 // A body in its lab colour, as in the scene list, for the drawing, the table and the impact list.
@@ -216,7 +217,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
                   <tr key={body.bodyId}>
                     <th scope="row"><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</th>
                     {body.isStatic
-                      ? <><td>—</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td><td colSpan={3} className="is-group-start is-static">Fixed in place</td></>
+                      ? <><td>—</td><td colSpan={3} className="is-group-start is-static"><Tooltip text={`${objectName(body.bodyId)} is fixed in place, so it takes momentum and the moving body's momentum is not kept.`}>{(tip) => <span tabIndex={0} aria-describedby={tip.describedBy} {...tip.anchor}>Fixed in place</span>}</Tooltip></td><td colSpan={3} className="is-group-start is-static">Fixed in place</td></>
                       : <><td>{formatValue(body.massKilograms)}</td>{cells(body.before)}{cells(body.after)}</>}
                   </tr>
                 ))}
@@ -236,12 +237,11 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
             </table>
           </div>
           <dl className="collision-facts">
-            <div><dt>Push on {objectName(pushed.bodyId)}</dt><dd>{formatValue(contact.normalImpulseNewtonSeconds)} N·s<small>Its change in momentum</small></dd></div>
-            <div><dt>Contact time</dt><dd>{collision.stepSeconds.toFixed(3)} s<small>One tick of the simulation</small></dd></div>
-            <div><dt>Average force</dt><dd>{formatValue(force)} N<small>Push ÷ contact time</small></dd></div>
-            <div><dt>Kinetic energy lost</dt><dd>{before.energy === undefined || after.energy === undefined ? "Unavailable" : `${formatValue(before.energy - after.energy)} J`}<small>Kinetic energy before − after</small></dd></div>
+            <div><dt>Push on {objectName(pushed.bodyId)}</dt><dd>{formatValue(contact.normalImpulseNewtonSeconds)} N·s</dd></div>
+            <div><dt>Contact time</dt><dd>{collision.stepSeconds.toFixed(3)} s</dd></div>
+            <div><dt>Average force</dt><dd>{formatValue(force)} N</dd></div>
+            <div><dt>Kinetic energy lost</dt><dd>{before.energy === undefined || after.energy === undefined ? "Unavailable" : `${formatValue(before.energy - after.energy)} J`}</dd></div>
           </dl>
-          {staticBody !== undefined && <p className="collision-note">{objectName(staticBody.bodyId)} is fixed in place, so it takes momentum and the moving body's momentum is not kept.</p>}
         </div>
       </div>
     </section>

@@ -3,6 +3,7 @@ import type { SinusoidalForceDefinition } from "@eureka/contracts";
 import { DEFAULT_DRIVE, type DriveProperties as DriveValues } from "./authoring.js";
 import type { LabController } from "./controller.js";
 import { NumberField } from "./NumberField.js";
+import { Tooltip } from "./Tooltip.js";
 import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
 
 // The back-and-forth push on the selected ball or box. It changes only before a run. The caller keys it by body and
@@ -63,10 +64,14 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
     >
       <fieldset className="property-group" disabled={started}>
         <legend>Drive</legend>
-        <label className="property-check">
-          <input type="checkbox" name="edit-drive-on" checked={drive !== undefined} onChange={(event) => apply(event.currentTarget.checked ? DEFAULT_DRIVE : null)} />
-          <span className="property-check-inline"><strong>Push back and forth</strong><small>F = F₀ cos(ω(t − start))</small></span>
-        </label>
+        <Tooltip text="F = F₀ cos(ω(t − start))">
+          {(tip) => (
+            <label className="property-check" {...tip.anchor}>
+              <input type="checkbox" name="edit-drive-on" aria-describedby={tip.describedBy} checked={drive !== undefined} onChange={(event) => apply(event.currentTarget.checked ? DEFAULT_DRIVE : null)} />
+              <span className="property-check-inline"><strong>Push back and forth</strong></span>
+            </label>
+          )}
+        </Tooltip>
         {drive !== undefined && (
           <>
             <NumberField label="Force F₀" unit="N" name="edit-drive-force" defaultValue={size} rule="positive" />
@@ -76,7 +81,6 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
             <NumberField label="End" unit="s" name="edit-drive-end" defaultValue={drive.endTimeSeconds} rule="positive" />
           </>
         )}
-        {started && <p className="property-note">Press Reset to change the drive.</p>}
       </fieldset>
       {error !== null && <p role="alert">{error}</p>}
     </form>
