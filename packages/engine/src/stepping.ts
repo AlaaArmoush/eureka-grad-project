@@ -313,10 +313,10 @@ function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[])
   return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && contactsBetween(mate, other, 0).length > 0));
 }
 
-// The boxes at rest on something: touching it and moving less than gravity adds in one substep. Gravity alone must not
-// move them, or they creep before the contact can hold them. Everything in a touching group changes order together, so a
-// stack never has some boxes feel gravity before the solve and others after it: one fast box, a ball, or a box on a joint
-// keeps the whole group in the usual order.
+// The boxes and welded groups at rest on something: touching it and moving less than gravity adds in one substep.
+// Gravity alone must not move them, or they creep before the contact can hold them. Everything in a touching group
+// changes order together, so a stack never has some boxes feel gravity before the solve and others after it: one fast
+// box, a ball, or a box on a joint keeps the whole group in the usual order. A group is named by its own id.
 function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
   const jointed = new Set(context.joints.flatMap((state) => {
     if (state.kind === "pin") {
@@ -329,28 +329,40 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
   const kickMetersPerSecond = Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds;
   const touchable = context.settings.movingBodiesCollide ? bodies : context.staticSurfaces;
   const reach = (item: MutableBodyState) => (item.shape.kind === "circle" ? item.shape.radiusMeters : Math.hypot(item.shape.widthMeters, item.shape.heightMeters) / 2);
-  const slowBoxes = bodies.filter((body): body is MutableDynamicBody => {
-    if (body.kind !== "dynamic" || body.shape.kind !== "box" || jointed.has(body.id)) {
-      return false;
+  const groupOf = new Map(context.weldClusters.flatMap((cluster) => cluster.members.map((member) => [member.bodyId, cluster.id] as const)));
+  const keyOf = (item: MutableBodyState) => groupOf.get(item.id) ?? item.id;
+  const slow = (speed: number, spin: number, reachMeters: number) => speed + Math.abs(spin) * reachMeters < kickMetersPerSecond;
+
+  // Each candidate with the bodies it is made of.
+  const candidates = new Map<string, readonly MutableBodyState[]>();
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.shape.kind === "box" && !groupOf.has(body.id) && !jointed.has(body.id) && slow(Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y), body.velocity.angularRadiansPerSecond, reach(body))) {
+      candidates.set(body.id, [body]);
     }
-    const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
-    return speed + Math.abs(body.velocity.angularRadiansPerSecond) * reach(body) < kickMetersPerSecond;
-  });
+  }
+  for (const cluster of context.weldClusters) {
+    const parts = bodies.filter((body) => groupOf.get(body.id) === cluster.id);
+    const { velocity } = cluster.body;
+    const reachMeters = Math.max(...cluster.members.map((member) => Math.hypot(member.offsetMeters.x, member.offsetMeters.y) + reach(parts.find((part) => part.id === member.bodyId) ?? cluster.body)));
+    if (!parts.some((part) => jointed.has(part.id)) && slow(Math.hypot(velocity.linearMetersPerSecond.x, velocity.linearMetersPerSecond.y), velocity.angularRadiansPerSecond, reachMeters)) {
+      candidates.set(cluster.id, parts);
+    }
+  }
 
   const resting = new Map<string, readonly MutableBodyState[]>();
-  for (const body of slowBoxes) {
-    const near = (other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - body.pose.positionMeters.x, other.pose.positionMeters.y - body.pose.positionMeters.y) <= reach(body) + reach(other) + 1e-3;
-    const touching = touchable.filter((other) => other !== body && near(other) && contactsBetween(body, other, 0).length > 0);
+  for (const [key, parts] of candidates) {
+    const near = (part: MutableBodyState, other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - part.pose.positionMeters.x, other.pose.positionMeters.y - part.pose.positionMeters.y) <= reach(part) + reach(other) + 1e-3;
+    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => near(part, other) && contactsBetween(part, other, 0).length > 0));
     if (touching.length > 0) {
-      resting.set(body.id, touching);
+      resting.set(key, touching);
     }
   }
   // Drop every box that touches a moving body outside the group, until the group is closed.
   for (let changed = true; changed; ) {
     changed = false;
-    for (const [id, touching] of resting) {
-      if (touching.some((other) => other.kind === "dynamic" && !resting.has(other.id))) {
-        resting.delete(id);
+    for (const [key, touching] of resting) {
+      if (touching.some((other) => other.kind === "dynamic" && !resting.has(keyOf(other)))) {
+        resting.delete(key);
         changed = true;
       }
     }
@@ -424,7 +436,7 @@ function stepGroup(cluster: WeldCluster, endTimeSeconds: number, context: TickCo
     positionMeters: body.pose.positionMeters,
     velocityMetersPerSecond: first.velocityMetersPerSecond,
     massKilograms: body.massKilograms,
-    gravityMetersPerSecondSquared: settings.gravityMetersPerSecondSquared,
+    gravityMetersPerSecondSquared: context.supportedBoxIds.has(cluster.id) ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared,
     linearDragKilogramsPerSecond: 0,
     timeStepSeconds: seconds,
     angleRadians: body.pose.angleRadians,
@@ -689,11 +701,18 @@ function advanceWorldSubstep(
   const weldedNow = weldedBodyIds(context.weldClusters);
   const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
 
-  // a box at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
+  // a box or group at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
   for (const body of freeBodies) {
     if (body.kind === "dynamic" && context.supportedBoxIds.has(body.id)) {
       body.velocity.linearMetersPerSecond.x += settings.gravityMetersPerSecondSquared.x * internalTimeStepSeconds;
       body.velocity.linearMetersPerSecond.y += settings.gravityMetersPerSecondSquared.y * internalTimeStepSeconds;
+    }
+  }
+  for (const cluster of context.weldClusters) {
+    if (context.supportedBoxIds.has(cluster.id)) {
+      cluster.body.velocity.linearMetersPerSecond.x += settings.gravityMetersPerSecondSquared.x * internalTimeStepSeconds;
+      cluster.body.velocity.linearMetersPerSecond.y += settings.gravityMetersPerSecondSquared.y * internalTimeStepSeconds;
+      placeWeldMembers(cluster, bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic"));
     }
   }
 
