@@ -53,6 +53,7 @@ export interface TickContext {
   ropeLossJoules: number;
   readonly joints: readonly JointState[];
   readonly bodies: readonly MutableBodyState[];
+  supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
 
 export interface SelectedStaticContact {
@@ -132,6 +133,8 @@ export function bodyPairKey(firstId: string, secondId: string): string {
 // The user forces that push one body during this substep, collected once.
 export interface BodyForces {
   readonly interactions: ForceInteraction[];
+  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves.
+  readonly gravityAfterDrift: boolean;
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
 }

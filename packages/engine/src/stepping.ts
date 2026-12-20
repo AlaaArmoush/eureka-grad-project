@@ -38,19 +38,19 @@ function smoothMotion(
   body: MutableDynamicBody,
   timeStepSeconds: number,
   settings: StepSettings,
-  interactions: readonly ForceInteraction[],
+  forces: BodyForces,
 ) {
   return integrateSmoothMotion({
     positionMeters: body.pose.positionMeters,
     velocityMetersPerSecond: body.velocity.linearMetersPerSecond,
     massKilograms: body.massKilograms,
-    gravityMetersPerSecondSquared: settings.gravityMetersPerSecondSquared,
+    gravityMetersPerSecondSquared: forces.gravityAfterDrift ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared,
     linearDragKilogramsPerSecond: settings.linearDragKilogramsPerSecond,
     timeStepSeconds,
     angleRadians: body.pose.angleRadians,
     angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
     momentOfInertiaKilogramMetersSquared: momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared),
-    interactions,
+    interactions: forces.interactions,
   });
 }
 
@@ -93,6 +93,7 @@ function collectBodyForces(
 
   return {
     interactions,
+    gravityAfterDrift: context.supportedBoxIds.has(body.id),
     maximumInteractionAcceleration,
     interactionDampingRate,
   };
@@ -136,7 +137,7 @@ function planBodyMotion(
     body,
     remainingTimeSeconds,
     settings,
-    forces.interactions,
+    forces,
   );
 
   // Reject a bad force before passing its trajectory to swept geometry.
@@ -158,7 +159,7 @@ function planBodyMotion(
       fullMotion,
       maximumSpeedMetersPerSecond,
       positionAtTime: (timeSeconds: number) =>
-        smoothMotion(body, timeSeconds, settings, forces.interactions)
+        smoothMotion(body, timeSeconds, settings, forces)
           .positionMeters,
     },
   };
@@ -186,7 +187,7 @@ function advanceBodySegment(
       body,
       segment.segmentDurationSeconds,
       settings,
-      interactions,
+      mover.forces,
     );
   }
 
@@ -308,6 +309,26 @@ function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[])
   return others.some((other) => other !== body && contactsBetween(body, other, 0).length > 0);
 }
 
+// The boxes at rest on something: touching it and moving less than gravity adds in one substep. Gravity alone must not
+// move them, or they creep before the contact can hold them. A box on a joint keeps the usual order, so both ends of
+// the joint feel gravity together.
+function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
+  const jointed = new Set(context.joints.flatMap((state) => (state.kind === "pin" ? [state.joint.bodyId] : [state.joint.bodyAId, state.joint.bodyBId, ...(state.kind === "rope" && state.joint.pulley !== undefined ? [state.joint.pulley.bodyId] : [])])));
+  const gravity = context.settings.gravityMetersPerSecondSquared;
+  const kickMetersPerSecond = Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds;
+  const touchable = context.settings.movingBodiesCollide ? bodies : context.staticSurfaces;
+  return new Set(
+    bodies.flatMap((body) => {
+      if (body.kind !== "dynamic" || body.shape.kind !== "box" || jointed.has(body.id)) {
+        return [];
+      }
+      const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
+      const cornerSpeed = Math.abs(body.velocity.angularRadiansPerSecond) * Math.hypot(body.shape.widthMeters, body.shape.heightMeters) / 2;
+      return speed + cornerSpeed < kickMetersPerSecond && touchesAny(body, touchable) ? [body.id] : [];
+    }),
+  );
+}
+
 // Free bodies take half their scheduled push before the drift and half after (kick-drift-kick).
 // Bodies touching something take it all after the drift, just before the contact solve, so friction can hold against it.
 function applyScheduledPushes(
@@ -401,6 +422,7 @@ function advanceWorldSubstep(
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
   noteSlackPieces(context.joints, bodies);
+  context.supportedBoxIds = restingBoxes(bodies, context);
 
   const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
   const rods = context.joints.flatMap((state) => (state.kind === "rod" ? [state.joint] : []));
@@ -438,7 +460,7 @@ function advanceWorldSubstep(
   movingBodies.sort((left, right) => left.id.localeCompare(right.id));
 
   if (freeLengths.length > 0) {
-    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context).interactions).positionMeters]));
+    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context)).positionMeters]));
     aimLengths(freeLengths, bodies, endPositions, internalTimeStepSeconds);
   }
 
@@ -604,6 +626,14 @@ function advanceWorldSubstep(
   const weldedNow = weldedBodyIds(context.weldClusters);
   const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
 
+  // a box at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
+  for (const body of freeBodies) {
+    if (body.kind === "dynamic" && context.supportedBoxIds.has(body.id)) {
+      body.velocity.linearMetersPerSecond.x += settings.gravityMetersPerSecondSquared.x * internalTimeStepSeconds;
+      body.velocity.linearMetersPerSecond.y += settings.gravityMetersPerSecondSquared.y * internalTimeStepSeconds;
+    }
+  }
+
   // scheduled pushes land just before the contact solve so friction can hold against them
   const substepStartSeconds =
     tick * settings.fixedTimeStepSeconds +
@@ -755,6 +785,7 @@ export function simulateTick(
     ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
     bodies,
+    supportedBoxIds: new Set(),
   };
 
   for (

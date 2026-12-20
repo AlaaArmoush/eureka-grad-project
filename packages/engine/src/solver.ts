@@ -169,6 +169,7 @@ export interface SolverContact {
   readonly staticFriction: number;
   readonly kineticFriction: number;
   accumulatedTangentImpulse: number; // total friction push on B along t
+  slipping: boolean; // friction is at its sliding limit; sticking friction does no work
   readonly startSeparationMeters: number; // gap at the start
   readonly startPoseA: Pose;
   readonly startPoseB: Pose;
@@ -231,6 +232,7 @@ export function createSolverContact(
       bodyB.material.kineticFrictionCoefficient,
     ),
     accumulatedTangentImpulse: 0,
+    slipping: false,
     startSeparationMeters: separationMeters,
     startPoseA: {
       positionMeters: { ...bodyA.pose.positionMeters },
@@ -285,10 +287,8 @@ export function solveContactVelocities(
         contact.staticFriction * contact.accumulatedNormalImpulse;
       const kineticLimit =
         contact.kineticFriction * contact.accumulatedNormalImpulse;
-      const tangentTotal =
-        Math.abs(wanted) <= staticLimit
-          ? wanted
-          : Math.sign(wanted) * kineticLimit;
+      contact.slipping = Math.abs(wanted) > staticLimit;
+      const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
       const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
       contact.accumulatedTangentImpulse = tangentTotal;
       pushSide(a, -tangentApplied * tangent.x, -tangentApplied * tangent.y);
@@ -396,8 +396,10 @@ function measureLosses(
     // a push against the motion does negative work which is energy lost
     normalLoss -=
       contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
-    frictionLoss -=
-      contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
+    // Sticking friction only undoes the gravity kick of this substep, so only slipping contacts lose energy to it.
+    if (contact.slipping) {
+      frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
+    }
   });
 
   return {
