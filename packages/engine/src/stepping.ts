@@ -6,7 +6,7 @@
 import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
-import { advanceWeldClusters, aimLengths, applySprings, clusterSolverBody, maximumSpringRate, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
+import { advanceWeldClusters, aimLengths, applySprings, clusterSolverBody, maximumSpringRate, noteSlackPieces, placeWeldMembers, weldedBodyIds, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
@@ -400,6 +400,7 @@ function advanceWorldSubstep(
   // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
+  noteSlackPieces(context.joints, bodies);
 
   const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
   const rods = context.joints.flatMap((state) => (state.kind === "rod" ? [state.joint] : []));

@@ -3,7 +3,7 @@
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
 // take part as single rigid bodies, through the solver bodies constraints.ts gives them.
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
-import { createWeldCluster, recordTensions, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
+import { createWeldCluster, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import { createSolverContact, normalSpeedWith, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
@@ -144,6 +144,7 @@ export function solveAndRecordContacts(
     const jointRows = startJointRows(joints, jointBodies ?? []);
     const losses = solveContactVelocities(bouncing, isHit, () => solveJointVelocities(jointRows));
     recordTensions(joints, context.internalTimeStepSeconds);
+    context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
     solveContactPositions(bouncing, () => solveJointPositions(joints, jointBodies ?? []));

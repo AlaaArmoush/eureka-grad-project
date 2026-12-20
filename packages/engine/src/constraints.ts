@@ -317,6 +317,7 @@ export interface RopeState {
   readonly sideAStartMeters: number;
   readonly pulleyStartAngleRadians: number;
   pieceImpulses: number[]; // A's side first
+  slackAtStart: boolean[]; // per piece: slack before this substep's drift, so going taut now is a snap
   aimedImpulse: number; // given before the drift; counts toward this substep's tension
   tensionANewtons: number;
   tensionBNewtons: number;
@@ -451,7 +452,7 @@ function createJointState(joint: Joint, bodies: BodyLookup): JointState | undefi
   }
 
   const pulleyAngle = joint.pulley === undefined ? 0 : bodies.get(joint.pulley.bodyId)?.pose.angleRadians ?? 0;
-  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], aimedImpulse: 0, tensionANewtons: 0, tensionBNewtons: 0 };
+  const state: RopeState = { kind: "rope", joint, sideAStartMeters: 0, pulleyStartAngleRadians: pulleyAngle, pieceImpulses: [0, 0], slackAtStart: [false, false], aimedImpulse: 0, tensionANewtons: 0, tensionBNewtons: 0 };
   const [sideA, sideB] = ropePieces(state, bodies);
   if (joint.pulley === undefined || sideA === undefined || sideB === undefined) {
     return state;
@@ -484,7 +485,7 @@ export function restartJointsWith(states: readonly JointState[], bodies: readonl
 // The rows one substep solves, with geometry fixed at the start of the velocity solve.
 export type JointRow =
   | { readonly kind: "pin"; readonly state: PinState; readonly body: MutableBodyState; readonly pointMeters: Vector2 }
-  | { readonly kind: "length"; readonly state: RopeState | RodState; readonly pieces: (RopePiece | undefined)[] };
+  | { readonly kind: "length"; readonly state: RopeState | RodState; readonly pieces: (RopePiece | undefined)[]; readonly stretchSpeedsBefore: number[] };
 
 function pinPoint(state: PinState, body: MutableBodyState): Vector2 {
   const arm = rotate(state.localAnchorMeters, body.pose.angleRadians);
@@ -502,6 +503,23 @@ function tautPieces(state: RopeState, bodies: BodyLookup): (RopePiece | undefine
   });
 }
 
+function stretchSpeedOf(piece: RopePiece): number {
+  return speedAlong(impulseBodyOf(piece.body1, piece.point1), impulseBodyOf(piece.body2, piece.point2), piece.direction);
+}
+
+// Mark each rope piece that is slack now, before the substep moves anything.
+export function noteSlackPieces(states: readonly JointState[], bodies: readonly MutableBodyState[]): void {
+  const lookup = new Map(bodies.map((body) => [body.id, body]));
+  for (const state of states) {
+    if (state.kind === "rope") {
+      state.slackAtStart = [0, 1].map((index) => {
+        const candidate = ropePieces(state, lookup)[index];
+        return candidate === undefined || candidate.lengthMeters < candidate.restMeters - ROPE_SLACK_TOLERANCE_METERS;
+      });
+    }
+  }
+}
+
 function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRow[] {
   return states.flatMap((state): JointRow[] => {
     if (state.kind === "pin") {
@@ -511,7 +529,8 @@ function jointRowsOf(states: readonly JointState[], bodies: BodyLookup): JointRo
     if (state.kind === "spring") {
       return [];
     }
-    return [{ kind: "length", state, pieces: state.kind === "rope" ? tautPieces(state, bodies) : ropePieces(state, bodies) }];
+    const pieces = state.kind === "rope" ? tautPieces(state, bodies) : ropePieces(state, bodies);
+    return [{ kind: "length", state, pieces, stretchSpeedsBefore: pieces.map((rope) => (rope === undefined ? 0 : stretchSpeedOf(rope))) }];
   });
 }
 
@@ -535,6 +554,24 @@ export function startJointRows(states: readonly JointState[], bodies: readonly M
     }
   }
   return rows;
+}
+
+// Energy the solve took from rope pieces that went from slack to taut in this substep: the pull times the
+// average stretch speed it acted on. A rope already taut holds its length without net work, so it counts nothing.
+export function ropeSnapLossJoules(rows: readonly JointRow[]): number {
+  let lostJoules = 0;
+  for (const row of rows) {
+    if (row.kind !== "length" || row.state.kind !== "rope") {
+      continue;
+    }
+    const { state } = row;
+    row.pieces.forEach((rope, index) => {
+      if (rope !== undefined && state.slackAtStart[index] === true) {
+        lostJoules += (state.pieceImpulses[index] ?? 0) * 0.5 * ((row.stretchSpeedsBefore[index] ?? 0) + stretchSpeedOf(rope));
+      }
+    });
+  }
+  return lostJoules;
 }
 
 // Inverse of the 2×2 effective mass at a point: K = (1/m)·1 + (1/I)·[ry², −rx·ry; −rx·ry, rx²].
