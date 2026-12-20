@@ -143,6 +143,44 @@ export function makeSlackRopeScene(): SceneDefinition {
   return makeScene("slack-rope", [makeSupport(0, 0), makeFreeBall("ball", 0.5, 0, moving)], 0, { joints: [rope] });
 }
 
+const bobRadiusMeters = 0.25;
+const bobSupportY = 3;
+const bobLengthMeters = 2;
+const elastic = { restitution: 1 };
+
+function makeBob(x: number, y: number, velocity = { x: 0, y: 0 }): DynamicCircleBody {
+  return makeFreeBall("bob", x, y, { material: elastic, velocity: { linearMetersPerSecond: velocity, angularRadiansPerSecond: 0 } });
+}
+
+// Zero gravity, e = 1, no friction. "bob" hangs at rest 2 m below its support on a rod or taut rope; "striker" arrives
+// moving (3, ±3) m/s and first touches it with the normal exactly at 45°, 0.1083 s (tick 6.5) in.
+export function makeHeldBobScene(joint: "rod" | "rope", strikerVelocityY: 3 | -3): SceneDefinition {
+  const bobY = bobSupportY - bobLengthMeters;
+  const offset = 2 * bobRadiusMeters / Math.SQRT2 + 0.325;
+  const striker = makeFreeBall("striker", -offset, bobY - Math.sign(strikerVelocityY) * offset, { material: elastic, velocity: { linearMetersPerSecond: { x: 3, y: strikerVelocityY }, angularRadiansPerSecond: 0 } });
+  const hold: Joint = { kind: joint, id: joint, bodyAId: "support", bodyBId: "bob", lengthMeters: bobLengthMeters };
+  return makeScene(`held-bob-${joint}`, [makeSupport(0, bobSupportY), makeBob(0, bobY), striker], 0, { joints: [hold] });
+}
+
+// Zero gravity, e = 1. "bob" swings on a 2 m rod at 4 m/s, and reaches the bottom 0.105 s in, where a fixed wall
+// whose face leans at 45° (normal (−1, −1)/√2) touches it.
+export function makeWalledBobScene(): SceneDefinition {
+  const start = 0.21;
+  const wallAngle = Math.PI / 4;
+  const wallHalfWidth = 1;
+  const contact = { x: bobRadiusMeters / Math.SQRT2, y: bobSupportY - bobLengthMeters + bobRadiusMeters / Math.SQRT2 };
+  const wall: Body = {
+    id: "wall",
+    kind: "static",
+    shape: { kind: "box", widthMeters: 2 * wallHalfWidth, heightMeters: 4 },
+    material: elastic,
+    pose: { positionMeters: { x: contact.x + wallHalfWidth / Math.SQRT2, y: contact.y + wallHalfWidth / Math.SQRT2 }, angleRadians: wallAngle },
+  };
+  const bob = makeBob(-bobLengthMeters * Math.sin(start), bobSupportY - bobLengthMeters * Math.cos(start), { x: 4 * Math.cos(start), y: 4 * Math.sin(start) });
+  const rod: Joint = { kind: "rod", id: "rod", bodyAId: "support", bodyBId: "bob", lengthMeters: bobLengthMeters };
+  return makeScene("walled-bob", [makeSupport(0, bobSupportY), bob, wall], 0, { joints: [rod] });
+}
+
 export function ledgerOf(snapshot: Snapshot): EnergyLedger {
   if (snapshot.energy === undefined) {
     throw new Error(`Snapshot.energy is missing at tick ${snapshot.tick}.`);
