@@ -302,7 +302,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .canvas-heading { position: absolute; z-index: 2; top: 12px; left: 14px; right: 12px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; pointer-events: none; }
 .canvas-tools { max-width: 100%; pointer-events: auto; }
 .canvas-tool-group { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
-.canvas-toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; max-width: 320px; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); box-shadow: var(--shadow-pop); color-scheme: inherit; }
+.canvas-toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; max-width: 440px; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); box-shadow: var(--shadow-pop); color-scheme: inherit; }
 .canvas-toolbar .tool-btn { width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-2); }
 .canvas-toolbar .tool-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .toolbar-divider { height: 16px; margin: 0 4px; border-left: 1px solid var(--line); }
