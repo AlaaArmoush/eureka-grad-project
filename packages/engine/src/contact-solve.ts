@@ -6,7 +6,7 @@ import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boxBoxContact, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
-import { createSolverContact, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, type SolverContact } from "./solver.js";
+import { createSolverContact, kineticEnergy, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
@@ -115,7 +115,8 @@ function weldAtContact(
   // What stops it at the substep end is part of this hit.
   context.substepStartVelocities.set(weld.cluster.id, recordedVelocity(weld.cluster.body));
   context.hitBodyIds.add(weld.cluster.id);
-  context.weldLossJoules += weld.energyLossJoules;
+  const heldLossJoules = settleHeldGroup(weld.cluster, context);
+  context.weldLossJoules += weld.energyLossJoules + heldLossJoules;
   context.tickWelds.push({
     id: `${weld.cluster.id}@${context.tick + 1}`,
     tick: context.tick + 1,
@@ -123,8 +124,26 @@ function weldAtContact(
     bodyAId: (contact.memberA ?? bodyA).id,
     bodyBId: (contact.memberB ?? bodyB).id,
     clusterId: weld.cluster.id,
-    energyLossJoules: weld.energyLossJoules,
+    energyLossJoules: weld.energyLossJoules + heldLossJoules,
   });
+}
+
+// What holds a new group (a rod, a pin, a rope gone taut) takes its share of the hit now. The energy it takes is
+// part of the weld's loss; a rope that snaps taut has its own.
+function settleHeldGroup(cluster: WeldCluster, context: TickContext): number {
+  const held = jointsAroundHit(context.joints, context.jointBodies, cluster.members.map((member) => member.bodyId));
+  if (held.rows.length === 0) {
+    return 0;
+  }
+  const movers = [...new Set(context.jointBodies.map((body) => (body.kind === "dynamic" && body.weldGroup !== undefined ? body.weldGroup : body)))];
+  const before = kineticEnergy(movers);
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJointVelocities(held.rows);
+  }
+  held.finish();
+  const ropeLossJoules = ropeSnapLossJoules(held.rows);
+  context.ropeLossJoules += ropeLossJoules;
+  return before - kineticEnergy(movers) - ropeLossJoules;
 }
 
 // A weld earlier in this solve puts a contact's bodies in a new group, which takes the push in their place.
