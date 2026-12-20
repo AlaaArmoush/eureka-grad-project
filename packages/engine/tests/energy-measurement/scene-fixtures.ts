@@ -1,0 +1,105 @@
+import { expect } from "vitest";
+import type { Body, DynamicCircleBody, Joint, SceneDefinition, SinusoidalForceDefinition } from "@eureka/contracts";
+import { expectNear, unwrap } from "../test-support.js";
+import { createEngine } from "../../src/index.js";
+
+export const gravityMetersPerSecondSquared = 9.81;
+export const tickSeconds = 1 / 60;
+
+// The closing pairs meet 0.045 s in (0.09 m gap, 2 m/s), so they weld during tick 3.
+export const pairWeldTick = 3;
+
+const radiusMeters = 0.5;
+
+function makeBall(id: string, x: number, y: number, vx: number, vy = 0): DynamicCircleBody {
+  return {
+    id,
+    kind: "dynamic",
+    shape: { kind: "circle", radiusMeters },
+    massKilograms: 1,
+    material: { restitution: 0, sticky: true },
+    pose: { positionMeters: { x, y }, angleRadians: 0 },
+    velocity: { linearMetersPerSecond: { x: vx, y: vy }, angularRadiansPerSecond: 0 },
+  };
+}
+
+export function makeSupport(x: number, y: number): Body {
+  return {
+    id: "support",
+    kind: "static",
+    shape: { kind: "box", widthMeters: 0.2, heightMeters: 0.2 },
+    material: { restitution: 0 },
+    pose: { positionMeters: { x, y }, angleRadians: 0 },
+  };
+}
+
+export function makeScene(id: string, bodies: Body[], gravityY: number, extras: { joints?: Joint[]; sinusoidalForces?: SinusoidalForceDefinition[] } = {}): SceneDefinition {
+  return {
+    schemaVersion: 1,
+    id,
+    revision: 1,
+    seed: 17,
+    numericalProfile: {
+      fixedTimeStepSeconds: tickSeconds,
+      substeps: 4,
+      restitutionSpeedThresholdMetersPerSecond: 0,
+      scales: { lengthMeters: 1, massKilograms: 1, timeSeconds: 1 },
+    },
+    environment: { gravityMetersPerSecondSquared: { x: 0, y: gravityY }, linearDragKilogramsPerSecond: 0 },
+    bodies,
+    triggers: [],
+    ...extras,
+  };
+}
+
+// Sticky balls "left" and "right" in a line, 0.09 m apart, closing at 2 m/s: the weld is a real hit.
+// Speeds (1, -1) leave the pair at rest at the origin; (3, 1) leave it moving at 2 m/s.
+export function makeClosingPairBodies(leftSpeed: number, rightSpeed: number): Body[] {
+  return [makeBall("left", -0.545, 0, leftSpeed), makeBall("right", 0.545, 0, rightSpeed)];
+}
+
+// A constant push (ω = 0) on one ball along +x or +y from startSeconds for durationSeconds.
+export function makePush(bodyId: string, newtons: { x: number; y: number }, startSeconds: number, durationSeconds: number): SinusoidalForceDefinition {
+  return {
+    forceVersion: 1,
+    id: "push",
+    bodyId,
+    amplitudeNewtons: newtons,
+    angularFrequencyRadiansPerSecond: 0,
+    startTimeSeconds: startSeconds,
+    endTimeSeconds: startSeconds + durationSeconds,
+  };
+}
+
+// "left" rests on a 2 m spring from a fixed support, at its rest length; "right" hits it from the right at 2 m/s.
+// The spring is slack until the weld (0.54 m at 2 m/s, 0.27 s, tick 17), so the pair starts at the spring's rest length.
+export function makeSpringPairScene(): SceneDefinition {
+  const spring: Joint = { kind: "spring", id: "spring", bodyAId: "support", bodyBId: "left", restLengthMeters: 2, stiffnessNewtonsPerMeter: 4, dampingNewtonSecondsPerMeter: 0 };
+  return makeScene("welded-spring", [makeSupport(-2, 0), makeBall("left", 0, 0, 0), makeBall("right", 1.54, 0, -2)], 0, { joints: [spring] });
+}
+
+// "lower" hangs at rest 2 m below the support; "upper" falls 0.3 m onto it (0.247 s, tick 15), welds, and the joint must hold both.
+export function makeHangingPairScene(joint: "rod" | "rope"): SceneDefinition {
+  const hold: Joint = { kind: joint, id: joint, bodyAId: "support", bodyBId: "lower", lengthMeters: 2 };
+  return makeScene(`welded-${joint}`, [makeSupport(0, 3), makeBall("lower", 0, 1, 0), makeBall("upper", 0, 2.3, 0)], -gravityMetersPerSecondSquared, { joints: [hold] });
+}
+
+// The pair at rest, then a third sticky ball arrives at 3 m/s along the line, well after the pair has welded.
+export function makeThirdBallScene(): SceneDefinition {
+  return makeScene("welded-third-ball", [...makeClosingPairBodies(1, -1), makeBall("third", -2.5, 0, 3)], 0);
+}
+
+// Create an engine and advance it to the end of the tick in which the pair welds; a different tick means the setup is wrong.
+export function advanceToWeld(scene: SceneDefinition, weldTick: number) {
+  const engine = unwrap(createEngine(scene));
+  unwrap(engine.advance(weldTick));
+  const snapshot = unwrap(engine.getSnapshot());
+  expect(snapshot.welds).toHaveLength(1);
+  expect(snapshot.welds?.[0]?.tick).toBe(weldTick);
+  return engine;
+}
+
+// |actual − expected| ≤ 1e-6·scale + 0.5%·max(|expected|, scale)
+export function expectClose(actual: number, expected: number, scale: number): void {
+  expectNear(actual, expected, 1e-6 * scale + 0.005 * Math.max(Math.abs(expected), scale));
+}
