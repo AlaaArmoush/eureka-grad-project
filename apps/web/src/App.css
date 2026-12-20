@@ -623,6 +623,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-facts div:last-child dd { color: #b4573a; }
 /* Notes: the engine's problems with the displayed tick. */
 .lab-diagnostics { display: grid; gap: 8px; margin: 0; padding: 14px 16px 14px 32px; color: var(--red); font-size: 13px; line-height: 1.5; }
+/* Nothing noted: the same list with a check in place of the warnings, and two empty rows. */
+.lab-diagnostics.is-empty { padding-left: 16px; color: var(--text-3); list-style: none; }
+.lab-diagnostics.is-empty li { display: flex; align-items: center; gap: 10px; min-height: 22px; }
+.lab-diagnostics.is-empty li > svg { color: var(--accent); }
+.lab-diagnostics.is-empty li:not(:first-child) { padding-left: 24px; }
+.lab-diagnostics.is-empty li:not(:first-child) .ghost-line { width: 240px; }
+.lab-diagnostics.is-empty li:nth-child(3) .ghost-line { width: 160px; }
 
 @container (max-width: 760px) {
   .readout-cards { grid-template-columns: minmax(0, 1fr); }
