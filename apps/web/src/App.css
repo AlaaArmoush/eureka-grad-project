@@ -756,6 +756,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .topic-body > span { color: var(--text-2); font-size: 14px; line-height: 1.55; }
 .topic-body .topic-kicker { color: var(--accent); font-size: 11px; font-weight: 600; letter-spacing: .07em; text-transform: uppercase; }
 .topic-body .topic-meta { color: var(--text-3); font-size: 13px; }
+.topic-body .topic-start { display: inline-flex; align-items: center; gap: 6px; margin-top: 6px; color: var(--accent); font-size: 13px; font-weight: 600; }
+.topic-start svg { transition: translate 160ms; }
+.topic-card:hover .topic-start svg { translate: 3px 0; }
 
 /* An open topic: its heading and question outline on the left, the question on the right. */
 .curriculum-shell.is-topic { max-width: 1320px; }
@@ -778,6 +781,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .rail-question.is-active .rail-number { border-color: var(--accent); color: var(--accent); box-shadow: 0 0 0 3px var(--accent-dim); }
 .rail-question.is-active .rail-number:has(svg) { color: var(--on-accent); }
 .rail-text strong { display: block; font-size: 13px; font-weight: 600; line-height: 24px; }
+.rail-text small { display: block; color: var(--text-3); font-size: 12px; line-height: 1.45; }
 
 .investigation { display: grid; gap: 20px; min-width: 0; }
 .investigation-topline { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 10px; }
@@ -875,6 +879,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .question-rail ol { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 4px; }
   .question-rail li::before { display: none; }
   .rail-question { min-width: 160px; }
+  .rail-text small { display: none; }
 }
 @media (max-width: 760px) {
   .curriculum-shell { padding: 16px 16px 48px; }

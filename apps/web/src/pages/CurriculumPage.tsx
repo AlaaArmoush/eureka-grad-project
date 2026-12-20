@@ -193,7 +193,7 @@ export function ProjectilesBrowser({ demonstrations, heading, label = "Projectil
                   onClick={() => setActiveIndex(itemIndex)}
                 >
                   <span className="rail-number">{explored ? <Check size={13} aria-label="explored" /> : itemIndex + 1}</span>
-                  <span className="rail-text"><strong>{item.title}</strong></span>
+                  <span className="rail-text"><strong>{item.title}</strong><small>{item.question}</small></span>
                 </button>
               </li>
             );
@@ -273,7 +273,8 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
         <span className="topic-kicker">{card.kicker}</span>
         <strong>{TOPIC_TITLES[topic]}</strong>
         <span>{card.blurb}</span>
-        <span className="topic-meta">{demonstrations.length} questions</span>
+        <span className="topic-meta">{demonstrations.length} questions to predict, run and compare</span>
+        <span className="topic-start">Start exploring <ArrowRight size={14} /></span>
       </span>
     </button>
   );
