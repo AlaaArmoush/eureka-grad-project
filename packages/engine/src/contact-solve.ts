@@ -26,16 +26,37 @@ export function forgetWarmStarts(
   }
 }
 
-// A real hit: the bodies were already closing faster than the contact tolerance per substep when it began.
+// A real hit: the bodies were already closing, when the substep began, faster than gravity adds in one substep.
+// Anything slower is a resting touch, where a body "falls" a hair into its support and is stopped again. In zero gravity
+// only the contact tolerance remains, so slow elastic scenes keep their bounce.
 function isImpact(contact: SolverContact, context: TickContext): boolean {
   const startA =
     context.substepStartVelocities.get(contact.bodyA.id) ?? STILL_VELOCITY;
   const startB =
     context.substepStartVelocities.get(contact.bodyB.id) ?? STILL_VELOCITY;
-  return (
-    normalSpeedWith(contact, startA, startB) <
-    -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
-  );
+  const gravity = context.settings.gravityMetersPerSecondSquared;
+  const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds, Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds);
+  return normalSpeedWith(contact, startA, startB) < -restingSpeed;
+}
+
+// The contacts of every touching group that holds a real hit. One hit passes along a row of touching bodies, so the
+// whole group's bounce loss is physical; a stack at rest holds none, and a hit elsewhere does not touch it.
+// Fixed bodies do not join groups.
+function contactsOfHits(contacts: readonly SolverContact[], context: TickContext): ReadonlySet<SolverContact> {
+  const parent = new Map<string, string>();
+  const root = (id: string): string => {
+    const up = parent.get(id) ?? id;
+    return up === id ? id : root(up);
+  };
+  const dynamicIds = (contact: SolverContact) => [contact.bodyA, contact.bodyB].flatMap((body) => (body.kind === "dynamic" ? [body.id] : []));
+  for (const contact of contacts) {
+    const [first, second] = dynamicIds(contact);
+    if (first !== undefined && second !== undefined) {
+      parent.set(root(first), root(second));
+    }
+  }
+  const hitRoots = new Set(contacts.filter((contact) => isImpact(contact, context)).flatMap((contact) => dynamicIds(contact).map(root)));
+  return new Set(contacts.filter((contact) => dynamicIds(contact).some((id) => hitRoots.has(root(id)))));
 }
 
 function shouldWeld(
@@ -150,20 +171,19 @@ export function solveAndRecordContacts(
     }
   }
 
-  // One real hit makes the whole group's bounce loss physical, like a hit passed along a row of balls.
   // A hit inside a substep (no jointBodies) answers for the joints of the bodies it moves, so a held ball is never
   // pushed along its rod; the substep end then settles every joint with the box contacts.
   const joints = jointBodies === undefined ? [] : context.joints;
   const hit = jointBodies === undefined && bouncing.length > 0 ? jointsAroundHit(context.joints, context.bodies, bouncing.flatMap(contactBodyIds)) : undefined;
   if (bouncing.length > 0 || joints.length > 0) {
-    const isHit = bouncing.some((contact) => isImpact(contact, context));
+    const hits = contactsOfHits(bouncing, context);
     const jointRows = hit?.rows ?? startJointRows(joints, jointBodies ?? []);
     // What holds a hit body takes its share first, so a bounce is measured on the motion the joints allow.
     if (hit !== undefined) {
       solveJointVelocities(jointRows);
       bouncing.forEach(refreshBounceTarget);
     }
-    const losses = solveContactVelocities(bouncing, isHit, () => solveJointVelocities(jointRows));
+    const losses = solveContactVelocities(bouncing, (contact) => hits.has(contact), () => solveJointVelocities(jointRows));
     hit?.finish();
     recordTensions(joints, context.internalTimeStepSeconds);
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);

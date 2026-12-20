@@ -255,7 +255,7 @@ export interface ContactLosses {
 // solveJoints runs the joint rows once per pass, before the contacts.
 export function solveContactVelocities(
   contacts: readonly SolverContact[],
-  isHit: boolean,
+  isHit: (contact: SolverContact) => boolean,
   solveJoints?: () => void,
 ): ContactLosses {
   const bodies = bodiesOf(contacts);
@@ -372,10 +372,10 @@ function contactSpeeds(contact: SolverContact): {
 
 // Split the energy change by the work each push does: push × average point speed
 // The parts add up to the exact total so the order of normal and friction never matters
-// Without a hit normal pushes only undo this substep's own gravity kick so that part is residual not physical loss
+// Outside a hit, normal pushes only undo this substep's own gravity kick, so that part is residual, not physical loss
 function measureLosses(
   contacts: readonly SolverContact[],
-  isHit: boolean,
+  isHit: (contact: SolverContact) => boolean,
   bodies: readonly MutableBodyState[],
   before: readonly Velocity[],
 ): ContactLosses {
@@ -394,8 +394,9 @@ function measureLosses(
       return;
     }
     // a push against the motion does negative work which is energy lost
-    normalLoss -=
-      contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
+    if (isHit(contact)) {
+      normalLoss -= contact.accumulatedNormalImpulse * 0.5 * (start.normal + end.normal);
+    }
     // Sticking friction only undoes the gravity kick of this substep, so only slipping contacts lose energy to it.
     if (contact.slipping) {
       frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * (start.tangent + end.tangent);
@@ -403,7 +404,7 @@ function measureLosses(
   });
 
   return {
-    restitutionJoules: isHit ? normalLoss : 0,
+    restitutionJoules: normalLoss,
     frictionJoules: frictionLoss,
   };
 }
