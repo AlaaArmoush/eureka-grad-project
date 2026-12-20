@@ -434,6 +434,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .drawer-tabs { align-self: stretch; overflow-x: auto; scrollbar-width: none; }
 .drawer-tabs .is-alert, .drawer-tabs .is-alert svg { color: var(--red); }
 .drawer-tabs .is-alert .count-badge { background: #f6e3de; color: var(--red); }
+/* A fixed width, kept when the count is zero, so no tab moves as counts appear and grow. */
+.drawer-tabs .count-badge { width: 26px; padding: 0; font-variant-numeric: tabular-nums; }
+.drawer-tabs .count-badge[data-empty] { visibility: hidden; }
 .drawer-toggle { margin-left: auto; width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-3); }
 /* One fixed height for every tool, so the page never grows with a run: long lists scroll inside the drawer. */
 .drawer-body { height: var(--drawer-height, clamp(220px, 34vh, 340px)); overflow-y: auto; }

@@ -9,7 +9,7 @@ import { SwingGraph } from "./SwingGraph.js";
 
 const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 
-// Each measurement tool is one tab. A topic adds its tool here, shown only when the run has something for it.
+// Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
 type InstrumentId = "readouts" | "events" | "swing" | "collisions" | "notes";
 
 interface Instrument {
@@ -17,7 +17,7 @@ interface Instrument {
   readonly label: string;
   readonly Icon: LucideIcon;
   readonly count?: number;
-  // Problems use the warning badge.
+  // Problems use the warning look.
   readonly alert?: boolean;
   readonly content: ReactNode;
 }
@@ -67,9 +67,9 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   readonly targets?: readonly TargetTrigger[] | undefined;
   selectedEntityId: string | null;
   runEvents: readonly SnapshotEvent[];
-  // The run's recorded impacts; the Collisions tab appears with the first one.
+  // The run's recorded impacts.
   collisions?: readonly RecordedCollision[] | undefined;
-  // Each oscillating body's swing; the Swing tab appears when the scene has one.
+  // Each oscillating body's swing.
   swings?: ReadonlyMap<string, SwingRecord> | undefined;
   // Choosing an impact pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
@@ -79,28 +79,17 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
 
   const events = selectionEvents(runEvents, selectedEntityId);
   const readouts: Instrument = { id: "readouts", label: "Readouts", Icon: Gauge, content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
+  // Selecting the spring or rod shows the body it holds.
+  const swing = [...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId);
+  const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
     { id: "events", label: "Events", Icon: ListOrdered, count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} /> },
+    { id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} /> },
+    { id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 
-  if (swings.size > 0) {
-    // Selecting the spring or rod shows the body it holds.
-    const swing = [...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId);
-    instruments.push({ id: "swing", label: "Swing", Icon: Activity, content: <SwingGraph record={swing} /> });
-  }
-
-  // The tab appears with the run's first impact; its badge, like Events, counts only the selection's.
-  if (collisions.length > 0) {
-    const impacts = impactsInvolving(collisions, selectedEntityId);
-    instruments.push({ id: "collisions", label: "Collisions", Icon: ArrowLeftRight, count: impacts.length, content: <CollisionsPanel impacts={impacts} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> });
-  }
-
-  if (snapshot.diagnostics.length > 0) {
-    instruments.push({ id: "notes", label: "Notes", Icon: TriangleAlert, count: snapshot.diagnostics.length, alert: true, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> });
-  }
-
-  // When the saved tab has nothing to show (Reset clears impacts), Readouts stands in; the saved choice returns with its data.
   const active = instruments.find((instrument) => instrument.id === preferences.tab) ?? readouts;
 
   // The tool stays drawn while the drawer slides shut (the CSS transition's length), then unmounts.
@@ -161,7 +150,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
               tabIndex={active.id === id ? 0 : -1}
               onClick={() => chooseTab(id)}
             >
-              <Icon size={14} aria-hidden="true" /><span>{label}</span>{count !== undefined && <span className="count-badge">{count}</span>}
+              <Icon size={14} aria-hidden="true" /><span>{label}</span>{count !== undefined && <span className="count-badge" data-empty={count === 0 ? "" : undefined}>{count > 99 ? "99+" : count}</span>}
             </button>
           ))}
         </div>
