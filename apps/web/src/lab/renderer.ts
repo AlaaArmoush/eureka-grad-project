@@ -3,6 +3,7 @@ import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, S
 import {
   Application,
   Bounds,
+  Circle,
   Container,
   Graphics,
   TilingSprite,
@@ -18,13 +19,14 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { bodyPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
+import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -111,6 +113,7 @@ export interface PullHandlers {
   start(bodyId: string, localAnchorMeters: Vector2, targetMeters: Vector2): "started" | "notRunning" | "rejected";
   move(targetMeters: Vector2): boolean;
   release(): void;
+  isPlaying(): boolean;
 }
 
 interface PanState {
@@ -265,6 +268,7 @@ export function mountLabRenderer(
   onPlacementRequested: (request: PlacementRequest) => void,
   onMoveRequested: (request: MoveEntityRequest) => boolean,
   onDeleteRequested: (entityId: string) => boolean,
+  onTrackReshape: (entityId: string, change: TrackReshape) => boolean,
   pullHandlers: PullHandlers,
   onContextMenuRequested: (request: ContextMenuRequest) => void,
 ): LabRenderer {
@@ -339,9 +343,17 @@ export function mountLabRenderer(
   const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
+  // One handle per point of the selected track, reused between selections.
+  const trackHandleLayer = new Container();
+  const trackHandles: Graphics[] = [];
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
   let pullState: PullState | null = null;
+  // A track point being dragged, and the scene with the track as it would look, until the pointer is let go.
+  let trackHandleDrag: { readonly entityId: string; readonly index: number; readonly pointerId: number; preview: Body | null } | null = null;
+  let trackDragScene: SceneDefinition | null = null;
+  // The last press on a track, to tell a double-click from two single ones.
+  let lastTrackPress: { readonly entityId: string; readonly time: number; readonly x: number; readonly y: number } | null = null;
   // A newly loaded scene is fitted on the next draw.
   let fitPending = false;
   // The camera the last fit chose; while it is unchanged, the view refits when the canvas changes size.
@@ -501,7 +513,16 @@ export function mountLabRenderer(
       event.preventDefault();
 
       if (!event.repeat && state.selectedEntityId !== null) {
-        onDeleteRequested(state.selectedEntityId);
+        const track = editableTrack(state.selectedEntityId);
+
+        // A picked point of a track with a point to spare goes alone; otherwise the whole selection goes.
+        if (track !== undefined && state.selectedTrackPoint !== null && track.geometry.points.length > 2 && !pullHandlers.isPlaying()) {
+          if (onTrackReshape(state.selectedEntityId, { kind: "remove", index: state.selectedTrackPoint })) {
+            state.selectTrackPoint(null);
+          }
+        } else {
+          onDeleteRequested(state.selectedEntityId);
+        }
       }
 
       return;
@@ -536,12 +557,12 @@ export function mountLabRenderer(
   }
 
   function shownScene(): SceneDefinition {
-    return previewScene ?? currentScene;
+    return trackDragScene ?? previewScene ?? currentScene;
   }
 
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: Body | TargetTrigger): Body["pose"] | undefined {
-    return previewScene !== null || entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
+    return previewScene !== null || entity.kind === "target" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
   // Every ball draws its own trail in its own colour, selected or not.
@@ -1269,6 +1290,118 @@ export function mountLabRenderer(
     requestRender();
   }
 
+  // The selected track as its editable polyline, in world metres; undefined for anything else.
+  function editableTrack(entityId: string | null): { readonly body: Body; readonly geometry: TrackPoints } | undefined {
+    const body = shownScene().bodies.find((candidate) => candidate.id === entityId);
+    const geometry = body?.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
+    return body === undefined || geometry === undefined ? undefined : { body, geometry };
+  }
+
+  // Squares mark the ends and circles the corners; the picked one is filled. Shown only while the setup can be edited.
+  function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
+    const editable = state.activeTool.kind === "select" || state.activeTool.kind === "move" ? editableTrack(state.selectedEntityId) : undefined;
+    const points = editable === undefined || pullHandlers.isPlaying() ? [] : editable.geometry.points;
+
+    while (trackHandles.length < points.length) {
+      const index = trackHandles.length;
+      const handle = new Graphics({ eventMode: "static", cursor: "pointer" });
+      handle.hitArea = new Circle(0, 0, 11);
+      handle.on("pointerdown", (event: FederatedPointerEvent) => startTrackHandleDrag(index, event));
+      trackHandleLayer.addChild(handle);
+      trackHandles.push(handle);
+    }
+
+    trackHandles.forEach((handle, index) => {
+      const point = points[index];
+      handle.visible = point !== undefined;
+
+      if (point === undefined) {
+        return;
+      }
+
+      const screen = worldToScreen(point, viewport);
+      handle.position.set(screen.x, screen.y);
+      handle.clear();
+
+      if (index === 0 || index === points.length - 1) {
+        handle.rect(-5, -5, 10, 10);
+      } else {
+        handle.circle(0, 0, 5.5);
+      }
+
+      handle.fill({ color: state.selectedTrackPoint === index ? sceneColors.ink : sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1.3 });
+    });
+  }
+
+  function startTrackHandleDrag(index: number, event: FederatedPointerEvent): void {
+    const selected = labStore.getState().selectedEntityId;
+
+    if (event.button !== 0 || !event.isPrimary || panState !== null || trackHandleDrag !== null || selected === null) {
+      return;
+    }
+
+    labStore.getState().selectTrackPoint(index);
+    trackHandleDrag = { entityId: selected, index, pointerId: event.pointerId, preview: null };
+    event.stopPropagation();
+    requestRender();
+  }
+
+  // The track follows the pointer as a preview; the engine hears of it once, when the pointer is let go.
+  function moveTrackHandle(event: FederatedPointerEvent): void {
+    const drag = trackHandleDrag;
+
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    if ((event.buttons & 1) === 0) {
+      cancelTrackHandleDrag();
+      return;
+    }
+
+    const base = (previewScene ?? currentScene).bodies.find((body) => body.id === drag.entityId);
+    const next = base === undefined ? undefined : reshapeTrackBody(base, { kind: "move", index: drag.index, pointMeters: screenToWorld(event.global, getViewport()) });
+
+    // A position where the arcs would not fit leaves the track where it last fitted.
+    if (next === undefined) {
+      return;
+    }
+
+    drag.preview = next;
+    trackDragScene = { ...(previewScene ?? currentScene), bodies: (previewScene ?? currentScene).bodies.map((body) => body.id === drag.entityId ? next : body) };
+    syncRenderItems();
+    requestRender();
+  }
+
+  function cancelTrackHandleDrag(): void {
+    if (trackHandleDrag === null) {
+      return;
+    }
+
+    trackHandleDrag = null;
+    trackDragScene = null;
+    syncRenderItems();
+    requestRender();
+  }
+
+  function finishTrackHandleDrag(event: FederatedPointerEvent): void {
+    const drag = trackHandleDrag;
+
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const pointMeters = drag.preview?.kind === "static" && drag.preview.shape.kind === "track" ? trackWorldPoints(drag.preview.shape, drag.preview.pose)?.points[drag.index] : undefined;
+    trackHandleDrag = null;
+    trackDragScene = null;
+
+    if (pointMeters !== undefined) {
+      onTrackReshape(drag.entityId, { kind: "move", index: drag.index, pointMeters });
+    }
+
+    syncRenderItems();
+    requestRender();
+  }
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -1282,6 +1415,7 @@ export function mountLabRenderer(
     { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];
   const arrowOverlays: readonly Overlay[] = [
+    { graphic: trackHandleLayer, draw: redrawTrackHandles },
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
@@ -1472,6 +1606,8 @@ export function mountLabRenderer(
 
     // Discard pointer work and events from the previous scene.
     dragState = null;
+    trackHandleDrag = null;
+    trackDragScene = null;
     pullState = null;
     runEvents = [];
     stopPan();
@@ -1664,12 +1800,34 @@ export function mountLabRenderer(
 
     labStore.getState().selectEntity(item.entityId);
 
+    // A second press on a track within a moment adds a corner there.
+    const track = editableTrack(item.entityId);
+    const last = lastTrackPress;
+    lastTrackPress = track === undefined ? null : { entityId: item.entityId, time: performance.now(), x: event.global.x, y: event.global.y };
+
+    if (track !== undefined && last !== null && last.entityId === item.entityId && performance.now() - last.time < 400 && Math.hypot(event.global.x - last.x, event.global.y - last.y) < 8 && !pullHandlers.isPlaying()) {
+      const pointMeters = screenToWorld(event.global, getViewport());
+      lastTrackPress = null;
+
+      if (onTrackReshape(item.entityId, { kind: "add", pointMeters })) {
+        labStore.getState().selectTrackPoint(nearestSegment(track.geometry.points, pointMeters).segment + 1);
+      }
+
+      event.stopPropagation();
+      return;
+    }
+
     if (activeTool.kind === "move" && !startPull(item, event)) {
       startDrag(item, event);
     }
   }
 
   function previewDrag(event: FederatedPointerEvent): void {
+    if (trackHandleDrag !== null) {
+      moveTrackHandle(event);
+      return;
+    }
+
     if (pullState !== null && pullState.pointerId === event.pointerId) {
       updatePull(event);
       return;
@@ -1700,6 +1858,8 @@ export function mountLabRenderer(
     requestRender();
   }
   function cancelActiveDrag(): void {
+    cancelTrackHandleDrag();
+
     // Ending a pull removes the force; the ball keeps moving.
     if (pullState !== null) {
       pullState = null;
@@ -1867,6 +2027,10 @@ export function mountLabRenderer(
         // A long ground establishes height without shrinking the experiment, whatever its id.
         const groundPlane = entity.kind !== "target" && isGroundPlane(entity);
         include(pose.positionMeters.x, pose.positionMeters.y, groundPlane ? 0 : halfWidth, halfHeight);
+      } else {
+        for (const point of trackLinePixels(entity.shape, pose.angleRadians, 1)) {
+          include(pose.positionMeters.x + point.x, pose.positionMeters.y - point.y);
+        }
       }
       if (entity.kind === "dynamic") {
         include(entity.pose.positionMeters.x, entity.pose.positionMeters.y);
@@ -2068,6 +2232,9 @@ export function mountLabRenderer(
     application.stage.on("pointerup", finishPan);
     application.stage.on("pointerupoutside", finishPan);
     application.stage.on("pointercancel", finishPan);
+    application.stage.on("pointerup", finishTrackHandleDrag);
+    application.stage.on("pointerupoutside", finishTrackHandleDrag);
+    application.stage.on("pointercancel", cancelTrackHandleDrag);
     for (const type of ["pointerup", "pointerupoutside", "pointercancel"] as const) {
       application.stage.on(type, (event) => measureOverlay.pointerUp(event.pointerId));
     }

@@ -1,5 +1,6 @@
 import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
+import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 
@@ -118,7 +119,8 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
         {body.shape.kind === "circle"
           ? <circle className={className} r={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} />
-          : body.shape.kind === "box" ? <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} /> : null}
+          : body.shape.kind === "box" ? <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />
+          : <polyline className="preview-track" points={trackLinePixels(body.shape, 0, scale).map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ")} />}
       </g>
       {showMass && body.kind === "dynamic" && (
         <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>

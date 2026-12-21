@@ -1,7 +1,8 @@
-import type { Body, StaticBody, TargetTrigger } from "@eureka/contracts";
+import type { Body, StaticBody, TargetTrigger, TrackShape } from "@eureka/contracts";
 import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
 import type { BallShape } from "./authoring.js";
 import { cssColor } from "./object-style.js";
+import { offsetLine, trackLinePixels } from "./tracks.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -29,6 +30,7 @@ export const sceneColors = {
   ground: 0x207949,
   ramp: 0x965d06,
   platform: 0x08758d,
+  track: 0x3f4fa6,
   normal: 0x8f639a,
   gravity: 0x207949,
   friction: 0xc1402c,
@@ -251,7 +253,7 @@ export function objectColor(entity: Body | TargetTrigger, ballIndex: number): nu
 
 function staticColor(entity: StaticBody): number {
   const id = entity.id.toLowerCase();
-  return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : sceneColors.platform;
+  return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : id.includes("track") ? sceneColors.track : sceneColors.platform;
 }
 
 // A wash of one colour that fades out, so light and shade have no edge. Each is relative to the shape it fills, so one per
@@ -347,6 +349,23 @@ function paintSurface(g: Graphics, width: number, height: number, ramp: boolean,
   g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: edge, width: 1.4, alpha: .9 });
 }
 
+// A track is a line, drawn as a pencilled band along it with an edge on each side.
+function paintTrack(g: Graphics, shape: TrackShape, pixelsPerMeter: number, custom?: BallPigment): void {
+  const line = trackLinePixels(shape, 0, pixelsPerMeter);
+  const [first, ...rest] = line;
+  if (first === undefined) return;
+  g.moveTo(first.x, first.y);
+  for (const point of rest) g.lineTo(point.x, point.y);
+  g.stroke({ width: 6, color: custom?.light ?? 0xa9b6f2, alpha: .9, cap: "round", join: "round" });
+  for (const side of [-3, 3]) {
+    const [start, ...others] = offsetLine(line, side);
+    if (start === undefined) continue;
+    g.moveTo(start.x, start.y);
+    for (const point of others) g.lineTo(point.x, point.y);
+    g.stroke({ color: custom?.edge ?? sceneColors.track, width: 1.2, alpha: .9, cap: "round", join: "round" });
+  }
+}
+
 // A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
 function paintMovingBox(g: Graphics, width: number, height: number, pigment: BallPigment, visible?: PaintBounds): void {
   g.rect(-width / 2, -height / 2, width, height).fill(pigment.fill);
@@ -367,7 +386,10 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPer
     else paintBall(g, spin, radius, pigment, ballShape);
     return;
   }
-  if (shape.kind === "track") return;
+  if (shape.kind === "track") {
+    paintTrack(g, shape, pixelsPerMeter, entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined);
+    return;
+  }
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
   if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment, visible);

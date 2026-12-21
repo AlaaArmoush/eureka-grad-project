@@ -66,6 +66,9 @@ export interface LabEditorState {
   readonly selectionNotice: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
+  // The selected track's point (0 to count-1) whose handle is picked, for its corner radius and Delete.
+  readonly selectedTrackPoint: number | null;
+  selectTrackPoint(index: number | null): void;
   // The colour number the canvas gave each ball or box, so the lists show the same colour.
   readonly ballColours: ReadonlyMap<string, number>;
   readonly inspectorTab: InspectorTab;
@@ -110,6 +113,10 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectionNotice: null,
+  selectedTrackPoint: null,
+  selectTrackPoint: (selectedTrackPoint) => {
+    set({ selectedTrackPoint });
+  },
   inspectedContact: null,
   inspectorTab: "environment",
   setInspectorTab: (inspectorTab) => {
@@ -161,6 +168,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     set((state) => ({
       selectedEntityId,
       selectionNotice: notice ?? null,
+      ...(selectedEntityId !== state.selectedEntityId ? { selectedTrackPoint: null } : {}),
       ...(selectedEntityId !== null && selectedEntityId !== state.selectedEntityId ? { inspectorTab: "properties" as const } : {}),
       // With nothing selected the Properties panel is empty, so show the scene's environment instead.
       ...(selectedEntityId === null && state.inspectorTab === "properties" ? { inspectorTab: "environment" as const } : {}),
