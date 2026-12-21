@@ -121,7 +121,7 @@ const FIRST_INTERVAL_SECONDS = 1 / 30;
 const MOST_SAMPLES = 1500;
 
 export interface EnergyRecorder {
-  // Take one snapshot's reading. Tick 0, or a tick that goes back, starts the history over.
+  // Take one snapshot's reading. Tick 0 starts the history over, and a tick that goes back drops what came after it, the lowest Ug included.
   observe(tick: number, sample: EnergySample): void;
   read(): readonly EnergySample[];
   // The lowest Ug (−m g·r) each body has had since the run began, from every observation and not only the kept samples.
@@ -133,17 +133,30 @@ export function createEnergyRecorder(): EnergyRecorder {
   let interval = FIRST_INTERVAL_SECONDS;
   let lastTick = 0;
   let lowest = new Map<string, number>();
+  // Each time a body's lowest Ug fell, so a rewind can take it back.
+  let lows: { readonly timeSeconds: number; readonly id: string; readonly value: number }[] = [];
 
   return {
     observe(tick, sample) {
-      if (tick === 0 || tick < lastTick) {
+      if (tick === 0) {
         samples = [];
         interval = FIRST_INTERVAL_SECONDS;
         lowest = new Map();
+        lows = [];
+      }
+
+      // A rewind keeps the history up to the tick it went back to.
+      if (tick < lastTick) {
+        samples = samples.filter((kept) => kept.timeSeconds <= sample.timeSeconds);
+        lows = lows.filter((kept) => kept.timeSeconds <= sample.timeSeconds);
+        lowest = new Map(lows.map((low) => [low.id, low.value]));
       }
 
       for (const [id, { gravitational }] of sample.bodies) {
-        lowest.set(id, Math.min(lowest.get(id) ?? gravitational, gravitational));
+        if (gravitational < (lowest.get(id) ?? Infinity)) {
+          lowest.set(id, gravitational);
+          lows.push({ timeSeconds: sample.timeSeconds, id, value: gravitational });
+        }
       }
 
       lastTick = tick;

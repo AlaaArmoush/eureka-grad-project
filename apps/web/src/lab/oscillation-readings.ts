@@ -143,9 +143,14 @@ export interface SwingRecorder {
   observe(scene: SceneDefinition, snapshot: Snapshot): void;
   // Each oscillating body's record so far, by body ID.
   read(): ReadonlyMap<string, SwingRecord>;
+  // A copy of the record to come back to, and the way back to it (the timeline's seek).
+  save(): SwingRecorderState;
+  load(saved: SwingRecorderState): void;
 }
 
-interface LiveRecord extends SwingRecord {
+export type SwingRecorderState = ReadonlyMap<string, LiveRecord>;
+
+export interface LiveRecord extends SwingRecord {
   readonly samples: SwingSample[];
   passTimesSeconds: number[];
   fullSwings: number;
@@ -180,6 +185,8 @@ function recordPass(record: LiveRecord, sample: SwingSample): void {
   record.below ||= sample.displacement < -Math.max(PASS_DEPTH, PASS_DEPTH_SHARE * record.largestDisplacement);
 }
 
+const copyRecords = (records: SwingRecorderState): Map<string, LiveRecord> => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record, samples: record.samples.slice(), passTimesSeconds: record.passTimesSeconds.slice() }]));
+
 export function createSwingRecorder(): SwingRecorder {
   let records = new Map<string, LiveRecord>();
 
@@ -212,5 +219,10 @@ export function createSwingRecorder(): SwingRecorder {
       }
     },
     read: () => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record, samples: record.samples.slice() }])),
+    // Samples are never changed once taken, so the lists are copied and the samples shared.
+    save: () => copyRecords(records),
+    load: (saved) => {
+      records = copyRecords(saved);
+    },
   };
 }

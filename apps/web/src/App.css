@@ -280,10 +280,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-status.is-playing { color: var(--accent); }
 .playback-status.is-playing .status-dot { background: var(--accent-bright); animation: status-pulse 1.4s ease-in-out infinite; }
 @keyframes status-pulse { 50% { box-shadow: 0 0 0 4px rgb(35 160 127 / 0.2); } }
-.transport-readouts { display: flex; gap: 18px; margin-left: auto; color: var(--text-3); font-size: 12px; }
-.transport-readouts > span { display: flex; align-items: baseline; gap: 6px; }
-.transport-readouts b { min-width: 3ch; color: var(--text); font-size: 13px; font-weight: 600; }
-.transport-readouts small { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); }
 .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
 @container workbench (max-width: 900px) { .playback-bar .viewport-actions .tool-label { display: none; } }
@@ -292,9 +288,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .playback-status { font-size: 0; }
   .playback-status .status-dot { margin-right: 0; }
   .playback-bar { gap: 8px 10px; }
-  /* The tick also shows in the Readouts header. */
-  .transport-readouts > span:last-child { display: none; }
-}
+  }
 
 /* ── Canvas ────────────────────────────────────────────────────── */
 .canvas { display: flex; flex: none; height: var(--canvas-height); min-width: 0; background: var(--bg-2); overflow: clip; }
@@ -705,8 +699,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .lab-layout { --scene-width: 208px; --inspector-width: 264px; }
   .lab-shell { padding-inline: 12px; }
   .playback-bar { gap: 8px; }
-  .transport-readouts { gap: 12px; }
-}
+  }
 /* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
 @media (max-width: 1100px) {
   .lab-layout.scene-open { --scene-column: 0px; }
@@ -740,8 +733,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
   .canvas-heading { top: 10px; left: 10px; }
   .playback-bar { padding: 6px 8px; }
-  .transport-readouts { order: 5; width: 100%; margin-left: 0; justify-content: space-between; }
-  .playback-status { margin-left: auto; }
+    .playback-status { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
@@ -1064,3 +1056,22 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .color-hex { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
 .color-hex:hover { border-color: var(--line-2); }
 .color-hex:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+
+.timeline { display: flex; align-items: center; order: 5; flex: 1 1 100%; gap: 2px; min-width: 0; }
+.playback-bar .timeline > button { min-width: 24px; padding: 0 4px; }
+.timeline-time { width: 76px; height: var(--h-sm); margin-left: 4px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.timeline-time:hover:enabled { border-color: var(--line-2); }
+.timeline-time:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+.timeline-time:disabled { color: var(--text-3); }
+.timeline-track { position: relative; display: flex; align-items: center; flex: 1; height: var(--h-md); }
+.timeline-track input { width: 100%; height: 14px; margin: 0; background: transparent; appearance: none; cursor: pointer; }
+.timeline-track input:disabled { cursor: default; }
+.timeline-track input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--played), var(--line-2) var(--played)); }
+.timeline-track input::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--played), var(--line-2) var(--played)); }
+.timeline-track input::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; border: 2px solid var(--bg-2); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); appearance: none; }
+.timeline-track input::-moz-range-thumb { width: 8px; height: 8px; border: 2px solid var(--bg-2); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); }
+.timeline-track input:disabled::-webkit-slider-thumb { background: var(--line-3); box-shadow: none; }
+.timeline-track input:disabled::-moz-range-thumb { background: var(--line-3); box-shadow: none; }
+.timeline-track input:focus-visible { outline: none; }
+.timeline-track input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-dim), 0 0 0 1px var(--accent); }
+.timeline-replayed { position: absolute; left: 0; bottom: 8px; width: var(--replayed); height: 2px; border-radius: 1px; background: var(--accent-bright); pointer-events: none; }

@@ -38,6 +38,8 @@ import {
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./lab/store";
 import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
+import { Timeline } from "./lab/Timeline.js";
+import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
@@ -329,6 +331,7 @@ export function App() {
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
   const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [swings, setSwings] = useState<ReadonlyMap<string, SwingRecord>>(() => new Map());
+  const [exportingCsv, setExportingCsv] = useState(false);
   // The swing graphs open in browser windows of their own, one per body.
   const [swingWindows, setSwingWindows] = useState<ReadonlyMap<string, Window>>(() => new Map());
   const closeSwingWindow = useCallback((bodyId: string) => setSwingWindows((open) => new Map([...open].filter(([id]) => id !== bodyId))), []);
@@ -519,6 +522,38 @@ export function App() {
     }
 
     reportLabResult(context, controller[action]());
+  }
+
+  function handleSeek(tick: number): void {
+    const controller = controllerRef.current;
+
+    if (controller !== null) {
+      reportLabResult("Couldn't move the timeline", controller.seek(tick));
+    }
+  }
+
+  // The whole run, replayed in an engine of its own, saved as a file.
+  async function handleCsv(): Promise<void> {
+    const replay = controllerRef.current?.currentRun() ?? null;
+
+    if (replay === null) {
+      return;
+    }
+
+    setExportingCsv(true);
+    const result = await runCsv(replay);
+    setExportingCsv(false);
+
+    if (!result.ok) {
+      reportLabResult("Couldn't make the CSV", result);
+      return;
+    }
+
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([result.value], { type: "text/csv" }));
+    link.download = `${replay.startScene.id}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   // Undo or redo a setup edit; a challenge's values are not part of that history.
@@ -1022,10 +1057,10 @@ export function App() {
                         ? "Running"
                         : displayedSnapshot.tick === 0 ? "Ready" : "Paused"}
                   </span>
+                  <Timeline tickSeconds={editableScene.numericalProfile.fixedTimeStepSeconds} disabled={!playbackReady || challengeActive} exporting={exportingCsv} onSeek={handleSeek} onSettle={() => controllerRef.current?.settleSeek()} onCsv={() => { void handleCsv(); }} />
                   {playbackState?.unableToMaintainRealTimeSpeed && (
                     <span role="status">Unable to maintain real-time speed.</span>
                   )}
-                  <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
                   <div className="viewport-actions">
                     <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
                     <button

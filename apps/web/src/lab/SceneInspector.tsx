@@ -15,7 +15,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
   const activeTab = useStore(labStore, (state) => state.inspectorTab);
   const setActiveTab = labStore.getState().setInspectorTab;
   const overlayVisibility = useStore(labStore, (state) => state.overlayVisibility);
-  const environmentScope = JSON.stringify([props.editableScene.id, props.editableScene.revision]);
+  const environmentScope = JSON.stringify([props.editableScene.id, props.editableScene.revision, props.editableScene.environment]);
   // Present gravity as strength, while retaining the scene's stored direction.
   const gravity = props.editableScene.environment.gravityMetersPerSecondSquared;
   const gravityStrength = Math.hypot(gravity.x, gravity.y);
