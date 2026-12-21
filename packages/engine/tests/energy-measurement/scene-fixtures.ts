@@ -1,7 +1,7 @@
 import { expect } from "vitest";
 import type { Body, Command, DynamicBoxBody, DynamicCircleBody, EnergyLedger, Joint, RestartState, SceneDefinition, SinusoidalForceDefinition, Snapshot, SnapshotBody, TargetTrigger } from "@eureka/contracts";
 import { expectNear, unwrap } from "../test-support.js";
-import { createEngine, type Engine, type EngineResult, type EngineStatus } from "../../src/index.js";
+import { createEngine, type Engine } from "../../src/index.js";
 
 export const gravityMetersPerSecondSquared = 9.81;
 export const tickSeconds = 1 / 60;
@@ -136,13 +136,6 @@ export function makeAnchoredSpringScene(id: string, restLengthMeters: number, st
   return makeScene(id, [makeSupport(0, 0), makeFreeBall("ball", restLengthMeters + startOffsetMeters, 0, { shape: { kind: "circle", radiusMeters: 0.1 } })], 0, { joints: [spring] });
 }
 
-// A ball 0.5 m from a fixed support, in zero gravity, on a plain rope of length 1.55 m, moving straight away at 2 m/s.
-export function makeSlackRopeScene(): SceneDefinition {
-  const rope: Joint = { kind: "rope", id: "rope", bodyAId: "support", bodyBId: "ball", lengthMeters: 1.55 };
-  const moving = { velocity: { linearMetersPerSecond: { x: 2, y: 0 }, angularRadiansPerSecond: 0 }, shape: { kind: "circle", radiusMeters: 0.1 } } as const;
-  return makeScene("slack-rope", [makeSupport(0, 0), makeFreeBall("ball", 0.5, 0, moving)], 0, { joints: [rope] });
-}
-
 const bobRadiusMeters = 0.25;
 const bobSupportY = 3;
 const bobLengthMeters = 2;
@@ -160,25 +153,6 @@ export function makeHeldBobScene(joint: "rod" | "rope", strikerVelocityY: 3 | -3
   const striker = makeFreeBall("striker", -offset, bobY - Math.sign(strikerVelocityY) * offset, { material: elastic, velocity: { linearMetersPerSecond: { x: 3, y: strikerVelocityY }, angularRadiansPerSecond: 0 } });
   const hold: Joint = { kind: joint, id: joint, bodyAId: "support", bodyBId: "bob", lengthMeters: bobLengthMeters };
   return makeScene(`held-bob-${joint}`, [makeSupport(0, bobSupportY), makeBob(0, bobY), striker], 0, { joints: [hold] });
-}
-
-// Zero gravity, e = 1. "bob" swings on a 2 m rod at 4 m/s, and reaches the bottom 0.105 s in, where a fixed wall
-// whose face leans at 45° (normal (−1, −1)/√2) touches it.
-export function makeWalledBobScene(): SceneDefinition {
-  const start = 0.21;
-  const wallAngle = Math.PI / 4;
-  const wallHalfWidth = 1;
-  const contact = { x: bobRadiusMeters / Math.SQRT2, y: bobSupportY - bobLengthMeters + bobRadiusMeters / Math.SQRT2 };
-  const wall: Body = {
-    id: "wall",
-    kind: "static",
-    shape: { kind: "box", widthMeters: 2 * wallHalfWidth, heightMeters: 4 },
-    material: elastic,
-    pose: { positionMeters: { x: contact.x + wallHalfWidth / Math.SQRT2, y: contact.y + wallHalfWidth / Math.SQRT2 }, angleRadians: wallAngle },
-  };
-  const bob = makeBob(-bobLengthMeters * Math.sin(start), bobSupportY - bobLengthMeters * Math.cos(start), { x: 4 * Math.cos(start), y: -4 * Math.sin(start) });
-  const rod: Joint = { kind: "rod", id: "rod", bodyAId: "support", bodyBId: "bob", lengthMeters: bobLengthMeters };
-  return makeScene("walled-bob", [makeSupport(0, bobSupportY), bob, wall], 0, { joints: [rod] });
 }
 
 export function ledgerOf(snapshot: Snapshot): EnergyLedger {
@@ -218,12 +192,6 @@ export function expectChannels(snapshot: Snapshot, expected: Partial<ReturnType<
   }
   expectNear(ledgerOf(snapshot).residualJoules, 0, 0.005 * scaleJoules);
 }
-
-// Restart (tests 5 and 6): the proposed operations are not on `Engine` until E3 builds them.
-export type RestartEngine = Engine & {
-  exportRestartState(): EngineResult<RestartState>;
-  restoreRestartState(state: RestartState): EngineStatus;
-};
 
 export const restartTick = 60;
 export const restartRunTicks = 240;
@@ -285,8 +253,8 @@ export const restartCommands: Command[] = [
 ];
 
 // A new engine for the mixed scene with every command queued at tick 0.
-export function startRestartRun(): RestartEngine {
-  const engine = unwrap(createEngine(makeRestartScene())) as RestartEngine;
+export function startRestartRun(): Engine {
+  const engine = unwrap(createEngine(makeRestartScene()));
   for (const command of restartCommands) {
     unwrap(engine.enqueue(command));
   }

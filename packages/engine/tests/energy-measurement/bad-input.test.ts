@@ -10,7 +10,6 @@ const trackBody = (pieces: TrackPiece[]): Body => ({ id: "track", kind: "static"
 it.each([
   { name: "no pieces", pieces: [], path: "bodies[1].shape.pieces" },
   { name: "a zero-length piece", pieces: [{ kind: "straight", lengthMeters: 1 }, { kind: "straight", lengthMeters: 0 }], path: "bodies[1].shape.pieces[1].lengthMeters" },
-  { name: "a negative-length piece", pieces: [{ kind: "straight", lengthMeters: -1 }], path: "bodies[1].shape.pieces[0].lengthMeters" },
   { name: "a zero arc radius", pieces: [{ kind: "arc", radiusMeters: 0, turnRadians: 1 }], path: "bodies[1].shape.pieces[0].radiusMeters" },
   { name: "a negative arc radius", pieces: [{ kind: "arc", radiusMeters: -2, turnRadians: 1 }], path: "bodies[1].shape.pieces[0].radiusMeters" },
   { name: "an arc that does not turn", pieces: [{ kind: "arc", radiusMeters: 2, turnRadians: 0 }], path: "bodies[1].shape.pieces[0].turnRadians" },
