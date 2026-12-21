@@ -328,7 +328,7 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   comparison: "1",
   shared: [],
   sharedDefaults: {},
-  overlays: { trail: true, velocity: true, components: false, prediction: false, events: true, grid: true, labels: false },
+  overlays: { trail: true, velocity: true, components: false, events: true, grid: true, labels: false },
   scene: {
     schemaVersion: 1,
     id: "head-on-sample-e{bounce}",

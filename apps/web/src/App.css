@@ -413,7 +413,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .display-options strong { display: flex; align-items: center; gap: 8px; min-height: 16px; color: var(--text); font-size: 13px; font-weight: 500; }
 .overlay-key { display: none; flex-shrink: 0; width: 16px; border-top: 2px solid; }
 .overlay-key-trail { display: inline-block; color: #7751b5; }
-.overlay-key-prediction { display: inline-block; border-top-style: dashed; color: #c1402c; }
 .overlay-key-velocity, .overlay-key-components { display: inline-block; color: #2466da; }
 .overlay-key-momentum { display: inline-block; border-top-width: 4px; color: #c26a12; }
 .overlay-key-forces { display: inline-block; border-top-width: 3px; color: #354b53; }

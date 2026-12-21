@@ -192,7 +192,6 @@
     "trail": true,
     "velocity": true,
     "components": false,
-    "prediction": false,
     "events": false,
     "grid": true,
     "labels": false

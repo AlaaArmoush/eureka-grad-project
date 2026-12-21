@@ -23,7 +23,6 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
   forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
-  prediction: { label: "Ideal prediction", description: "Reference flight without air resistance.", on: false },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
   grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
   labels: { label: "Object labels", description: "Names and annotations in the scene.", on: false },
