@@ -120,9 +120,11 @@ export function applyStaticContact(
   const tangentImpulse = applyCircleSurfaceFriction(body, surface, wallToBall, normalImpulse, context);
 
   // A real hit loses the wall push times the average normal speed it acted on: −J(vn_before + vn_after)/2; a resting ball's touch is numerical.
+  // A ball an earlier hit this substep turned into this surface is hit as well.
   const start = context.substepStartVelocities.get(body.id)
     ?.linearMetersPerSecond ?? { x: 0, y: 0 };
   if (
+    context.hitBodyIds.has(body.id) ||
     start.x * wallToBall.x + start.y * wallToBall.y <
     -CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds
   ) {
@@ -400,6 +402,12 @@ export function maintainHandledSupports(
 
       if (inwardSpeed < 0 || aimedImpulse > 0) {
         const removedSpeed = Math.max(-inwardSpeed, 0);
+        // What stops a ball an earlier hit sent into this support is lost energy; only gravity's own push is not.
+        const gravity = context.settings.gravityMetersPerSecondSquared;
+        const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / context.internalTimeStepSeconds, Math.hypot(gravity.x, gravity.y) * context.internalTimeStepSeconds);
+        if (removedSpeed > restingSpeed && context.hitBodyIds.has(body.id)) {
+          context.restitutionLossJoules += 0.5 * body.massKilograms * removedSpeed ** 2;
+        }
         const ballBefore = copyVelocity(body);
         body.velocity.linearMetersPerSecond.x +=
           removedSpeed * geometry.normal.x;
