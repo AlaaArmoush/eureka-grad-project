@@ -52,8 +52,8 @@ interface LabCanvasProps {
   onPlaybackChange(state: PlaybackState): void;
   onOperationResult(context: string, result: EngineStatus): void;
   onPlacementRequested(request: PlacementRequest): void;
-  onMoveRequested(request: MoveEntityRequest): boolean;
-  onDeleteRequested(entityId: string): boolean;
+  onMoveRequested(moves: readonly MoveEntityRequest[]): boolean;
+  onDeleteRequested(entityIds: readonly string[]): boolean;
   onTrackReshape(entityId: string, change: TrackReshape): boolean;
   onContextMenuRequested(request: ContextMenuRequest): void;
   onTick?(snapshot: Snapshot): void;
@@ -151,8 +151,8 @@ export function LabCanvas(props: LabCanvasProps) {
       source,
       initialViewSnapshot,
       (request) => latest.current.onPlacementRequested(request),
-      (request) => latest.current.onMoveRequested(request),
-      (entityId) => latest.current.onDeleteRequested(entityId),
+      (moves) => latest.current.onMoveRequested(moves),
+      (entityIds) => latest.current.onDeleteRequested(entityIds),
       (entityId, change) => latest.current.onTrackReshape(entityId, change),
       pullHandlers,
       (request) => latest.current.onContextMenuRequested(request),

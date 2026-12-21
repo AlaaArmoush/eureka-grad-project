@@ -25,14 +25,16 @@ import { createSwingRecorder, type SwingRecord } from "./oscillation-readings.js
 // Supplies the pure scene changes
 import {
   placeEntityInScene,
-  pasteEntityInScene,
+  pasteEntitiesInScene,
   transformEntityInScene,
   placementProblem,
   jointBodyIds,
   type CopiedEntity,
   type EntityTransform,
+  type MoveEntityRequest,
   type PlacementRequest,
   type SceneDraftChange,
+  type SceneGroupChange,
   type MovingBoxPlacementProperties,
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
@@ -50,8 +52,8 @@ import {
   reshapeTrackInScene,
   updateTrackInScene,
   updateTargetInScene,
-  moveEntityInScene,
-  deleteEntityFromScene,
+  moveEntitiesInScene,
+  deleteEntitiesFromScene,
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
@@ -139,8 +141,8 @@ export interface LabController {
   updateEnvironment(environment: SceneDefinition["environment"]): EngineResult<SceneDefinition>;
 
   placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange>;
-  // Add a copy of an object at positionMeters, with a new ID.
-  pasteEntity(copied: CopiedEntity, positionMeters: Vector2): EngineResult<SceneDraftChange>;
+  // Add copies of one or more objects with their centre at positionMeters, each with a new ID, as one edit.
+  pasteEntities(copies: readonly CopiedEntity[], positionMeters: Vector2): EngineResult<SceneGroupChange>;
   // Rotate a body a quarter turn, level it, or mirror it left-right.
   transformEntity(entityId: string, transform: EntityTransform): EngineResult<SceneDraftChange>;
   updateProjectileProperties(
@@ -167,11 +169,9 @@ export interface LabController {
   updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   // Display colour only: at the start it is an undoable setup edit; during a run it also applies while playing and sends no engine command.
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
-  moveEntityWhilePaused(
-    entityId: string,
-    positionMeters: Vector2,
-  ): EngineResult<SceneDraftChange>;
-  deleteEntity(entityId: string): EngineResult<SceneDraftChange>;
+  // Several objects move, or are deleted, as one edit and one Undo step.
+  moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange>;
+  deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange>;
   // Step the starting scene back or forward through its tick-0 edits.
   undo(): EngineResult<SceneDefinition>;
   redo(): EngineResult<SceneDefinition>;
@@ -1098,8 +1098,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     });
   }
 
-  function pasteEntity(copied: CopiedEntity, positionMeters: Vector2): EngineResult<SceneDraftChange> {
-    return applySceneEdit((base) => ({ ok: true, value: pasteEntityInScene(base, copied, positionMeters, usedIds) }));
+  function pasteEntities(copies: readonly CopiedEntity[], positionMeters: Vector2): EngineResult<SceneGroupChange> {
+    return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }));
   }
 
   // Mid-run, a flip's mirrored velocity reaches the engine only as a relaunch from where the body is.
@@ -1250,30 +1250,33 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
 
-  function moveEntityWhilePaused(entityId: string, positionMeters: Vector2): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => {
-      if (!hasEntity(base, entityId)) {
-        return missingEntity("entityId", entityId);
+  function moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange> {
+    return applySceneEdit<SceneGroupChange>((base) => {
+      const missing = moves.find((move) => !hasEntity(base, move.entityId));
+
+      if (missing !== undefined) {
+        return missingEntity("entityId", missing.entityId);
       }
 
-      const change = moveEntityInScene(base, entityId, positionMeters);
+      const change = moveEntitiesInScene(base, moves);
 
       // Centre on centre, a rope or rod re-fits to no length; report the overlap behind it, not the length.
       if (change.scene.joints?.some((joint) => (joint.kind === "rope" || joint.kind === "rod") && joint.lengthMeters === 0)) {
-        return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "joints", message: "Joined objects can't share one centre.", entityId }] };
+        return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "joints", message: "Joined objects can't share one centre." }] };
       }
 
       return { ok: true, value: change };
     });
   }
 
-  function deleteEntity(entityId: string): EngineResult<SceneDraftChange> {
-    const result = applySceneEdit<SceneDraftChange>((base) => hasEntity(base, entityId)
-      ? { ok: true, value: deleteEntityFromScene(base, entityId) }
-      : missingEntity("entityId", entityId));
+  function deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange> {
+    const result = applySceneEdit<SceneGroupChange>((base) => {
+      const missing = entityIds.find((entityId) => !hasEntity(base, entityId));
+      return missing === undefined ? { ok: true, value: deleteEntitiesFromScene(base, entityIds) } : missingEntity("entityId", missing);
+    });
 
     // The engine ends a removed ball's pull; forget it here too.
-    if (result.ok && activePull?.bodyId === entityId) {
+    if (result.ok && activePull !== null && entityIds.includes(activePull.bodyId)) {
       activePull = null;
     }
 
@@ -1317,9 +1320,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateSpringProperties,
       updateRodLength,
       setBodyColor,
-      moveEntityWhilePaused,
-      deleteEntity,
-      pasteEntity,
+      moveEntitiesWhilePaused,
+      deleteEntities,
+      pasteEntities,
       transformEntity,
       undo: () => stepHistory(undoScenes, redoScenes, "There is nothing to undo."),
       redo: () => stepHistory(redoScenes, undoScenes, "There is nothing to redo."),

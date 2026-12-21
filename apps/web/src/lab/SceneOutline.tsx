@@ -38,7 +38,7 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Ext
 // List the current scene independently of the property form and canvas lifetime.
 export function SceneOutline(props: {
   scene: SceneDefinition;
-  selectedEntityId: string | null;
+  selectedEntityIds: readonly string[];
   onClose(): void;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
@@ -89,10 +89,10 @@ export function SceneOutline(props: {
               <button
                 type="button"
                 data-tip={entity.id}
-                aria-pressed={entity.id === props.selectedEntityId}
+                aria-pressed={props.selectedEntityIds.includes(entity.id)}
                 onClick={() => {
                   // Clicking the selected object again clears the selection.
-                  labStore.getState().selectEntity(entity.id === props.selectedEntityId ? null : entity.id);
+                  labStore.getState().selectEntity(props.selectedEntityIds.length === 1 && props.selectedEntityIds[0] === entity.id ? null : entity.id);
                   if (window.matchMedia("(max-width: 1100px)").matches) {
                     props.onClose();
                   }
