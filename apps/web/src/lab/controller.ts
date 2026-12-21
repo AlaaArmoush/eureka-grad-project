@@ -8,6 +8,7 @@ import type {
   SceneDefinition,
   Snapshot,
   SnapshotEvent,
+  TrackShape,
   Vector2,
 } from "@eureka/contracts";
 // Supplies the headless engine boundary and typed results.
@@ -241,7 +242,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
       continue;
     }
 
-    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape } = {};
+    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape | TrackShape } = {};
 
     if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.massKilograms !== previous.massKilograms) {
       changes.massKilograms = entity.massKilograms;

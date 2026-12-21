@@ -367,6 +367,7 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPer
     else paintBall(g, spin, radius, pigment, ballShape);
     return;
   }
+  if (shape.kind === "track") return;
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
   if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment, visible);

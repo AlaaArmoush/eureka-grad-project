@@ -554,7 +554,7 @@ export function PropertiesPanel(props: {
         </section>
       )}
       {
-        selectedStaticBody !== undefined && (
+        selectedStaticBody?.shape.kind === "box" && (
           <form
             className="property-editor-inline"
             key={`${selectedStaticBody.id}-${editableScene.revision}`}

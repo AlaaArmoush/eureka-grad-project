@@ -736,9 +736,18 @@ export function maximumSpringRate(springs: readonly SpringJoint[], bodies: reado
   return Math.max(0, ...springs.map((spring) => (ratePerBody.get(spring.bodyAId) ?? 0) + (ratePerBody.get(spring.bodyBId) ?? 0)));
 }
 
+// The most a spring may turn in one substep and stay accurate to about 0.5% (the period error is about (ω·h)²/24).
+export const MAXIMUM_SPRING_PHASE_PER_SUBSTEP = Math.sqrt(24 * 0.005);
+
+// How much of their stiffness the springs keep when even the finest substep is too long for them: 1 if none is lowered.
+export function springStiffnessScale(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], substepSeconds: number): number {
+  const phase = Math.sqrt(maximumSpringRate(springs, bodies, (spring) => spring.stiffnessNewtonsPerMeter)) * substepSeconds;
+  return phase > MAXIMUM_SPRING_PHASE_PER_SUBSTEP ? (MAXIMUM_SPRING_PHASE_PER_SUBSTEP / phase) ** 2 : 1;
+}
+
 // Push both ends for part of a substep. Before the drift damping comes first, after it last, so the two halves mirror each other.
 // Gives back the energy the damping took.
-export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean): number {
+export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean, stiffnessScale: number): number {
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   const lines = springs.flatMap((spring) => {
     const bodyA = lookup.get(spring.bodyAId);
@@ -747,7 +756,7 @@ export function applySprings(springs: readonly SpringJoint[], bodies: readonly M
     return line === undefined ? [] : [{ spring, line }];
   });
   // J = k(d − L0)·t
-  const pull = () => lines.forEach(({ spring, line }) => pullPiece(line, spring.stiffnessNewtonsPerMeter * (line.lengthMeters - line.restMeters) * seconds));
+  const pull = () => lines.forEach(({ spring, line }) => pullPiece(line, stiffnessScale * spring.stiffnessNewtonsPerMeter * (line.lengthMeters - line.restMeters) * seconds));
 
   if (!beforeDrift) {
     pull();

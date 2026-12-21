@@ -1,4 +1,4 @@
-import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, SnapshotEvent, StaticBody, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 
 import {
   Application,
@@ -164,8 +164,8 @@ function createRenderItem(entity: Body | TargetTrigger, pose: Body["pose"], colo
   };
 }
 
-function isGroundPlane(body: SceneDefinition["bodies"][number]): body is StaticBody {
-  return body.kind === "static" && body.pose.angleRadians === 0 && body.shape.widthMeters >= GROUND_PLANE_WIDTH_METERS;
+function isGroundPlane(body: SceneDefinition["bodies"][number]): body is StaticBoxBody {
+  return body.kind === "static" && body.shape.kind === "box" && body.pose.angleRadians === 0 && body.shape.widthMeters >= GROUND_PLANE_WIDTH_METERS;
 }
 
 // Ideal time for the ball's centre to come down onto the highest ground below it.
@@ -1112,7 +1112,7 @@ export function mountLabRenderer(
       return 0;
     }
 
-    const reachMeters = shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    const reachMeters = shape.kind === "circle" ? shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 : 0;
     return reachMeters * viewport.pixelsPerMeter;
   }
 
@@ -1853,7 +1853,7 @@ export function mountLabRenderer(
       if (pose === undefined) continue;
       if (entity.shape.kind === "circle") {
         include(pose.positionMeters.x, pose.positionMeters.y, entity.shape.radiusMeters, entity.shape.radiusMeters);
-      } else {
+      } else if (entity.shape.kind === "box") {
         const shape = entity.shape;
         const cosine = Math.abs(Math.cos(pose.angleRadians));
         const sine = Math.abs(Math.sin(pose.angleRadians));
@@ -1873,7 +1873,7 @@ export function mountLabRenderer(
       }
     }
     // Frame where each ball is going, up to the first surface its ideal flight reaches, so empty sky past a wall is not framed.
-    const surfaces = currentScene.bodies.filter((body): body is StaticBody => body.kind === "static" && !isGroundPlane(body));
+    const surfaces = currentScene.bodies.filter((body): body is StaticBoxBody => body.kind === "static" && body.shape.kind === "box" && !isGroundPlane(body));
     for (const entity of currentScene.bodies.filter((body): body is DynamicCircleBody => body.kind === "dynamic" && body.shape.kind === "circle")) {
       const flightSeconds = idealLandingTimeSeconds(currentScene, entity);
       const radius = entity.shape.radiusMeters;

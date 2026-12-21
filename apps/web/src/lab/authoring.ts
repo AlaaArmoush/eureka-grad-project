@@ -10,6 +10,7 @@ import type {
   SinusoidalForceDefinition,
   SpringJoint,
   StaticBody,
+  StaticBoxBody,
   TargetTrigger,
   Vector2,
 } from "@eureka/contracts";
@@ -234,9 +235,7 @@ export function updateStaticBodyInScene(
   const angleRadians = (properties.angleDegrees * Math.PI) / 180;
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
-    const isSelectedStaticBody = body.id === bodyId && body.kind === "static";
-
-    if (!isSelectedStaticBody) {
+    if (body.id !== bodyId || body.kind !== "static" || body.shape.kind !== "box") {
       return body;
     }
 
@@ -388,7 +387,7 @@ export function updateProjectileInScene(
     properties.spinRadiansPerSecond,
   );
   const staticSurfaces = scene.bodies.filter(
-    (body): body is StaticBody => body.kind === "static",
+    (body): body is StaticBoxBody => body.kind === "static" && body.shape.kind === "box",
   );
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
@@ -954,7 +953,7 @@ export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body |
 
     const inside = body.shape.kind === "circle"
       ? localX * localX + localY * localY <= body.shape.radiusMeters * body.shape.radiusMeters
-      : Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2;
+      : body.shape.kind === "box" && Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2;
 
     if (inside) {
       return body;

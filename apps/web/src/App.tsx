@@ -761,7 +761,7 @@ export function App() {
     }
 
     const { shape, pose } = copied.entity;
-    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters);
+    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : 0;
     return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
   }
 

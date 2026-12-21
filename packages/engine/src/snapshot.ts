@@ -7,6 +7,9 @@ import type { MutableBodyState } from "./body-state.js";
 import { failure, type EngineResult } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
+// A new name whenever results can change: a restart state is accepted only from the same build.
+export const ENGINE_BUILD = "energy-ledger-v6";
+
 // Build a finite public snapshot without exposing internal body or flight records.
 export function makeSnapshot(
   bodies: readonly MutableBodyState[],
@@ -150,8 +153,7 @@ export function makeSnapshot(
     value: {
       contractVersion: 1,
       engineVersion: "0.0.0",
-      // new name whenever results can change
-      engineBuild: "energy-ledger-v5",
+      engineBuild: ENGINE_BUILD,
       tick,
       simulationTimeSeconds,
       bodies: snapshotBodies,

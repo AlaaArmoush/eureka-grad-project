@@ -79,7 +79,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
 
       if (shape.kind === "circle") {
         graphic.hitArea = new Circle(0, 0, shape.radiusMeters * scale);
-      } else {
+      } else if (shape.kind === "box") {
         const x = shape.widthMeters * scale / 2;
         const y = shape.heightMeters * scale / 2;
         const cosine = Math.cos(angle);
