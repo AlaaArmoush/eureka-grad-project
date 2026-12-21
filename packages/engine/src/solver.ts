@@ -149,6 +149,11 @@ export function applyImpulseToBody(
 // Fixed number of passes the solver makes over all contacts in one solve.
 export const VELOCITY_ITERATIONS = 20;
 
+// A solve for a hit with no joint is short-lived and starts from the bodies' motion, so it needs fewer passes than the
+// resting solves that keep a pile still, whose leftover motion decides whether the pile can sleep.
+export const HIT_VELOCITY_ITERATIONS = 15;
+export const HIT_POSITION_ITERATIONS = 4;
+
 // Two points closer to dependent than this are solved one at a time.
 const MAX_CONDITION_NUMBER = 1000;
 
@@ -267,6 +272,7 @@ export function solveContactVelocities(
   contacts: readonly SolverContact[],
   isHit: (contact: SolverContact) => boolean,
   solveJoints?: () => void,
+  iterations = VELOCITY_ITERATIONS,
 ): ContactLosses {
   const bodies = bodiesOf(contacts);
   const before = bodies.map(velocityOf);
@@ -275,7 +281,7 @@ export function solveContactVelocities(
   // Positions don't change during the velocity passes, so each contact's arms and masses are worked out once.
   const prepared = contacts.map(prepareContact);
 
-  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+  for (let pass = 0; pass < iterations; pass += 1) {
     solveJoints?.();
     for (let index = 0; index < prepared.length; index += 1) {
       const first = prepared[index];
@@ -630,8 +636,9 @@ export function moveBody(
 export function solveContactPositions(
   contacts: readonly SolverContact[],
   solveJoints?: () => void,
+  passes = POSITION_ITERATIONS,
 ): void {
-  for (let pass = 0; pass < POSITION_ITERATIONS; pass += 1) {
+  for (let pass = 0; pass < passes; pass += 1) {
     solveJoints?.();
     // Measure every contact first, so the order of contacts can't tilt anything.
     const pushes = contacts.map((contact) => {

@@ -16,7 +16,7 @@ import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, conta
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
 import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS, type Bounds } from "./geometry.js";
 import { trackLengthMeters } from "./track.js";
-import { awakeBodies, wakeSleepersNear } from "./sleeping.js";
+import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
 // A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
@@ -860,8 +860,12 @@ export function simulateTick(
     supportedBoxIds: new Set(),
   };
 
-  // The substeps work only with the bodies that are awake; a sleeper wakes when something could reach it.
+  // The substeps work only with the bodies, joints and weld groups that are awake; a sleeper wakes when something could reach it.
   let active = awakeBodies(bodies);
+  const links = sleepLinks(joints, weldClusters);
+  const groupOrder = weldClusters.map((cluster) => cluster.id);
+  let sleepingGroups = takeSleepingGroups(weldClusters, bodies);
+  context.joints = awakeJoints(joints, bodies);
   const tickStartSeconds = tick * settings.fixedTimeStepSeconds;
   const nominalSeconds = context.internalTimeStepSeconds;
   for (
@@ -878,8 +882,10 @@ export function simulateTick(
       const startSeconds = tickStartSeconds + substepIndex * nominalSeconds + doneSeconds;
       const endSeconds = last ? tickStartSeconds + (substepIndex + 1) * nominalSeconds : startSeconds + stepSeconds;
       const pieceSeconds = last ? remainingSeconds : stepSeconds;
-      if (wakeSleepersNear(bodies, pieceSeconds, settings.gravityMetersPerSecondSquared)) {
+      if (wakeSleepersNear(bodies, pieceSeconds, settings.gravityMetersPerSecondSquared, links)) {
         active = awakeBodies(bodies);
+        sleepingGroups = returnGroups(weldClusters, sleepingGroups, groupOrder, bodies);
+        context.joints = awakeJoints(joints, bodies);
       }
       if (context.bodies !== active) {
         context.bodies = active;
@@ -896,6 +902,7 @@ export function simulateTick(
     }
   }
 
+  returnGroups(weldClusters, sleepingGroups, groupOrder);
   sortTickEvents(context.tickEvents);
 
   return {

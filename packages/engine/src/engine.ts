@@ -10,7 +10,7 @@ import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
 import { ENGINE_BUILD, makeSnapshot } from "./snapshot.js";
-import { repeatedSleepingContacts, updateSleep, wakeAll } from "./sleeping.js";
+import { repeatedSleepingContacts, sleepLinks, updateSleep, wakeAll } from "./sleeping.js";
 import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
@@ -255,7 +255,7 @@ class EngineInstance implements Engine {
           }
         }
         contacts = [...contacts, ...repeatedSleepingContacts(this.#currentContacts, asleepById, this.#tick + 1, contacts.length, this.#scene.numericalProfile.fixedTimeStepSeconds)];
-        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, draft.joints, draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds);
+        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds);
         losses = { ...losses, frictionLossJoules: losses.frictionLossJoules + settledJoules };
       }
 

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "same-speed-any-track",
-  "revision": 1,
+  "revision": 2,
   "topic": "energyMeasurement",
   "order": 1,
   "title": "Slope or quarter circle",
@@ -79,12 +79,12 @@
           "kind": "track",
           "pieces": [
             { "kind": "straight", "lengthMeters": 1 },
-            { "kind": "arc", "radiusMeters": 2.25, "turnRadians": 1.5707963268 },
+            { "kind": "arc", "radiusMeters": 2.25, "turnRadians": -1.5707963268 },
             { "kind": "straight", "lengthMeters": 4.8 }
           ]
         },
         "material": { "restitution": 0 },
-        "pose": { "positionMeters": { "x": 0.5, "y": 3.25 }, "angleRadians": -1.5707963268 }
+        "pose": { "positionMeters": { "x": 7.05, "y": 3.25 }, "angleRadians": -1.5707963268 }
       },
       {
         "id": "default-ground",
@@ -96,7 +96,7 @@
     ],
     "triggers": []
   },
-  "bindings": [{ "setting": "track", "path": "bodies.0.pose.positionMeters.x", "scale": -9.00513, "offset": 9.75513 }],
+  "bindings": [{ "setting": "track", "path": "bodies.0.pose.positionMeters.x", "scale": -2.95513, "offset": 9.75513 }],
   "framing": {
     "flight": { "kind": "fixed", "widthMeters": 15.5, "heightMeters": 3.4 },
     "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },

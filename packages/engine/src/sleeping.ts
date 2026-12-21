@@ -1,8 +1,8 @@
 // Lets resting piles sleep. A body that stays below the sleep speeds for half a second is ready; touching bodies form an
 // island, and an island sleeps only when every body in it is ready. A sleeping body keeps its pose, has no velocity, and
 // is left out of stepping, contact search and solving until something awake comes near it, or an edit, a pull or a
-// scheduled push touches the run, when it wakes along with everything it touches. Bodies on a joint or in a weld group
-// never sleep, so joints and groups always see all their bodies awake.
+// scheduled push touches the run, when it wakes along with everything it touches. Bodies joined by a rope, rod, spring or
+// pin, and the members of a weld group, belong to one island, so they sleep and wake together.
 import type { ContactObservation, Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import type { JointState, WeldCluster } from "./constraints.js";
@@ -14,6 +14,70 @@ const SLEEP_SECONDS = 0.5;
 // Measured on how far a body moved in the tick, because a resting body's velocity at the tick end carries a substep of gravity.
 const SLEEP_LINEAR_METERS_PER_SECOND = 0.06;
 const SLEEP_ANGULAR_RADIANS_PER_SECOND = 0.1;
+
+// The bodies each body is joined to or welded with, by ID.
+export type SleepLinks = ReadonlyMap<string, readonly string[]>;
+
+function jointBodyIds(state: JointState): string[] {
+  const { joint } = state;
+  if (joint.kind === "pin") {
+    return [joint.bodyId];
+  }
+  return joint.kind === "rope" && joint.pulley !== undefined ? [joint.bodyAId, joint.bodyBId, joint.pulley.bodyId] : [joint.bodyAId, joint.bodyBId];
+}
+
+export function sleepLinks(joints: readonly JointState[], weldClusters: readonly WeldCluster[]): SleepLinks {
+  const links = new Map<string, string[]>();
+  const join = (ids: readonly string[]) => {
+    for (const id of ids) {
+      links.set(id, [...(links.get(id) ?? []), ...ids.filter((other) => other !== id)]);
+    }
+  };
+  for (const state of joints) {
+    join(jointBodyIds(state));
+  }
+  for (const cluster of weldClusters) {
+    join(cluster.members.map((member) => member.bodyId));
+  }
+  return links;
+}
+
+// The joints whose bodies are awake; a joint's bodies sleep together, so a sleeping body means a sleeping joint.
+export function awakeJoints(joints: readonly JointState[], bodies: readonly MutableBodyState[]): readonly JointState[] {
+  const asleep = new Set<string>();
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.asleep) {
+      asleep.add(body.id);
+    }
+  }
+  return asleep.size === 0 ? joints : joints.filter((state) => !jointBodyIds(state).some((id) => asleep.has(id)));
+}
+
+// Weld groups whose members sleep are taken out of the list while they sleep, so stepping never meets them.
+export function takeSleepingGroups(weldClusters: WeldCluster[], bodies: readonly MutableBodyState[]): WeldCluster[] {
+  const asleep = new Set<string>();
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.asleep) {
+      asleep.add(body.id);
+    }
+  }
+  const taken = weldClusters.filter((cluster) => cluster.members.every((member) => asleep.has(member.bodyId)));
+  for (const cluster of taken) {
+    weldClusters.splice(weldClusters.indexOf(cluster), 1);
+  }
+  return taken;
+}
+
+// Put groups back into the list, in the order it had. With bodies given, only the groups that have woken go back, and
+// the ones still asleep are returned.
+export function returnGroups(weldClusters: WeldCluster[], groups: readonly WeldCluster[], order: readonly string[], bodies?: readonly MutableBodyState[]): WeldCluster[] {
+  const asleep = new Set(bodies?.flatMap((body) => (body.kind === "dynamic" && body.asleep ? [body.id] : [])));
+  const waking = bodies === undefined ? groups : groups.filter((group) => !group.members.every((member) => asleep.has(member.bodyId)));
+  weldClusters.push(...waking);
+  const place = (cluster: WeldCluster) => (order.includes(cluster.id) ? order.indexOf(cluster.id) : order.length);
+  weldClusters.sort((left, right) => place(left) - place(right));
+  return groups.filter((group) => !waking.includes(group));
+}
 
 export function wakeAll(bodies: readonly MutableBodyState[]): void {
   for (const body of bodies) {
@@ -35,7 +99,7 @@ function reachMeters(body: MutableDynamicBody): number {
 
 // Wake every sleeper an awake body could reach in this step, and then whatever touches a woken body. An awake body
 // can leave at twice the fastest awake speed (a hit passes motion on), and gravity adds a little. Returns whether any woke.
-export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSeconds: number, gravity: Vector2): boolean {
+export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSeconds: number, gravity: Vector2, links: SleepLinks): boolean {
   const sleepers: MutableDynamicBody[] = [];
   const awake: MutableDynamicBody[] = [];
   let fastest = 0;
@@ -58,14 +122,16 @@ export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSe
   let frontier = awake.map(boundsOf);
   let waiting = sleepers;
   let woke = false;
+  const wokenIds = new Set<string>();
   while (frontier.length > 0 && waiting.length > 0) {
     const next: MutableDynamicBody[] = [];
     const rest: MutableDynamicBody[] = [];
     for (const sleeper of waiting) {
       const bounds = boundsOf(sleeper);
-      if (frontier.some((other) => !boundsApart(other, bounds, extraMeters))) {
+      if (frontier.some((other) => !boundsApart(other, bounds, extraMeters)) || (links.get(sleeper.id) ?? []).some((id) => wokenIds.has(id))) {
         sleeper.asleep = false;
         sleeper.sleepSeconds = 0;
+        wokenIds.add(sleeper.id);
         next.push(sleeper);
       } else {
         rest.push(sleeper);
@@ -79,32 +145,9 @@ export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSe
   return woke;
 }
 
-// The bodies that stay awake: those on a joint or in a weld group.
-function sleepBlockers(joints: readonly JointState[], weldClusters: readonly WeldCluster[]): Set<string> {
-  const blocked = new Set<string>();
-  for (const { joint } of joints) {
-    if (joint.kind === "pin") {
-      blocked.add(joint.bodyId);
-      continue;
-    }
-    blocked.add(joint.bodyAId);
-    blocked.add(joint.bodyBId);
-    if (joint.kind === "rope" && joint.pulley !== undefined) {
-      blocked.add(joint.pulley.bodyId);
-    }
-  }
-  for (const cluster of weldClusters) {
-    for (const member of cluster.members) {
-      blocked.add(member.bodyId);
-    }
-  }
-  return blocked;
-}
-
 // After a tick (before is the world as the tick started): count each awake body's calm time and put every island whose bodies are all ready to sleep. Returns
 // the kinetic energy the sleepers lose by coming to rest, for the energy ledger.
-export function updateSleep(bodies: readonly MutableBodyState[], before: readonly MutableBodyState[], contacts: readonly ContactObservation[], joints: readonly JointState[], weldClusters: readonly WeldCluster[], durationSeconds: number): number {
-  const blocked = sleepBlockers(joints, weldClusters);
+export function updateSleep(bodies: readonly MutableBodyState[], before: readonly MutableBodyState[], contacts: readonly ContactObservation[], links: SleepLinks, weldClusters: readonly WeldCluster[], durationSeconds: number): number {
   const poseBefore = new Map(before.map((body) => [body.id, body.pose]));
   const movers: MutableDynamicBody[] = [];
   const indexOf = new Map<string, number>();
@@ -114,7 +157,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
     }
     const was = poseBefore.get(body.id);
     const calm = was !== undefined && Math.hypot(body.pose.positionMeters.x - was.positionMeters.x, body.pose.positionMeters.y - was.positionMeters.y) < SLEEP_LINEAR_METERS_PER_SECOND * durationSeconds && Math.abs(body.pose.angleRadians - was.angleRadians) < SLEEP_ANGULAR_RADIANS_PER_SECOND * durationSeconds;
-    body.sleepSeconds = calm && !blocked.has(body.id) ? body.sleepSeconds + durationSeconds : 0;
+    body.sleepSeconds = calm ? body.sleepSeconds + durationSeconds : 0;
     indexOf.set(body.id, movers.length);
     movers.push(body);
   }
@@ -142,6 +185,21 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
     }
   }
 
+  // Bodies joined by a joint or weld are one island, and count as held by it.
+  for (const [id, partners] of links) {
+    const first = indexOf.get(id);
+    if (first === undefined) {
+      continue;
+    }
+    touching[first] = true;
+    for (const partner of partners) {
+      const second = indexOf.get(partner);
+      if (second !== undefined) {
+        parent[root(first)] = root(second);
+      }
+    }
+  }
+
   // A body is ready when it has been calm long enough and rests on something.
   const islandReady = new Array<boolean>(movers.length).fill(true);
   movers.forEach((body, index) => {
@@ -159,6 +217,14 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
       body.asleep = true;
     }
   });
+  // A sleeping weld group stands still with its members.
+  for (const cluster of weldClusters) {
+    const member = indexOf.get(cluster.members[0]?.bodyId ?? "");
+    if (member !== undefined && islandReady[root(member)]) {
+      cluster.body.velocity.linearMetersPerSecond = { x: 0, y: 0 };
+      cluster.body.velocity.angularRadiansPerSecond = 0;
+    }
+  }
   return lostJoules;
 }
 

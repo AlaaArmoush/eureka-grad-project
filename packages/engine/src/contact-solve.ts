@@ -6,7 +6,7 @@ import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
 import { boundsApart, boundsOf, boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
-import { createSolverContact, kineticEnergy, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
+import { createSolverContact, kineticEnergy, normalSpeedWith, HIT_POSITION_ITERATIONS, HIT_VELOCITY_ITERATIONS, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
@@ -255,13 +255,15 @@ export function solveAndRecordContacts(
       solveJointVelocities(jointRows);
       bouncing.forEach(refreshBounceTarget);
     }
-    const losses = solveContactVelocities(bouncing, (contact) => hits.has(contact), () => solveJointVelocities(jointRows));
+    // A hit with no joint gets the shorter solve.
+    const short = hits.size > 0 && jointRows.length === 0;
+    const losses = solveContactVelocities(bouncing, (contact) => hits.has(contact), () => solveJointVelocities(jointRows), short ? HIT_VELOCITY_ITERATIONS : undefined);
     hit?.finish();
     recordTensions(joints, context.internalTimeStepSeconds);
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing, () => solveJointPositions(joints, context.jointBodies));
+    solveContactPositions(bouncing, () => solveJointPositions(joints, context.jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
   }
   afterSolve?.();
 
