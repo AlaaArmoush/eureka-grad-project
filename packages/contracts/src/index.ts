@@ -432,7 +432,7 @@ export interface Command {
   readonly payload: CommandPayload;
 }
 
-// DRAFT (T05-F, awaiting approval): restart and replay records for T05-E Task 3.
+// The restart and replay records.
 export type RestartValue = number | string | boolean | null | readonly RestartValue[] | { readonly [key: string]: RestartValue };
 
 // A command accepted but not yet applied, with the sequence the engine gave it at acceptance.

@@ -2,14 +2,15 @@
 // running totals. Each tick it copies the world, applies the commands due now (commands.ts), lets stepping.ts
 // simulate the copy, builds the snapshot (snapshot.ts), and swaps the copy in only if every step succeeded, so a
 // failure never leaves a half-updated world. It also handles reset, scene restarts and disposal.
-import type { CollisionEnergyLosses, Command, NumericalProfile, SceneDefinition, Snapshot, SnapshotEvent, ContactObservation, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, Command, NumericalProfile, RestartState, SceneDefinition, Snapshot, SnapshotEvent, ContactObservation, WeldObservation } from "@eureka/contracts";
 import { describeBody } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult, type EngineStatus } from "./diagnostics.js";
 import { simulateTick } from "./stepping.js";
 import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
-import { makeSnapshot } from "./snapshot.js";
+import { ENGINE_BUILD, makeSnapshot } from "./snapshot.js";
+import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
 
@@ -32,6 +33,12 @@ export interface Engine {
   dispose(): EngineStatus;
 }
 
+// What the timeline needs on top of the run: save the whole run state and put it back.
+export interface RestartableEngine extends Engine {
+  exportRestartState(): EngineResult<RestartState>;
+  restoreRestartState(state: RestartState): EngineStatus;
+}
+
 interface QueuedCommand {
   readonly command: Command;
   readonly sequence: number;
@@ -46,6 +53,19 @@ const NO_LOSSES: CollisionEnergyLosses = {
   weldLossJoules: 0,
 };
 
+// 100 × the force scale, the cap a force interaction gets when it names none.
+function defaultMaximumForce(scene: SceneDefinition): number {
+  const scales = scene.numericalProfile.scales;
+  let force = (100 * scales.massKilograms * scales.lengthMeters) / scales.timeSeconds ** 2;
+
+  // Recover a representable default when only an intermediate product overflowed.
+  if (!Number.isFinite(force) || force <= 0) {
+    force = Math.exp(Math.log(100) + Math.log(scales.massKilograms) + Math.log(scales.lengthMeters) - 2 * Math.log(scales.timeSeconds));
+  }
+
+  return force;
+}
+
 function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
   return (
     left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
@@ -59,10 +79,10 @@ function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
 }
 
 // Keep each run's state private, with public operations as sibling methods.
-class EngineInstance implements Engine {
+class EngineInstance implements RestartableEngine {
   // The committed start: Reset rebuilds the world from it.
   #scene: SceneDefinition;
-  readonly #defaultMaximumForceNewtons: number;
+  #defaultMaximumForceNewtons: number;
   #world: WorldState;
   #userInteractionWorkJoules = 0;
   #sinusoidalForceWorkJoules = 0; // work by scheduled pushes since start or Reset
@@ -80,22 +100,7 @@ class EngineInstance implements Engine {
 
   constructor(scene: SceneDefinition) {
     this.#scene = structuredClone(scene);
-    const scales = scene.numericalProfile.scales;
-    let defaultMaximumForce =
-      (100 * scales.massKilograms * scales.lengthMeters) /
-      scales.timeSeconds ** 2;
-
-    // Recover a representable default when only an intermediate product overflowed.
-    if (!Number.isFinite(defaultMaximumForce) || defaultMaximumForce <= 0) {
-      defaultMaximumForce = Math.exp(
-        Math.log(100) +
-          Math.log(scales.massKilograms) +
-          Math.log(scales.lengthMeters) -
-          2 * Math.log(scales.timeSeconds),
-      );
-    }
-
-    this.#defaultMaximumForceNewtons = defaultMaximumForce;
+    this.#defaultMaximumForceNewtons = defaultMaximumForce(scene);
     this.#world = createWorld(this.#scene);
     this.#energyTotals = startingTotals(this.#world, this.#finestSubstepSeconds);
 
@@ -107,6 +112,8 @@ class EngineInstance implements Engine {
     this.copyScene = this.copyScene.bind(this);
     this.setInitialScene = this.setInitialScene.bind(this);
     this.reset = this.reset.bind(this);
+    this.exportRestartState = this.exportRestartState.bind(this);
+    this.restoreRestartState = this.restoreRestartState.bind(this);
     this.dispose = this.dispose.bind(this);
   }
 
@@ -417,6 +424,119 @@ class EngineInstance implements Engine {
     return { ok: true };
   }
 
+  // Write everything the next tick reads as plain JSON, without changing the run.
+  exportRestartState(): EngineResult<RestartState> {
+    const disposedFailure = this.#rejectIfDisposed();
+
+    if (disposedFailure !== undefined) {
+      return disposedFailure;
+    }
+
+    return {
+      ok: true,
+      value: {
+        checkpointVersion: 1,
+        engineBuild: ENGINE_BUILD,
+        tick: this.#tick,
+        startScene: structuredClone(this.#scene),
+        nextSequence: this.#nextSequence,
+        usedCommandIds: [...this.#acceptedCommandIds].sort(),
+        pendingCommands: this.#pendingCommands.map((queued) => ({ sequence: queued.sequence, command: structuredClone(queued.command) })),
+        world: exportRunState({
+          world: this.#world,
+          userInteractionWorkJoules: this.#userInteractionWorkJoules,
+          sinusoidalForceWorkJoules: this.#sinusoidalForceWorkJoules,
+          collisionEnergyLosses: this.#collisionEnergyLosses,
+          energyTotals: this.#energyTotals,
+          events: this.#currentEvents,
+          contacts: this.#currentContacts,
+          welds: this.#currentWelds,
+        }),
+      },
+    };
+  }
+
+  // Replace the whole run with a state this build wrote, even into an engine made from another scene.
+  // Everything is checked and rebuilt first, so a refusal leaves the run as it was.
+  restoreRestartState(state: RestartState): EngineStatus {
+    const disposedFailure = this.#rejectIfDisposed();
+
+    if (disposedFailure !== undefined) {
+      return disposedFailure;
+    }
+
+    if (state.checkpointVersion !== 1) {
+      return failure("UNSUPPORTED_RESTART_STATE", "checkpointVersion", "Only restart state version 1 can be restored.");
+    }
+
+    if (state.engineBuild !== ENGINE_BUILD) {
+      return failure("UNSUPPORTED_RESTART_STATE", "engineBuild", `This engine is build ${ENGINE_BUILD}; the state is from build ${String(state.engineBuild)}.`);
+    }
+
+    for (const [path, value] of [["tick", state.tick], ["nextSequence", state.nextSequence]] as const) {
+      if (!Number.isFinite(value)) {
+        return failure("NONFINITE_NUMBER", path, `${path} must be finite.`);
+      }
+      if (!Number.isSafeInteger(value) || value < 0) {
+        return failure("INVALID_INTEGER", path, `${path} must be a nonnegative safe integer.`);
+      }
+    }
+
+    const nonfinitePath = firstNonfinitePath(state.world, "world");
+
+    if (nonfinitePath !== undefined) {
+      return failure("NONFINITE_NUMBER", nonfinitePath, "The restart state holds a number that is not finite.");
+    }
+
+    const scene = structuredClone(state.startScene);
+    const validation = validateScene(scene);
+
+    if (!validation.ok) {
+      return validation;
+    }
+
+    const run = parseRunState(state.world);
+
+    if (!run.ok) {
+      return run;
+    }
+
+    const defaultForce = defaultMaximumForce(scene);
+    const pending: QueuedCommand[] = [];
+
+    for (const [index, queued] of state.pendingCommands.entries()) {
+      const command = structuredClone(queued.command);
+      const commandPath = `pendingCommands[${index}].command`;
+      const commandFailure =
+        validateCommand(command) ??
+        (command.targetTick < state.tick ? failure("PAST_TARGET_TICK", "targetTick", "Command target tick is earlier than the restored tick.") : undefined) ??
+        findReferenceFailure(command.payload, run.value.world, defaultForceUsable(defaultForce));
+
+      if (commandFailure !== undefined) {
+        return { ok: false, diagnostics: commandFailure.diagnostics.map((diagnostic) => ({ ...diagnostic, path: `${commandPath}.${diagnostic.path}` })) };
+      }
+
+      pending.push({ command, sequence: queued.sequence });
+    }
+
+    this.#scene = scene;
+    this.#defaultMaximumForceNewtons = defaultForce;
+    this.#world = run.value.world;
+    this.#userInteractionWorkJoules = run.value.userInteractionWorkJoules;
+    this.#sinusoidalForceWorkJoules = run.value.sinusoidalForceWorkJoules;
+    this.#collisionEnergyLosses = run.value.collisionEnergyLosses;
+    this.#energyTotals = run.value.energyTotals;
+    this.#currentEvents = run.value.events;
+    this.#currentContacts = run.value.contacts;
+    this.#currentWelds = run.value.welds;
+    this.#tick = state.tick;
+    this.#nextSequence = state.nextSequence;
+    this.#pendingCommands = pending;
+    this.#acceptedCommandIds = new Set(state.usedCommandIds);
+    this.#borrowedSnapshot = undefined;
+    return { ok: true };
+  }
+
   // Release the run once and reject later operations through the public result type.
   dispose(): EngineStatus {
     if (this.#disposed) {
@@ -501,7 +621,7 @@ class EngineInstance implements Engine {
 }
 
 // Validate before construction so callers receive the existing typed creation result.
-export function createEngine(scene: SceneDefinition): EngineResult<Engine> {
+export function createEngine(scene: SceneDefinition): EngineResult<RestartableEngine> {
   const validation = validateScene(scene);
 
   if (!validation.ok) {
