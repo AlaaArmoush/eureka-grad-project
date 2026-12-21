@@ -42,6 +42,8 @@ interface DynamicBodyProperties {
   readonly kind: "dynamic";
   readonly massKilograms: number;
   readonly material: Material;
+  // Display only, "#rrggbb"; the engine never reads it. Missing means the lab's own colour for the object.
+  readonly color?: string;
   readonly pose: Pose;
   readonly velocity: Velocity;
   // Inertia about the centre; omission selects the uniform model for the shape
@@ -64,6 +66,8 @@ export interface StaticBody {
   readonly kind: "static";
   readonly shape: BoxShape;
   readonly material: Material;
+  // Display only, "#rrggbb"; the engine never reads it. Missing means the lab's own colour for the object.
+  readonly color?: string;
   readonly pose: Pose;
 }
 

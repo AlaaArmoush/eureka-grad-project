@@ -1,4 +1,4 @@
-import type { Body, TargetTrigger } from "@eureka/contracts";
+import type { Body, StaticBody, TargetTrigger } from "@eureka/contracts";
 import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
 import type { BallShape } from "./authoring.js";
 import { cssColor } from "./object-style.js";
@@ -182,6 +182,38 @@ export const BALL_PIGMENTS: readonly BallPigment[] = [
   { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a, emoji: "🟡" },
 ];
 
+const COLOR_TEXT = /^#[0-9a-f]{6}$/i;
+
+function mixColors(from: number, to: number, amount: number): number {
+  const channel = (shift: number) => Math.round((from >> shift & 255) * (1 - amount) + (to >> shift & 255) * amount) << shift;
+  return channel(16) | channel(8) | channel(0);
+}
+
+function lightness(color: number): number {
+  return ((color >> 16 & 255) * .2126 + (color >> 8 & 255) * .7152 + (color & 255) * .0722) / 255;
+}
+
+// The nearest coloured circle by hue.
+function colorEmoji(color: number): string {
+  const [red = 0, green = 0, blue = 0] = [color >> 16 & 255, color >> 8 & 255, color & 255].map((value) => value / 255);
+  const high = Math.max(red, green, blue);
+  const spread = high - Math.min(red, green, blue);
+  if (spread < .12) return high < .45 ? "⚫" : "⚪";
+  const hue = (high === red ? (green - blue) / spread + (green < blue ? 6 : 0) : high === green ? (blue - red) / spread + 2 : (red - green) / spread + 4) * 60;
+  return hue < 15 || hue >= 330 ? "🔴" : hue < 45 ? "🟠" : hue < 70 ? "🟡" : hue < 170 ? "🟢" : hue < 260 ? "🔵" : "🟣";
+}
+
+// A chosen colour gives the same shade, highlight and pencil edge as the built-in pigments; the edge stays dark enough to read on paper.
+export function colorPigment(text: string): BallPigment {
+  const fill = parseInt(text.slice(1), 16);
+  return { fill, shade: mixColors(fill, 0x1a0f10, .45), light: mixColors(fill, 0xffffff, .6), edge: mixColors(fill, 0, Math.max(.26, 1 - .45 / Math.max(lightness(fill), .01))), emoji: colorEmoji(fill) };
+}
+
+// The pigment a body is drawn in: its own colour, or the one its place among the scene's balls gives it.
+export function bodyPigment(entity: Body, ballIndex: number): BallPigment {
+  return entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : ballPigment(ballIndex);
+}
+
 // The nth ball in a scene gets the nth pigment, repeating after the last.
 export function ballPigment(index: number): BallPigment {
   return BALL_PIGMENTS[Math.max(0, index) % BALL_PIGMENTS.length] ?? ORANGE_PIGMENT;
@@ -191,8 +223,13 @@ export function ballPigment(index: number): BallPigment {
 // An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
 // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
 export function swatchColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  return entity.kind !== "target" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? entity.color : originalColor(entity, bodies, ballColours);
+}
+
+// The colour an object has until one is chosen for it.
+export function originalColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
   const ballIndex = ballColours.get(entity.id) ?? bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id);
-  const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : objectColor(entity, 0);
+  const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : staticColor(entity);
   return `#${color.toString(16).padStart(6, "0")}`;
 }
 
@@ -202,9 +239,17 @@ export function objectColor(entity: Body | TargetTrigger, ballIndex: number): nu
   }
 
   if (entity.kind === "dynamic") {
-    return ballPigment(ballIndex).edge;
+    return bodyPigment(entity, ballIndex).edge;
   }
 
+  if (entity.color !== undefined && COLOR_TEXT.test(entity.color)) {
+    return colorPigment(entity.color).edge;
+  }
+
+  return staticColor(entity);
+}
+
+function staticColor(entity: StaticBody): number {
   const id = entity.id.toLowerCase();
   return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : sceneColors.platform;
 }
@@ -281,20 +326,21 @@ function paintPulley(g: Graphics, spin: Graphics | undefined, radius: number): v
   pencilEllipse(g, 0, 0, radius, radius, sceneColors.ink, 1.3);
 }
 
-function paintGround(g: Graphics, width: number, height: number, visible?: PaintBounds): void {
-  g.rect(-width / 2, -height / 2, width, height).fill({ color: 0x66bd7d, alpha: .95 });
-  g.rect(-width / 2, -height / 2, width, Math.min(height * .6, 24)).fill(wash(0xc4ed86, .75, "down"));
-  hatchRect(g, width, height, sceneColors.ground, 10, visible);
-  g.rect(-width / 2, -height / 2, width, height).stroke({ color: sceneColors.ground, width: 1, alpha: .9 });
-  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: sceneColors.ground, width: 1.6, alpha: 1 });
+function paintGround(g: Graphics, width: number, height: number, visible?: PaintBounds, custom?: BallPigment): void {
+  const edge = custom?.edge ?? sceneColors.ground;
+  g.rect(-width / 2, -height / 2, width, height).fill({ color: custom?.fill ?? 0x66bd7d, alpha: .95 });
+  g.rect(-width / 2, -height / 2, width, Math.min(height * .6, 24)).fill(wash(custom?.light ?? 0xc4ed86, .75, "down"));
+  hatchRect(g, width, height, edge, 10, visible);
+  g.rect(-width / 2, -height / 2, width, height).stroke({ color: edge, width: 1, alpha: .9 });
+  g.moveTo(-width / 2, -height / 2).lineTo(width / 2, -height / 2).stroke({ color: edge, width: 1.6, alpha: 1 });
 }
 
-function paintSurface(g: Graphics, width: number, height: number, ramp: boolean, visible?: PaintBounds): void {
-  const edge = ramp ? sceneColors.ramp : sceneColors.platform;
-  const pigment = ramp ? 0xf5b82f : 0x32b6c7;
+function paintSurface(g: Graphics, width: number, height: number, ramp: boolean, visible?: PaintBounds, custom?: BallPigment): void {
+  const edge = custom?.edge ?? (ramp ? sceneColors.ramp : sceneColors.platform);
+  const pigment = custom?.fill ?? (ramp ? 0xf5b82f : 0x32b6c7);
   g.rect(-width / 2, -height / 2, width, height).fill({ color: pigment, alpha: .92 });
   if (width > 2 && height > 2) {
-    g.rect(-width / 2, -height / 2, width, Math.min(height * .7, 24)).fill(wash(ramp ? 0xffe77f : 0xa2f1e3, .8, "down"));
+    g.rect(-width / 2, -height / 2, width, Math.min(height * .7, 24)).fill(wash(custom?.light ?? (ramp ? 0xffe77f : 0xa2f1e3), .8, "down"));
   }
   hatchRect(g, width, height, edge, 8, visible);
   g.rect(-width / 2, -height / 2, width, height).stroke({ color: edge, width: 1.1, alpha: .85 });
@@ -324,6 +370,9 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, pixelsPer
   const width = shape.widthMeters * pixelsPerMeter;
   const height = shape.heightMeters * pixelsPerMeter;
   if (entity.kind === "dynamic") paintMovingBox(g, width, height, pigment, visible);
-  else if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible);
-  else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible);
+  else {
+    const custom = entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined;
+    if (entity.id.toLowerCase().includes("ground")) paintGround(g, width, height, visible, custom);
+    else paintSurface(g, width, height, entity.id.toLowerCase().includes("ramp"), visible, custom);
+  }
 }

@@ -209,6 +209,23 @@ function createRamp(
     },
   };
 }
+// The body with its display colour set, or back to the lab's own colour when color is undefined.
+export function setBodyColorInScene(scene: SceneDefinition, bodyId: string, color: string | undefined): SceneDraftChange {
+  const painted = (body: Body): Body => {
+    const copy: Body & { color?: string } = { ...body };
+
+    if (color === undefined) {
+      delete copy.color;
+    } else {
+      copy.color = color;
+    }
+
+    return copy;
+  };
+
+  return { scene: { ...scene, revision: scene.revision + 1, bodies: scene.bodies.map((body) => (body.id === bodyId ? painted(body) : body)) }, entityId: bodyId };
+}
+
 export function updateStaticBodyInScene(
   scene: SceneDefinition,
   bodyId: string,
