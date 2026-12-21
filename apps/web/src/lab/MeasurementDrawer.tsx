@@ -109,8 +109,9 @@ export function MeasurementDrawer({ snapshot, bodies = NO_BODIES, joints = NO_JO
   // The run's energy history is kept here, so it fills even while another tab is open.
   const [energyRecorder] = useState(createEnergyRecorder);
   const ballColours = useStore(labStore, (state) => state.ballColours);
+  const runTicks = useStore(labStore, (state) => state.timeline.lastTick);
   const energyNow = readEnergy(snapshot, bodies, joints, gravity);
-  energyRecorder.observe(snapshot.tick, energyNow);
+  energyRecorder.observe(snapshot.tick, energyNow, runTicks);
   const energyBody = bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
 
   const events = selectionEvents(runEvents, selectedEntityId);
