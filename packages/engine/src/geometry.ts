@@ -2,7 +2,8 @@
 // Stepping uses it to find the exact moment within a substep that a ball first reaches a wall, another ball
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
-import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, Pose } from "@eureka/contracts";
+import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, Pose, TrackShape } from "@eureka/contracts";
+import { arcPointsFacing, nearestOnTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
 
@@ -25,6 +26,11 @@ export interface SurfaceContactGeometry {
 export interface BoxState {
   readonly pose: Pose;
   readonly shape: BoxShape;
+}
+// Any fixed surface a ball can touch.
+export interface SurfaceState {
+  readonly pose: Pose;
+  readonly shape: BoxShape | TrackShape;
 }
 export interface InitialSurfaceOverlap {
   readonly bodyIndex: number;
@@ -66,11 +72,16 @@ export function circleCircleContactGeometry(
     normal: { x: normalX, y: normalY },
   };
 }
-// Find the gap, closest contact point, and direction pointing from any box (static or moving) toward the circle.
+// Find the gap, closest contact point, and direction pointing from any box (static or moving) or track toward the circle.
 export function surfaceContactGeometry(
   circle: MovingCircleState,
-  surface: BoxState,
+  surface: SurfaceState,
 ): SurfaceContactGeometry {
+  const shape = surface.shape;
+  if (shape.kind === "track") {
+    return trackContactGeometry(circle, { pose: surface.pose, shape });
+  }
+
   const cosine = Math.cos(surface.pose.angleRadians);
   const sine = Math.sin(surface.pose.angleRadians);
   const offsetX = circle.positionMeters.x - surface.pose.positionMeters.x;
@@ -78,8 +89,8 @@ export function surfaceContactGeometry(
 
   const localX = cosine * offsetX + sine * offsetY;
   const localY = -sine * offsetX + cosine * offsetY;
-  const halfWidth = surface.shape.widthMeters / 2;
-  const halfHeight = surface.shape.heightMeters / 2;
+  const halfWidth = shape.widthMeters / 2;
+  const halfHeight = shape.heightMeters / 2;
 
   let pointLocalX = Math.max(-halfWidth, Math.min(halfWidth, localX));
   let pointLocalY = Math.max(-halfHeight, Math.min(halfHeight, localY));
@@ -136,6 +147,77 @@ export function surfaceContactGeometry(
   };
 }
 
+// Which way a track pushes: +1 on the side it is travelled on (its left), -1 on the other. A track is a line, so a body
+// that touches it from the far side is pushed that way instead.
+function trackSide(track: TrackState, positionMeters: Vector2): 1 | -1 {
+  return nearestOnTrack(track, positionMeters).offsetMeters < 0 ? -1 : 1;
+}
+
+// The gap, nearest point and direction toward the circle for a track. The circle's own side of the line is the side it
+// is pushed to, unless `side` fixes one (a box corner uses its centre's side, so a corner dipping across the line is
+// pushed back, not through). Past the track's start or end the nearest point is the end itself, as for any rounded tip.
+function trackContactGeometry(circle: MovingCircleState, track: TrackState, side?: 1 | -1): SurfaceContactGeometry {
+  const near = nearestOnTrack(track, circle.positionMeters);
+  const pushSide = side ?? (near.offsetMeters < 0 ? -1 : 1);
+
+  if (near.pastEnd) {
+    const normal = near.distanceMeters > 0
+      ? { x: (circle.positionMeters.x - near.pointMeters.x) / near.distanceMeters, y: (circle.positionMeters.y - near.pointMeters.y) / near.distanceMeters }
+      : { x: pushSide * near.leftNormal.x, y: pushSide * near.leftNormal.y };
+    return { clearanceMeters: near.distanceMeters - circle.radiusMeters, pointMeters: near.pointMeters, normal };
+  }
+
+  return {
+    clearanceMeters: pushSide * near.offsetMeters - circle.radiusMeters,
+    pointMeters: near.pointMeters,
+    normal: { x: pushSide * near.leftNormal.x, y: pushSide * near.leftNormal.y },
+  };
+}
+
+// One corner of a box that touches a track line or is across it; the normal points from the track to the box.
+export interface BoxTrackContact {
+  readonly pointMeters: Vector2;
+  readonly feature: string;
+  readonly clearanceMeters: number;
+  readonly normal: Vector2;
+}
+
+// Where a box touches a track line, on the side the box centre is on: each corner within the contact margin (a ball of
+// radius 0), and where a face lies on an arc, the arc point facing it. On a hill that point is mid-face while the
+// corners lift away, so corners alone would let the box sink through.
+export function boxTrackContacts(box: BoxState, track: TrackState): BoxTrackContact[] {
+  const side = trackSide(track, box.pose.positionMeters);
+  const contacts: BoxTrackContact[] = [];
+  for (const [cornerIndex, corner] of boxCorners(box).entries()) {
+    const geometry = trackContactGeometry({ id: "", radiusMeters: 0, positionMeters: corner }, track, side);
+    if (geometry.clearanceMeters <= CONTACT_MARGIN_METERS) {
+      contacts.push({ pointMeters: corner, feature: `track${cornerIndex}`, clearanceMeters: geometry.clearanceMeters, normal: geometry.normal });
+    }
+  }
+
+  const halves = [box.shape.widthMeters / 2, box.shape.heightMeters / 2];
+  for (const [axisIndex, axis] of boxAxes(box).entries()) {
+    const across = boxAxes(box)[1 - axisIndex]!;
+    for (const faceSign of [1, -1]) {
+      // The face's outward normal points at the track; the contact normal runs the other way.
+      const outward = { x: faceSign * axis.x, y: faceSign * axis.y };
+      const toBox = { x: -outward.x, y: -outward.y };
+      for (const point of arcPointsFacing(track, { x: side * toBox.x, y: side * toBox.y })) {
+        const fromFace = {
+          x: point.x - box.pose.positionMeters.x,
+          y: point.y - box.pose.positionMeters.y,
+        };
+        const depth = fromFace.x * outward.x + fromFace.y * outward.y - halves[axisIndex]!;
+        const along = fromFace.x * across.x + fromFace.y * across.y;
+        if (Math.abs(along) <= halves[1 - axisIndex]! && depth <= CONTACT_MARGIN_METERS && depth > -2 * halves[axisIndex]!) {
+          contacts.push({ pointMeters: point, feature: `face${axisIndex}${faceSign > 0 ? "p" : "n"}`, clearanceMeters: depth, normal: toBox });
+        }
+      }
+    }
+  }
+  return contacts;
+}
+
 // Find the first moving ball or box whose starting position overlaps a static body; with changedIds, only pairs involving a changed body.
 export function findInitialSurfaceOverlap(
   bodies: readonly Body[],
@@ -172,11 +254,14 @@ export function findInitialSurfaceOverlap(
         overlapping =
           surfaceContactGeometry(circle, surface).clearanceMeters <
           -CONTACT_TOLERANCE_METERS;
+      } else if (surface.shape.kind === "track") {
+        // A corner across the line means the track runs through the box.
+        overlapping = boxTrackContacts({ pose: body.pose, shape: body.shape }, { pose: surface.pose, shape: surface.shape }).some((contact) => contact.clearanceMeters < -CONTACT_TOLERANCE_METERS);
       } else {
         // Just touching is fine; only a real overlap is rejected.
         const overlap = findBoxBoxOverlap(
           { pose: body.pose, shape: body.shape },
-          surface,
+          { pose: surface.pose, shape: surface.shape },
         );
         overlapping =
           overlap !== undefined &&
@@ -340,7 +425,7 @@ export function findTargetEntryCandidate(
 // Find the first contact with a finite rotated static body.
 export function findStaticContactCandidate(
   circle: MovingCircleState,
-  surface: StaticBody,
+  surface: SurfaceState & { readonly id: string },
   durationSeconds: number,
   positionAtTime: (timeSeconds: number) => Vector2,
   maximumSpeedMetersPerSecond: number,
@@ -512,6 +597,13 @@ export function findBoxBoxOverlap(
   return { normal: pointingAxis(bestAxisIndex), depthMeters: overlaps[bestAxisIndex]!, referenceIsA: bestAxisIndex < 2 };
 }
 
+// How far apart two boxes surely are: the widest gap on any of their four edge directions (negative when overlapping).
+export function boxGapMeters(a: BoxState, b: BoxState): number {
+  const cornersA = boxCorners(a);
+  const cornersB = boxCorners(b);
+  return Math.max(...[...boxAxes(a), ...boxAxes(b)].map((axis) => -intervalOverlap(projectBox(cornersA, axis), projectBox(cornersB, axis))));
+}
+
 // Where two boxes touch: one point (corner on a face) or two (flat side on flat side).
 export interface BoxBoxContact {
   readonly normal: Vector2; // A to B, from findBoxBoxOverlap
@@ -599,11 +691,11 @@ export function findCircleContactCandidate(
   maximumSpeedB: number,
 ): CircleContactCandidate | undefined {
   // The gap between the two balls at any time t in the substep.
-  const clearanceAtTime = (timeSeconds: number) =>
-    circleCircleContactGeometry(
-      { ...a, positionMeters: positionAtTimeA(timeSeconds) },
-      { ...b, positionMeters: positionAtTimeB(timeSeconds) },
-    ).clearanceMeters;
+  const clearanceAtTime = (timeSeconds: number) => {
+    const positionA = positionAtTimeA(timeSeconds);
+    const positionB = positionAtTimeB(timeSeconds);
+    return Math.hypot(positionB.x - positionA.x, positionB.y - positionA.y) - a.radiusMeters - b.radiusMeters;
+  };
 
   // Worst case they fly straight at each other, so the gap can shrink at both speeds together.
   const timeOffsetSeconds = findFirstTouchTime(

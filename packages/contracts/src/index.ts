@@ -59,13 +59,44 @@ export interface DynamicBoxBody extends DynamicBodyProperties {
 }
 // A dynamic body may use either supported collision shape
 export type DynamicBody = DynamicCircleBody | DynamicBoxBody;
-export interface StaticBody {
+// A straight piece runs along the heading; length must be positive.
+export interface TrackStraightPiece {
+  readonly kind: "straight";
+  readonly lengthMeters: number;
+}
+
+// An arc piece turns the heading by turnRadians (counterclockwise positive, nonzero) on a circle of radiusMeters (positive).
+export interface TrackArcPiece {
+  readonly kind: "arc";
+  readonly radiusMeters: number;
+  readonly turnRadians: number;
+}
+
+export type TrackPiece = TrackStraightPiece | TrackArcPiece;
+
+// One surface line, not a solid. It starts at the body's position heading along the body's angle; each piece starts where
+// the one before ends, with the same heading, so joins are smooth. A body rides on the left of the travel direction; the right is solid.
+export interface TrackShape {
+  readonly kind: "track";
+  readonly pieces: readonly TrackPiece[];
+}
+
+interface StaticBodyProperties {
   readonly id: string;
   readonly kind: "static";
-  readonly shape: BoxShape;
   readonly material: Material;
   readonly pose: Pose;
 }
+
+export interface StaticBoxBody extends StaticBodyProperties {
+  readonly shape: BoxShape;
+}
+
+export interface StaticTrackBody extends StaticBodyProperties {
+  readonly shape: TrackShape;
+}
+
+export type StaticBody = StaticBoxBody | StaticTrackBody;
 
 export type Body = DynamicBody | StaticBody;
 
@@ -333,7 +364,7 @@ export interface EditBodyCommand {
     readonly material?: Material;
     readonly pose?: Pose;
     readonly velocity?: Velocity;
-    readonly shape?: CircleShape | BoxShape;
+    readonly shape?: CircleShape | BoxShape | TrackShape;
   };
 }
 
@@ -399,6 +430,50 @@ export interface Command {
   readonly id: string;
   readonly targetTick: number;
   readonly payload: CommandPayload;
+}
+
+// The restart and replay records.
+export type RestartValue = number | string | boolean | null | readonly RestartValue[] | { readonly [key: string]: RestartValue };
+
+// A command accepted but not yet applied, with the sequence the engine gave it at acceptance.
+export interface PendingCommand {
+  readonly sequence: number;
+  readonly command: Command;
+}
+
+// Everything the next tick reads, as plain JSON: the checkpoint round-trips through JSON text and restores an identical run.
+// The engine build must match exactly; a different build restarts from a Replay instead.
+export interface RestartState {
+  readonly checkpointVersion: 1;
+  readonly engineBuild: string;
+  readonly tick: number;
+  // What Reset returns to.
+  readonly startScene: SceneDefinition;
+  readonly nextSequence: number;
+  // Every command ID accepted since the start, sorted.
+  readonly usedCommandIds: readonly string[];
+  // Ordered by target tick, then sequence.
+  readonly pendingCommands: readonly PendingCommand[];
+  // Engine-owned hidden state: bodies with flight records, targets and memberships, environment, pulls, saved contact
+  // pushes, weld groups, scheduled-force and joint run state, all totals and the starting energy, and the current
+  // events, contacts and welds. Maps and sets are lists in a fixed order; every number is finite.
+  readonly world: { readonly [key: string]: RestartValue };
+}
+
+// A command as it was accepted: enqueued while the run stood at acceptedAtTick, for its own target tick.
+export interface ReplayCommand {
+  readonly acceptedAtTick: number;
+  readonly command: Command;
+}
+
+// One run from tick 0 (no Reset inside): creating the engine from startScene, enqueuing each command at its
+// acceptedAtTick in order and advancing to lastTick gives the same run.
+export interface Replay {
+  readonly replayVersion: 1;
+  readonly engineBuild: string;
+  readonly startScene: SceneDefinition;
+  readonly commands: readonly ReplayCommand[];
+  readonly lastTick: number;
 }
 
 

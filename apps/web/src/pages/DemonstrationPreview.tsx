@@ -54,12 +54,12 @@ function labelAnchor(x: number, width: number): { readonly x: number; readonly t
 
 // The distance from a body's centre to its top, for placing a label above it.
 function halfHeight(body: Body | undefined): number {
-  return body === undefined ? 0 : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.heightMeters / 2;
+  return body === undefined ? 0 : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.heightMeters / 2 : 0;
 }
 
 // Half the smaller side of a body in picture pixels: how much room it has for a label.
 function drawnSize(body: Body, scale: number): number {
-  return (body.shape.kind === "circle" ? body.shape.radiusMeters : Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2) * scale;
+  return (body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2 : 0) * scale;
 }
 
 const speedText = (speed: number): string => speed < 0.005 ? "at rest" : `${speed.toFixed(2)} m/s`;
@@ -118,7 +118,7 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
         {body.shape.kind === "circle"
           ? <circle className={className} r={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} />
-          : <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />}
+          : body.shape.kind === "box" ? <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} /> : null}
       </g>
       {showMass && body.kind === "dynamic" && (
         <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>

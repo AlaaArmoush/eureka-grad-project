@@ -78,7 +78,7 @@ function hangSideBySide(sceneA: SceneDefinition, sceneB: SceneDefinition): Scene
   const reach = (scene: SceneDefinition): number[] => {
     const trails = new Map((runPreview(scene) ?? []).map((ball) => [ball.id, ball.trail]));
     return scene.bodies.filter((body) => heldIds(scene).has(body.id)).flatMap((body) => {
-      const half = body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.widthMeters / 2;
+      const half = body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.widthMeters / 2 : 0;
       return [body.pose.positionMeters, ...(trails.get(body.id) ?? [])].flatMap(({ x }) => [x - half, x + half]);
     });
   };

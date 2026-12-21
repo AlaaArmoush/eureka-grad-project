@@ -69,7 +69,16 @@ export const SCENE = record({
     static: record({
       id: TEXT,
       kind: exactly("static"),
-      shape: record({ kind: exactly("box"), widthMeters: NUMBER, heightMeters: NUMBER }),
+      shape: variants("kind", {
+        box: record({ kind: exactly("box"), widthMeters: NUMBER, heightMeters: NUMBER }),
+        track: record({
+          kind: exactly("track"),
+          pieces: listOf(variants("kind", {
+            straight: record({ kind: exactly("straight"), lengthMeters: NUMBER }),
+            arc: record({ kind: exactly("arc"), radiusMeters: NUMBER, turnRadians: NUMBER }),
+          })),
+        }),
+      }),
       material: MATERIAL,
       pose: POSE,
     }),

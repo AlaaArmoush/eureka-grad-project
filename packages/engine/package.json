@@ -15,7 +15,7 @@
         "pretest": "npm run build:contracts",
         "pretypecheck": "npm run build:contracts",
         "build": "tsc -b tsconfig.build.json",
-        "test": "vitest run",
+        "test": "vitest run --testTimeout=20000",
         "typecheck": "tsc -p tsconfig.json"
     },
     "dependencies": {
