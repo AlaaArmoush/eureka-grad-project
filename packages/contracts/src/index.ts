@@ -432,6 +432,50 @@ export interface Command {
   readonly payload: CommandPayload;
 }
 
+// DRAFT (T05-F, awaiting approval): restart and replay records for T05-E Task 3.
+export type RestartValue = number | string | boolean | null | readonly RestartValue[] | { readonly [key: string]: RestartValue };
+
+// A command accepted but not yet applied, with the sequence the engine gave it at acceptance.
+export interface PendingCommand {
+  readonly sequence: number;
+  readonly command: Command;
+}
+
+// Everything the next tick reads, as plain JSON: the checkpoint round-trips through JSON text and restores an identical run.
+// The engine build must match exactly; a different build restarts from a Replay instead.
+export interface RestartState {
+  readonly checkpointVersion: 1;
+  readonly engineBuild: string;
+  readonly tick: number;
+  // What Reset returns to.
+  readonly startScene: SceneDefinition;
+  readonly nextSequence: number;
+  // Every command ID accepted since the start, sorted.
+  readonly usedCommandIds: readonly string[];
+  // Ordered by target tick, then sequence.
+  readonly pendingCommands: readonly PendingCommand[];
+  // Engine-owned hidden state: bodies with flight records, targets and memberships, environment, pulls, saved contact
+  // pushes, weld groups, scheduled-force and joint run state, all totals and the starting energy, and the current
+  // events, contacts and welds. Maps and sets are lists in a fixed order; every number is finite.
+  readonly world: { readonly [key: string]: RestartValue };
+}
+
+// A command as it was accepted: enqueued while the run stood at acceptedAtTick, for its own target tick.
+export interface ReplayCommand {
+  readonly acceptedAtTick: number;
+  readonly command: Command;
+}
+
+// One run from tick 0 (no Reset inside): creating the engine from startScene, enqueuing each command at its
+// acceptedAtTick in order and advancing to lastTick gives the same run.
+export interface Replay {
+  readonly replayVersion: 1;
+  readonly engineBuild: string;
+  readonly startScene: SceneDefinition;
+  readonly commands: readonly ReplayCommand[];
+  readonly lastTick: number;
+}
+
 
 // The saved world view a challenge opens with. Same shape as the lab camera view.
 export interface ChallengeView {
