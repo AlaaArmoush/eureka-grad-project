@@ -106,6 +106,7 @@ function validateShape(shape: CircleShape | BoxShape | TrackShape, path: string)
 function validateBodyCommon(body: Body, path: string): EngineFailure | undefined {
   return checkId(body.id, `${path}.id`) ??
     validateMaterial(body.material, `${path}.material`) ??
+    (body.color === undefined || /^#[0-9a-fA-F]{6}$/.test(body.color) ? undefined : failure("OUT_OF_RANGE", `${path}.color`, "Color must look like #rrggbb.")) ??
     validateVector(body.pose.positionMeters, `${path}.pose.positionMeters`) ??
     checkFinite(body.pose.angleRadians, `${path}.pose.angleRadians`);
 }

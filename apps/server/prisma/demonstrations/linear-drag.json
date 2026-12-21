@@ -65,7 +65,6 @@
     "trail": true,
     "velocity": true,
     "components": true,
-    "prediction": false,
     "events": true,
     "grid": true,
     "labels": false
