@@ -29,6 +29,9 @@ export interface MutableDynamicBody extends MutableBodyBase {
     readonly launchPositionXMeters: number;
     readonly firstContactTimeSeconds: number | undefined;
   };
+  // Time spent below the sleep speeds, and whether the body's island has gone to sleep (see sleeping.ts).
+  sleepSeconds: number;
+  asleep: boolean;
   // Only on a welded member as joints and pushes see it: the group body that takes every push on it.
   readonly weldGroup?: MutableDynamicBody;
 }
@@ -68,6 +71,8 @@ export function createMutableBody(
         launchPositionXMeters: body.pose.positionMeters.x,
         firstContactTimeSeconds: undefined,
       },
+      sleepSeconds: 0,
+      asleep: false,
       velocity: {
         linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
         angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
@@ -115,6 +120,8 @@ export function cloneBodies(
           body.declaredMomentOfInertiaKilogramMetersSquared,
 
         flight: { ...body.flight },
+        sleepSeconds: body.sleepSeconds,
+        asleep: body.asleep,
       };
     }
 

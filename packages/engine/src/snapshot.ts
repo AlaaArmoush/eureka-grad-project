@@ -8,7 +8,7 @@ import { failure, type EngineResult } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
 // A new name whenever results can change: a restart state is accepted only from the same build.
-export const ENGINE_BUILD = "energy-ledger-v6";
+export const ENGINE_BUILD = "sleeping-v1";
 
 // Build a finite public snapshot without exposing internal body or flight records.
 export function makeSnapshot(

@@ -34,8 +34,9 @@ export function boundsOf(body: { readonly pose: Pose; readonly shape: BoxShape |
   return { minX: x - halfX, maxX: x + halfX, minY: y - halfY, maxY: y + halfY };
 }
 
-export function boundsApart(a: Bounds, b: Bounds): boolean {
-  return a.minX - b.maxX > BOUNDS_SLACK_METERS || b.minX - a.maxX > BOUNDS_SLACK_METERS || a.minY - b.maxY > BOUNDS_SLACK_METERS || b.minY - a.maxY > BOUNDS_SLACK_METERS;
+export function boundsApart(a: Bounds, b: Bounds, extraMeters = 0): boolean {
+  const slack = BOUNDS_SLACK_METERS + extraMeters;
+  return a.minX - b.maxX > slack || b.minX - a.maxX > slack || a.minY - b.maxY > slack || b.minY - a.maxY > slack;
 }
 
 export interface MovingCircleState {

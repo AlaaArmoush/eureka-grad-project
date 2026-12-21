@@ -16,6 +16,7 @@ import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, conta
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
 import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS, type Bounds } from "./geometry.js";
 import { trackLengthMeters } from "./track.js";
+import { awakeBodies, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
 // A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
@@ -859,6 +860,8 @@ export function simulateTick(
     supportedBoxIds: new Set(),
   };
 
+  // The substeps work only with the bodies that are awake; a sleeper wakes when something could reach it.
+  let active = awakeBodies(bodies);
   const tickStartSeconds = tick * settings.fixedTimeStepSeconds;
   const nominalSeconds = context.internalTimeStepSeconds;
   for (
@@ -870,11 +873,19 @@ export function simulateTick(
     let doneSeconds = 0;
     for (let piece = 0; ; piece += 1) {
       const remainingSeconds = nominalSeconds - doneSeconds;
-      const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(bodies, remainingSeconds, context) : remainingSeconds;
+      const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(active, remainingSeconds, context) : remainingSeconds;
       const last = stepSeconds >= remainingSeconds;
       const startSeconds = tickStartSeconds + substepIndex * nominalSeconds + doneSeconds;
       const endSeconds = last ? tickStartSeconds + (substepIndex + 1) * nominalSeconds : startSeconds + stepSeconds;
-      const substepFailure = advanceWorldSubstep(bodies, startSeconds, endSeconds, last ? remainingSeconds : stepSeconds, context);
+      const pieceSeconds = last ? remainingSeconds : stepSeconds;
+      if (wakeSleepersNear(bodies, pieceSeconds, settings.gravityMetersPerSecondSquared)) {
+        active = awakeBodies(bodies);
+      }
+      if (context.bodies !== active) {
+        context.bodies = active;
+        context.jointBodies = withGroupViews(active, weldClusters);
+      }
+      const substepFailure = advanceWorldSubstep(active, startSeconds, endSeconds, pieceSeconds, context);
       if (substepFailure !== undefined) {
         return substepFailure;
       }

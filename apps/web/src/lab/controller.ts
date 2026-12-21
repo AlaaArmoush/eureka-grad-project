@@ -331,6 +331,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const fixedTimeStepSeconds = initialScene.numericalProfile.fixedTimeStepSeconds;
   const maximumFrameElapsedSeconds = 0.25;
   const maximumOuterTicksPerFrame = 16;
+  // Ticks beyond the first stop once a frame has spent half the time since the last frame, between these limits, so a heavy
+  // scene runs slower instead of freezing the page, and a slow frame still gets enough ticks to keep up.
+  const minimumTickBudgetMilliseconds = 12;
+  const maximumTickBudgetMilliseconds = 50;
 
   let disposed = false;
   let playing = false;
@@ -454,7 +458,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     };
   }
 
-  // Report a fresh state only when one of the public playback values changes.
+  // Report a fresh state only when one of the public playback values changes. The running total of dropped time changes every slow
+  // frame and nothing displays it, so it alone does not count: reporting it re-rendered the page on every frame of a heavy scene.
   function reportPlaybackChange(): void {
     if (onPlaybackChange === undefined) {
       return;
@@ -465,8 +470,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const unchanged = previous !== undefined &&
       previous.playing === next.playing &&
       previous.speed === next.speed &&
-      previous.unableToMaintainRealTimeSpeed === next.unableToMaintainRealTimeSpeed &&
-      previous.droppedWallTimeSeconds === next.droppedWallTimeSeconds;
+      previous.unableToMaintainRealTimeSpeed === next.unableToMaintainRealTimeSpeed;
 
     if (unchanged) {
       return;
@@ -708,22 +712,29 @@ export function createLabController(options: LabControllerOptions): EngineResult
     // Retain the fractional tick and remove all whole-tick time from the accumulator.
     accumulatedSimulationSeconds -= wholeTicksDue * fixedTimeStepSeconds;
 
-    // Record discarded browser time, including whole ticks beyond this frame's budget.
-    const droppedSimulationSeconds = (wholeTicksDue - ticksToRun) * fixedTimeStepSeconds;
-    const droppedThisFrameSeconds =
-      elapsedWallSeconds - acceptedWallSeconds + droppedSimulationSeconds / speed;
+    // Publish each accepted tick and stop before another tick if playback is paused or the frame's tick time is used up.
+    const tickBudgetMilliseconds = Math.min(maximumTickBudgetMilliseconds, Math.max(minimumTickBudgetMilliseconds, elapsedWallSeconds * 500));
+    let ticksSkipped = wholeTicksDue - ticksToRun;
 
-    droppedWallTimeSeconds += droppedThisFrameSeconds;
-    unableToMaintainRealTimeSpeed = droppedThisFrameSeconds > 0;
-
-    // Publish each accepted tick and stop before another tick if playback is paused.
     for (let ticksRun = 0; playing && ticksRun < ticksToRun; ticksRun += 1) {
+      if (ticksRun > 0 && nowMilliseconds() - currentTimeMilliseconds > tickBudgetMilliseconds) {
+        ticksSkipped += ticksToRun - ticksRun;
+        break;
+      }
+
       const advanceResult = advanceOneTick();
 
       if (!advanceResult.ok) {
         return advanceResult;
       }
     }
+
+    // Record discarded browser time, including whole ticks beyond this frame's budget.
+    const droppedThisFrameSeconds =
+      elapsedWallSeconds - acceptedWallSeconds + (ticksSkipped * fixedTimeStepSeconds) / speed;
+
+    droppedWallTimeSeconds += droppedThisFrameSeconds;
+    unableToMaintainRealTimeSpeed = droppedThisFrameSeconds > 0;
 
     // Publish the callback's latest tick rather than an intermediate catch-up tick.
     publishReadout();
