@@ -48,7 +48,8 @@ import {
   updateTargetInScene,
   moveEntityInScene,
   deleteEntityFromScene,
-  updateEnvironmentInScene
+  updateEnvironmentInScene,
+  setBodyColorInScene
 } from "./authoring.js";
 import { PULL_NEEDS_RUN } from "./lab-messages.js";
 
@@ -158,6 +159,8 @@ export interface LabController {
   updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
   updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
+  // Display colour only: at the start it is an undoable setup edit; during a run it also applies while playing and sends no engine command.
+  setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
   moveEntityWhilePaused(
     entityId: string,
     positionMeters: Vector2,
@@ -282,6 +285,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const currentEngine = engine;
   let start = structuredClone(initialScene);
   let world = structuredClone(initialScene);
+  // Colours chosen during a run; the engine's own copy of the scene does not have them yet.
+  const runColors = new Map<string, string | undefined>();
   let preview: SceneDefinition | null = null;
   let queuedForTick: number | null = null;
   let startEdited = false;
@@ -297,6 +302,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
     for (const entity of [...scene.bodies, ...scene.triggers, ...(scene.joints ?? [])]) {
       usedIds.add(entity.id);
     }
+  }
+
+  function withRunColors(scene: SceneDefinition): SceneDefinition {
+    return [...runColors].reduce((painted, [bodyId, color]) => setBodyColorInScene(painted, bodyId, color).scene, scene);
   }
 
   function sceneView(): LabSceneView {
@@ -574,7 +583,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       const sceneResult = currentEngine.copyScene();
 
       if (sceneResult.ok) {
-        world = sceneResult.value;
+        world = withRunColors(sceneResult.value);
       }
 
       preview = null;
@@ -924,7 +933,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return sceneResult;
       }
 
-      base = sceneResult.value;
+      base = withRunColors(sceneResult.value);
     }
 
     const built = build(base);
@@ -995,6 +1004,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     recordHistory();
+    runColors.clear();
     start = structuredClone(nextScene);
     world = structuredClone(nextScene);
     startEdited = true;
@@ -1184,6 +1194,39 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("rodId", rodId));
   }
 
+  function setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange> {
+    const status = activeStatus();
+
+    if (!status.ok) {
+      return status;
+    }
+
+    if (!(preview ?? world).bodies.some((body) => body.id === bodyId)) {
+      return missingEntity("bodyId", bodyId);
+    }
+
+    const snapshotResult = currentEngine.getSnapshot();
+
+    if (!snapshotResult.ok) {
+      return snapshotResult;
+    }
+
+    if (!playing && snapshotResult.value.tick === 0) {
+      return applySceneEdit<SceneDraftChange>((base) => ({ ok: true, value: setBodyColorInScene(base, bodyId, color) }));
+    }
+
+    runColors.set(bodyId, color);
+    start = setBodyColorInScene(start, bodyId, color).scene;
+    world = setBodyColorInScene(world, bodyId, color).scene;
+
+    if (preview !== null) {
+      preview = setBodyColorInScene(preview, bodyId, color).scene;
+    }
+
+    consumeScene?.(sceneView(), snapshotResult.value);
+    return { ok: true, value: structuredClone(setBodyColorInScene(world, bodyId, color)) };
+  }
+
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
     return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
@@ -1252,6 +1295,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateDrive,
       updateSpringProperties,
       updateRodLength,
+      setBodyColor,
       moveEntityWhilePaused,
       deleteEntity,
       pasteEntity,

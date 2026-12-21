@@ -3,6 +3,11 @@ import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "lucide-rea
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./store.js";
 
+// The ruler's drawing, in the object icons' line weight and pale tint.
+function RulerIcon({ size }: { readonly size: number }) {
+  return <svg className="object-icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 15.5L15.5 3L21 8.5L8.5 21Z" fill="currentColor" fillOpacity=".3" /><path d="M7 12L9.5 14.5M10 9L12 11M13 6L15.5 8.5M11 17.5L13 19.5" /></svg>;
+}
+
 // Camera and tool intent live in the editor store; these controls never edit physics.
 export function CanvasTools() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
@@ -23,6 +28,7 @@ export function CanvasTools() {
     { kind: "move", label: "Move objects", Icon: Move },
     { kind: "pan", label: "Pan canvas", Icon: Hand },
     { kind: "delete", label: "Delete objects", Icon: Trash2 },
+    { kind: "ruler", label: "Ruler", Icon: RulerIcon },
   ] as const;
 
   return (

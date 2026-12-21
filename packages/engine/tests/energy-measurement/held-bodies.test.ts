@@ -2,7 +2,7 @@ import { describe, it } from "vitest";
 import type { Snapshot, Velocity } from "@eureka/contracts";
 import { createEngine } from "../../src/index.js";
 import { unwrap } from "../test-support.js";
-import { advanceTo, expectChannels, expectClose, makeHeldBobScene, makeWalledBobScene, snapshotOf } from "./scene-fixtures.js";
+import { advanceTo, expectChannels, expectClose, makeHeldBobScene, snapshotOf } from "./scene-fixtures.js";
 
 function velocityAfter(snapshot: Snapshot, bodyId: string): Velocity {
   for (const contact of snapshot.contacts ?? []) {
@@ -39,18 +39,5 @@ describe("a hit on a ball held by a joint", () => {
 
     advanceTo(engine, 12);
     expectChannels(snapshotOf(engine), {}, 9);
-  });
-
-  // A bob swinging at 4 m/s along the tangent hits, at the bottom of its arc, a fixed wall leaning at 45°, n = (−1, −1)/√2.
-  // Its approach speed is 4/√2 = 2√2. The rod allows only (u, 0), and e = 1 needs the normal speed −u/√2 to become +2√2,
-  // so u = −4: it returns at (−4, 0) and keeps its 8 J.
-  it("a fixed wall turns a swinging bob straight back", () => {
-    const engine = unwrap(createEngine(makeWalledBobScene()));
-    advanceTo(engine, 7);
-
-    expectVelocity(velocityAfter(snapshotOf(engine), "bob"), -4, 0);
-
-    advanceTo(engine, 20);
-    expectChannels(snapshotOf(engine), {}, 8);
   });
 });

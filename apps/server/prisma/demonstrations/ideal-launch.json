@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "ideal-launch",
-  "revision": 5,
+  "revision": 6,
   "topic": "projectiles",
   "order": 1,
   "title": "Heavy or light",
@@ -84,7 +84,6 @@
     "trail": true,
     "velocity": true,
     "components": true,
-    "prediction": false,
     "events": true,
     "grid": true,
     "labels": false
@@ -139,6 +138,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 0,
+        "momentOfInertiaKilogramMetersSquared": 0,
         "material": {
           "restitution": 0
         },
@@ -183,6 +183,12 @@
       "setting": "mass",
       "path": "bodies.1.massKilograms",
       "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "mass",
+      "path": "bodies.1.momentOfInertiaKilogramMetersSquared",
+      "scale": 0.1,
       "offset": 0
     }
   ],

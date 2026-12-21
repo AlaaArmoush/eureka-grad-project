@@ -597,6 +597,13 @@ export function findBoxBoxOverlap(
   return { normal: pointingAxis(bestAxisIndex), depthMeters: overlaps[bestAxisIndex]!, referenceIsA: bestAxisIndex < 2 };
 }
 
+// How far apart two boxes surely are: the widest gap on any of their four edge directions (negative when overlapping).
+export function boxGapMeters(a: BoxState, b: BoxState): number {
+  const cornersA = boxCorners(a);
+  const cornersB = boxCorners(b);
+  return Math.max(...[...boxAxes(a), ...boxAxes(b)].map((axis) => -intervalOverlap(projectBox(cornersA, axis), projectBox(cornersB, axis))));
+}
+
 // Where two boxes touch: one point (corner on a face) or two (flat side on flat side).
 export interface BoxBoxContact {
   readonly normal: Vector2; // A to B, from findBoxBoxOverlap
@@ -684,11 +691,11 @@ export function findCircleContactCandidate(
   maximumSpeedB: number,
 ): CircleContactCandidate | undefined {
   // The gap between the two balls at any time t in the substep.
-  const clearanceAtTime = (timeSeconds: number) =>
-    circleCircleContactGeometry(
-      { ...a, positionMeters: positionAtTimeA(timeSeconds) },
-      { ...b, positionMeters: positionAtTimeB(timeSeconds) },
-    ).clearanceMeters;
+  const clearanceAtTime = (timeSeconds: number) => {
+    const positionA = positionAtTimeA(timeSeconds);
+    const positionB = positionAtTimeB(timeSeconds);
+    return Math.hypot(positionB.x - positionA.x, positionB.y - positionA.y) - a.radiusMeters - b.radiusMeters;
+  };
 
   // Worst case they fly straight at each other, so the gap can shrink at both speeds together.
   const timeOffsetSeconds = findFirstTouchTime(

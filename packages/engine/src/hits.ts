@@ -2,12 +2,12 @@
 // letting a fast ball pass through a wall or another ball. A ball hitting a fixed surface is answered here
 // straight away (bounce, friction, the ground-contact event and its record); a ball-on-ball hit is handed to
 // contact-solve.
-import type { Vector2, Velocity } from "@eureka/contracts";
+import type { BoxShape, Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { boxTrackContacts, CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
 import { nearestOnTrack } from "./track.js";
 import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
-import { VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
+import { cross, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
@@ -260,11 +260,15 @@ function applyCircleSurfaceFriction(
 export function aimAtArcs(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
-  endAfterKick: (velocityChange: Vector2) => Vector2,
+  endAfterKick: (velocityChange: Vector2, spinChange: number) => { positionMeters: Vector2; angleRadians: number },
   remainingTimeSeconds: number,
   context: TickContext,
 ): Map<string, number> {
   const aimedImpulses = new Map<string, number>();
+  if (body.shape.kind === "box") {
+    aimBoxAtArcs(body, body.shape, staticSurfaces, endAfterKick, remainingTimeSeconds, context);
+    return aimedImpulses;
+  }
   if (body.shape.kind !== "circle") return aimedImpulses;
   const gravity = context.settings.gravityMetersPerSecondSquared;
   const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / remainingTimeSeconds, Math.hypot(gravity.x, gravity.y) * remainingTimeSeconds);
@@ -280,7 +284,7 @@ export function aimAtArcs(
     if (clearanceMeters > CONTACT_TOLERANCE_METERS || velocity.x * normal.x + velocity.y * normal.y < -restingSpeed) {
       continue;
     }
-    const endClearance = (kickMetersPerSecond: number) => surfaceContactGeometry({ ...circle, positionMeters: endAfterKick({ x: kickMetersPerSecond * normal.x, y: kickMetersPerSecond * normal.y }) }, surface).clearanceMeters;
+    const endClearance = (kickMetersPerSecond: number) => surfaceContactGeometry({ ...circle, positionMeters: endAfterKick({ x: kickMetersPerSecond * normal.x, y: kickMetersPerSecond * normal.y }, 0).positionMeters }, surface).clearanceMeters;
     if (endClearance(0) >= 0) {
       continue;
     }
@@ -295,6 +299,73 @@ export function aimAtArcs(
   }
 
   return aimedImpulses;
+}
+
+// The same for a box on an arc: each touching point gets a push along its normal, found by passes like a contact solve,
+// so the drift ends with the box on the line (turning with it) instead of cutting into it and losing speed to the solve.
+function aimBoxAtArcs(
+  body: MutableDynamicBody,
+  shape: BoxShape,
+  staticSurfaces: readonly MutableStaticBody[],
+  endAfterKick: (velocityChange: Vector2, spinChange: number) => { positionMeters: Vector2; angleRadians: number },
+  remainingTimeSeconds: number,
+  context: TickContext,
+): void {
+  const gravity = context.settings.gravityMetersPerSecondSquared;
+  const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / remainingTimeSeconds, Math.hypot(gravity.x, gravity.y) * remainingTimeSeconds);
+  const inertia = momentOfInertia(body.massKilograms, shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+  const velocity = body.velocity.linearMetersPerSecond;
+  const spin = body.velocity.angularRadiansPerSecond;
+
+  for (const surface of staticSurfaces) {
+    if (surface.shape.kind !== "track") {
+      continue;
+    }
+    const track = { pose: surface.pose, shape: surface.shape };
+    // The points on an arc that touch now and are not arriving fast (that is a hit, not a ride).
+    const points = boxTrackContacts({ pose: body.pose, shape }, track).flatMap((contact) => {
+      const arm = { x: contact.pointMeters.x - body.pose.positionMeters.x, y: contact.pointMeters.y - body.pose.positionMeters.y };
+      const closing = (velocity.x - spin * arm.y) * contact.normal.x + (velocity.y + spin * arm.x) * contact.normal.y;
+      const onArc = contact.feature.startsWith("face") || nearestOnTrack(track, contact.pointMeters).onArc;
+      if (!onArc || contact.clearanceMeters > CONTACT_TOLERANCE_METERS || closing < -restingSpeed) {
+        return [];
+      }
+      const lever = cross(arm, contact.normal);
+      return [{ feature: contact.feature, normal: contact.normal, lever, response: 1 / body.massKilograms + (lever * lever) / inertia }];
+    });
+    if (points.length === 0) {
+      continue;
+    }
+
+    const pushes = points.map(() => 0);
+    const endClearances = () => {
+      let change = { x: 0, y: 0 };
+      let spinChange = 0;
+      points.forEach((point, index) => {
+        change = { x: change.x + (pushes[index]! * point.normal.x) / body.massKilograms, y: change.y + (pushes[index]! * point.normal.y) / body.massKilograms };
+        spinChange += (pushes[index]! * point.lever) / inertia;
+      });
+      const end = endAfterKick(change, spinChange);
+      const touching = boxTrackContacts({ pose: { positionMeters: end.positionMeters, angleRadians: end.angleRadians }, shape }, track);
+      return points.map((point) => touching.find((contact) => contact.feature === point.feature)?.clearanceMeters ?? Infinity);
+    };
+    if (endClearances().every((clearance) => clearance >= 0)) {
+      continue;
+    }
+    for (let pass = 0; pass < 4; pass += 1) {
+      points.forEach((point, index) => {
+        const clearance = endClearances()[index]!;
+        if (Number.isFinite(clearance)) {
+          pushes[index] = Math.max(0, pushes[index]! - clearance / (remainingTimeSeconds * point.response));
+        }
+      });
+    }
+    points.forEach((point, index) => {
+      velocity.x += (pushes[index]! * point.normal.x) / body.massKilograms;
+      velocity.y += (pushes[index]! * point.normal.y) / body.massKilograms;
+      body.velocity.angularRadiansPerSecond += (pushes[index]! * point.lever) / inertia;
+    });
+  }
 }
 
 // Keep previously handled supports from accumulating penetration. For a resting ball this is the push that carries
@@ -350,6 +421,8 @@ export interface PlannedBody {
   readonly aimedImpulses: ReadonlyMap<string, number>; // pushes given before the drift, by surface
   plan: BodyMotionPlan; // updated after every hit
   eventAdvanceCount: number; // hits so far this substep
+  hitBall: boolean; // a ball hit it this substep
+  stalledHits: number; // hits with no time between them
 }
 
 // A ball hits a wall or floor.
@@ -482,6 +555,44 @@ function findCirclePairEvent(
   };
 }
 
+// True when no sweep could find a new hit between these two balls in the time left. Skipped pairs are ones the sweep
+// and findCirclePairEvent would reject anyway: out of reach at top speed, never close enough along their path (balls
+// moved by gravity alone follow a path that is a line plus a known bend), or touching and already moving apart.
+function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSeconds: number): boolean {
+  const positionA = first.body.pose.positionMeters;
+  const positionB = second.body.pose.positionMeters;
+  const offsetX = positionB.x - positionA.x;
+  const offsetY = positionB.y - positionA.y;
+  const touchDistance = circleRadiusMeters(first.body) + circleRadiusMeters(second.body);
+  const margin = CONTACT_TOLERANCE_METERS + 1e-7;
+  const reach = (first.plan.maximumSpeedMetersPerSecond + second.plan.maximumSpeedMetersPerSecond) * remainingTimeSeconds;
+  const distance = Math.hypot(offsetX, offsetY);
+  if (distance - touchDistance - margin > reach * (1 + 1e-6)) {
+    return true;
+  }
+  const accelerationA = first.plan.constantAcceleration;
+  const accelerationB = second.plan.constantAcceleration;
+  if (accelerationA === undefined || accelerationB === undefined) {
+    return false;
+  }
+
+  const velocityA = first.body.velocity.linearMetersPerSecond;
+  const velocityB = second.body.velocity.linearMetersPerSecond;
+  const relativeVelocityX = velocityB.x - velocityA.x;
+  const relativeVelocityY = velocityB.y - velocityA.y;
+  if (distance - touchDistance <= CONTACT_TOLERANCE_METERS) {
+    const closing = distance === 0 ? relativeVelocityX : (relativeVelocityX * offsetX + relativeVelocityY * offsetY) / distance;
+    return closing > 0;
+  }
+
+  // Closest approach of the straight line, less the most the gravity difference can bend the path.
+  const speedSquared = relativeVelocityX * relativeVelocityX + relativeVelocityY * relativeVelocityY;
+  const closestTime = speedSquared === 0 ? 0 : Math.min(remainingTimeSeconds, Math.max(0, -(offsetX * relativeVelocityX + offsetY * relativeVelocityY) / speedSquared));
+  const closestDistance = Math.hypot(offsetX + relativeVelocityX * closestTime, offsetY + relativeVelocityY * closestTime);
+  const bend = 0.5 * Math.hypot(accelerationB.x - accelerationA.x, accelerationB.y - accelerationA.y) * remainingTimeSeconds ** 2;
+  return closestDistance - bend - touchDistance - margin > 0;
+}
+
 export function findEarliestWorldEvent(
   planned: readonly PlannedBody[],
   staticSurfaces: readonly MutableStaticBody[],
@@ -503,21 +614,19 @@ export function findEarliestWorldEvent(
     return earliest;
   }
 
-  // every pair of balls, once each.
-  for (let i = 0; i < planned.length; i += 1) {
-    for (let j = i + 1; j < planned.length; j += 1) {
-      const first = planned[i];
-      const second = planned[j];
-      if (first === undefined || second === undefined) {
+  // every pair of balls, once each, skipping those that cannot meet this substep without a sweep.
+  const balls = planned.filter((item) => item.body.shape.kind === "circle");
+  // Cheap first cut on x alone: the balls' widest possible spans (radius plus top-speed travel) do not overlap.
+  const lows = balls.map((item) => item.body.pose.positionMeters.x - circleRadiusMeters(item.body) - item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
+  const highs = balls.map((item) => item.body.pose.positionMeters.x + circleRadiusMeters(item.body) + item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
+  const slack = 1e-5;
+  for (let i = 0; i < balls.length; i += 1) {
+    for (let j = i + 1; j < balls.length; j += 1) {
+      if (lows[j]! > highs[i]! + slack || lows[i]! > highs[j]! + slack || cannotMeet(balls[i]!, balls[j]!, remainingTimeSeconds)) {
         continue;
       }
 
-      const event = findCirclePairEvent(
-        first,
-        second,
-        handledPairs,
-        remainingTimeSeconds,
-      );
+      const event = findCirclePairEvent(balls[i]!, balls[j]!, handledPairs, remainingTimeSeconds);
       if (event !== undefined && isEarlierEvent(event, earliest)) {
         earliest = event;
       }

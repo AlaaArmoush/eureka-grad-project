@@ -26,7 +26,7 @@ docker compose stop db                                           # keeps all dat
 npm run typecheck     # after applying any batch of code, and before every commit
 npm run lint          # same: after applying code, and before every commit
 npm run test          # before every commit, and after changing shared code (contracts, engine, evaluator)
-npm exec --workspace=@eureka/web -- vitest run tests/lab/curriculum.test.ts   # one test is failing and you want fast reruns
+npm exec --workspace=@eureka/engine -- vitest run tests/oscillations   # one engine test folder, for fast reruns
 ```
 
 ## Packages

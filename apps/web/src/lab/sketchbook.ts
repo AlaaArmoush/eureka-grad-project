@@ -17,6 +17,14 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
 }
 
 // Reuse text objects and redraw the page only when camera, size or visibility changes.
+// The spacing of the grid's main lines at this zoom; the fine lines are half of it.
+export function gridStepMeters(pixelsPerMeter: number): number {
+  const desired = 60 / pixelsPerMeter;
+  const magnitude = 10 ** Math.floor(Math.log10(desired));
+  const ratio = desired / magnitude;
+  return (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * magnitude;
+}
+
 export function createNotebookGrid() {
   const root = new Container({ eventMode: "none" });
   const lines = new Graphics();
@@ -49,10 +57,7 @@ export function createNotebookGrid() {
     const line = (x1: number, y1: number, x2: number, y2: number, color: number, weight = 1, alpha = 1) => {
       lines.moveTo(x1, y1).lineTo(x2, y2).stroke({ color, width: weight, alpha });
     };
-    const desired = 60 / scale;
-    const magnitude = 10 ** Math.floor(Math.log10(desired));
-    const ratio = desired / magnitude;
-    const step = (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * magnitude;
+    const step = gridStepMeters(scale);
     const left = center.x - width / (2 * scale);
     const bottom = center.y - height / (2 * scale);
     const origin = worldToScreen({ x: 0, y: 0 }, viewport);
