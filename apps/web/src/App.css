@@ -275,7 +275,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* While running, the same button turns into a quiet Pause, so the state is visible at a glance. */
 .playback-bar .run-button.is-running, .playback-bar .run-button.is-running:hover:enabled { color: var(--accent-2); background: var(--accent-wash); border-color: var(--accent-line); box-shadow: none; }
 .transport-divider { height: 20px; margin: 0 6px; border-left: 1px solid var(--line); }
-.playback-status { display: inline-flex; align-items: center; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.playback-status { display: inline-flex; align-items: center; height: var(--h-sm); padding: 0 6px; color: var(--text-3); }
 .playback-status .status-dot { width: 6px; height: 6px; background: var(--line-3); }
 .playback-status.is-playing { color: var(--accent); }
 .playback-status.is-playing .status-dot { background: var(--accent-bright); animation: status-pulse 1.4s ease-in-out infinite; }
@@ -1057,21 +1057,34 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .color-hex:hover { border-color: var(--line-2); }
 .color-hex:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 
-.timeline { display: flex; align-items: center; order: 5; flex: 1 1 100%; gap: 2px; min-width: 0; }
-.playback-bar .timeline > button { min-width: 24px; padding: 0 4px; }
-.timeline-time { width: 76px; height: var(--h-sm); margin-left: 4px; padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
-.timeline-time:hover:enabled { border-color: var(--line-2); }
-.timeline-time:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
-.timeline-time:disabled { color: var(--text-3); }
-.timeline-track { position: relative; display: flex; align-items: center; flex: 1; height: var(--h-md); }
-.timeline-track input { width: 100%; height: 14px; margin: 0; background: transparent; appearance: none; cursor: pointer; }
-.timeline-track input:disabled { cursor: default; }
-.timeline-track input::-webkit-slider-runnable-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--played), var(--line-2) var(--played)); }
-.timeline-track input::-moz-range-track { height: 4px; border-radius: 2px; background: linear-gradient(to right, var(--accent) var(--played), var(--line-2) var(--played)); }
-.timeline-track input::-webkit-slider-thumb { width: 12px; height: 12px; margin-top: -4px; border: 2px solid var(--bg-2); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); appearance: none; }
-.timeline-track input::-moz-range-thumb { width: 8px; height: 8px; border: 2px solid var(--bg-2); border-radius: 50%; background: var(--accent); box-shadow: 0 0 0 1px var(--accent-line); }
-.timeline-track input:disabled::-webkit-slider-thumb { background: var(--line-3); box-shadow: none; }
-.timeline-track input:disabled::-moz-range-thumb { background: var(--line-3); box-shadow: none; }
-.timeline-track input:focus-visible { outline: none; }
-.timeline-track input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 3px var(--accent-dim), 0 0 0 1px var(--accent); }
-.timeline-replayed { position: absolute; left: 0; bottom: 8px; width: var(--replayed); height: 2px; border-radius: 1px; background: var(--accent-bright); pointer-events: none; }
+/* The time ruler fills the top row between the speed selector and the status. */
+.timeline-readout { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.timeline-readout input { width: 62px; height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.timeline-readout input:hover:enabled { border-color: var(--line-2); }
+.timeline-readout input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+.timeline-readout input:disabled { color: var(--text-3); }
+/* The ruler: ticks and second labels, the recorded run shaded, a playhead with a handle. */
+.timeline-ruler { user-select: none; position: relative; z-index: 6; flex: 1 1 0; min-width: 0; height: 32px; border-radius: var(--r-sm); cursor: pointer; touch-action: none; }
+.timeline-ruler svg { display: block; border-radius: var(--r-sm); }
+.timeline-ruler.is-off { cursor: default; }
+.timeline-ruler:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.ruler-recorded { fill: color-mix(in srgb, var(--accent) 11%, transparent); }
+.ruler-replayed { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ruler-baseline { stroke: var(--line-3); }
+.ruler-tick { stroke: var(--text-3); opacity: .75; }
+.ruler-label { fill: var(--text-3); font-family: var(--font-sans); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ruler-hover { stroke: var(--accent); opacity: .35; }
+.ruler-playhead { stroke: var(--accent); stroke-width: 1.5; }
+.ruler-handle { fill: var(--accent); stroke: var(--bg-2); stroke-width: 1; stroke-linejoin: round; }
+.timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
+.timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
+.ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
+/* A narrow canvas column has no room for the ruler: the step buttons, the typed time and the CSV remain. */
+@container workbench (max-width: 480px) {
+  .timeline-ruler { display: none; }
+  .timeline-readout input { width: 56px; }
+  .viewport-actions { padding-left: 0; border-left: 0; }
+  .viewport-actions .transport-divider { display: none; }
+}
+
+.playback-bar button.select#simulation-speed { padding: 0 20px 0 8px; background-position: right 5px center; }
