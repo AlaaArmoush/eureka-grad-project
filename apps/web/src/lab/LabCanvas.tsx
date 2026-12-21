@@ -172,7 +172,7 @@ export function LabCanvas(props: LabCanvasProps) {
       consumeReadout: (snapshot) => latest.current.setDisplayedSnapshot(snapshot),
       consumeTick: (snapshot) => latest.current.onTick?.(snapshot),
       consumeScene: (view, snapshot) => {
-        renderer.updateWorld(view.scene, view.preview, view.start, snapshot);
+        renderer.updateWorld(view.scene, view.preview, snapshot);
         latest.current.onSceneView(view);
       },
       consumeRunEvents: (events) => {

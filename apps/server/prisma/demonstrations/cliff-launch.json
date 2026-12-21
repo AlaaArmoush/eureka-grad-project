@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "cliff-launch",
-  "revision": 5,
+  "revision": 6,
   "topic": "projectiles",
   "order": 3,
   "title": "Off a cliff",
@@ -44,7 +44,6 @@
     "trail": true,
     "velocity": true,
     "components": true,
-    "prediction": false,
     "events": true,
     "grid": true,
     "labels": false
@@ -99,6 +98,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 0
         },

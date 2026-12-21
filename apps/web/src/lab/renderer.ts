@@ -19,14 +19,15 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, jointBodyIds, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
-import { ballPigment, createPaperTexture, sceneColors } from "./materials.js";
+import { findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
+import { bodyPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
+import { createMeasureOverlay } from "./measure-overlay.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -129,7 +130,7 @@ export interface LabRenderer {
   // A new simulation source: redraw everything and fit the view.
   updateScene(scene: SceneDefinition, snapshot: Snapshot): void;
   // The same source after an edit, boundary or Reset: keep unchanged graphics and the trail.
-  updateWorld(scene: SceneDefinition, preview: SceneDefinition | null, start: SceneDefinition, snapshot: Snapshot): void;
+  updateWorld(scene: SceneDefinition, preview: SceneDefinition | null, snapshot: Snapshot): void;
   dispose(): void;
 }
 
@@ -145,8 +146,8 @@ interface TrailPoint {
 }
 function visualKey(entity: Body | TargetTrigger, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, colourIndex, pulley]
-    : entity.kind === "static" ? [entity.kind, entity.shape, entity.material] : [entity.kind, entity.shape]);
+    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley]
+    : entity.kind === "static" ? [entity.kind, entity.shape, entity.material, entity.color] : [entity.kind, entity.shape]);
 }
 
 // A ball pinned at its centre is drawn as a pulley, as the rope tool treats it.
@@ -274,8 +275,6 @@ export function mountLabRenderer(
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
   let currentScene = structuredClone(scene);
-  // What Reset restores; the ideal prediction starts from here.
-  let startScene = currentScene;
   // The world once queued edits apply; while paused it is drawn in place of the run's world.
   let previewScene: SceneDefinition | null = null;
   let currentSnapshot = structuredClone(snapshot);
@@ -289,8 +288,13 @@ export function mountLabRenderer(
   let unsubscribeFromStore: (() => void) | undefined;
   // Each ball's simulated trail, recorded from the ticks this renderer is given to draw.
   let trails = new Map<string, TrailPoint[]>();
+  // The run before this one, kept apart from the live trails; Reset hands the old trails over, a new scene clears them.
+  let ghostTrails = new Map<string, TrailPoint[]>();
+  let ghostScale = 0;
   let trailStartTick = 0;
   let latestTrailTick: number | null = null;
+  // The tick each body first touched a fixed surface; its trail starts erasing a few seconds later.
+  let firstContactTicks = new Map<string, number>();
   // Trails are rebuilt only when the run or the zoom changes.
   let trailsDirty = true;
   let trailScale = 0;
@@ -302,7 +306,7 @@ export function mountLabRenderer(
   }
 
   const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
-  const predictionGraphic = new Graphics({ label: "selected-projectile-ideal-prediction", eventMode: "none" });
+  const ghostTrailGraphic = new Graphics({ label: "ghost-trails", eventMode: "none" });
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
   referenceLabel.anchor.set(0.5, 1);
@@ -399,6 +403,7 @@ export function mountLabRenderer(
   // Cancel temporary pointer work when the browser loses focus.
   function cancelInteractions(): void {
     stopPan();
+    measureOverlay.pointerUp();
     cancelActiveDrag();
   }
 
@@ -478,6 +483,16 @@ export function mountLabRenderer(
 
     const state = labStore.getState();
 
+    if (event.key === "Escape" && measureOverlay.escape()) {
+      event.preventDefault();
+      return;
+    }
+
+    if ((event.key === "Delete" || event.key === "Backspace") && measureOverlay.deleteSelected()) {
+      event.preventDefault();
+      return;
+    }
+
     if (event.key === "Escape" && state.activeTool.kind === "place") {
       event.preventDefault();
       state.setActiveTool({ kind: "move" });
@@ -550,74 +565,6 @@ export function mountLabRenderer(
     return previewScene !== null || entity.kind === "target" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
-  // Only a free ball flies as a projectile: one held by a joint (a pulley, a pendulum) or driven has no ideal flight.
-  function getSelectedProjectile(selectedEntityId: string | null) {
-    const scene = shownScene();
-    const tied = (scene.joints ?? []).some((joint) => selectedEntityId !== null && jointBodyIds(joint).includes(selectedEntityId)) ||
-      (scene.sinusoidalForces ?? []).some((force) => force.bodyId === selectedEntityId);
-    return tied ? undefined : scene.bodies.find((body): body is DynamicCircleBody => body.id === selectedEntityId && body.kind === "dynamic" && body.shape.kind === "circle");
-  }
-
-  // Ideal flight from the starting conditions, up to the formula landing time.
-  function redrawSelectedPrediction(viewport: ViewportTransform, state: LabEditorState): void {
-    predictionGraphic.clear();
-    predictionGraphic.visible = state.overlayVisibility.prediction;
-    const selectedProjectile = getSelectedProjectile(state.selectedEntityId);
-
-    if (!predictionGraphic.visible || selectedProjectile === undefined) {
-      return;
-    }
-
-    const screenPoints: Vector2[] = [];
-    const intervalCount = 100;
-    // The reference flight starts from the start's launch; a ball added during the run has only its current state.
-    const startBall = startScene.bodies.find((body): body is DynamicCircleBody => body.id === selectedProjectile.id && body.kind === "dynamic" && body.shape.kind === "circle");
-    const referenceScene = startBall === undefined ? currentScene : startScene;
-    const referenceBall = startBall ?? selectedProjectile;
-    const flightTimeSeconds = idealLandingTimeSeconds(referenceScene, referenceBall);
-
-    // Calculate 101 independent positions, including both endpoints.
-    for (let index = 0; index <= intervalCount; index += 1) {
-      const timeSeconds = flightTimeSeconds * index / intervalCount;
-      const point = worldToScreen(idealPositionMeters(referenceScene, referenceBall, timeSeconds), viewport);
-      screenPoints.push(point);
-
-      if (index === 0) {
-        predictionGraphic.moveTo(point.x, point.y);
-      } else {
-        predictionGraphic.lineTo(point.x, point.y);
-      }
-    }
-
-    // Put a faint backing beneath the dashed reference.
-    predictionGraphic.stroke({
-      color: sceneColors.reference,
-      width: 7,
-      alpha: 0.12,
-      cap: "round",
-      join: "round",
-    });
-
-    predictionGraphic.beginPath();
-
-    // Draw two intervals, then leave two intervals empty.
-    for (const [index, point] of screenPoints.entries()) {
-      if (index === 0 || Math.floor((index - 1) / 2) % 2 !== 0) {
-        predictionGraphic.moveTo(point.x, point.y);
-      } else {
-        predictionGraphic.lineTo(point.x, point.y);
-      }
-    }
-
-    predictionGraphic.stroke({
-      color: sceneColors.reference,
-      width: 2.2,
-      alpha: 1,
-      cap: "round",
-      join: "round",
-    });
-  }
-
   // Every ball draws its own trail in its own colour, selected or not.
   function redrawTrails(viewport: ViewportTransform, state: LabEditorState): void {
     trailGraphic.visible = state.overlayVisibility.trail;
@@ -663,7 +610,7 @@ export function mountLabRenderer(
       }
 
       // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
-      const contactTick = runEvents.find((event) => event.kind === "groundContact" && event.bodyId === ball.id)?.tick;
+      const contactTick = firstContactTicks.get(ball.id);
       const erasedTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
       const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
@@ -680,10 +627,41 @@ export function mountLabRenderer(
         trailGraphic.lineTo(point.positionMeters.x, point.positionMeters.y);
       }
 
-      trailGraphic.stroke({ color: ballPigment(colourIndex(ball.id)).edge, width: 1.7 / scale, alpha: 0.86, cap: "round", join: "round" });
+      trailGraphic.stroke({ color: bodyPigment(ball, colourIndex(ball.id)).edge, width: 1.7 / scale, alpha: 0.86, cap: "round", join: "round" });
     }
   }
 
+
+  // The previous run: each ball's whole path as a wide, pale band of its own colour under the live trail, never dashed or thin like the other paths.
+  function redrawGhostTrails(viewport: ViewportTransform, state: LabEditorState): void {
+    const scale = viewport.pixelsPerMeter;
+    ghostTrailGraphic.visible = state.overlayVisibility.trail;
+    ghostTrailGraphic.position.set(viewport.widthPixels / 2 - viewport.centerWorldMeters.x * scale, viewport.heightPixels / 2 + viewport.centerWorldMeters.y * scale);
+    ghostTrailGraphic.scale.set(scale, -scale);
+
+    if (!ghostTrailGraphic.visible || ghostScale === scale) {
+      return;
+    }
+
+    ghostScale = scale;
+    ghostTrailGraphic.clear();
+
+    for (const ball of currentScene.bodies) {
+      const [first, ...rest] = ghostTrails.get(ball.id) ?? [];
+
+      if (first === undefined || rest.length === 0) {
+        continue;
+      }
+
+      ghostTrailGraphic.moveTo(first.positionMeters.x, first.positionMeters.y);
+
+      for (const point of rest) {
+        ghostTrailGraphic.lineTo(point.positionMeters.x, point.positionMeters.y);
+      }
+
+      ghostTrailGraphic.stroke({ color: bodyPigment(ball, colourIndex(ball.id)).edge, width: 5 / scale, alpha: 0.2, cap: "round", join: "round" });
+    }
+  }
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
@@ -862,7 +840,7 @@ export function mountLabRenderer(
       const start = worldToScreen(ball.pose.positionMeters, viewport);
       // Screen y points down, so the velocity's y is flipped.
       const tip = { x: start.x + velocity.x / speed * lengthPixels, y: start.y - velocity.y / speed * lengthPixels };
-      drawVelocityArrow(launchGraphic, start, tip, 1.5, ballPigment(colourIndex(ball.id)).edge);
+      drawVelocityArrow(launchGraphic, start, tip, 1.5, bodyPigment(ball, colourIndex(ball.id)).edge);
     }
   }
 
@@ -1424,12 +1402,16 @@ export function mountLabRenderer(
     syncRenderItems();
     requestRender();
   }
+  const measureOverlay = createMeasureOverlay({
+    bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
+    requestRender,
+  });
 
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
+    { graphic: ghostTrailGraphic, draw: redrawGhostTrails },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
-    { graphic: predictionGraphic, draw: redrawSelectedPrediction },
     { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];
   const arrowOverlays: readonly Overlay[] = [
@@ -1444,6 +1426,7 @@ export function mountLabRenderer(
     { graphic: jointGraphic, draw: redrawJoints },
     { graphic: protractorLayer, draw: redrawProtractor },
     { graphic: forceLayer, draw: redrawForces },
+    { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
 
@@ -1505,7 +1488,8 @@ export function mountLabRenderer(
       editorState.activeTool.kind === "pan" ? "grab" :
         editorState.activeTool.kind === "move" ? "move" :
           editorState.activeTool.kind === "place" ? "copy" :
-            editorState.activeTool.kind === "delete" ? DELETE_CURSOR : "default";
+            editorState.activeTool.kind === "delete" ? DELETE_CURSOR :
+              editorState.activeTool.kind === "ruler" ? "crosshair" : "default";
     background.cursor = toolCursor;
 
     const viewport = getViewport();
@@ -1546,7 +1530,14 @@ export function mountLabRenderer(
   // Record one drawn tick; a tick that does not move forward is a Reset or a new run, so the old path is cleared.
   function recordTrailSample(snapshot: Snapshot): void {
     if (latestTrailTick !== null && snapshot.tick <= latestTrailTick) {
+      // A run that never moved leaves the earlier ghost in place.
+      if ([...trails.values()].some((points) => points.length > 1)) {
+        ghostTrails = trails;
+        ghostScale = 0;
+      }
+
       trails = new Map();
+      firstContactTicks = new Map();
       latestTrailTick = null;
       // Reset also removed the engine's pull.
       pullState = null;
@@ -1560,6 +1551,18 @@ export function mountLabRenderer(
     trailsDirty = true;
     const firstTick = firstKeptTick();
     const ballIds = new Set(currentScene.bodies.filter((body) => body.kind === "dynamic").map((body) => body.id));
+    const fixedIds = new Set(currentScene.bodies.filter((body) => body.kind === "static").map((body) => body.id));
+    // A ball's touch is a ground-contact event; a box's is a contact with a fixed body.
+    const touches = [
+      ...snapshot.events.flatMap((event) => event.kind === "groundContact" ? [event.bodyId] : []),
+      ...(snapshot.contacts ?? []).flatMap((contact) => fixedIds.has(contact.bodyAId) ? [contact.bodyBId] : fixedIds.has(contact.bodyBId) ? [contact.bodyAId] : []),
+    ];
+
+    for (const id of touches) {
+      if (!firstContactTicks.has(id)) {
+        firstContactTicks.set(id, snapshot.tick);
+      }
+    }
 
     for (const body of snapshot.bodies) {
       if (!ballIds.has(body.id)) {
@@ -1591,11 +1594,13 @@ export function mountLabRenderer(
 
     fitPending = true;
     currentScene = structuredClone(nextScene);
-    startScene = currentScene;
     previewScene = null;
     labStore.setState({ ballColours: new Map() });
     currentSnapshot = structuredClone(nextSnapshot);
     trails = new Map();
+    firstContactTicks = new Map();
+    ghostTrails = new Map();
+    ghostScale = 0;
     latestTrailTick = null;
     recordTrailSample(currentSnapshot);
 
@@ -1621,14 +1626,13 @@ export function mountLabRenderer(
   }
 
   // Same source, changed world: the trail, camera and unchanged graphics stay.
-  function updateWorld(nextScene: SceneDefinition, nextPreview: SceneDefinition | null, nextStart: SceneDefinition, nextSnapshot: Snapshot): void {
+  function updateWorld(nextScene: SceneDefinition, nextPreview: SceneDefinition | null, nextSnapshot: Snapshot): void {
     if (disposed) {
       return;
     }
 
     currentScene = structuredClone(nextScene);
     previewScene = nextPreview === null ? null : structuredClone(nextPreview);
-    startScene = structuredClone(nextStart);
     currentSnapshot = structuredClone(nextSnapshot);
     trailsDirty = true;
 
@@ -2174,6 +2178,12 @@ export function mountLabRenderer(
         return;
       }
 
+      // The ruler's placing clicks and its dimensions come before anything under them.
+      if (event.button === 0 && measureOverlay.pointerDown(event.global, event.pointerId, getViewport(), event.shiftKey)) {
+        event.stopImmediatePropagation();
+        return;
+      }
+
       // A joint under the Delete tool goes before the body beneath it.
       if (event.button === 0 && activeTool.kind === "delete") {
         const jointId = jointAt(event.global, getViewport());
@@ -2195,6 +2205,8 @@ export function mountLabRenderer(
       event.stopImmediatePropagation();
     });
     application.stage.on("globalpointermove", (event) => {
+      measureOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport(), event.shiftKey);
+
       if (labStore.getState().activeTool.kind === "place") {
         previewPointerPixels = { x: event.global.x, y: event.global.y };
         requestRender();
@@ -2223,6 +2235,9 @@ export function mountLabRenderer(
     application.stage.on("pointerup", finishTrackHandleDrag);
     application.stage.on("pointerupoutside", finishTrackHandleDrag);
     application.stage.on("pointercancel", cancelTrackHandleDrag);
+    for (const type of ["pointerup", "pointerupoutside", "pointercancel"] as const) {
+      application.stage.on(type, (event) => measureOverlay.pointerUp(event.pointerId));
+    }
     // This host is dedicated to Pixi, so replacing its children enforces
     // one-canvas ownership even across development remounts.
     host.replaceChildren(application.canvas);
@@ -2232,6 +2247,7 @@ export function mountLabRenderer(
     host.addEventListener("auxclick", preventMiddleMouseDefault);
     host.addEventListener("keydown", handleCanvasKey);
     host.addEventListener("pointerleave", hidePlacementPreview);
+    host.addEventListener("pointerleave", measureOverlay.pointerLeave);
     host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
@@ -2244,6 +2260,10 @@ export function mountLabRenderer(
       if (state.activeTool !== previousState.activeTool) {
         stopPan();
         cancelActiveDrag();
+        measureOverlay.cancel();
+      }
+      if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.measure.selectedId !== null) {
+        state.setMeasure({ ...state.measure, selectedId: null });
       }
       if (state.selectedEntityId !== previousState.selectedEntityId) {
         raiseSelected();
@@ -2261,6 +2281,7 @@ export function mountLabRenderer(
         state.activeTool !== previousState.activeTool ||
         state.overlayVisibility !== previousState.overlayVisibility ||
         state.challengeOverlay !== previousState.challengeOverlay ||
+        state.measure !== previousState.measure ||
         state.inspectedContact !== previousState.inspectedContact
       ) {
         // The new tool's cursor must show immediately.
@@ -2301,6 +2322,7 @@ export function mountLabRenderer(
     host.removeEventListener("auxclick", preventMiddleMouseDefault);
     host.removeEventListener("keydown", handleCanvasKey);
     host.removeEventListener("pointerleave", hidePlacementPreview);
+    host.removeEventListener("pointerleave", measureOverlay.pointerLeave);
     host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
     stopPan();

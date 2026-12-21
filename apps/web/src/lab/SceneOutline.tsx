@@ -4,7 +4,7 @@ import { Layers, Search } from "lucide-react";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
-import { ballPigment } from "./materials.js";
+import { bodyPigment, colorPigment } from "./materials.js";
 import { ballShapeOf, isPulley } from "./authoring.js";
 import { ObjectIcon } from "./ObjectIcons.js";
 import { objectFills } from "./object-style.js";
@@ -21,7 +21,8 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Ext
 
   if (entity.kind === "static") {
     const id = entity.id.toLowerCase();
-    return entity.shape.kind === "track" ? <ObjectIcon kind="trackSlope" size={20} /> : id.includes("ramp") ? <ObjectIcon kind="ramp" size={20} /> : <ObjectIcon kind="platform" size={20} color={id.includes("ground") ? objectFills.ground : undefined} />;
+    const own = entity.color === undefined ? undefined : colorPigment(entity.color).fill;
+    return entity.shape.kind === "track" ? <ObjectIcon kind="trackSlope" size={20} color={own} /> : id.includes("ramp") ? <ObjectIcon kind="ramp" size={20} color={own} /> : <ObjectIcon kind="platform" size={20} color={own ?? (id.includes("ground") ? objectFills.ground : undefined)} />;
   }
 
   if (isPulley(scene, entity)) {
@@ -30,7 +31,7 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Ext
   }
 
   // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
-  const color = ballPigment(ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).fill;
+  const color = bodyPigment(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).fill;
   return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={20} color={color} />;
 }
 

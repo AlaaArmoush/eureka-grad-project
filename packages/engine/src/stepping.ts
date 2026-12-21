@@ -6,21 +6,28 @@
 import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
-import { aimLengths, applySprings, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
+import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
-import { applyImpulseToBody, kineticEnergy } from "./solver.js";
+import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
+import { CONTACT_TOLERANCE_METERS } from "./geometry.js";
 import { trackLengthMeters } from "./track.js";
+import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
+// A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
+// Only a body that goes on taking hits with no time passing between them is stopped, however fast it flies.
+const MAXIMUM_STALLED_EVENTS_PER_SUBSTEP = 64;
+// Most pieces a substep is cut into for a fast box; the rest of it then runs at once.
+// Hits closer in time than this count as having no time between them.
+const STALLED_EVENT_SECONDS = 1e-9;
+const MAXIMUM_PIECES_PER_SUBSTEP = 20000;
 
-// Limits that keep a spring within about 0.5%: the period error is about (ω·h)²/24,
-// and the error of a strongly damped creep about (c·h/m)²/12.
-const MAXIMUM_SPRING_PHASE_PER_SUBSTEP = Math.sqrt(24 * 0.005);
+// The error of a strongly damped creep is about (c·h/m)²/12, kept within 0.5%.
 const MAXIMUM_SPRING_DECAY_PER_SUBSTEP = Math.sqrt(12 * 0.005);
 
 interface TickObservations {
@@ -155,14 +162,27 @@ function planBodyMotion(
     );
   }
 
+  // Gravity alone moves the body: the sweeps can use a closed form.
+  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : gravity;
+
   return {
     ok: true,
     value: {
       fullMotion,
       maximumSpeedMetersPerSecond,
-      positionAtTime: (timeSeconds: number) =>
-        smoothMotion(body, timeSeconds, settings, forces)
-          .positionMeters,
+      ...(constantAcceleration === undefined ? {} : { constantAcceleration }),
+      positionAtTime: (timeSeconds: number) => {
+        if (constantAcceleration === undefined) {
+          return smoothMotion(body, timeSeconds, settings, forces).positionMeters;
+        }
+        const halfSeconds = 0.5 * timeSeconds;
+        const position = body.pose.positionMeters;
+        const { x: velocityX, y: velocityY } = body.velocity.linearMetersPerSecond;
+        return {
+          x: position.x + (velocityX + constantAcceleration.x * halfSeconds) * timeSeconds,
+          y: position.y + (velocityY + constantAcceleration.y * halfSeconds) * timeSeconds,
+        };
+      },
     },
   };
 }
@@ -252,57 +272,6 @@ function advanceBodySegment(
 
   //  Remember which targets the body is inside now.
   updateTargetMembership(body, settings.targets, context.nextInsideTargetPairs);
-
-  return undefined;
-}
-
-// Boxes are only checked at the end of each substep, so stop a box that could move far enough to skip through something thin.
-function checkBoxMotionLimit(
-  cards: readonly PlannedBody[],
-  bodies: readonly MutableBodyState[],
-  substepSeconds: number,
-  tick: number,
-): EngineFailure | undefined {
-  // Find the thinnest thing in the scene: the short side of a box or the width of a ball.
-  let thinnestMeters = Infinity;
-  for (const body of bodies) {
-    if (body.shape.kind === "circle") {
-      thinnestMeters = Math.min(thinnestMeters, 2 * body.shape.radiusMeters);
-    } else if (body.shape.kind === "box") {
-      thinnestMeters = Math.min(
-        thinnestMeters,
-        body.shape.widthMeters,
-        body.shape.heightMeters,
-      );
-    }
-  }
-
-  // A box may move at most half of that between two checks, so any overlap is still seen.
-  const limitMeters = thinnestMeters / 2;
-
-  for (const card of cards) {
-    const shape = card.body.shape;
-    if (shape.kind !== "box") {
-      continue;
-    }
-
-    // The corner moves fastest: the box's own speed plus spin times the distance to the corner.
-    const cornerDistance =
-      Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
-    const spin = Math.abs(card.body.velocity.angularRadiansPerSecond);
-    const travelMeters =
-      (card.plan.maximumSpeedMetersPerSecond + spin * cornerDistance) *
-      substepSeconds;
-
-    if (travelMeters > limitMeters) {
-      return failure(
-        "UNSUPPORTED_SCENE_FEATURE",
-        "numericalProfile.substeps",
-        `Advancing tick ${tick + 1}: box "${card.body.id}" moves too far in one substep to check its contacts safely.`,
-        card.body.id,
-      );
-    }
-  }
 
   return undefined;
 }
@@ -404,15 +373,22 @@ function applyScheduledPushes(
   }
 }
 
-// Ask for more substeps when a spring acts too fast for this one.
+// A spring too stiff or too damped for this substep asks for more substeps. At the most it may be split into, the
+// damping (exact for any size) is kept and the stiffness is lowered to what the substep can follow, so it stays stable.
 function checkSprings(
   springs: readonly SpringJoint[],
   bodies: readonly MutableBodyState[],
   substepSeconds: number,
   tick: number,
+  context: TickContext,
 ): EngineFailure | undefined {
   const phase = Math.sqrt(maximumSpringRate(springs, bodies, (spring) => spring.stiffnessNewtonsPerMeter)) * substepSeconds;
   const decay = maximumSpringRate(springs, bodies, (spring) => spring.dampingNewtonSecondsPerMeter) * substepSeconds;
+  context.springStiffnessScale = 1;
+  if (context.settings.atSubstepLimit) {
+    context.springStiffnessScale = springStiffnessScale(springs, bodies, substepSeconds);
+    return undefined;
+  }
   if (phase > MAXIMUM_SPRING_PHASE_PER_SUBSTEP || decay > MAXIMUM_SPRING_DECAY_PER_SUBSTEP) {
     return failure("UNSUPPORTED_SCENE_FEATURE", "numericalProfile.substeps", `Advancing tick ${tick + 1}: a spring is too stiff or too strongly damped for its masses to follow accurately.`);
   }
@@ -484,12 +460,31 @@ function advanceWeldGroups(endTimeSeconds: number, context: TickContext): Engine
   return undefined;
 }
 
+// How much of the rest of the substep can be run at once: all of it unless a box could move far enough to skip something.
+function flightStep(bodies: readonly MutableBodyState[], remainingSeconds: number, context: TickContext): number {
+  const { settings } = context;
+  const gravity = Math.hypot(settings.gravityMetersPerSecondSquared.x, settings.gravityMetersPerSecondSquared.y);
+  const welded = weldedBodyIds(context.weldClusters);
+  const boxes: FlyingBox[] = [];
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.shape.kind === "box" && !welded.has(body.id)) {
+      const forces = collectBodyForces(body, context);
+      const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
+      boxes.push({ body, maximumSpeedMetersPerSecond: speed + (gravity + forces.maximumInteractionAcceleration) * remainingSeconds });
+    }
+  }
+  return boxes.length === 0 ? remainingSeconds : boxFlightSeconds(boxes, bodies, remainingSeconds, settings.movingBodiesCollide, gravity * remainingSeconds);
+}
+
 // Move the whole world through one substep: pause at every hit, in time order, until the substep ends.
 function advanceWorldSubstep(
   bodies: readonly MutableBodyState[],
-  substepIndex: number,
+  substepStartSeconds: number,
+  substepEndSeconds: number,
+  durationSeconds: number,
   context: TickContext,
 ): EngineFailure | undefined {
+  context.internalTimeStepSeconds = durationSeconds;
   const { tick, settings, internalTimeStepSeconds, staticSurfaces } = context;
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
@@ -505,14 +500,12 @@ function advanceWorldSubstep(
   const jointBodies = context.jointBodies;
   noteSlackPieces(context.joints, jointBodies);
   context.supportedBoxIds = restingBoxes(bodies, context);
-  const substepStartSeconds = tick * settings.fixedTimeStepSeconds + substepIndex * internalTimeStepSeconds;
-  const substepEndSeconds = tick * settings.fixedTimeStepSeconds + (substepIndex + 1) * internalTimeStepSeconds;
   for (const cluster of context.weldClusters) {
     context.substepStartVelocities.set(cluster.id, recordedVelocity(cluster.body));
   }
 
   const springs = context.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : []));
-  const jointFailure = checkSprings(springs, jointBodies, internalTimeStepSeconds, tick);
+  const jointFailure = checkSprings(springs, jointBodies, settings.fixedTimeStepSeconds / settings.substepCount, tick, context);
   if (jointFailure !== undefined) {
     return jointFailure;
   }
@@ -524,7 +517,7 @@ function advanceWorldSubstep(
   const freeLengths = context.joints
     .flatMap((state) => (state.kind === "rod" || (state.kind === "rope" && state.joint.pulley === undefined) ? [state] : []))
     .filter(({ joint }) => !onTouchingBody(joint));
-  context.springDampingLossJoules += applySprings(splitSprings, jointBodies, internalTimeStepSeconds / 2, true);
+  context.springDampingLossJoules += applySprings(splitSprings, jointBodies, internalTimeStepSeconds / 2, true, context.springStiffnessScale);
 
   applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, context);
   const movingBodies: MutableDynamicBody[] = [];
@@ -550,7 +543,7 @@ function advanceWorldSubstep(
   const cards: PlannedBody[] = [];
   for (const body of movingBodies) {
     const forces = collectBodyForces(body, context);
-    const endAfterKick = (change: Vector2) => smoothMotion({ ...body, velocity: { ...body.velocity, linearMetersPerSecond: { x: body.velocity.linearMetersPerSecond.x + change.x, y: body.velocity.linearMetersPerSecond.y + change.y } } }, remainingTimeSeconds, settings, forces).positionMeters;
+    const endAfterKick = (change: Vector2, spinChange: number) => smoothMotion({ ...body, velocity: { linearMetersPerSecond: { x: body.velocity.linearMetersPerSecond.x + change.x, y: body.velocity.linearMetersPerSecond.y + change.y }, angularRadiansPerSecond: body.velocity.angularRadiansPerSecond + spinChange } }, remainingTimeSeconds, settings, forces);
     const aimedImpulses = aimAtArcs(body, staticSurfaces, endAfterKick, remainingTimeSeconds, context);
     const plan = planBodyMotion(body, forces, remainingTimeSeconds, context);
     if (!plan.ok) {
@@ -563,23 +556,15 @@ function advanceWorldSubstep(
       aimedImpulses,
       plan: plan.value,
       eventAdvanceCount: 0,
+      hitBall: false,
+      stalledHits: 0,
     });
   }
 
-  // Stop before moving anything if a box is too fast to check safely.
-  const motionFailure = checkBoxMotionLimit(
-    cards,
-    bodies,
-    internalTimeStepSeconds,
-    tick,
-  );
-  if (motionFailure !== undefined) {
-    return motionFailure;
-  }
-
+  let settleTogether = false;
   while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
     //  What happens first in the whole world?
-    const event = findEarliestWorldEvent(
+    let event = findEarliestWorldEvent(
       cards,
       staticSurfaces,
       handledPairs,
@@ -587,22 +572,19 @@ function advanceWorldSubstep(
       settings.movingBodiesCollide,
     );
 
-    // Safety cap: a body already in 8 hits this substep must not take another one.
-    if (event !== undefined) {
-      for (const card of cards) {
-        const inThisEvent =
-          card.body.id === event.bodyAId || card.body.id === event.bodyBId;
-        if (
-          inThisEvent &&
-          card.eventAdvanceCount >= MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP
-        ) {
-          return failure(
-            "UNRESOLVED_EVENT_LIMIT",
-            "",
-            `Advancing tick ${tick + 1} exceeded ${MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP} event advances for body "${card.body.id}".`,
-            card.body.id,
-          );
-        }
+    // A ball in a crowd, or at rest, that is already in 8 hits this substep takes no more: the rest of the substep is
+    // settled together with what it touches below. So is any body whose hits come with no time passing between them.
+    if (event !== undefined && event.kind === "surface") {
+      const struck = event.body;
+      const capped = cards.find((card) => card.body === struck);
+      const gravity = settings.gravityMetersPerSecondSquared;
+      const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / internalTimeStepSeconds, Math.hypot(gravity.x, gravity.y) * internalTimeStepSeconds);
+      const slow = Math.hypot(struck.velocity.linearMetersPerSecond.x, struck.velocity.linearMetersPerSecond.y) <= restingSpeed;
+      if (capped !== undefined && ((capped.eventAdvanceCount >= MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP && (capped.hitBall || slow)) || capped.stalledHits >= MAXIMUM_STALLED_EVENTS_PER_SUBSTEP)) {
+        settleTogether = true;
+        event = undefined;
+      } else if (capped !== undefined && event.timeOffsetSeconds < STALLED_EVENT_SECONDS) {
+        capped.stalledHits += 1;
       }
     }
 
@@ -611,10 +593,7 @@ function advanceWorldSubstep(
     if (event !== undefined) {
       segmentDurationSeconds = event.timeOffsetSeconds;
     }
-    const segmentStartTimeSeconds =
-      tick * settings.fixedTimeStepSeconds +
-      substepIndex * internalTimeStepSeconds +
-      substepElapsedSeconds;
+    const segmentStartTimeSeconds = substepStartSeconds + substepElapsedSeconds;
 
     //  Move EVERY body by the same segment; only the body in a wall hit gets that hit.
     for (const card of cards) {
@@ -662,7 +641,7 @@ function advanceWorldSubstep(
       );
       for (const card of cards) {
         if (card.body === event.bodyA || card.body === event.bodyB) {
-          card.eventAdvanceCount += 1;
+          card.hitBall = true;
         }
       }
       // Bodies the hit welded follow their group from here on, which moves them at the substep end.
@@ -695,6 +674,22 @@ function advanceWorldSubstep(
     }
   }
 
+  // A crowd that used up its hits: every ball touching a ball or a fixed surface at the substep end is solved together.
+  if (settleTogether) {
+    const crowd = cards.map((card) => card.body).filter((body) => body.shape.kind === "circle");
+    const others = [...crowd, ...staticSurfaces].sort((left, right) => left.id.localeCompare(right.id));
+    const touching: SolverContact[] = [];
+    for (let i = 0; i < others.length; i += 1) {
+      for (let j = i + 1; j < others.length; j += 1) {
+        const [first, second] = [others[i]!, others[j]!];
+        if ((crowd.includes(first as MutableDynamicBody) || crowd.includes(second as MutableDynamicBody)) && (settings.movingBodiesCollide || first.kind === "static" || second.kind === "static")) {
+          touching.push(...contactsBetween(first, second, settings.restitutionSpeedThresholdMetersPerSecond, context.substepStartVelocities));
+        }
+      }
+    }
+    solveAndRecordContacts(touching, substepEndSeconds, context);
+  }
+
   // groups move as rigid bodies to the substep end; members follow
   const clusterFailure = advanceWeldGroups(substepEndSeconds, context);
   if (clusterFailure !== undefined) {
@@ -722,8 +717,8 @@ function advanceWorldSubstep(
 
   // scheduled pushes land just before the contact solve so friction can hold against them
   applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, context);
-  context.springDampingLossJoules += applySprings(splitSprings, context.jointBodies, internalTimeStepSeconds / 2, false);
-  context.springDampingLossJoules += applySprings(lateSprings, context.jointBodies, internalTimeStepSeconds, false);
+  context.springDampingLossJoules += applySprings(splitSprings, context.jointBodies, internalTimeStepSeconds / 2, false, context.springStiffnessScale);
+  context.springDampingLossJoules += applySprings(lateSprings, context.jointBodies, internalTimeStepSeconds, false, context.springStiffnessScale);
 
   // Groups touch the world through their members but move as one rigid body.
   const groupOf = new Map<string, WeldCluster>();
@@ -847,6 +842,7 @@ export function simulateTick(
     sinusoidalForceWorkJoules,
     dragLossJoules: energyLosses.dragLossJoules,
     springDampingLossJoules: energyLosses.springDampingLossJoules,
+    springStiffnessScale: 1,
     ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
     bodies,
@@ -854,15 +850,29 @@ export function simulateTick(
     supportedBoxIds: new Set(),
   };
 
+  const tickStartSeconds = tick * settings.fixedTimeStepSeconds;
+  const nominalSeconds = context.internalTimeStepSeconds;
   for (
     let substepIndex = 0;
     substepIndex < settings.substepCount;
     substepIndex += 1
   ) {
-    // Move the whole world together through this substep.
-    const substepFailure = advanceWorldSubstep(bodies, substepIndex, context);
-    if (substepFailure !== undefined) {
-      return substepFailure;
+    // Move the whole world together through this substep, in shorter steps while a box flies too fast to check at its end.
+    let doneSeconds = 0;
+    for (let piece = 0; ; piece += 1) {
+      const remainingSeconds = nominalSeconds - doneSeconds;
+      const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(bodies, remainingSeconds, context) : remainingSeconds;
+      const last = stepSeconds >= remainingSeconds;
+      const startSeconds = tickStartSeconds + substepIndex * nominalSeconds + doneSeconds;
+      const endSeconds = last ? tickStartSeconds + (substepIndex + 1) * nominalSeconds : startSeconds + stepSeconds;
+      const substepFailure = advanceWorldSubstep(bodies, startSeconds, endSeconds, last ? remainingSeconds : stepSeconds, context);
+      if (substepFailure !== undefined) {
+        return substepFailure;
+      }
+      if (last) {
+        break;
+      }
+      doneSeconds += stepSeconds;
     }
   }
 

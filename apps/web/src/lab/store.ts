@@ -4,6 +4,7 @@ import type { CameraView } from "./coordinates.js";
 // Supplies a framework-independent editor store.
 import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
+import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 
 // Share the camera scale between wheel input, zoom controls and initial editor state.
 export const CAMERA_ZOOM = {
@@ -23,7 +24,6 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
   forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
-  prediction: { label: "Ideal prediction", description: "Reference flight without air resistance.", on: false },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
   grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
   labels: { label: "Object labels", description: "Names and annotations in the scene.", on: false },
@@ -44,7 +44,7 @@ export interface ChallengeOverlay {
   readonly references?: readonly (readonly Vector2[])[];
 }
 
-// The inspector's three panels; the store owns which one is showing so selection can bring the Object panel forward.
+// The inspector's three panels; the store owns which one is showing so selection can bring the Properties panel forward.
 export type InspectorTab = "properties" | "environment" | "display";
 
 // A "try it" bubble shown once above one inspector field, by its input name; it fades out on its own.
@@ -84,6 +84,10 @@ export interface LabEditorState {
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
+
+  // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
+  readonly measure: MeasureState;
+  setMeasure(measure: MeasureState): void;
 }
 
 export type LabTool =
@@ -91,6 +95,7 @@ export type LabTool =
   | { readonly kind: "move" }
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
+  | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
 // Share editor state outside React; keep it across canvas remounts.
@@ -158,14 +163,14 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     });
   },
 
-  // Choosing a different object shows its properties; deselecting moves an empty Object panel to Environment.
+  // Choosing a different object shows its properties; deselecting moves an empty Properties panel to Environment.
   selectEntity: (selectedEntityId, notice) => {
     set((state) => ({
       selectedEntityId,
       selectionNotice: notice ?? null,
       ...(selectedEntityId !== state.selectedEntityId ? { selectedTrackPoint: null } : {}),
       ...(selectedEntityId !== null && selectedEntityId !== state.selectedEntityId ? { inspectorTab: "properties" as const } : {}),
-      // With nothing selected the Object panel is empty, so show the scene's environment instead.
+      // With nothing selected the Properties panel is empty, so show the scene's environment instead.
       ...(selectedEntityId === null && state.inspectorTab === "properties" ? { inspectorTab: "environment" as const } : {}),
     }));
   },
@@ -177,5 +182,10 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
     set({ activeTool, selectionNotice: null });
+  },
+
+  measure: NO_MEASURE,
+  setMeasure: (measure) => {
+    set({ measure });
   },
 }));

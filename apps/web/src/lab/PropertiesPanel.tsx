@@ -8,8 +8,10 @@ import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
 import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
-import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, type BallShape, type FrictionProperties } from "./authoring.js";
+import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
 import { Select } from "./Select.js";
+import { ColorField } from "./ColorField.js";
+import { originalColor } from "./materials.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
 import { useStore } from "zustand";
@@ -320,6 +322,14 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
+      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && !isPulley(editableScene, selectedDefinition) && (
+        <ColorField
+          key={selectedDefinition.id}
+          color={selectedDefinition.color}
+          original={originalColor(selectedDefinition, editableScene.bodies, labStore.getState().ballColours)}
+          onChange={(color) => controllerRef.current?.setBodyColor(selectedDefinition.id, color)}
+        />
+      )}
       {selectedMoving !== undefined && (
         <form
           className="property-editor-inline"

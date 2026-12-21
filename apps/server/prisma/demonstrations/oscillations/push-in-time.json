@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "push-in-time",
-  "revision": 1,
+  "revision": 2,
   "topic": "oscillations",
   "order": 6,
   "title": "Push in time",
@@ -35,7 +35,6 @@
     "trail": true,
     "velocity": true,
     "components": false,
-    "prediction": false,
     "events": false,
     "grid": true,
     "labels": false
@@ -61,6 +60,7 @@
         "kind": "dynamic",
         "shape": { "kind": "circle", "radiusMeters": 0.3 },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.036,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0, "y": 1.386875 }, "angleRadians": 0 },
         "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }

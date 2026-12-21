@@ -6,6 +6,8 @@ import type { Body, Material, BoxShape, CircleShape, TrackShape } from "@eureka/
 interface MutableBodyBase {
   readonly id: string;
   material: Material;
+  // Display only; carried so a saved scene keeps it.
+  readonly color?: string;
   pose: {
     positionMeters: { x: number; y: number };
     angleRadians: number;
@@ -46,6 +48,7 @@ export function createMutableBody(
   const sharedState = {
     id: body.id,
     material: { ...body.material },
+    ...(body.color === undefined ? {} : { color: body.color }),
     pose: {
       positionMeters: { ...body.pose.positionMeters },
       angleRadians: body.pose.angleRadians,
@@ -91,6 +94,7 @@ export function cloneBodies(
     const sharedState = {
       id: body.id,
       material: { ...body.material },
+      ...(body.color === undefined ? {} : { color: body.color }),
       pose: {
         positionMeters: { ...body.pose.positionMeters },
         angleRadians: body.pose.angleRadians,
@@ -142,6 +146,7 @@ export function describeBody(body: MutableBodyState): Body {
               body.declaredMomentOfInertiaKilogramMetersSquared,
           }),
       material: { ...body.material },
+      ...(body.color === undefined ? {} : { color: body.color }),
       pose,
       velocity: {
         linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
@@ -156,7 +161,13 @@ export function describeBody(body: MutableBodyState): Body {
 
     return { ...movingBody, shape: { ...body.shape } };
   }
-  const fixedBody = { id: body.id, kind: "static" as const, material: { ...body.material }, pose };
+  const fixedBody = {
+    id: body.id,
+    kind: "static" as const,
+    material: { ...body.material },
+    ...(body.color === undefined ? {} : { color: body.color }),
+    pose,
+  };
   if (body.shape.kind === "track") {
     return { ...fixedBody, shape: { ...body.shape } };
   }

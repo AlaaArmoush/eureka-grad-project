@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "angle-sweep",
-  "revision": 5,
+  "revision": 6,
   "topic": "projectiles",
   "order": 4,
   "title": "Best angle",
@@ -73,7 +73,6 @@
     "trail": true,
     "velocity": true,
     "components": true,
-    "prediction": false,
     "events": true,
     "grid": true,
     "labels": false
@@ -128,6 +127,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 0
         },

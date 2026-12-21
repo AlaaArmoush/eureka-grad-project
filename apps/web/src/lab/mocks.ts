@@ -2,7 +2,7 @@
 // It supplies a sample scene and simulation results so we can check
 // how they appear on screen without running the physics engine.
 
-import type { Diagnostic, SavedDemonstration, SceneDefinition, Snapshot } from "@eureka/contracts";
+import type { Diagnostic, EnergyLedger, SavedDemonstration, SceneDefinition, Snapshot } from "@eureka/contracts";
 import type { RecordedCollision } from "./collision-readings.js";
 
 export interface LabMock {
@@ -328,7 +328,7 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   comparison: "1",
   shared: [],
   sharedDefaults: {},
-  overlays: { trail: true, velocity: true, components: false, prediction: false, events: true, grid: true, labels: false },
+  overlays: { trail: true, velocity: true, components: false, events: true, grid: true, labels: false },
   scene: {
     schemaVersion: 1,
     id: "head-on-sample-e{bounce}",
@@ -348,3 +348,58 @@ export const HEAD_ON_DEMONSTRATION_SAMPLE = {
   ],
   framing: { flight: { kind: "fixed", widthMeters: 8, heightMeters: 1 }, marginsMeters: { left: 1, right: 1, bottom: 1, top: 1 }, pixelsPerMeter: 40 },
 } as const satisfies SavedDemonstration;
+
+// The energy samples (T05-V Task 4), each value from its formula for a 1 kg body and g = 9.81 m/s².
+const SAMPLE_MASS_KILOGRAMS = 1;
+const SAMPLE_GRAVITY = 9.81;
+const noEnergyLedger = { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, editedEnergyJoules: 0, residualJoules: 0 };
+
+function energySample(positionMeters: { x: number; y: number }, speedMetersPerSecond: number, tick: number, energy: EnergyLedger, extras: Partial<Snapshot> = {}): Snapshot {
+  return {
+    contractVersion: 1,
+    engineVersion: "mock",
+    engineBuild: "energy-samples",
+    tick,
+    simulationTimeSeconds: tick * FIXED_TIME_STEP_SECONDS,
+    bodies: [{ id: "cart", pose: { positionMeters, angleRadians: 0 }, velocity: { linearMetersPerSecond: { x: speedMetersPerSecond, y: 0 }, angularRadiansPerSecond: 0 } }],
+    projectileReadouts: [],
+    events: [],
+    diagnostics: [],
+    energy,
+    ...extras,
+  };
+}
+
+// A cart on a frictionless track, released from rest at y = 2 m: K = mg(2 − y), Ug = mgy.
+function cartAt(heightMeters: number): Snapshot {
+  const kinetic = SAMPLE_MASS_KILOGRAMS * SAMPLE_GRAVITY * (2 - heightMeters);
+  const speed = Math.sqrt(2 * kinetic / SAMPLE_MASS_KILOGRAMS);
+  return energySample({ x: 0, y: heightMeters }, speed, 60, { kineticJoules: kinetic, gravitationalPotentialJoules: SAMPLE_MASS_KILOGRAMS * SAMPLE_GRAVITY * heightMeters, springPotentialJoules: 0, ...noEnergyLedger });
+}
+
+// 1 kg at 4 m/s on a pad with μ = 0.25, after 1 s: v = v0 − μgt, s = v0t − ½μgt², friction = μmgs, K = ½mv². The block's centre is at y = 0, so Ug stays 0.
+const PAD_FRICTION = 0.25;
+const PAD_SPEED = 4;
+const padSpeed = PAD_SPEED - PAD_FRICTION * SAMPLE_GRAVITY;
+const padDistance = PAD_SPEED - 0.5 * PAD_FRICTION * SAMPLE_GRAVITY;
+
+// A function, so nothing builds these (or keeps them in the app's bundle) unless a check asks.
+export function energySamples() {
+  return {
+    cartAt2m: cartAt(2),
+    cartAt1m: cartAt(1),
+    cartAt0m: cartAt(0),
+    cartAtMinus1m: cartAt(-1),
+    frictionPadAt1s: energySample({ x: padDistance, y: 0 }, padSpeed, 60, { kineticJoules: 0.5 * SAMPLE_MASS_KILOGRAMS * padSpeed ** 2, gravitationalPotentialJoules: 0, springPotentialJoules: 0, ...noEnergyLedger }, {
+      collisionEnergyLosses: { restitutionLossJoules: 0, frictionLossJoules: PAD_FRICTION * SAMPLE_MASS_KILOGRAMS * SAMPLE_GRAVITY * padDistance, weldLossJoules: 0 },
+      userInteractionWorkJoules: 0,
+      sinusoidalForceWorkJoules: 0,
+    }),
+    // k = 50 N/m held 0.2 m short by a pull: Us = ½kx², and the pull's work is the same.
+    heldSpring: energySample({ x: 0.2, y: 0 }, 0, 60, { kineticJoules: 0, gravitationalPotentialJoules: 0, springPotentialJoules: 0.5 * 50 * 0.2 ** 2, ...noEnergyLedger }, {
+      collisionEnergyLosses: { restitutionLossJoules: 0, frictionLossJoules: 0, weldLossJoules: 0 },
+      userInteractionWorkJoules: 0.5 * 50 * 0.2 ** 2,
+      sinusoidalForceWorkJoules: 0,
+    }),
+  } as const satisfies Record<string, Snapshot>;
+}

@@ -3,13 +3,13 @@ import type { Body, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
-import { ballPigment, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type PaintBounds } from "./materials.js";
+import { ballPigment, bodyPigment, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type PaintBounds } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLinePixels } from "./tracks.js";
 
 // ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
 export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, pulley = false) {
-  const pigment = ballPigment(ballIndex);
+  const pigment = entity.kind === "target" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
   const selection = new Graphics({ eventMode: "none" });
