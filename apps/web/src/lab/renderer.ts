@@ -73,6 +73,8 @@ const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 const TRAIL_AFTER_CONTACT_SECONDS = 3;
 // Memory bound for very long runs: keep at most this many recorded ticks (one minute at 60 Hz).
 const MAXIMUM_TRAIL_SAMPLES = 3600;
+// Points are kept this far behind the furthest tick, so a rewind still has the minute it draws.
+const RETAINED_TRAIL_TICKS = 4 * MAXIMUM_TRAIL_SAMPLES;
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
 // A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
 const PULLEY_TRAIL_SECONDS = 1.5;
@@ -146,6 +148,8 @@ export interface LabRenderer {
   updateScene(scene: SceneDefinition, snapshot: Snapshot): void;
   // The same source after an edit, boundary or Reset: keep unchanged graphics and the trail.
   updateWorld(scene: SceneDefinition, preview: SceneDefinition | null, snapshot: Snapshot): void;
+  // The next snapshot is a seek landing (not a Reset), or the recorded future ahead has just been given up for a new one.
+  branchTrails(branch: "seek" | "fork"): void;
   dispose(): void;
 }
 
@@ -303,11 +307,11 @@ export function mountLabRenderer(
   let unsubscribeFromStore: (() => void) | undefined;
   // Each ball's simulated trail, recorded from the ticks this renderer is given to draw.
   let trails = new Map<string, TrailPoint[]>();
-  // The run before this one, kept apart from the live trails; Reset hands the old trails over, a new scene clears them.
-  let ghostTrails = new Map<string, TrailPoint[]>();
-  let ghostScale = 0;
   let trailStartTick = 0;
+  // The furthest tick recorded, and the tick being shown: a rewind lowers the second and keeps the first, so running on repeats the path.
   let latestTrailTick: number | null = null;
+  let shownTrailTick: number | null = null;
+  let trailSeeking = false;
   // The tick each body first touched a fixed surface; its trail starts erasing a few seconds later.
   let firstContactTicks = new Map<string, number>();
   // Trails are rebuilt only when the run or the zoom changes.
@@ -315,13 +319,12 @@ export function mountLabRenderer(
   let trailScale = 0;
   let renderFrame: number | null = null;
 
-  // At most one minute back.
+  // At most one minute back from the tick shown.
   function firstKeptTick(): number {
-    return Math.max(trailStartTick, (latestTrailTick ?? 0) - MAXIMUM_TRAIL_SAMPLES + 1);
+    return Math.max(trailStartTick, (shownTrailTick ?? 0) - MAXIMUM_TRAIL_SAMPLES + 1);
   }
 
   const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
-  const ghostTrailGraphic = new Graphics({ label: "ghost-trails", eventMode: "none" });
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
   referenceLabel.anchor.set(0.5, 1);
@@ -621,11 +624,13 @@ export function mountLabRenderer(
     }));
 
     for (const ball of currentScene.bodies) {
-      const points = trails.get(ball.id);
+      const recorded = trails.get(ball.id);
 
-      if (ball.kind !== "dynamic" || points === undefined) {
+      if (ball.kind !== "dynamic" || recorded === undefined) {
         continue;
       }
+
+      const points = recorded.filter((point) => point.tick <= currentSnapshot.tick);
 
       // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
       const contactTick = firstContactTicks.get(ball.id);
@@ -649,37 +654,6 @@ export function mountLabRenderer(
     }
   }
 
-
-  // The previous run: each ball's whole path as a wide, pale band of its own colour under the live trail, never dashed or thin like the other paths.
-  function redrawGhostTrails(viewport: ViewportTransform, state: LabEditorState): void {
-    const scale = viewport.pixelsPerMeter;
-    ghostTrailGraphic.visible = state.overlayVisibility.trail;
-    ghostTrailGraphic.position.set(viewport.widthPixels / 2 - viewport.centerWorldMeters.x * scale, viewport.heightPixels / 2 + viewport.centerWorldMeters.y * scale);
-    ghostTrailGraphic.scale.set(scale, -scale);
-
-    if (!ghostTrailGraphic.visible || ghostScale === scale) {
-      return;
-    }
-
-    ghostScale = scale;
-    ghostTrailGraphic.clear();
-
-    for (const ball of currentScene.bodies) {
-      const [first, ...rest] = ghostTrails.get(ball.id) ?? [];
-
-      if (first === undefined || rest.length === 0) {
-        continue;
-      }
-
-      ghostTrailGraphic.moveTo(first.positionMeters.x, first.positionMeters.y);
-
-      for (const point of rest) {
-        ghostTrailGraphic.lineTo(point.positionMeters.x, point.positionMeters.y);
-      }
-
-      ghostTrailGraphic.stroke({ color: bodyPigment(ball, colourIndex(ball.id)).edge, width: 5 / scale, alpha: 0.2, cap: "round", join: "round" });
-    }
-  }
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
@@ -1510,7 +1484,6 @@ export function mountLabRenderer(
 
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
-    { graphic: ghostTrailGraphic, draw: redrawGhostTrails },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
     { graphic: launchGraphic, draw: redrawLaunchArrows },
@@ -1629,15 +1602,12 @@ export function mountLabRenderer(
     application.render();
   };
 
-  // Record one drawn tick; a tick that does not move forward is a Reset or a new run, so the old path is cleared.
+  // Record one drawn tick; a tick that does not move forward, unless it lands a seek, is a Reset or a new run, so the old path is cleared.
   function recordTrailSample(snapshot: Snapshot): void {
-    if (latestTrailTick !== null && snapshot.tick <= latestTrailTick) {
-      // A run that never moved leaves the earlier ghost in place.
-      if ([...trails.values()].some((points) => points.length > 1)) {
-        ghostTrails = trails;
-        ghostScale = 0;
-      }
+    const seeking = trailSeeking;
+    trailSeeking = false;
 
+    if (shownTrailTick !== null && snapshot.tick <= shownTrailTick && !seeking) {
       trails = new Map();
       firstContactTicks = new Map();
       latestTrailTick = null;
@@ -1649,9 +1619,16 @@ export function mountLabRenderer(
       trailStartTick = snapshot.tick;
     }
 
-    latestTrailTick = snapshot.tick;
+    shownTrailTick = snapshot.tick;
     trailsDirty = true;
-    const firstTick = firstKeptTick();
+
+    // Ticks already recorded (a rewind, or running on over the recorded future) only move what is shown.
+    if (latestTrailTick !== null && snapshot.tick <= latestTrailTick) {
+      return;
+    }
+
+    latestTrailTick = snapshot.tick;
+    const firstTick = (latestTrailTick ?? 0) - RETAINED_TRAIL_TICKS + 1;
     const ballIds = new Set(currentScene.bodies.filter((body) => body.kind === "dynamic").map((body) => body.id));
     const fixedIds = new Set(currentScene.bodies.filter((body) => body.kind === "static").map((body) => body.id));
     // A ball's touch is a ground-contact event; a box's is a contact with a fixed body.
@@ -1701,9 +1678,9 @@ export function mountLabRenderer(
     currentSnapshot = structuredClone(nextSnapshot);
     trails = new Map();
     firstContactTicks = new Map();
-    ghostTrails = new Map();
-    ghostScale = 0;
     latestTrailTick = null;
+    shownTrailTick = null;
+    trailSeeking = false;
     recordTrailSample(currentSnapshot);
 
     // Discard pointer work and events from the previous scene.
@@ -1784,6 +1761,29 @@ export function mountLabRenderer(
     }
 
     requestRender();
+  }
+
+  // A fork: the path ahead of the shown tick is dropped, and the live trail ends here.
+  function branchTrails(branch: "seek" | "fork"): void {
+    if (branch === "seek") {
+      trailSeeking = true;
+      return;
+    }
+
+    for (const points of trails.values()) {
+      while ((points.at(-1)?.tick ?? 0) > (shownTrailTick ?? 0)) {
+        points.pop();
+      }
+    }
+
+    for (const [id, tick] of firstContactTicks) {
+      if (tick > (shownTrailTick ?? 0)) {
+        firstContactTicks.delete(id);
+      }
+    }
+
+    latestTrailTick = shownTrailTick;
+    trailsDirty = true;
   }
 
   function updateRunEvents(events: readonly SnapshotEvent[]): void {
@@ -2528,6 +2528,7 @@ export function mountLabRenderer(
   return {
     updateSnapshot,
     updateRunEvents,
+    branchTrails,
     updateScene,
     updateWorld,
     dispose,

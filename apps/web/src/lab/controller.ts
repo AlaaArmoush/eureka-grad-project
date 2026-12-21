@@ -5,6 +5,9 @@ import type {
   CommandPayload,
   Material,
   Pose,
+  Replay,
+  ReplayCommand,
+  RestartState,
   SceneDefinition,
   Snapshot,
   SnapshotEvent,
@@ -20,7 +23,7 @@ import {
 } from "@eureka/engine";
 
 import type { RecordedCollision } from "./collision-readings.js";
-import { createSwingRecorder, type SwingRecord } from "./oscillation-readings.js";
+import { createSwingRecorder, type SwingRecord, type SwingRecorderState } from "./oscillation-readings.js";
 
 // Supplies the pure scene changes
 import {
@@ -74,6 +77,33 @@ const PULL_MAXIMUM_ACCELERATION_METERS_PER_SECOND_SQUARED = 100;
 const POINTER_PULL_INTERACTION_ID = "pointer-pull";
 // How many setup edits Undo can go back.
 const HISTORY_LIMIT = 100;
+
+// A restart state is kept at tick 0 and every 10 ticks for the last minute of the run, so a seek replays at most 10 ticks. Longer
+// spacing (a multiple of 10) keeps the restart states of a big scene within this many characters of their JSON.
+const CHECKPOINT_TICKS = 10;
+const CHECKPOINT_WINDOW_SECONDS = 60;
+const CHECKPOINT_BUDGET_CHARACTERS = 16_000_000;
+// Going forward, a restart state this many ticks ahead is worth restoring; closer than that, advancing is cheaper.
+const FORWARD_JUMP_TICKS = 8;
+// A long rewind replays in slices this long, so the page stays responsive.
+const SEEK_SLICE_MILLISECONDS = 12;
+
+// A restart state with what the controller recorded up to the same tick.
+interface Checkpoint {
+  readonly state: RestartState;
+  readonly events: SnapshotEvent[];
+  readonly contactTimes: Map<string, number>;
+  readonly collisions: RecordedCollision[];
+  readonly impactTimes: Map<string, number>;
+  readonly swings: SwingRecorderState;
+}
+
+// Where the timeline stands; seek is set while a rewind or fast-forward is still replaying.
+export interface TimelineState {
+  readonly tick: number;
+  readonly lastTick: number;
+  readonly seek: { readonly fromTick: number; readonly toTick: number } | null;
+}
 
 // Fixed when a pull starts; moving the pointer only changes the target.
 interface PullSettings {
@@ -129,6 +159,12 @@ export interface LabController {
   getPlaybackState(): PlaybackState;
 
   stepOnce(): EngineResult<AdvanceReceipt>;
+  // Pause and go to a tick the run has reached; a long rewind replays in slices.
+  seek(tick: number): EngineStatus;
+  // The scrubbing has stopped: bring the panels up to the tick shown (until then only the canvas and the timeline follow).
+  settleSeek(): void;
+  // The run so far as a replay record; null when there is none.
+  currentRun(): Replay | null;
   copySnapshot(): EngineResult<Snapshot>;
 
   reset(): EngineStatus;
@@ -191,6 +227,10 @@ export interface LabControllerOptions {
   readonly consumeRunCollisions?: ((collisions: readonly RecordedCollision[]) => void) | undefined;
   // Each oscillating body's swing so far, sent with every readout.
   readonly consumeSwings?: ((swings: ReadonlyMap<string, SwingRecord>) => void) | undefined;
+  // The timeline's position, sent with every readout and while a long seek replays.
+  readonly consumeTimeline?: ((timeline: TimelineState) => void) | undefined;
+  // The next snapshot lands after a seek ("seek") or the recorded future ahead has just been given up ("fork"), so trails must not treat it as a new run.
+  readonly consumeRunBranch?: ((branch: "seek" | "fork") => void) | undefined;
   readonly releaseView: () => void;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
@@ -284,7 +324,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
-    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, releaseView,
+    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumeRunBranch, releaseView,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -297,6 +337,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let queuedForTick: number | null = null;
   let startEdited = false;
   let scenePublishDue = false;
+  // The structure of the world the panels were last given.
+  let shownStructureKey = "";
   // Starting scenes before each tick-0 edit (newest last), and the ones Undo stepped back from.
   const undoScenes: SceneDefinition[] = [];
   const redoScenes: SceneDefinition[] = [];
@@ -314,6 +356,16 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return [...runColors].reduce((painted, [bodyId, color]) => setBodyColorInScene(painted, bodyId, color).scene, scene);
   }
 
+  // Only the parts of a scene that edits change; poses and velocities come from the snapshot.
+  function structureKey(scene: SceneDefinition): string {
+    return JSON.stringify({ ...scene, revision: 0, bodies: scene.bodies.map((body) => ({ ...body, pose: undefined, velocity: undefined })) });
+  }
+
+  function showScene(snapshot: Snapshot): void {
+    shownStructureKey = structureKey(world);
+    consumeScene?.(sceneView(), snapshot);
+  }
+
   function sceneView(): LabSceneView {
     return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, canUndo: undoScenes.length > 0, canRedo: redoScenes.length > 0 });
   }
@@ -325,7 +377,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   const swingRecorder = createSwingRecorder();
   swingRecorder.observe(world, initialSnapshot.value);
-  consumeScene?.(sceneView(), initialSnapshot.value);
+  showScene(initialSnapshot.value);
   consumeSnapshot(initialSnapshot.value);
 
   const fixedTimeStepSeconds = initialScene.numericalProfile.fixedTimeStepSeconds;
@@ -416,6 +468,148 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
   }
 
+  // The run on the timeline: restart states with what was recorded up to them, and every command the run accepted, in order.
+  const checkpoints = new Map<number, Checkpoint>();
+  const checkpointWindowTicks = Math.round(CHECKPOINT_WINDOW_SECONDS / fixedTimeStepSeconds);
+  let recordedCommands: ReplayCommand[] = [];
+  // How many of them the engine has been given; the rest are the recorded future, given when the run reaches their tick.
+  let commandCursor = 0;
+  let capturedCount = 0;
+  let checkpointSpacing = CHECKPOINT_TICKS;
+  let runTick = initialSnapshot.value.tick;
+  // The furthest tick the run has reached.
+  let lastTick = runTick;
+  let seekJob: { readonly fromTick: number; readonly toTick: number; recordLast: boolean; worldChanged: boolean } | null = null;
+  let seekFrame: number | null = null;
+  let seekPublishDue = false;
+  let settleRequested = false;
+
+  function runRecord(): Replay | null {
+    const first = checkpoints.get(0);
+    return first === undefined ? null : { replayVersion: 1, engineBuild: first.state.engineBuild, startScene: structuredClone(first.state.startScene), commands: structuredClone(recordedCommands), lastTick };
+  }
+
+  function captureCheckpoint(): void {
+    if (checkpoints.has(runTick)) {
+      return;
+    }
+
+    const exported = currentEngine.exportRestartState();
+
+    if (!exported.ok) {
+      return;
+    }
+
+    // Recorded events and impacts are never changed once listed, so the lists are copied and their items shared.
+    checkpoints.set(exported.value.tick, {
+      state: exported.value,
+      events: runEvents.slice(),
+      contactTimes: new Map(lastContactTimes),
+      collisions: runCollisions.slice(),
+      impactTimes: new Map(lastImpactTimes),
+      swings: swingRecorder.save(),
+    });
+    capturedCount += 1;
+
+    // Re-measured now and then: a scene gains bodies and events.
+    if (capturedCount % 16 === 1) {
+      const windowCheckpoints = checkpointWindowTicks / CHECKPOINT_TICKS;
+      checkpointSpacing = Math.max(CHECKPOINT_TICKS, CHECKPOINT_TICKS * Math.ceil(windowCheckpoints * JSON.stringify(exported.value).length / CHECKPOINT_BUDGET_CHARACTERS));
+    }
+
+    for (const tick of checkpoints.keys()) {
+      if (tick !== 0 && tick < lastTick - checkpointWindowTicks) {
+        checkpoints.delete(tick);
+      }
+    }
+  }
+
+  // Before a run's first command or tick, while the engine still stands at its start.
+  function beginRecording(): void {
+    if (checkpoints.size === 0 && runTick === 0) {
+      captureCheckpoint();
+    }
+  }
+
+  function keepCheckpoint(): void {
+    if (runTick > 0 && runTick % checkpointSpacing === 0) {
+      captureCheckpoint();
+    }
+  }
+
+  // The first edit or pull with a recorded future ahead: that future leaves the timeline.
+  function forkRun(): void {
+    recordedCommands = recordedCommands.slice(0, commandCursor);
+    lastTick = runTick;
+
+    for (const tick of checkpoints.keys()) {
+      if (tick > runTick) {
+        checkpoints.delete(tick);
+      }
+    }
+
+    consumeRunBranch?.("fork");
+  }
+
+  function cancelSeek(): void {
+    if (seekFrame !== null) {
+      playbackBrowser?.cancelFrame(seekFrame);
+      seekFrame = null;
+    }
+
+    seekJob = null;
+  }
+
+  // Reset, or a changed start: the run leaves the timeline.
+  function endRun(): void {
+    checkpoints.clear();
+    capturedCount = 0;
+    checkpointSpacing = CHECKPOINT_TICKS;
+    recordedCommands = [];
+    commandCursor = 0;
+    lastTick = 0;
+    cancelSeek();
+  }
+
+  function timelineState(): TimelineState {
+    return { tick: runTick, lastTick, seek: seekJob === null ? null : { fromTick: seekJob.fromTick, toTick: seekJob.toTick } };
+  }
+
+  function publishTimeline(): void {
+    consumeTimeline?.(timelineState());
+  }
+
+  function refreshWorld(): void {
+    const sceneResult = currentEngine.copyScene();
+
+    if (sceneResult.ok) {
+      world = withRunColors(sceneResult.value);
+    }
+  }
+
+  // Give the engine the recorded commands that were accepted at this tick; true when one of them changes the world.
+  function feedRecordedCommands(): EngineResult<boolean> {
+    let edited = false;
+
+    while (commandCursor < recordedCommands.length && (recordedCommands[commandCursor]?.acceptedAtTick ?? Infinity) <= runTick) {
+      const { command } = recordedCommands[commandCursor] as ReplayCommand;
+      const result = currentEngine.enqueue(structuredClone(command));
+
+      if (!result.ok) {
+        return result;
+      }
+
+      edited ||= command.payload.kind !== "setForceInteraction" && command.payload.kind !== "endForceInteraction";
+      commandCursor += 1;
+    }
+
+    return { ok: true, value: edited };
+  }
+
+  function seekingFailure(): EngineResult<never> {
+    return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "timeline", message: "Wait for the timeline to finish." }] };
+  }
+
   function activeStatus(): EngineStatus {
     if (disposed) {
       return {
@@ -433,7 +627,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   // Protect the starting scene from physical edits during an active run.
   function pausedAuthoringStatus(): EngineStatus {
+    settleSeek();
     const status = activeStatus();
+
+    if (status.ok && seekJob !== null) {
+      return seekingFailure();
+    }
 
     if (!status.ok || !playing) {
       return status;
@@ -528,6 +727,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
+    if (seekJob !== null) {
+      return seekingFailure();
+    }
+
+    settleSeek();
+
     if (playbackBrowser?.isHidden() === true) {
       return {
         ok: false,
@@ -580,7 +785,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
-  function publishCurrentSnapshot(): EngineStatus {
+  function recordTick(snapshot: Snapshot): void {
+    recordRunEvents(snapshot);
+    recordRunCollisions(snapshot);
+    swingRecorder.observe(world, snapshot);
+  }
+
+  // record is false when the tick was already recorded, as at a restored restart state.
+  function publishCurrentSnapshot(record = true): EngineStatus {
     const snapshotResult = currentEngine.getSnapshot();
 
     if (!snapshotResult.ok) {
@@ -603,12 +815,16 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     if (scenePublishDue) {
       scenePublishDue = false;
-      consumeScene?.(sceneView(), snapshotResult.value);
+      showScene(snapshotResult.value);
     }
 
-    recordRunEvents(snapshotResult.value);
-    recordRunCollisions(snapshotResult.value);
-    swingRecorder.observe(world, snapshotResult.value);
+    runTick = snapshotResult.value.tick;
+    lastTick = Math.max(lastTick, runTick);
+
+    if (record) {
+      recordTick(snapshotResult.value);
+    }
+
     consumeSnapshot(snapshotResult.value);
     consumeTick?.(snapshotResult.value);
     return { ok: true };
@@ -635,14 +851,29 @@ export function createLabController(options: LabControllerOptions): EngineResult
     lastReadoutTimeMilliseconds = now;
     consumeReadout(structuredClone(result.value));
     consumeSwings?.(swingRecorder.read());
+    publishTimeline();
   }
 
   function advanceOneTick(): EngineResult<AdvanceReceipt> {
+    beginRecording();
+    const fed = feedRecordedCommands();
+
+    if (!fed.ok) {
+      pause();
+      return fed;
+    }
+
     const advanceResult = currentEngine.advance(1);
 
     if (!advanceResult.ok) {
       pause();
       return advanceResult;
+    }
+
+    // A recorded edit applied at this tick, so the world changed as it did the first time.
+    if (fed.value) {
+      refreshWorld();
+      scenePublishDue = true;
     }
 
     const snapshotStatus = publishCurrentSnapshot();
@@ -651,6 +882,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return snapshotStatus;
     }
 
+    keepCheckpoint();
     return advanceResult;
   }
 
@@ -672,6 +904,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
         }],
       };
     }
+
+    if (seekJob !== null) {
+      return seekingFailure();
+    }
+
+    settleSeek();
 
     // A paused step must update HTML immediately, regardless of the running cadence.
     const result = advanceOneTick();
@@ -742,6 +980,152 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
+  // The panels beside the canvas (readouts, events, graphs) are rebuilt by React, which is far dearer than a seek, so they wait for settleSeek.
+  function publishSeek(settled: boolean): void {
+    publishTimeline();
+
+    if (!settled) {
+      seekPublishDue = true;
+      return;
+    }
+
+    seekPublishDue = false;
+    publishRunEvents();
+    publishRunCollisions();
+    publishReadout(true);
+  }
+
+  // The scrubbing has stopped: bring the panels up to the tick shown.
+  function settleSeek(): void {
+    if (seekJob !== null) {
+      settleRequested = true;
+    } else if (seekPublishDue && !disposed) {
+      publishSeek(true);
+    }
+  }
+
+  // The run is at the target: the canvas shows it at once, the panels once the scrubbing settles.
+  function landSeek(): EngineStatus {
+    const job = seekJob;
+    seekJob = null;
+    consumeRunBranch?.("seek");
+    const key = structureKey(world);
+    scenePublishDue ||= job?.worldChanged === true || key !== shownStructureKey;
+    shownStructureKey = key;
+    const status = publishCurrentSnapshot(job?.recordLast === true);
+
+    if (!status.ok) {
+      return status;
+    }
+
+    keepCheckpoint();
+    publishSeek(settleRequested);
+    settleRequested = false;
+    return { ok: true };
+  }
+
+  // Replay toward the target, in slices when the browser can schedule them.
+  function runSeek(): EngineStatus {
+    const job = seekJob;
+
+    if (job === null) {
+      return { ok: true };
+    }
+
+    const startedMilliseconds = nowMilliseconds();
+
+    while (runTick < job.toTick) {
+      const fed = feedRecordedCommands();
+      const advanced = fed.ok ? currentEngine.advance(1) : fed;
+      const snapshot = advanced.ok ? currentEngine.getSnapshot() : advanced;
+
+      if (!snapshot.ok) {
+        landSeek();
+        return snapshot;
+      }
+
+      runTick = snapshot.value.tick;
+
+      if (fed.ok && fed.value) {
+        refreshWorld();
+        job.worldChanged = true;
+      }
+
+      if (runTick === job.toTick) {
+        job.recordLast = true;
+        break;
+      }
+
+      recordTick(snapshot.value);
+      keepCheckpoint();
+
+      if (playbackBrowser !== undefined && nowMilliseconds() - startedMilliseconds > SEEK_SLICE_MILLISECONDS) {
+        publishTimeline();
+        seekFrame = playbackBrowser.requestFrame(() => {
+          seekFrame = null;
+          playbackBrowser.onFrameResult(runSeek());
+        });
+        return { ok: true };
+      }
+    }
+
+    return landSeek();
+  }
+
+  // Pause and go to a tick the run has reached.
+  function seek(toTick: number): EngineStatus {
+    const status = activeStatus();
+
+    if (!status.ok) {
+      return status;
+    }
+
+    if (!Number.isFinite(toTick)) {
+      return { ok: false, diagnostics: [{ code: "NONFINITE_NUMBER", path: "timeline.tick", message: "Choose a tick on the timeline." }] };
+    }
+
+    if (checkpoints.size === 0) {
+      return { ok: true };
+    }
+
+    if (playing) {
+      pause();
+    }
+
+    cancelSeek();
+    const target = Math.min(lastTick, Math.max(0, Math.round(toTick)));
+
+    // The nearest restart state at or before the target, or tick 0 before the minute kept; used when it is behind the run or ahead of it.
+    const nearest = Math.max(...[...checkpoints.keys()].filter((tick) => tick <= target));
+
+    if (target < runTick || nearest - runTick > FORWARD_JUMP_TICKS) {
+      const point = checkpoints.get(nearest) as Checkpoint;
+      const result = currentEngine.restoreRestartState(point.state);
+
+      if (!result.ok) {
+        return result;
+      }
+
+      runTick = nearest;
+      commandCursor = recordedCommands.findIndex((recorded) => recorded.acceptedAtTick >= nearest);
+      commandCursor = commandCursor === -1 ? recordedCommands.length : commandCursor;
+      runEvents = point.events.slice();
+      lastContactTimes = new Map(point.contactTimes);
+      runCollisions = point.collisions.slice();
+      lastImpactTimes = new Map(point.impactTimes);
+      swingRecorder.load(point.swings);
+      activePull = null;
+      refreshWorld();
+    }
+
+    // Edits queued at the pause are no longer on the screen's world.
+    const worldChanged = preview !== null;
+    preview = null;
+    queuedForTick = null;
+    seekJob = { fromTick: runTick, toTick: target, recordLast: false, worldChanged };
+    return runSeek();
+  }
+
   function reset(): EngineStatus {
     const status = activeStatus();
 
@@ -758,6 +1142,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     // The engine's reset also removed the pull, the run's edits and its queued commands.
+    endRun();
     activePull = null;
     world = structuredClone(start);
     preview = null;
@@ -793,6 +1178,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     // Suppress retained readouts before cleanup pauses the controller.
     disposed = true;
     pause();
+    cancelSeek();
     removeVisibilityListener?.();
 
     if (options.preserveView !== true) {
@@ -814,13 +1200,23 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     const tick = snapshotResult.value.tick;
-    const result = currentEngine.enqueue({ commandVersion: 1, id: `lab-command-${nextCommandNumber}`, targetTick: tick, payload });
+    const command = { commandVersion: 1 as const, id: `lab-command-${nextCommandNumber}`, targetTick: tick, payload };
+    beginRecording();
+    const result = currentEngine.enqueue(command);
 
     if (!result.ok) {
       return result;
     }
 
     nextCommandNumber += 1;
+
+    // Anything recorded ahead of this tick stops being the future.
+    if (tick < lastTick || commandCursor < recordedCommands.length) {
+      forkRun();
+    }
+
+    recordedCommands.push({ acceptedAtTick: tick, command: structuredClone(command) });
+    commandCursor = recordedCommands.length;
     return { ok: true, value: { appliesAtTick: tick } };
   }
 
@@ -1006,7 +1402,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     if (payloads.length > 0) {
       preview = structuredClone(nextScene);
       rememberIds(nextScene);
-      consumeScene?.(sceneView(), snapshotResult.value);
+      showScene(snapshotResult.value);
     }
 
     return { ok: true, value: structuredClone(built.value) };
@@ -1021,6 +1417,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     recordHistory();
+    endRun();
     runColors.clear();
     start = structuredClone(nextScene);
     world = structuredClone(nextScene);
@@ -1253,7 +1650,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       preview = setBodyColorInScene(preview, bodyId, color).scene;
     }
 
-    consumeScene?.(sceneView(), snapshotResult.value);
+    showScene(snapshotResult.value);
     return { ok: true, value: structuredClone(setBodyColorInScene(world, bodyId, color)) };
   }
 
@@ -1314,6 +1711,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
       advanceFrame,
       getPlaybackState,
       stepOnce,
+      seek,
+      settleSeek,
+      currentRun: runRecord,
       copySnapshot: () => engine.copySnapshot(),
       reset,
       dispose,

@@ -28,7 +28,7 @@ import {
   X,
   Play,
   Pause,
-  StepForward,
+  SkipForward,
   RotateCcw,
   Undo2,
   Redo2,
@@ -39,6 +39,9 @@ import {
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./lab/store";
 import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
+import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack } from "./lab/Timeline.js";
+import { useHoldRepeat } from "./lab/use-hold-repeat.js";
+import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
@@ -331,6 +334,9 @@ export function App() {
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
   const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [swings, setSwings] = useState<ReadonlyMap<string, SwingRecord>>(() => new Map());
+  const [exportingCsv, setExportingCsv] = useState(false);
+  // Holding Step repeats it.
+  const stepHold = useHoldRepeat(() => handlePlaybackAction("stepOnce"));
   // The swing graphs open in browser windows of their own, one per body.
   const [swingWindows, setSwingWindows] = useState<ReadonlyMap<string, Window>>(() => new Map());
   const closeSwingWindow = useCallback((bodyId: string) => setSwingWindows((open) => new Map([...open].filter(([id]) => id !== bodyId))), []);
@@ -522,6 +528,40 @@ export function App() {
     }
 
     reportLabResult(context, controller[action]());
+  }
+
+  const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : displayedSnapshot.tick === 0 ? "Ready" : "Paused";
+
+  function handleSeek(tick: number): void {
+    const controller = controllerRef.current;
+
+    if (controller !== null) {
+      reportLabResult("Couldn't move the timeline", controller.seek(tick));
+    }
+  }
+
+  // The whole run, replayed in an engine of its own, saved as a file.
+  async function handleCsv(): Promise<void> {
+    const replay = controllerRef.current?.currentRun() ?? null;
+
+    if (replay === null) {
+      return;
+    }
+
+    setExportingCsv(true);
+    const result = await runCsv(replay);
+    setExportingCsv(false);
+
+    if (!result.ok) {
+      reportLabResult("Couldn't make the CSV", result);
+      return;
+    }
+
+    const link = document.createElement("a");
+    link.href = URL.createObjectURL(new Blob([result.value], { type: "text/csv" }));
+    link.download = `${replay.startScene.id}.csv`;
+    link.click();
+    URL.revokeObjectURL(link.href);
   }
 
   // Undo or redo a setup edit; a challenge's values are not part of that history.
@@ -966,6 +1006,7 @@ export function App() {
           onReturnToLab={() => navigateTo("laboratory")}
         />
         <ChallengesPage visible={activePage === "challenges"} error={labError} onPlay={handleChallengeOpen} />
+        <TimelineProvider tickSeconds={editableScene.numericalProfile.fixedTimeStepSeconds} disabled={!playbackReady || challengeActive} onSeek={handleSeek} onSettle={() => controllerRef.current?.settleSeek()}>
         <main id="laboratory" className="lab-shell" hidden={activePage !== "laboratory"} onKeyDown={handleLabShortcut}>
           {/* The breadcrumb already names the page; this heading is for screen readers and focus after navigation. */}
           <h1 ref={labHeadingRef} tabIndex={-1} className="visually-hidden">Physics lab</h1>
@@ -1001,15 +1042,6 @@ export function App() {
                         {playbackState?.playing ? <Pause size={14} /> : <Play size={14} />}<span>{playbackState?.playing ? "Pause" : "Run"}</span>
                       </button>
                     </span>
-                    <span className="playback-action" data-tip="Step one tick (.)">
-                      <button
-                        aria-label="Step" type="button"
-                        disabled={!playbackReady || playbackState?.playing === true}
-                        onClick={() => handlePlaybackAction("stepOnce")}
-                      >
-                        <StepForward size={14} />
-                      </button>
-                    </span>
                     <span className="playback-action" data-tip="Reset (R)">
                       <button
                         aria-label="Reset" type="button"
@@ -1020,6 +1052,35 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
+                    <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
+                    <Select
+                      id="simulation-speed"
+                      value={String(playbackState?.speed ?? 1)}
+                      disabled={playbackState === null}
+                      options={PLAYBACK_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
+                      onChange={handleSpeedChange}
+                    />
+                    <TimelineStepBack />
+                    <span className="playback-action" data-tip="Forward one tick (.)">
+                      <button
+                        aria-label="Forward one tick" type="button"
+                        disabled={!playbackReady || playbackState?.playing === true}
+                        {...stepHold}
+                        onClick={(event) => { if (event.detail === 0) { handlePlaybackAction("stepOnce"); } }}
+                      >
+                        <SkipForward size={14} />
+                      </button>
+                    </span>
+                  </div>
+                  <TimelineRuler />
+                  <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
+                    <span className="status-dot" />
+                  </span>
+                  {playbackState?.unableToMaintainRealTimeSpeed && (
+                    <span role="status">Unable to maintain real-time speed.</span>
+                  )}
+                  <TimelineReadout exporting={exportingCsv} onCsv={() => { void handleCsv(); }} />
+                  <div className="viewport-actions">
                     {/* Setup edits only: during a run, Reset is the way back. */}
                     <span className="playback-action" data-tip="Undo (Ctrl+Z)">
                       <button aria-label="Undo" type="button" disabled={!history.canUndo || !historyAvailable} onClick={() => handleHistory("undo")}>
@@ -1032,28 +1093,6 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
-                    <Select
-                      id="simulation-speed"
-                      value={String(playbackState?.speed ?? 1)}
-                      disabled={playbackState === null}
-                      options={PLAYBACK_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
-                      onChange={handleSpeedChange}
-                    />
-                  </div>
-                  <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status">
-                    <span className="status-dot" />
-                    {playbackState === null
-                      ? "Unavailable"
-                      : playbackState.playing
-                        ? "Running"
-                        : displayedSnapshot.tick === 0 ? "Ready" : "Paused"}
-                  </span>
-                  {playbackState?.unableToMaintainRealTimeSpeed && (
-                    <span role="status">Unable to maintain real-time speed.</span>
-                  )}
-                  <div className="transport-readouts"><span>Time <b>{displayedSnapshot.simulationTimeSeconds.toFixed(3)} <small>s</small></b></span><span>Tick <b>{displayedSnapshot.tick}</b></span></div>
-                  <div className="viewport-actions">
                     <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
                     <button
                       ref={outlineToggleRef}
@@ -1139,6 +1178,7 @@ export function App() {
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} swings={swings} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
+        </TimelineProvider>
       </div>
       {pendingLoad !== null && (
         <ReplaceSceneDialog

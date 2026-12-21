@@ -275,15 +275,11 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* While running, the same button turns into a quiet Pause, so the state is visible at a glance. */
 .playback-bar .run-button.is-running, .playback-bar .run-button.is-running:hover:enabled { color: var(--accent-2); background: var(--accent-wash); border-color: var(--accent-line); box-shadow: none; }
 .transport-divider { height: 20px; margin: 0 6px; border-left: 1px solid var(--line); }
-.playback-status { display: inline-flex; align-items: center; color: var(--text-3); font-size: 12px; font-weight: 500; }
+.playback-status { display: inline-flex; align-items: center; height: var(--h-sm); padding: 0 6px; color: var(--text-3); }
 .playback-status .status-dot { width: 6px; height: 6px; background: var(--line-3); }
 .playback-status.is-playing { color: var(--accent); }
 .playback-status.is-playing .status-dot { background: var(--accent-bright); animation: status-pulse 1.4s ease-in-out infinite; }
 @keyframes status-pulse { 50% { box-shadow: 0 0 0 4px rgb(35 160 127 / 0.2); } }
-.transport-readouts { display: flex; gap: 18px; margin-left: auto; color: var(--text-3); font-size: 12px; }
-.transport-readouts > span { display: flex; align-items: baseline; gap: 6px; }
-.transport-readouts b { min-width: 3ch; color: var(--text); font-size: 13px; font-weight: 600; }
-.transport-readouts small { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); }
 .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
 @container workbench (max-width: 900px) { .playback-bar .viewport-actions .tool-label { display: none; } }
@@ -292,9 +288,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .playback-status { font-size: 0; }
   .playback-status .status-dot { margin-right: 0; }
   .playback-bar { gap: 8px 10px; }
-  /* The tick also shows in the Readouts header. */
-  .transport-readouts > span:last-child { display: none; }
-}
+  }
 
 /* ── Canvas ────────────────────────────────────────────────────── */
 .canvas { display: flex; flex: none; height: var(--canvas-height); min-width: 0; background: var(--bg-2); overflow: clip; }
@@ -705,8 +699,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .lab-layout { --scene-width: 208px; --inspector-width: 264px; }
   .lab-shell { padding-inline: 12px; }
   .playback-bar { gap: 8px; }
-  .transport-readouts { gap: 12px; }
-}
+  }
 /* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
 @media (max-width: 1100px) {
   .lab-layout.scene-open { --scene-column: 0px; }
@@ -740,8 +733,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
   .canvas-heading { top: 10px; left: 10px; }
   .playback-bar { padding: 6px 8px; }
-  .transport-readouts { order: 5; width: 100%; margin-left: 0; justify-content: space-between; }
-  .playback-status { margin-left: auto; }
+    .playback-status { margin-left: auto; }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { transition: none !important; animation-duration: 0ms !important; scroll-behavior: auto !important; }
@@ -1066,3 +1058,35 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .color-hex { width: 100%; height: var(--h-sm); padding: 0 8px; border: 1px solid transparent; border-radius: var(--r-sm); background: var(--field-bg); color: var(--text); font-size: 13px; font-weight: 500; }
 .color-hex:hover { border-color: var(--line-2); }
 .color-hex:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+
+/* The time ruler fills the top row between the speed selector and the status. */
+.timeline-readout { display: flex; align-items: center; gap: 2px; margin-left: auto; }
+.timeline-readout input { width: 62px; height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.timeline-readout input:hover:enabled { border-color: var(--line-2); }
+.timeline-readout input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
+.timeline-readout input:disabled { color: var(--text-3); }
+/* The ruler: ticks and second labels, the recorded run shaded, a playhead with a handle. */
+.timeline-ruler { user-select: none; position: relative; z-index: 6; flex: 1 1 0; min-width: 0; height: 32px; border-radius: var(--r-sm); cursor: pointer; touch-action: none; }
+.timeline-ruler svg { display: block; border-radius: var(--r-sm); }
+.timeline-ruler.is-off { cursor: default; }
+.timeline-ruler:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
+.ruler-recorded { fill: color-mix(in srgb, var(--accent) 11%, transparent); }
+.ruler-replayed { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
+.ruler-baseline { stroke: var(--line-3); }
+.ruler-tick { stroke: var(--text-3); opacity: .75; }
+.ruler-label { fill: var(--text-3); font-family: var(--font-sans); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ruler-hover { stroke: var(--accent); opacity: .35; }
+.ruler-playhead { stroke: var(--accent); stroke-width: 1.5; }
+.ruler-handle { fill: var(--accent); stroke: var(--bg-2); stroke-width: 1; stroke-linejoin: round; }
+.timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
+.timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
+.ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
+/* A narrow canvas column has no room for the ruler: the step buttons, the typed time and the CSV remain. */
+@container workbench (max-width: 480px) {
+  .timeline-ruler { display: none; }
+  .timeline-readout input { width: 56px; }
+  .viewport-actions { padding-left: 0; border-left: 0; }
+  .viewport-actions .transport-divider { display: none; }
+}
+
+.playback-bar button.select#simulation-speed { padding: 0 20px 0 8px; background-position: right 5px center; }

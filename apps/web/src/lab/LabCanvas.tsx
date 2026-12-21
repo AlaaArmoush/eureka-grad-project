@@ -181,6 +181,8 @@ export function LabCanvas(props: LabCanvasProps) {
       },
       consumeRunCollisions: (collisions) => latest.current.setRunCollisions(collisions),
       consumeSwings: (swings) => latest.current.setSwings(swings),
+      consumeTimeline: (timeline) => labStore.getState().setTimeline(timeline),
+      consumeRunBranch: renderer.branchTrails,
       releaseView: renderer.dispose,
       playbackBrowser: createPlaybackBrowser((context, result) => latest.current.onOperationResult(context, result)),
       onPlaybackChange: (state) => latest.current.onPlaybackChange(state),

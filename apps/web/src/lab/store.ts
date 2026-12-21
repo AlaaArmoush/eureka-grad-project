@@ -5,6 +5,7 @@ import type { CameraView } from "./coordinates.js";
 import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
 import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
+import type { TimelineState } from "./controller.js";
 
 // Share the camera scale between wheel input, zoom controls and initial editor state.
 export const CAMERA_ZOOM = {
@@ -92,6 +93,10 @@ export interface LabEditorState {
   // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
   readonly measure: MeasureState;
   setMeasure(measure: MeasureState): void;
+
+  // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
+  readonly timeline: TimelineState;
+  setTimeline(timeline: TimelineState): void;
 }
 
 export type LabTool =
@@ -206,5 +211,10 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   measure: NO_MEASURE,
   setMeasure: (measure) => {
     set({ measure });
+  },
+
+  timeline: { tick: 0, lastTick: 0, seek: null },
+  setTimeline: (timeline) => {
+    set({ timeline });
   },
 }));
