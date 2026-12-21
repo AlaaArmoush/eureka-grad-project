@@ -31,10 +31,6 @@ export interface Engine {
   setInitialScene(scene: SceneDefinition): EngineStatus;
   reset(): EngineStatus;
   dispose(): EngineStatus;
-}
-
-// What the timeline needs on top of the run: save the whole run state and put it back.
-export interface RestartableEngine extends Engine {
   exportRestartState(): EngineResult<RestartState>;
   restoreRestartState(state: RestartState): EngineStatus;
 }
@@ -79,7 +75,7 @@ function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
 }
 
 // Keep each run's state private, with public operations as sibling methods.
-class EngineInstance implements RestartableEngine {
+class EngineInstance implements Engine {
   // The committed start: Reset rebuilds the world from it.
   #scene: SceneDefinition;
   #defaultMaximumForceNewtons: number;
@@ -621,7 +617,7 @@ class EngineInstance implements RestartableEngine {
 }
 
 // Validate before construction so callers receive the existing typed creation result.
-export function createEngine(scene: SceneDefinition): EngineResult<RestartableEngine> {
+export function createEngine(scene: SceneDefinition): EngineResult<Engine> {
   const validation = validateScene(scene);
 
   if (!validation.ok) {

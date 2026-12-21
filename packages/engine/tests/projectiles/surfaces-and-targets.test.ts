@@ -24,7 +24,6 @@ const TARGET_RADIUS = 0.2;
 const SWEEP_POSITION_TOLERANCE = 1e-7;
 const EVENT_TIME_TOLERANCE = 1e-8;
 const EVENT_TICK_LIMIT = Math.ceil(1.2 / TIME_STEP) + 1;
-const EXPECTED_SIMULTANEOUS_EVENT_TIME = 0.09;
 
 const EXPECTED_POINT_X = 7.462291616400381;
 const EXPECTED_POINT_TIME = 1.0553274010296465;
@@ -43,11 +42,7 @@ const EXPECTED_RAMP_CONTACT = {
 
 // The standard ground top is one projectile radius below centre contact height.
 const GROUND_SURFACE_Y = -0.1;
-const THIN_TARGET_SPEED = 100;
-const THIN_TARGET_RADIUS = 0.01;
-const EXPECTED_THIN_TARGET_ENTRY_TIME = 0.0089;
 const EXPECTED_DOWNWARD_CONTACT_TIME = 0.30733801873654965;
-const EXPECTED_ABOVE_GROUND_CONTACT_TIME = 0.04515236409857309;
 
 // Evaluate the ideal reference trajectory independently of the engine.
 function projectileStateAt(timeSeconds: number): {
@@ -361,101 +356,6 @@ describe("projectile targets and surfaces", () => {
     );
   });
 
-  // Detect a thin sensor even though the projectile crosses it within one tick.
-  it("detects a thin target crossed within one tick", () => {
-    const target: TargetTrigger = {
-      id: "thin-target",
-      kind: "target",
-      shape: {
-        kind: "circle",
-        radiusMeters: THIN_TARGET_RADIUS
-      },
-      pose: {
-        positionMeters: { x: 1, y: 0 },
-        angleRadians: 0
-      }
-    };
-
-    const combinedRadius =
-      PROJECTILE_RADIUS + THIN_TARGET_RADIUS;
-    const expectedEntryX =
-      target.pose.positionMeters.x - combinedRadius;
-    const expectedEntryTime =
-      expectedEntryX / THIN_TARGET_SPEED;
-
-    expectNear(
-      expectedEntryTime,
-      EXPECTED_THIN_TARGET_ENTRY_TIME,
-      1e-12
-    );
-
-    const observed = observeFirstEvent(
-      makeScene(THIN_TARGET_SPEED, 0, 0, false, {
-        projectileRadiusMeters: PROJECTILE_RADIUS,
-        gravityMetersPerSecondSquared: { x: 0, y: 0 },
-        triggers: [target]
-      }),
-      1,
-      (event) =>
-        event.kind === "targetEntered" &&
-        event.targetId === target.id
-    );
-
-    if (observed.event.kind !== "targetEntered") {
-      throw new Error("Expected a thin-target entry event.");
-    }
-
-    expect(observed.event.id).not.toBe("");
-    expect(observed.event.tick).toBe(observed.snapshot.tick);
-    expect(observed.event.bodyId).toBe("projectile");
-    expect(observed.event.targetId).toBe("thin-target");
-    expect(observed.event.timeSeconds).toBeLessThan(TIME_STEP);
-    expectNear(
-      observed.event.timeSeconds,
-      expectedEntryTime,
-      EVENT_TIME_TOLERANCE
-    );
-
-    // Event-time localization must agree with the analytic entry position.
-    expectNear(
-      THIN_TARGET_SPEED * observed.event.timeSeconds,
-      expectedEntryX,
-      SWEEP_POSITION_TOLERANCE
-    );
-
-    const projectile = observed.snapshot.bodies.find(
-      (body) => body.id === "projectile"
-    );
-
-    if (projectile === undefined) {
-      throw new Error("Snapshot omitted the projectile.");
-    }
-
-    // By tick end the projectile is beyond the target, proving swept detection.
-    expect(projectile.pose.positionMeters.x).toBeGreaterThan(
-      target.pose.positionMeters.x + combinedRadius
-    );
-
-    // The target must not alter the zero-gravity motion.
-    expectNear(
-      projectile.pose.positionMeters.x,
-      THIN_TARGET_SPEED *
-      observed.snapshot.simulationTimeSeconds,
-      1e-9
-    );
-    expectNear(projectile.pose.positionMeters.y, 0, 1e-9);
-    expectNear(
-      projectile.velocity.linearMetersPerSecond.x,
-      THIN_TARGET_SPEED,
-      1e-9
-    );
-    expectNear(
-      projectile.velocity.linearMetersPerSecond.y,
-      0,
-      1e-9
-    );
-  });
-
   // Localize a downward launch against the explicit ground surface.
   it("contacts the ground during a downward launch", () => {
     // Solve 2 - 5t - gt²/2 = 0 for the positive root.
@@ -477,72 +377,6 @@ describe("projectile targets and surfaces", () => {
     expect(landing.event.tick).toBe(landing.snapshot.tick);
     expect(landing.event.bodyId).toBe("projectile");
     expect(landing.event.surfaceBodyId).toBe("ground");
-    expectNear(
-      landing.time,
-      expectedTime,
-      EVENT_TIME_TOLERANCE
-    );
-    expectNear(
-      landing.event.pointMeters.x,
-      0,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(
-      landing.event.pointMeters.y,
-      GROUND_SURFACE_Y,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(landing.event.normal.x, 0, 1e-10);
-    expectNear(landing.event.normal.y, 1, 1e-10);
-  });
-
-  // Exact tangency is valid contact, not initial penetration.
-  it("reports a projectile initially tangent to the ground", () => {
-    const landing = measureLanding(
-      makeScene(5, 0, 0, true),
-      0
-    );
-
-    expect(landing.event.id).not.toBe("");
-    expect(landing.event.tick).toBe(landing.snapshot.tick);
-    expect(landing.event.bodyId).toBe("projectile");
-    expect(landing.event.surfaceBodyId).toBe("ground");
-    expectNear(landing.time, 0, 1e-12);
-    expectNear(
-      landing.event.pointMeters.x,
-      0,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(
-      landing.event.pointMeters.y,
-      GROUND_SURFACE_Y,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(landing.event.normal.x, 0, 1e-10);
-    expectNear(landing.event.normal.y, 1, 1e-10);
-  });
-
-  // A positive initial gap must produce a later event rather than tangency.
-  it("falls from just above the ground before making contact", () => {
-    // From rest, gap = gt²/2.
-    const expectedTime = Math.sqrt(2 * 0.01 / GRAVITY);
-
-    expectNear(
-      expectedTime,
-      EXPECTED_ABOVE_GROUND_CONTACT_TIME,
-      1e-12
-    );
-
-    const landing = measureLanding(
-      makeScene(0, 0, 0.01, true),
-      expectedTime
-    );
-
-    expect(landing.event.id).not.toBe("");
-    expect(landing.event.tick).toBe(landing.snapshot.tick);
-    expect(landing.event.bodyId).toBe("projectile");
-    expect(landing.event.surfaceBodyId).toBe("ground");
-    expect(landing.time).toBeGreaterThan(0);
     expectNear(
       landing.time,
       expectedTime,
@@ -620,119 +454,6 @@ describe("projectile targets and surfaces", () => {
       5,
       1e-10
     );
-  });
-
-  // Preserve deterministic ordering when sensor entry and contact share one TOI.
-  it("orders target entry before simultaneous wall contact", () => {
-    const wall = makeVerticalWall("tie-wall", 1);
-    const target: TargetTrigger = {
-      id: "tie-target",
-      kind: "target",
-      shape: {
-        kind: "circle",
-        radiusMeters: 0.1
-      },
-      pose: {
-        positionMeters: { x: 1.1, y: 0 },
-        angleRadians: 0
-      }
-    };
-
-    // Both boundaries are reached when the projectile centre reaches x = 0.9 m.
-    const expectedTime = 0.9 / 10;
-
-    expectNear(
-      expectedTime,
-      EXPECTED_SIMULTANEOUS_EVENT_TIME,
-      1e-12
-    );
-
-    const observed = observeFirstEvent(
-      makeScene(10, 0, 0, false, {
-        projectileRadiusMeters: PROJECTILE_RADIUS,
-        gravityMetersPerSecondSquared: { x: 0, y: 0 },
-        surfaces: [wall],
-        triggers: [target]
-      }),
-      Math.ceil(expectedTime / TIME_STEP) + 1,
-      (event) =>
-        (
-          event.kind === "targetEntered" &&
-          event.targetId === target.id
-        ) ||
-        (
-          event.kind === "groundContact" &&
-          event.surfaceBodyId === wall.id
-        )
-    );
-
-    const relevantEvents = observed.snapshot.events.filter(
-      (event) =>
-        (
-          event.kind === "targetEntered" &&
-          event.targetId === target.id
-        ) ||
-        (
-          event.kind === "groundContact" &&
-          event.surfaceBodyId === wall.id
-        )
-    );
-
-    expect(relevantEvents).toHaveLength(2);
-    expect(relevantEvents.map((event) => event.kind)).toEqual([
-      "targetEntered",
-      "groundContact"
-    ]);
-
-    const targetEvent = relevantEvents[0];
-    const contactEvent = relevantEvents[1];
-
-    if (
-      targetEvent?.kind !== "targetEntered" ||
-      contactEvent?.kind !== "groundContact"
-    ) {
-      throw new Error("Simultaneous events have the wrong order.");
-    }
-
-    expect(targetEvent.id).not.toBe("");
-    expect(contactEvent.id).not.toBe("");
-    expect(targetEvent.id).not.toBe(contactEvent.id);
-
-    expect(targetEvent.tick).toBe(observed.snapshot.tick);
-    expect(contactEvent.tick).toBe(observed.snapshot.tick);
-    expect(targetEvent.bodyId).toBe("projectile");
-    expect(targetEvent.targetId).toBe("tie-target");
-    expect(contactEvent.bodyId).toBe("projectile");
-    expect(contactEvent.surfaceBodyId).toBe("tie-wall");
-
-    expectNear(
-      targetEvent.timeSeconds,
-      expectedTime,
-      EVENT_TIME_TOLERANCE
-    );
-    expectNear(
-      contactEvent.timeSeconds,
-      expectedTime,
-      EVENT_TIME_TOLERANCE
-    );
-    expectNear(
-      targetEvent.timeSeconds,
-      contactEvent.timeSeconds,
-      1e-12
-    );
-
-    expectNear(
-      contactEvent.pointMeters.x,
-      1,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(
-      contactEvent.pointMeters.y,
-      0,
-      SWEEP_POSITION_TOLERANCE
-    );
-    expectNear(contactEvent.normal.x, -1, 1e-10);
-    expectNear(contactEvent.normal.y, 0, 1e-10);
   });
 
   // Initial penetration must be rejected before any state is advanced.

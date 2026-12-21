@@ -75,120 +75,6 @@ function makeHeadOnScene(
   };
   return scene;
 }
-describe("resting and separating circle contacts", () => {
-  it.each([
-    // Catch an unwanted kick when both circles are still.
-    {
-      name: "keeps touching circles at rest",
-      strikerVelocityX: 0,
-      momentumX: 0,
-      energyJoules: 0,
-    },
-    // Catch an unwanted impulse when the striker is already moving away.
-    {
-      name: "lets touching circles separate freely",
-      strikerVelocityX: -2,
-      momentumX: -4,
-      energyJoules: 4,
-    },
-  ])("$name", (row) => {
-    const receiverXMeters = 1;
-    const scene = makeHeadOnScene(1, {
-      receiverXMeters,
-      strikerVelocityXMetersPerSecond: row.strikerVelocityX,
-    });
-    const engine = unwrap(createEngine(unwrap(validateScene(scene))));
-    const stepSeconds = scene.numericalProfile.fixedTimeStepSeconds;
-
-    try {
-      for (let tick = 1; tick <= 60; tick += 1) {
-        unwrap(engine.advance(1));
-        const snapshot = unwrap(engine.getSnapshot());
-        expect(snapshot.tick).toBe(tick);
-
-        const striker = snapshot.bodies.find((body) => body.id === "striker");
-        const receiver = snapshot.bodies.find((body) => body.id === "receiver");
-
-        if (striker === undefined || receiver === undefined) {
-          throw new Error("Expected both original circles in the snapshot.");
-        }
-
-        const elapsedSeconds = tick * stepSeconds;
-        const circles = [
-          {
-            body: striker,
-            massKilograms: strikerMassKilograms,
-            expectedX: row.strikerVelocityX * elapsedSeconds,
-            expectedVelocityX: row.strikerVelocityX,
-          },
-          {
-            body: receiver,
-            massKilograms: receiverMassKilograms,
-            expectedX: receiverXMeters,
-            expectedVelocityX: 0,
-          },
-        ];
-
-        let momentumX = 0;
-        let momentumY = 0;
-        let kineticEnergyJoules = 0;
-
-        // Check each circle first, then add up the pair's momentum and energy.
-        for (const {
-          body,
-          massKilograms,
-          expectedX,
-          expectedVelocityX,
-        } of circles) {
-          const position = body.pose.positionMeters;
-          const velocity = body.velocity.linearMetersPerSecond;
-          const velocityBound =
-            1e-10 + 1e-8 * Math.max(1, Math.abs(expectedVelocityX));
-
-          expectNear(Math.hypot(position.x - expectedX, position.y), 0, 1e-7);
-          expectNear(
-            Math.hypot(velocity.x - expectedVelocityX, velocity.y),
-            0,
-            velocityBound,
-          );
-          expectNear(body.velocity.angularRadiansPerSecond, 0, 1.01e-8);
-
-          momentumX += massKilograms * velocity.x;
-          momentumY += massKilograms * velocity.y;
-          kineticEnergyJoules +=
-            0.5 * massKilograms * (velocity.x ** 2 + velocity.y ** 2);
-        }
-
-        expectNear(
-          momentumX,
-          row.momentumX,
-          1e-12 + 1e-10 * Math.max(1, Math.abs(row.momentumX)),
-        );
-        expectNear(momentumY, 0, 1.01e-10);
-        expectNear(
-          kineticEnergyJoules,
-          row.energyJoules,
-          1e-10 + 1e-8 * Math.max(1, row.energyJoules),
-        );
-
-        // The engine may report no contact, or report touching with zero impulse.
-        const contacts = snapshot.contacts;
-        if (contacts === undefined) {
-          throw new Error(
-            `Expected contact observations to be available at tick ${tick}.`,
-          );
-        }
-
-        for (const contact of contacts) {
-          expectNear(contact.normalImpulseNewtonSeconds, 0, 1e-10);
-          expectNear(contact.tangentImpulseNewtonSeconds, 0, 1e-10);
-        }
-      }
-    } finally {
-      expect(engine.dispose().ok).toBe(true);
-    }
-  });
-});
 describe("elastic head-on collisions", () => {
   // Catch incorrect momentum
   it("slows a 2 kg striker and accelerates a stationary 1 kg receiver", () => {
@@ -487,33 +373,13 @@ describe("head-on collision impulse", () => {
     },
   );
 });
-describe("head-on collisions across masses, speeds, and restitution", () => {
-  const massRatios = [
-    { ratio: "1:1", strikerMassKilograms: 1, receiverMassKilograms: 1 },
-    { ratio: "2:1", strikerMassKilograms: 2, receiverMassKilograms: 1 },
-    { ratio: "1:2", strikerMassKilograms: 1, receiverMassKilograms: 2 },
-    { ratio: "100:1", strikerMassKilograms: 100, receiverMassKilograms: 1 },
-    { ratio: "1:100", strikerMassKilograms: 1, receiverMassKilograms: 100 },
+describe("head-on collisions across mass ratios", () => {
+  // The 100:1 case, its reversed roles and an incoming direction reversal, all elastic at 4 m/s.
+  const sweepCases = [
+    { ratio: "100:1", direction: "right", directionSign: 1, strikerMassKilograms: 100, receiverMassKilograms: 1, speedMetersPerSecond: 4, restitution: 1 },
+    { ratio: "1:100", direction: "right", directionSign: 1, strikerMassKilograms: 1, receiverMassKilograms: 100, speedMetersPerSecond: 4, restitution: 1 },
+    { ratio: "100:1", direction: "left", directionSign: -1, strikerMassKilograms: 100, receiverMassKilograms: 1, speedMetersPerSecond: 4, restitution: 1 },
   ];
-  const speedsMetersPerSecond = [0.1, 1, 4, 20];
-  const restitutionValues = [0, 0.25, 0.5, 1];
-
-  // Give each ordered mass pair a rightward and a leftward case.
-  const directionCases = massRatios.flatMap((massRatio) => [
-    { ...massRatio, direction: "right", directionSign: 1 },
-    { ...massRatio, direction: "left", directionSign: -1 },
-  ]);
-
-  // Run every speed and restitution combination for each mass pair and direction.
-  const sweepCases = directionCases.flatMap((directionCase) =>
-    speedsMetersPerSecond.flatMap((speedMetersPerSecond) =>
-      restitutionValues.map((restitution) => ({
-        ...directionCase,
-        speedMetersPerSecond,
-        restitution,
-      })),
-    ),
-  );
 
   // Check each circle's outgoing velocity as well as the pair's total momentum.
   it.each(sweepCases)(

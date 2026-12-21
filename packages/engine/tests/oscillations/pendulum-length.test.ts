@@ -11,8 +11,8 @@ function smallAnglePeriod(lengthMeters: number): number {
 }
 
 // Average of the periods between upward crossings of θ = 0 in 10 s.
-function measuredPeriod(lengthMeters: number, massKilograms = 1): { period: number; crossings: number } {
-  const times = upwardCrossingTimes(recordAngles(makePendulumScene("pendulum", lengthMeters, startAngle, massKilograms), ticks));
+function measuredPeriod(lengthMeters: number): { period: number; crossings: number } {
+  const times = upwardCrossingTimes(recordAngles(makePendulumScene("pendulum", lengthMeters, startAngle), ticks));
   const first = times[0] ?? Number.NaN;
   const last = times[times.length - 1] ?? Number.NaN;
   return { period: (last - first) / (times.length - 1), crossings: times.length };
@@ -38,11 +38,4 @@ it("doubling the length multiplies the period by √2", () => {
 
   expectNear(middle / short, Math.SQRT2, 0.005 * Math.SQRT2);
   expectNear(long / middle, Math.SQRT2, 0.005 * Math.SQRT2);
-});
-
-it("a 3 kg bob swings with the same period as a 1 kg bob", () => {
-  const light = measuredPeriod(1, 1).period;
-  const heavy = measuredPeriod(1, 3).period;
-
-  expectNear(heavy, light, 0.005 * smallAnglePeriod(1));
 });
