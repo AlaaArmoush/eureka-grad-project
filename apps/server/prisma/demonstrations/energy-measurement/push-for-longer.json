@@ -31,7 +31,6 @@
     "trail": true,
     "velocity": true,
     "components": false,
-    "prediction": false,
     "events": false,
     "grid": true,
     "labels": false
@@ -54,6 +53,7 @@
         "kind": "dynamic",
         "shape": { "kind": "circle", "radiusMeters": 0.25 },
         "massKilograms": 2,
+        "momentOfInertiaKilogramMetersSquared": 0.05,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 1, "y": 1 }, "angleRadians": 0 },
         "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
