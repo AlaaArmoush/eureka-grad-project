@@ -54,7 +54,7 @@ export interface TickContext {
   springDampingLossJoules: number;
   springStiffnessScale: number; // below 1 when a spring is stiffer than this substep can follow
   ropeLossJoules: number;
-  readonly joints: readonly JointState[];
+  joints: readonly JointState[]; // the joints with awake bodies
   bodies: readonly MutableBodyState[]; // the bodies awake now; sleepers are left out
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
