@@ -932,6 +932,7 @@ export function App() {
           onOpenCollisions={() => navigateTo("collisions")}
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onOpenOscillations={() => navigateTo("oscillations")}
+          onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}

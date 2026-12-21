@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "id": "rough-pad-heat",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 2,
+  "title": "Rough pad, same heat",
+  "question": "Does a rougher pad make more heat?",
+  "summary": "A 1 kg block is launched at 4 m/s along a friction pad and slides to a stop. Only the friction coefficient μ of the block and the pad changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: μ = 0.25, B: μ = 0.5), how much heat has friction made when each block has stopped?",
+    "choices": [
+      "B makes twice as much",
+      "B makes half as much",
+      "The same"
+    ],
+    "answerIndex": 2,
+    "reason": "Friction takes the block's whole kinetic energy and turns it into heat: ½mv² = ½ × 1 × 4² = 8 J for both. A rougher pad takes more each metre, μ·mg·s, but stops the block sooner, so the product is the same: A slides v²/(2μg) ≈ 3.26 m in 1.63 s, B about 1.63 m in 0.82 s."
+  },
+  "scenarioReference": "T05-F 1 (friction pad)",
+  "primary": {
+    "key": "grip",
+    "label": "Friction μ",
+    "options": [
+      { "value": "0.25", "label": "0.25" },
+      { "value": "0.5", "label": "0.5" },
+      { "value": "0.75", "label": "0.75" }
+    ]
+  },
+  "reference": "0.25",
+  "comparison": "0.5",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "rough-pad-heat-u{grip}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "block",
+        "kind": "dynamic",
+        "shape": { "kind": "box", "widthMeters": 0.5, "heightMeters": 0.5 },
+        "massKilograms": 1,
+        "material": { "restitution": 0, "staticFrictionCoefficient": 0.25, "kineticFrictionCoefficient": 0.25 },
+        "pose": { "positionMeters": { "x": 0.5, "y": 0.45 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 4, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "pad",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 7, "heightMeters": 0.2 },
+        "material": { "restitution": 0, "staticFrictionCoefficient": 0.25, "kineticFrictionCoefficient": 0.25 },
+        "pose": { "positionMeters": { "x": 3.5, "y": 0.1 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    { "setting": "grip", "path": "bodies.0.material.staticFrictionCoefficient", "scale": 1, "offset": 0 },
+    { "setting": "grip", "path": "bodies.0.material.kineticFrictionCoefficient", "scale": 1, "offset": 0 },
+    { "setting": "grip", "path": "bodies.1.material.staticFrictionCoefficient", "scale": 1, "offset": 0 },
+    { "setting": "grip", "path": "bodies.1.material.kineticFrictionCoefficient", "scale": 1, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 7, "heightMeters": 1 },
+    "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },
+    "pixelsPerMeter": 60,
+    "runSeconds": 2,
+    "layout": "sideBySide"
+  }
+}

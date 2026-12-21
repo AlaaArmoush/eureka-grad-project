@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "spring-squash",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 3,
+  "title": "Squashing a spring",
+  "question": "Does twice the speed squash a spring twice as far?",
+  "summary": "In a place with no gravity, a 1 kg ball slides at a spring with k = 4 N/m, its other end fixed. The run stops as the spring is squashed the most. Only the ball's starting speed changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 1 m/s, B: 2 m/s), how does the energy stored in B's spring compare with A's?",
+    "choices": [
+      "Twice as much",
+      "Four times as much",
+      "The same"
+    ],
+    "answerIndex": 1,
+    "reason": "At the most squashed point the ball has stopped, so all its kinetic energy is in the spring: ½mv² = ½kx², and x = v√(m/k). B is squashed twice as far, 1.0 m against 0.5 m, but the energy ½kx² grows with the square: 2 J against 0.5 J, four times as much."
+  },
+  "scenarioReference": "T05-F 3 (spring energy)",
+  "primary": {
+    "key": "speed",
+    "label": "Speed",
+    "options": [
+      { "value": "1", "label": "1 m/s" },
+      { "value": "2", "label": "2 m/s" },
+      { "value": "3", "label": "3 m/s" }
+    ]
+  },
+  "reference": "1",
+  "comparison": "2",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "spring-squash-v{speed}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": 0 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 3.5, "y": 1 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": -1, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.4, "heightMeters": 1 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.5, "y": 1 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 3,
+        "stiffnessNewtonsPerMeter": 4,
+        "dampingNewtonSecondsPerMeter": 0
+      }
+    ]
+  },
+  "bindings": [{ "setting": "speed", "path": "bodies.0.velocity.linearMetersPerSecond.x", "scale": -1, "offset": 0 }],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 4, "heightMeters": 1.5 },
+    "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 0.79,
+    "layout": "sideBySide"
+  }
+}

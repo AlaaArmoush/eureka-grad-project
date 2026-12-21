@@ -1,0 +1,101 @@
+{
+  "schemaVersion": 1,
+  "id": "ten-swings-no-loss",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 6,
+  "title": "Ten swings, no loss",
+  "question": "Does a frictionless spring lose energy over many swings?",
+  "summary": "In a place with no gravity, a 1 kg ball on a spring with k = 4 N/m is pulled out and let go, with no friction or damping. The run lasts ten swings, 31.4 s. Only how far it is pulled changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: pulled 0.5 m, B: pulled 1 m), how does each ball's total energy compare with its start after ten swings?",
+    "choices": [
+      "Both are unchanged",
+      "Both have lost a little, B more",
+      "Both have lost a little, A more"
+    ],
+    "answerIndex": 0,
+    "reason": "Nothing takes energy out, so ½mv² + ½kx² stays at its starting value ½kA²: 0.5 J for A and 2 J for B. The time of a swing, T = 2π√(m/k) = π ≈ 3.14 s, does not depend on the pull, so ten swings take 31.4 s and both balls are back where they started. In the lab, save the run as a CSV: ½v² + 2x² stays at 0.5 J for A in every row."
+  },
+  "scenarioReference": "T05-F 3 (long run)",
+  "primary": {
+    "key": "pull",
+    "label": "Pulled out",
+    "options": [
+      { "value": "0.5", "label": "0.5 m" },
+      { "value": "0.75", "label": "0.75 m" },
+      { "value": "1", "label": "1 m" }
+    ]
+  },
+  "reference": "0.5",
+  "comparison": "1",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "ten-swings-no-loss-a{pull}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": 0 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 3.5, "y": 1 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.4, "heightMeters": 1 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.5, "y": 1 }, "angleRadians": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      {
+        "kind": "spring",
+        "id": "spring",
+        "bodyAId": "support",
+        "bodyBId": "ball",
+        "restLengthMeters": 3,
+        "stiffnessNewtonsPerMeter": 4,
+        "dampingNewtonSecondsPerMeter": 0
+      }
+    ]
+  },
+  "bindings": [{ "setting": "pull", "path": "bodies.0.pose.positionMeters.x", "scale": 1, "offset": 3.5 }],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 4.5, "heightMeters": 1.5 },
+    "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },
+    "pixelsPerMeter": 110,
+    "runSeconds": 31.42,
+    "layout": "sideBySide"
+  }
+}

@@ -1,0 +1,106 @@
+{
+  "schemaVersion": 1,
+  "id": "same-speed-any-track",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 1,
+  "title": "Slope or quarter circle",
+  "question": "Does the shape of a track change how fast a ball reaches the bottom?",
+  "summary": "A 1 kg ball is let go from rest 2 m above a level run, on a track with no friction. Setup A is a straight 30° slope that eases into the level, B is a quarter circle of radius 2 m. Only which track the ball starts on changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: slope, B: quarter circle), how do the speeds on the level run compare?",
+    "choices": [
+      "The same",
+      "A is faster, because its path is straighter",
+      "B is faster, because it drops steeply at first"
+    ],
+    "answerIndex": 0,
+    "reason": "Gravity gives the ball only the energy of the height it loses, whatever the shape of the track: K = mgH = 1 × 9.81 × 2 = 19.62 J, so v = √(2gH) = √(2 × 9.81 × 2) ≈ 6.26 m/s on both. The shape changes how long it takes: the quarter circle takes √(r/g)·K(sin 45°) ≈ 0.84 s and the slope about 1.36 s."
+  },
+  "scenarioReference": "T05-F 4 (track)",
+  "primary": {
+    "key": "track",
+    "label": "Starts on",
+    "options": [{ "value": "0", "label": "Straight slope" }, { "value": "1", "label": "Quarter circle" }]
+  },
+  "reference": "0",
+  "comparison": "1",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "prediction": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "same-speed-any-track-t{track}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 1,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 9.75513, "y": 2.25 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "slope",
+        "kind": "static",
+        "shape": {
+          "kind": "track",
+          "pieces": [
+            { "kind": "straight", "lengthMeters": 5 },
+            { "kind": "arc", "radiusMeters": 2.25, "turnRadians": 0.5235987756 },
+            { "kind": "straight", "lengthMeters": 1.5 }
+          ]
+        },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 8.3, "y": 2.80144 }, "angleRadians": -0.5235987756 }
+      },
+      {
+        "id": "bowl",
+        "kind": "static",
+        "shape": {
+          "kind": "track",
+          "pieces": [
+            { "kind": "straight", "lengthMeters": 1 },
+            { "kind": "arc", "radiusMeters": 2.25, "turnRadians": 1.5707963268 },
+            { "kind": "straight", "lengthMeters": 4.8 }
+          ]
+        },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.5, "y": 3.25 }, "angleRadians": -1.5707963268 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [{ "setting": "track", "path": "bodies.0.pose.positionMeters.x", "scale": -9.00513, "offset": 9.75513 }],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 15.5, "heightMeters": 3.4 },
+    "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },
+    "pixelsPerMeter": 58,
+    "runSeconds": 1.5
+  }
+}

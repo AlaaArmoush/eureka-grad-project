@@ -1,11 +1,12 @@
 import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw } from "lucide-react";
+import type { SceneDefinition } from "@eureka/contracts";
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";
 import type { DemonstrationSelection } from "../lab/demo-loading.js";
 import { Select } from "../lab/Select.js";
 import { TOPIC_TITLES, type TopicPage } from "../navigation.js";
-import { runPreview } from "../lab/demonstration-preview.js";
+import { runPreview, type PreviewEnergy } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
 import { initialState, type InvestigationState } from "./investigation-state.js";
 
@@ -18,6 +19,25 @@ function OptionSelect({ control, value, label, onChange }: {
   return (
     <Select label={label} value={value} options={control.options} onChange={onChange} />
   );
+}
+
+const joules = (value: number): string => `${(Math.round(value * 10) / 10 + 0).toFixed(1)} J`;
+
+// One setup's energy at the end of its run, listing only the kinds its scene can have.
+function energyText(energy: PreviewEnergy | undefined, scene: SceneDefinition): string {
+  if (energy === undefined) {
+    return "not available";
+  }
+
+  const { x, y } = scene.environment.gravityMetersPerSecondSquared;
+  const parts = [`kinetic ${joules(energy.kineticJoules)}`];
+
+  if (x !== 0 || y !== 0) parts.push(`gravity ${joules(energy.gravityJoules)}`);
+  if (scene.joints?.some((joint) => joint.kind === "spring")) parts.push(`spring ${joules(energy.springJoules)}`);
+  if (scene.sinusoidalForces !== undefined) parts.push(`work done ${joules(energy.workInJoules)}`);
+  parts.push(`lost as heat ${joules(energy.lostJoules)}`);
+
+  return parts.join(", ");
 }
 
 export function InvestigationPanel({ definition, state, index, total, onChange, onOpen, onPrevious, onNext }: {
@@ -147,6 +167,9 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             {answered && <p className="feedback-verdict"><strong>{correct ? <><Check size={14} /> Your prediction was right.</> : "Not quite."}</strong></p>}
             <dl className="feedback-parts">
               <div><dt>Answer.</dt><dd>{definition.prediction.choices[definition.prediction.answerIndex]}</dd></div>
+              {definition.topic === "energyMeasurement" && (
+                <div><dt>Energy.</dt><dd>A: {energyText(balls?.A?.[0]?.energy, sceneA)}<br />B: {energyText(balls?.B?.[0]?.energy, sceneB)}</dd></div>
+              )}
               <div><dt>Why.</dt><dd>{definition.prediction.reason}</dd></div>
             </dl>
           </div>
@@ -221,6 +244,7 @@ const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonl
   collisions: { kicker: "Topic 2 · Mechanics", blurb: "What happens when things hit: momentum, elastic and inelastic collisions, and sticking together.", previewId: "glancing-blow" },
   rotationFriction: { kicker: "Topic 3 · Mechanics", blurb: "Why things slide, grip, roll and turn: friction on slopes, pushes off-centre, rolling and pulleys.", previewId: "heavy-or-light-slope" },
   oscillations: { kicker: "Topic 4 · Mechanics", blurb: "What sets the beat of a swing: springs, pendulums, damping and pushing in time.", previewId: "pull-it-further" },
+  energyMeasurement: { kicker: "Topic 5 · Mechanics", blurb: "Where energy is and where it goes: falling and rolling, friction heat, springs, the work of a force and long runs.", previewId: "spring-squash" },
 };
 
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
@@ -280,7 +304,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
   );
 }
 
-export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onShowTopics }: {
+export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -296,6 +320,7 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
   onOpenCollisions?: (() => void) | undefined;
   onOpenRotationFriction?: (() => void) | undefined;
   onOpenOscillations?: (() => void) | undefined;
+  onOpenEnergyMeasurement?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -303,11 +328,13 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
   const collisions = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "collisions") : [], [catalogue]);
   const rotationFriction = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "rotationFriction") : [], [catalogue]);
   const oscillations = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "oscillations") : [], [catalogue]);
+  const energyMeasurement = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "energyMeasurement") : [], [catalogue]);
   const topics = [
     { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
     { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
     { topic: "rotationFriction", demonstrations: rotationFriction, onOpenTopic: onOpenRotationFriction },
     { topic: "oscillations", demonstrations: oscillations, onOpenTopic: onOpenOscillations },
+    { topic: "energyMeasurement", demonstrations: energyMeasurement, onOpenTopic: onOpenEnergyMeasurement },
   ] as const;
 
   useEffect(() => {
