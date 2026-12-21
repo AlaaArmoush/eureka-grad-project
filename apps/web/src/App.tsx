@@ -572,8 +572,17 @@ export function App() {
       return;
     }
 
+    const before = new Set([...editableScene.bodies, ...editableScene.triggers, ...(editableScene.joints ?? [])].map((entity) => entity.id));
     const result = controller[direction]();
     reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
+
+    // Objects brought back (an undone Delete, a redone placement) become the selection.
+    const returned = result.ok ? [...result.value.triggers, ...result.value.bodies, ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
+
+    if (returned.length > 0) {
+      labStore.getState().selectEntities(returned);
+      return;
+    }
 
     // Undoing a placement removes the object, so it can no longer stay selected.
     const selectedId = labStore.getState().selectedEntityId;
