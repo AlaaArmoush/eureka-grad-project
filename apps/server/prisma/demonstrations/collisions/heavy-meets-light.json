@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "heavy-meets-light",
-  "revision": 5,
+  "revision": 6,
   "topic": "collisions",
   "order": 2,
   "title": "Heavy meets light",
@@ -75,6 +75,7 @@
           "radiusMeters": 1
         },
         "massKilograms": 100,
+        "momentOfInertiaKilogramMetersSquared": 40,
         "material": {
           "restitution": 1
         },
@@ -101,6 +102,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 1
         },

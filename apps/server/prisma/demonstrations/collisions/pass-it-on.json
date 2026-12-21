@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "pass-it-on",
-  "revision": 6,
+  "revision": 7,
   "topic": "collisions",
   "order": 1,
   "title": "Pass it on",
@@ -80,6 +80,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 1
         },
@@ -106,6 +107,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 1
         },
@@ -132,6 +134,12 @@
       "setting": "mass",
       "path": "bodies.0.massKilograms",
       "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "mass",
+      "path": "bodies.0.momentOfInertiaKilogramMetersSquared",
+      "scale": 0.1,
       "offset": 0
     }
   ],

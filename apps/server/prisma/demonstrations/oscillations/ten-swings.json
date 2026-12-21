@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "ten-swings",
-  "revision": 2,
+  "revision": 3,
   "topic": "oscillations",
   "order": 2,
   "title": "Ten swings",
@@ -61,6 +61,7 @@
         "kind": "dynamic",
         "shape": { "kind": "circle", "radiusMeters": 0.3 },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.036,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0, "y": 1.45475 }, "angleRadians": 0 },
         "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
@@ -95,6 +96,7 @@
   },
   "bindings": [
     { "setting": "mass", "path": "bodies.0.massKilograms", "scale": 1, "offset": 0 },
+    { "setting": "mass", "path": "bodies.0.momentOfInertiaKilogramMetersSquared", "scale": 0.036, "offset": 0 },
     { "setting": "mass", "path": "bodies.0.pose.positionMeters.y", "scale": -0.24525, "offset": 1.7 }
   ],
   "framing": {

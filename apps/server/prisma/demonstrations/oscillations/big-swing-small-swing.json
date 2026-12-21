@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "big-swing-small-swing",
-  "revision": 2,
+  "revision": 3,
   "topic": "oscillations",
   "order": 4,
   "title": "Big swing, small swing",
@@ -71,6 +71,7 @@
         "kind": "dynamic",
         "shape": { "kind": "circle", "radiusMeters": 0.2 },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.016,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0.17364817766693033, "y": -0.984807753012208 }, "angleRadians": 0 },
         "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }

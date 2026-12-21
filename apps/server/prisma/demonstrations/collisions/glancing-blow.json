@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "glancing-blow",
-  "revision": 6,
+  "revision": 7,
   "topic": "collisions",
   "order": 4,
   "title": "Glancing blow",
@@ -75,6 +75,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 2,
+        "momentOfInertiaKilogramMetersSquared": 0.2,
         "material": {
           "restitution": 1
         },
@@ -101,6 +102,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 1
         },
