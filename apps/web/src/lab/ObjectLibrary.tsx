@@ -39,6 +39,9 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "box", name: "Box", group: "bodies", icon: "box", tip: "A moving box with mass and initial velocity.", words: "block crate cube brick cart trolley sled square rectangle" },
   { id: "platform", name: "Wall / platform", group: "surfaces", icon: "platform", tip: "A fixed rectangular collision surface.", words: "floor ground table shelf ledge barrier surface fixed rectangle" },
   { id: "ramp", name: "Ramp", group: "surfaces", icon: "ramp", tip: "A fixed platform placed at an angle.", words: "slope incline inclined plane wedge hill slide" },
+  { id: "trackSlope", name: "Slope track", group: "surfaces", icon: "trackSlope", tip: "A smooth slope that curves into a flat; a ball rides it from either side.", words: "ramp incline curve rail path", tool: { kind: "place", entityKind: "track", preset: "slope" } },
+  { id: "trackValley", name: "Valley track", group: "surfaces", icon: "trackValley", tip: "A smooth dip between two slopes.", words: "bowl dip curve rail path swing", tool: { kind: "place", entityKind: "track", preset: "valley" } },
+  { id: "trackHill", name: "Hill track", group: "surfaces", icon: "trackHill", tip: "A smooth bump between two slopes.", words: "bump crest curve rail path", tool: { kind: "place", entityKind: "track", preset: "hill" } },
   { id: "target", name: "Target zone", group: "sensors", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish" },
   { id: "pin", name: "Pin", group: "connectors", icon: "pin", tip: "Click a ball or box: that point stays fixed, the body can still turn.", words: "hinge pivot joint axis nail anchor peg hook", tool: { kind: "place", entityKind: "pin" } },
   { id: "rope", name: "Rope", group: "connectors", icon: "rope", tip: "Click two bodies to tie their centres; click a pulley between them to run it over the pulley.", words: "string cord cable thread wire chain line tension joint", tool: { kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null } },
@@ -121,6 +124,16 @@ export function ObjectLibrary() {
       document.getElementById(`${listId}-${active.id}`)?.scrollIntoView({ block: "nearest" });
     }
   }, [active, listId]);
+
+  // Whether the Place tool is armed with this row's object; the three tracks share one kind and differ by shape.
+  function armed(object: LibraryObject): boolean {
+    if (activeTool.kind !== "place") {
+      return false;
+    }
+
+    const own = object.tool;
+    return own?.kind === "place" && own.entityKind === "track" ? activeTool.entityKind === "track" && activeTool.preset === own.preset : activeTool.entityKind === object.id;
+  }
 
   function choose(object: LibraryObject): void {
     if (object.tool !== undefined) {
@@ -662,8 +675,8 @@ export function ObjectLibrary() {
                       id={optionId(object)}
                       type="button"
                       {...(openForm === null
-                        ? { role: "option", "aria-selected": active === object, "aria-checked": activeTool.kind === "place" && activeTool.entityKind === object.id }
-                        : { "aria-expanded": openForm === object.id, "aria-pressed": activeTool.kind === "place" && activeTool.entityKind === object.id })}
+                        ? { role: "option", "aria-selected": active === object, "aria-checked": armed(object) }
+                        : { "aria-expanded": openForm === object.id, "aria-pressed": armed(object) })}
                       onClick={() => choose(object)}
                       aria-describedby={tip.describedBy}
                       {...tip.anchor}

@@ -5,6 +5,7 @@ import { notebookLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { ballPigment, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type PaintBounds } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
+import { offsetLine, trackLinePixels } from "./tracks.js";
 
 // ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
 export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, pulley = false) {
@@ -17,7 +18,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
   const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "solidDisk";
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
-  const name = entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
+  const name = entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
   graphic.addChild(selection, geometry, spin, caption);
@@ -67,10 +68,16 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
         const y = shape.heightMeters * scale / 2 + 5;
         selection.rect(-x, -y, x * 2, y * 2).stroke({ color: selectionWash, width: 5, alpha: .18 });
         selection.rect(-x, -y, x * 2, y * 2).stroke({ color: moveMode ? selectionColor : sceneColors.ink, width: 1, alpha: .85 });
+      } else if (selected && shape.kind === "track") {
+        // The selection hugs the line like the box's does: a soft band, then a fine ink edge on each side.
+        const line = trackLinePixels(shape, 0, scale);
+        const outline = [...offsetLine(line, 8), ...offsetLine(line, -8).reverse()].flatMap((point) => [point.x, point.y]);
+        selection.poly(outline).stroke({ color: selectionWash, width: 5, alpha: .18 });
+        selection.poly(outline).stroke({ color: moveMode ? selectionColor : sceneColors.ink, width: 1, alpha: .85 });
       }
     }
     // Only the geometry rotates. Labels and their pixel offsets remain upright.
-    geometry.rotation = shape.kind === "box" ? -angle : 0;
+    geometry.rotation = shape.kind === "box" || shape.kind === "track" ? -angle : 0;
     spin.rotation = selection.rotation = -angle;
     graphic.position.set(position.x, position.y);
     if (scale !== hitScale || angle !== hitAngle) {
@@ -90,6 +97,10 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
           x * cosine + y * sine, -x * sine + y * cosine,
           -x * cosine + y * sine, x * sine + y * cosine,
         ]);
+      } else {
+        // A band 10 pixels each side of the line, turned by the body's angle.
+        const line = trackLinePixels(shape, angle, scale);
+        graphic.hitArea = new Polygon([...offsetLine(line, 10), ...offsetLine(line, -10).reverse()].flatMap((point) => [point.x, point.y]));
       }
     }
     caption.text = zone !== undefined ? zone.zone.label + (entered ? " ✓" : "") : name;

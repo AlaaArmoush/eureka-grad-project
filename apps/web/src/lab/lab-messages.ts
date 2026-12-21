@@ -2,6 +2,7 @@
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
 import type { LabTool } from "./store.js";
+import { trackLengthMeters } from "./tracks.js";
 
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
@@ -105,7 +106,8 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
   }
 
   if (entity.shape.kind === "track") {
-    return "Track";
+    const angle = entity.pose.angleRadians * 180 / Math.PI;
+    return angle === 0 ? `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long` : `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long at ${shortNumber(angle)}°`;
   }
 
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;

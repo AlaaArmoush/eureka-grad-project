@@ -7,6 +7,7 @@ import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
 import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
+import { trackLengthMeters } from "./tracks.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
@@ -125,7 +126,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
               <h4>Size</h4>
               <ReadingRows readings={target !== undefined
                 ? [{ label: "Radius", symbol: "r", unit: "m", value: target.shape.radiusMeters }]
-                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }] : []} />
+                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }]
+                  : fixed?.shape.kind === "track" ? [{ label: "Length", symbol: "", unit: "m", value: trackLengthMeters(fixed.shape) }] : []} />
             </section>
           </>
         ) : (

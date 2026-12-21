@@ -36,6 +36,8 @@ import {
   type MovingBoxPlacementProperties,
   type ProjectilePlacementProperties,
   type RampPlacementProperties,
+  type TrackProperties,
+  type TrackReshape,
   type TargetPlacementProperties,
   type SpringProperties,
   type DriveProperties,
@@ -45,6 +47,8 @@ import {
   updateProjectileInScene,
   updateMovingBoxInScene,
   updateStaticBodyInScene,
+  reshapeTrackInScene,
+  updateTrackInScene,
   updateTargetInScene,
   moveEntityInScene,
   deleteEntityFromScene,
@@ -150,6 +154,8 @@ export interface LabController {
     properties: RampPlacementProperties,
   ): EngineResult<SceneDraftChange>;
 
+  updateTrackProperties(trackId: string, properties: TrackProperties): EngineResult<SceneDraftChange>;
+  reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange>;
   updateTargetProperties(
     targetId: string,
     properties: TargetPlacementProperties,
@@ -1156,6 +1162,19 @@ export function createLabController(options: LabControllerOptions): EngineResult
     });
   }
 
+  function updateTrackProperties(trackId: string, properties: TrackProperties): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === trackId && body.shape.kind === "track")
+      ? { ok: true, value: updateTrackInScene(base, trackId, properties) }
+      : missingEntity("trackId", trackId));
+  }
+
+  function reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const reshaped = reshapeTrackInScene(base, trackId, change);
+      return reshaped === undefined ? { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "track", message: "That shape doesn't fit.", entityId: trackId }] } : { ok: true, value: reshaped };
+    });
+  }
+
   function updateTargetProperties(targetId: string, properties: TargetPlacementProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.triggers.some((trigger) => trigger.id === targetId)
       ? { ok: true, value: updateTargetInScene(base, targetId, properties) }
@@ -1248,6 +1267,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateProjectileProperties,
       updateMovingBoxProperties,
       updateStaticBodyProperties,
+      updateTrackProperties,
+      reshapeTrack,
       updateTargetProperties,
       updateDrive,
       updateSpringProperties,

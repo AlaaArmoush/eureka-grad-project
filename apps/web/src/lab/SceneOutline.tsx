@@ -21,7 +21,7 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Ext
 
   if (entity.kind === "static") {
     const id = entity.id.toLowerCase();
-    return id.includes("ramp") ? <ObjectIcon kind="ramp" size={20} /> : <ObjectIcon kind="platform" size={20} color={id.includes("ground") ? objectFills.ground : undefined} />;
+    return entity.shape.kind === "track" ? <ObjectIcon kind="trackSlope" size={20} /> : id.includes("ramp") ? <ObjectIcon kind="ramp" size={20} /> : <ObjectIcon kind="platform" size={20} color={id.includes("ground") ? objectFills.ground : undefined} />;
   }
 
   if (isPulley(scene, entity)) {

@@ -2,10 +2,11 @@ import type { ReactNode } from "react";
 import type { BallShape } from "./authoring.js";
 import { cssColor, objectFills } from "./object-style.js";
 
-export type ObjectIconKind = BallShape | "box" | "platform" | "ramp" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel";
+export type ObjectIconKind = BallShape | "box" | "platform" | "ramp" | "trackSlope" | "trackValley" | "trackHill" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel";
 
 const DEFAULT_FILL: Record<ObjectIconKind, number> = {
   solidDisk: objectFills.ball, solidSphere: objectFills.ball, hollow: objectFills.ball, box: objectFills.box, platform: objectFills.platform, ramp: objectFills.ramp,
+  trackSlope: objectFills.track, trackValley: objectFills.track, trackHill: objectFills.track,
   target: objectFills.target, pin: objectFills.pin, rope: objectFills.rope, spring: objectFills.spring, rod: objectFills.rod, pulley: objectFills.pulley, wheel: objectFills.pulley,
 };
 
@@ -24,6 +25,9 @@ export function ObjectIcon({ kind, size = 22, color }: { readonly kind: ObjectIc
     case "box": drawing = <rect x="4" y="4" width="16" height="16" rx="1" {...tint} />; break;
     case "platform": drawing = <rect x="2" y="9" width="20" height="6" rx="1" {...tint} />; break;
     case "ramp": drawing = <path d="M2.5 19L21.5 7V19Z" {...tint} />; break;
+    case "trackSlope": drawing = <path d="M3 5L10.5 15Q12.3 17.5 15.5 17.5H21.5" strokeWidth="2.6" />; break;
+    case "trackValley": drawing = <path d="M3 5L8 13.5Q12 20 16 13.5L21 5" strokeWidth="2.6" />; break;
+    case "trackHill": drawing = <path d="M3 19L8 10.5Q12 4 16 10.5L21 19" strokeWidth="2.6" />; break;
     case "target": drawing = <><circle cx="12" cy="12" r="9" /><circle cx="12" cy="12" r="5" {...tint} /><circle cx="12" cy="12" r="1.5" {...solid} /></>; break;
     case "pin": drawing = <><path d="M8.5 3H15.5L14.7 9.5C16.6 10.3 17.5 11.8 17.5 14H6.5C6.5 11.8 7.4 10.3 9.3 9.5Z" {...tint} /><path d="M12 14V21.5" /></>; break;
     case "rope": drawing = <><path d="M3.5 6C6 21 18 21 20.5 6" />{ends(3.5, 5.5, 20.5, 5.5)}</>; break;
