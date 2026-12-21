@@ -1,5 +1,32 @@
-import type { DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { DynamicBody, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import { createEngine } from "@eureka/engine";
+
+// The whole scene's energy when the run ends: where it is, what friction, bounces and the like took, and what forces put in.
+export interface PreviewEnergy {
+  readonly kineticJoules: number;
+  readonly gravityJoules: number;
+  readonly springJoules: number;
+  readonly lostJoules: number;
+  readonly workInJoules: number;
+}
+
+function sceneEnergy(snapshot: Snapshot): PreviewEnergy | undefined {
+  const ledger = snapshot.energy;
+
+  if (ledger === undefined) {
+    return undefined;
+  }
+
+  const hits = snapshot.collisionEnergyLosses;
+
+  return {
+    kineticJoules: ledger.kineticJoules,
+    gravityJoules: ledger.gravitationalPotentialJoules,
+    springJoules: ledger.springPotentialJoules,
+    lostJoules: ledger.dragLossJoules + ledger.springDampingLossJoules + ledger.ropeLossJoules + (hits === undefined ? 0 : hits.restitutionLossJoules + hits.frictionLossJoules + hits.weldLossJoules),
+    workInJoules: (snapshot.userInteractionWorkJoules ?? 0) + (snapshot.sinusoidalForceWorkJoules ?? 0),
+  };
+}
 
 // What the Curriculum page shows for one ball after "Run both".
 export interface PreviewBall {
@@ -19,6 +46,8 @@ export interface PreviewBall {
   readonly spinAfterRadiansPerSecond: number;
   // The joined group the ball ended in, if any.
   readonly groupId: string | undefined;
+  // The scene's energy at the end of the run, the same on every ball.
+  readonly energy: PreviewEnergy | undefined;
 }
 
 const MAXIMUM_PREVIEW_SECONDS = 12;
@@ -52,6 +81,7 @@ export function runPreview(scene: SceneDefinition, runSeconds?: number): readonl
     const stepSeconds = scene.numericalProfile.fixedTimeStepSeconds;
     const stepLimit = Math.ceil((runSeconds ?? MAXIMUM_PREVIEW_SECONDS) / stepSeconds);
     let elapsedSeconds = 0;
+    let energy: PreviewEnergy | undefined;
 
     for (let step = 0; step < stepLimit && landedAt.size < balls.length; step += 1) {
       if (!engine.advance(1).ok) {
@@ -65,6 +95,7 @@ export function runPreview(scene: SceneDefinition, runSeconds?: number): readonl
       }
 
       elapsedSeconds = snapshot.value.simulationTimeSeconds;
+      energy = sceneEnergy(snapshot.value);
 
       for (const cluster of snapshot.value.weldClusters ?? []) {
         for (const bodyId of cluster.bodyIds) {
@@ -132,6 +163,7 @@ export function runPreview(scene: SceneDefinition, runSeconds?: number): readonl
         velocityAfter: velocities.get(ball.id) ?? launch,
         spinAfterRadiansPerSecond: spins.get(ball.id) ?? 0,
         groupId: groups.get(ball.id),
+        energy,
       };
     });
   } finally {

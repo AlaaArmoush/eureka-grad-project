@@ -1,0 +1,79 @@
+{
+  "schemaVersion": 1,
+  "id": "top-of-the-throw",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 5,
+  "title": "Top of the throw",
+  "question": "How much higher does a ball go when it is thrown twice as fast?",
+  "summary": "A 1 kg ball is thrown straight up from the ground and bounces without losing energy. It stops for an instant at its peak. Only its starting speed changes. The run stops as the ball lands.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 4.905 m/s, B: 9.81 m/s), how high does B go compared with A?",
+    "choices": [
+      "Twice as high",
+      "Four times as high",
+      "The same height"
+    ],
+    "answerIndex": 1,
+    "reason": "At the peak the ball has stopped, so K = 0 and all of ½mv² has become mgh: h = v²/(2g). A rises 4.905² / 19.62 ≈ 1.23 m in 0.5 s and B rises 9.81² / 19.62 ≈ 4.91 m in 1 s. Twice the speed is four times the energy, so four times the height. At the lowest point, back on the ground, K is at its largest again: 12.0 J for A and 48.1 J for B."
+  },
+  "scenarioReference": "T05 formulas (energy in a throw)",
+  "primary": {
+    "key": "speed",
+    "label": "Speed up",
+    "options": [{ "value": "4.905", "label": "4.905 m/s" }, { "value": "9.81", "label": "9.81 m/s" }]
+  },
+  "reference": "4.905",
+  "comparison": "9.81",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "top-of-the-throw-v{speed}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.025,
+        "material": { "restitution": 1 },
+        "pose": { "positionMeters": { "x": 1, "y": 0.25 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 4.905 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 1 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [{ "setting": "speed", "path": "bodies.0.velocity.linearMetersPerSecond.y", "scale": 1, "offset": 0 }],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 2, "heightMeters": 5 },
+    "marginsMeters": { "left": 1, "right": 1, "bottom": 0.5, "top": 1 },
+    "pixelsPerMeter": 40,
+    "runSeconds": 2.2,
+    "layout": "sideBySide"
+  }
+}

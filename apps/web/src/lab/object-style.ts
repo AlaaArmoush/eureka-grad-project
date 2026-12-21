@@ -7,6 +7,7 @@ export const objectFills = {
   ground: 0x66bd7d,
   platform: 0x32b6c7,
   ramp: 0xf5b82f,
+  track: 0x5a6bc8,
   target: 0xd9503f,
   pulley: 0x8199b3,
   pin: 0xd4473b,

@@ -826,6 +826,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-tick { fill: var(--text-3); font: 500 15px var(--font-sans); }
 .preview-ground { fill: #ddd8c6; stroke: #8f8a6d; stroke-width: 1.5; }
 .preview-solid { fill: #d6ddd5; stroke: #6f8078; stroke-width: 1.5; }
+.preview-track { fill: none; stroke: #6f7fb8; stroke-width: 3.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-rope { fill: none; stroke: #4b5a54; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-rope.is-rod { stroke-width: 4; }
 .preview-pin { fill: none; stroke: #4b5a54; stroke-width: 1.5; }
@@ -1028,6 +1029,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-grid { stroke: #26322d; }
 [data-theme="dark"] .preview-ground { fill: #3a3627; stroke: #7d7759; }
 [data-theme="dark"] .preview-solid { fill: #2c3833; stroke: #6a7d74; }
+[data-theme="dark"] .preview-track { stroke: #8a9ad8; }
 [data-theme="dark"] .preview-rope, [data-theme="dark"] .preview-pin { stroke: #b9c7bf; }
 [data-theme="dark"] .collision-diagram { border-color: #3d4c46; filter: brightness(.86); }
 [data-theme="dark"] .diagram-push { stroke: #20302c; }

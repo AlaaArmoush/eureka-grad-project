@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
-import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
+import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
+import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
@@ -693,6 +694,22 @@ export function App() {
     },
     [reportLabResult, challengeActive],
   );
+  const handleTrackReshape = useCallback((entityId: string, change: TrackReshape): boolean => {
+    if (challengeActive) {
+      setLabError("Locked by the challenge: objects cannot be changed.");
+      return false;
+    }
+
+    const result = controllerRef.current?.reshapeTrack(entityId, change);
+
+    if (result === undefined) {
+      setLabError(LAB_NOT_READY);
+      return false;
+    }
+
+    reportLabResult("Couldn't reshape that", result);
+    return result.ok;
+  }, [reportLabResult, challengeActive]);
   const handleDeleteRequested = useCallback((entityId: string): boolean => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be deleted.");
@@ -761,7 +778,7 @@ export function App() {
     }
 
     const { shape, pose } = copied.entity;
-    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : 0;
+    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape);
     return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
   }
 
@@ -932,6 +949,7 @@ export function App() {
           onOpenCollisions={() => navigateTo("collisions")}
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onOpenOscillations={() => navigateTo("oscillations")}
+          onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
@@ -1067,7 +1085,7 @@ export function App() {
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
                       onPlacementRequested={handlePlacementRequested}
-                      onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested}
+                      onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper. */}

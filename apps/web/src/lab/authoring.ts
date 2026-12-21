@@ -12,8 +12,11 @@ import type {
   StaticBody,
   StaticBoxBody,
   TargetTrigger,
+  TrackShape,
   Vector2,
 } from "@eureka/contracts";
+
+import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
 import { surfaceContactGeometry } from "@eureka/engine";
@@ -51,6 +54,7 @@ export type PlacementDefinition =
       readonly entityKind: "ramp";
       readonly rampProperties: RampPlacementProperties;
     }
+  | { readonly entityKind: "track"; readonly preset: TrackPreset }
   | {
       readonly entityKind: "target";
       readonly targetProperties: TargetPlacementProperties;
@@ -268,6 +272,93 @@ export function updateStaticBodyInScene(
     entityId: bodyId,
   };
 }
+// Tracks
+// What a track's inspector edits besides its shape: its surface.
+export interface TrackProperties extends FrictionProperties {
+  readonly restitution: number;
+}
+
+function createTrack(id: string, positionMeters: Vector2, preset: TrackPreset): StaticBody {
+  const { angleRadians, shape } = trackBlueprint(preset);
+
+  return {
+    id,
+    kind: "static",
+    shape,
+    material: { restitution: 0, ...DEFAULT_FRICTION },
+    pose: { positionMeters: { ...positionMeters }, angleRadians },
+  };
+}
+
+export function updateTrackInScene(scene: SceneDefinition, trackId: string, properties: TrackProperties): SceneDraftChange {
+  const bodies = scene.bodies.map<Body>((body) => body.id === trackId && body.kind === "static" && body.shape.kind === "track"
+    ? { ...body, material: { ...body.material, restitution: properties.restitution, staticFrictionCoefficient: properties.staticFrictionCoefficient, kineticFrictionCoefficient: properties.kineticFrictionCoefficient } }
+    : body);
+
+  return { scene: { ...scene, revision: scene.revision + 1, bodies }, entityId: trackId };
+}
+
+// One change to a track's shape: move a point, add a corner on a straight, remove a point, or set a corner's arc radius.
+export type TrackReshape =
+  | { readonly kind: "move"; readonly index: number; readonly pointMeters: Vector2 }
+  | { readonly kind: "add"; readonly pointMeters: Vector2 }
+  | { readonly kind: "remove"; readonly index: number }
+  | { readonly kind: "radius"; readonly index: number; readonly radiusMeters: number };
+
+// A new corner sits this far off the line, so the bend shows and can be dragged.
+const NEW_CORNER_OFFSET_METERS = 0.5;
+
+// The track with one change applied, its pieces rebuilt to stay straight and arc and smooth; undefined when the change would not fit.
+export function reshapeTrackBody(body: Body, change: TrackReshape): Body | undefined {
+  const geometry = body.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
+
+  if (body.kind !== "static" || geometry === undefined) {
+    return undefined;
+  }
+
+  const points = [...geometry.points];
+  let radii = [...geometry.radii];
+  const last = points.length - 1;
+
+  if (change.kind === "move" && change.index >= 0 && change.index <= last) {
+    points[change.index] = { ...change.pointMeters };
+    radii = fitRadii(points, radii);
+  } else if (change.kind === "add") {
+    const { segment, along } = nearestSegment(points, change.pointMeters);
+    const from = points[segment];
+    const to = points[segment + 1];
+
+    if (from === undefined || to === undefined) {
+      return undefined;
+    }
+
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    // Toward the side of the line the click fell on.
+    const side = (to.x - from.x) * (change.pointMeters.y - from.y) - (to.y - from.y) * (change.pointMeters.x - from.x) < 0 ? -1 : 1;
+    const offset = Math.min(NEW_CORNER_OFFSET_METERS, length / 4) * side;
+    points.splice(segment + 1, 0, { x: from.x + (to.x - from.x) * along - (to.y - from.y) / length * offset, y: from.y + (to.y - from.y) * along + (to.x - from.x) / length * offset });
+    radii.splice(segment, 0, DEFAULT_CORNER_RADIUS_METERS);
+    radii = fitRadii(points, radii);
+  } else if (change.kind === "remove" && points.length > 2 && change.index >= 0 && change.index <= last) {
+    points.splice(change.index, 1);
+    radii.splice(change.index === 0 ? 0 : Math.min(change.index - 1, radii.length - 1), 1);
+  } else if (change.kind === "radius" && change.index >= 1 && change.index < last) {
+    radii[change.index - 1] = Math.max(MIN_TRACK_RADIUS_METERS, Math.min(change.radiusMeters, maxCornerRadius(points, radii, change.index)));
+  } else {
+    return undefined;
+  }
+
+  const built = buildTrack(points, radii);
+  const start = points[0];
+  return built === undefined || start === undefined ? undefined : { ...body, shape: built.shape, pose: { positionMeters: { ...start }, angleRadians: built.angleRadians } };
+}
+
+export function reshapeTrackInScene(scene: SceneDefinition, trackId: string, change: TrackReshape): SceneDraftChange | undefined {
+  const track = scene.bodies.find((body) => body.id === trackId);
+  const reshaped = track === undefined ? undefined : reshapeTrackBody(track, change);
+  return reshaped === undefined ? undefined : { scene: { ...scene, revision: scene.revision + 1, bodies: scene.bodies.map((body) => body.id === trackId ? reshaped : body) }, entityId: trackId };
+}
+
 // Dynamic Ball
 // How the ball's mass is spread, which sets I = β·m·R².
 export type BallShape = "solidDisk" | "solidSphere" | "hollow";
@@ -643,6 +734,9 @@ export function placeEntityInScene(
         createRamp(id, request.positionMeters, request.rampProperties),
       ];
       break;
+    case "track":
+      bodies = [...scene.bodies, createTrack(id, request.positionMeters, request.preset)];
+      break;
     case "target":
       triggers = [
         ...scene.triggers,
@@ -934,6 +1028,23 @@ export function ropeOverPulley(centre: Vector2, radius: number, wrap: "clockwise
   };
 }
 
+const TRACK_HIT_METERS = 0.15;
+
+// Whether a point, in the track's own frame (start at the origin, heading along +x), lies within the hit distance of its line.
+function nearTrackLine(shape: TrackShape, point: Vector2): boolean {
+  const line = trackLine(shape);
+
+  return line.some((from, index) => {
+    const to = line[index + 1];
+    if (to === undefined) {
+      return false;
+    }
+    const along = ((point.x - from.x) * (to.x - from.x) + (point.y - from.y) * (to.y - from.y)) / ((to.x - from.x) ** 2 + (to.y - from.y) ** 2);
+    const reach = Math.max(0, Math.min(1, along));
+    return Math.hypot(point.x - from.x - (to.x - from.x) * reach, point.y - from.y - (to.y - from.y) * reach) <= TRACK_HIT_METERS;
+  });
+}
+
 // The top body (moving or fixed) whose shape contains the point, if any.
 export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body | undefined {
   for (let index = scene.bodies.length - 1; index >= 0; index -= 1) {
@@ -951,9 +1062,12 @@ export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body |
     const localX = dx * cos + dy * sin;
     const localY = -dx * sin + dy * cos;
 
+    // A track is a line, so a point is on it when it is within 0.15 m of one of its pieces' sampled segments.
     const inside = body.shape.kind === "circle"
       ? localX * localX + localY * localY <= body.shape.radiusMeters * body.shape.radiusMeters
-      : body.shape.kind === "box" && Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2;
+      : body.shape.kind === "box"
+        ? Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2
+        : nearTrackLine(body.shape, { x: localX, y: localY });
 
     if (inside) {
       return body;
