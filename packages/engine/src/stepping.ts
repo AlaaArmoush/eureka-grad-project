@@ -14,8 +14,9 @@ import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
-import { CONTACT_TOLERANCE_METERS } from "./geometry.js";
+import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS, type Bounds } from "./geometry.js";
 import { trackLengthMeters } from "./track.js";
+import { awakeBodies, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
 // A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
@@ -319,10 +320,19 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
     }
   }
 
+  const bounds = new Map<MutableBodyState, Bounds>();
+  const boundsFor = (item: MutableBodyState) => {
+    let found = bounds.get(item);
+    if (found === undefined) {
+      found = boundsOf(item);
+      bounds.set(item, found);
+    }
+    return found;
+  };
+
   const resting = new Map<string, readonly MutableBodyState[]>();
   for (const [key, parts] of candidates) {
-    const near = (part: MutableBodyState, other: MutableBodyState) => Math.hypot(other.pose.positionMeters.x - part.pose.positionMeters.x, other.pose.positionMeters.y - part.pose.positionMeters.y) <= reach(part) + reach(other) + 1e-3;
-    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => near(part, other) && contactsBetween(part, other, 0).length > 0));
+    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => !boundsApart(boundsFor(part), boundsFor(other)) && contactsBetween(part, other, 0).length > 0));
     if (touching.length > 0) {
       resting.set(key, touching);
     }
@@ -850,6 +860,8 @@ export function simulateTick(
     supportedBoxIds: new Set(),
   };
 
+  // The substeps work only with the bodies that are awake; a sleeper wakes when something could reach it.
+  let active = awakeBodies(bodies);
   const tickStartSeconds = tick * settings.fixedTimeStepSeconds;
   const nominalSeconds = context.internalTimeStepSeconds;
   for (
@@ -861,11 +873,19 @@ export function simulateTick(
     let doneSeconds = 0;
     for (let piece = 0; ; piece += 1) {
       const remainingSeconds = nominalSeconds - doneSeconds;
-      const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(bodies, remainingSeconds, context) : remainingSeconds;
+      const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(active, remainingSeconds, context) : remainingSeconds;
       const last = stepSeconds >= remainingSeconds;
       const startSeconds = tickStartSeconds + substepIndex * nominalSeconds + doneSeconds;
       const endSeconds = last ? tickStartSeconds + (substepIndex + 1) * nominalSeconds : startSeconds + stepSeconds;
-      const substepFailure = advanceWorldSubstep(bodies, startSeconds, endSeconds, last ? remainingSeconds : stepSeconds, context);
+      const pieceSeconds = last ? remainingSeconds : stepSeconds;
+      if (wakeSleepersNear(bodies, pieceSeconds, settings.gravityMetersPerSecondSquared)) {
+        active = awakeBodies(bodies);
+      }
+      if (context.bodies !== active) {
+        context.bodies = active;
+        context.jointBodies = withGroupViews(active, weldClusters);
+      }
+      const substepFailure = advanceWorldSubstep(active, startSeconds, endSeconds, pieceSeconds, context);
       if (substepFailure !== undefined) {
         return substepFailure;
       }

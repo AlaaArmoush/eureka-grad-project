@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { memo, useEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { Layers, Search } from "lucide-react";
 import { useStore } from "zustand";
@@ -36,7 +36,8 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Ext
 }
 
 // List the current scene independently of the property form and canvas lifetime.
-export function SceneOutline(props: {
+// It redraws only when the scene or selection changes, not on every readout of a running scene.
+export const SceneOutline = memo(function SceneOutline(props: {
   scene: SceneDefinition;
   selectedEntityIds: readonly string[];
   onClose(): void;
@@ -108,4 +109,4 @@ export function SceneOutline(props: {
       </ul>
     </aside>
   );
-}
+}, (before, after) => before.scene === after.scene && before.selectedEntityIds === after.selectedEntityIds);

@@ -147,6 +147,8 @@ export function createWeldCluster(
         pose: { positionMeters: { ...center }, angleRadians: 0 },
         velocity: { linearMetersPerSecond: { ...centerVelocity }, angularRadiansPerSecond: spin },
         flight: { launchTick: 0, launchPositionXMeters: 0, firstContactTimeSeconds: undefined },
+        sleepSeconds: 0,
+        asleep: false,
       },
       poseTimeSeconds: timeSeconds,
     },

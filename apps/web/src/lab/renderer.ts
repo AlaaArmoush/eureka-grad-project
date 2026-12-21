@@ -1759,7 +1759,8 @@ export function mountLabRenderer(
       return;
     }
 
-    currentSnapshot = structuredClone(nextSnapshot);
+    // The engine builds a new snapshot every tick and never edits one, so it is kept as it is.
+    currentSnapshot = nextSnapshot;
     recordTrailSample(currentSnapshot);
 
     if (!initialized) {
@@ -2267,7 +2268,9 @@ export function mountLabRenderer(
       autoStart: false,
       backgroundColor: sceneColors.paper,
       height: Math.max(1, host.clientHeight),
-      resolution: window.devicePixelRatio,
+      powerPreference: "high-performance",
+      // Fill rate grows with the square of the pixel ratio, and past 2 the extra sharpness is hard to see.
+      resolution: Math.min(window.devicePixelRatio, 2),
       width: Math.max(1, host.clientWidth),
     });
 

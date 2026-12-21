@@ -10,6 +10,7 @@ import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
 import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
 import { ENGINE_BUILD, makeSnapshot } from "./snapshot.js";
+import { repeatedSleepingContacts, updateSleep, wakeAll } from "./sleeping.js";
 import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
 import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
@@ -213,6 +214,11 @@ class EngineInstance implements Engine {
         // Every kind of command counts: the energy it adds or takes is the stored energy after minus before.
         editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft, this.#finestSubstepSeconds) - storedEnergyJoules(this.#world, this.#finestSubstepSeconds);
 
+        // Edits, pulls and scheduled pushes act on any body, so nothing sleeps through them.
+        if (this.#dueCommands().length > 0 || draft.interactions.size > 0 || draft.sinusoidalForces.length > 0) {
+          wakeAll(draft.bodies);
+        }
+
         const settings = this.#stepSettings(draft);
         step = simulateTick(
           draft.bodies,
@@ -238,22 +244,37 @@ class EngineInstance implements Engine {
         return step;
       }
 
+      // Piles at rest go to sleep; the energy they lose by stopping is booked as friction loss, so the ledger stays closed.
+      let losses = step.value.collisionEnergyLosses;
+      let contacts = step.value.contacts;
+      if (draft.interactions.size === 0 && draft.sinusoidalForces.length === 0) {
+        const asleepById = new Map<string, boolean>();
+        for (const body of draft.bodies) {
+          if (body.kind === "dynamic") {
+            asleepById.set(body.id, body.asleep);
+          }
+        }
+        contacts = [...contacts, ...repeatedSleepingContacts(this.#currentContacts, asleepById, this.#tick + 1, contacts.length, this.#scene.numericalProfile.fixedTimeStepSeconds)];
+        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, draft.joints, draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds);
+        losses = { ...losses, frictionLossJoules: losses.frictionLossJoules + settledJoules };
+      }
+
       const totals: EnergyTotals = { ...this.#energyTotals, ...step.value.energyLosses, editedEnergyJoules: this.#energyTotals.editedEnergyJoules + editedEnergyJoules };
 
       // Validate the observations before committing the proposed physical state.
       const nextSnapshot = makeSnapshot(
         draft.bodies,
         step.value.events,
-        step.value.contacts,
+        contacts,
         this.#tick + 1,
         this.#scene.numericalProfile.fixedTimeStepSeconds,
         step.value.userInteractionWorkJoules,
-        step.value.collisionEnergyLosses,
+        losses,
         step.value.welds,
         draft.weldClusters,
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
-        makeEnergyLedger(draft, totals, step.value.collisionEnergyLosses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
+        makeEnergyLedger(draft, totals, losses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
       );
 
       if (!nextSnapshot.ok) {
@@ -264,10 +285,10 @@ class EngineInstance implements Engine {
       draft.insideTargetPairs = step.value.insideTargetPairs;
       draft.warmStarts = step.value.warmStarts;
       this.#world = draft;
-      this.#collisionEnergyLosses = step.value.collisionEnergyLosses;
+      this.#collisionEnergyLosses = losses;
       this.#energyTotals = totals;
       this.#currentEvents = step.value.events;
-      this.#currentContacts = step.value.contacts;
+      this.#currentContacts = contacts;
       this.#currentWelds = step.value.welds;
       this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
       this.#sinusoidalForceWorkJoules = step.value.sinusoidalForceWorkJoules;

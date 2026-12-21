@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw } from "lucide-react";
 import type { SceneDefinition } from "@eureka/contracts";
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
@@ -304,7 +304,8 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
   );
 }
 
-export function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onShowTopics }: {
+// While another page is showing it is left alone, so a running lab does not redraw it; becoming visible redraws it with fresh props.
+export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -389,4 +390,4 @@ export function CurriculumPage({ visible, topicOpen, topic = "projectiles", cata
       )}
     </main>
   );
-}
+}, (before, after) => !before.visible && !after.visible);
