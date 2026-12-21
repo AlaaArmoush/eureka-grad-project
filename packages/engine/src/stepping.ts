@@ -155,14 +155,27 @@ function planBodyMotion(
     );
   }
 
+  // Gravity alone moves the body: the sweeps can use a closed form.
+  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : gravity;
+
   return {
     ok: true,
     value: {
       fullMotion,
       maximumSpeedMetersPerSecond,
-      positionAtTime: (timeSeconds: number) =>
-        smoothMotion(body, timeSeconds, settings, forces)
-          .positionMeters,
+      ...(constantAcceleration === undefined ? {} : { constantAcceleration }),
+      positionAtTime: (timeSeconds: number) => {
+        if (constantAcceleration === undefined) {
+          return smoothMotion(body, timeSeconds, settings, forces).positionMeters;
+        }
+        const halfSeconds = 0.5 * timeSeconds;
+        const position = body.pose.positionMeters;
+        const { x: velocityX, y: velocityY } = body.velocity.linearMetersPerSecond;
+        return {
+          x: position.x + (velocityX + constantAcceleration.x * halfSeconds) * timeSeconds,
+          y: position.y + (velocityY + constantAcceleration.y * halfSeconds) * timeSeconds,
+        };
+      },
     },
   };
 }

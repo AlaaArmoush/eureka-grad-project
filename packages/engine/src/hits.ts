@@ -482,6 +482,44 @@ function findCirclePairEvent(
   };
 }
 
+// True when no sweep could find a new hit between these two balls in the time left. Skipped pairs are ones the sweep
+// and findCirclePairEvent would reject anyway: out of reach at top speed, never close enough along their path (balls
+// moved by gravity alone follow a path that is a line plus a known bend), or touching and already moving apart.
+function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSeconds: number): boolean {
+  const positionA = first.body.pose.positionMeters;
+  const positionB = second.body.pose.positionMeters;
+  const offsetX = positionB.x - positionA.x;
+  const offsetY = positionB.y - positionA.y;
+  const touchDistance = circleRadiusMeters(first.body) + circleRadiusMeters(second.body);
+  const margin = CONTACT_TOLERANCE_METERS + 1e-7;
+  const reach = (first.plan.maximumSpeedMetersPerSecond + second.plan.maximumSpeedMetersPerSecond) * remainingTimeSeconds;
+  const distance = Math.hypot(offsetX, offsetY);
+  if (distance - touchDistance - margin > reach * (1 + 1e-6)) {
+    return true;
+  }
+  const accelerationA = first.plan.constantAcceleration;
+  const accelerationB = second.plan.constantAcceleration;
+  if (accelerationA === undefined || accelerationB === undefined) {
+    return false;
+  }
+
+  const velocityA = first.body.velocity.linearMetersPerSecond;
+  const velocityB = second.body.velocity.linearMetersPerSecond;
+  const relativeVelocityX = velocityB.x - velocityA.x;
+  const relativeVelocityY = velocityB.y - velocityA.y;
+  if (distance - touchDistance <= CONTACT_TOLERANCE_METERS) {
+    const closing = distance === 0 ? relativeVelocityX : (relativeVelocityX * offsetX + relativeVelocityY * offsetY) / distance;
+    return closing > 0;
+  }
+
+  // Closest approach of the straight line, less the most the gravity difference can bend the path.
+  const speedSquared = relativeVelocityX * relativeVelocityX + relativeVelocityY * relativeVelocityY;
+  const closestTime = speedSquared === 0 ? 0 : Math.min(remainingTimeSeconds, Math.max(0, -(offsetX * relativeVelocityX + offsetY * relativeVelocityY) / speedSquared));
+  const closestDistance = Math.hypot(offsetX + relativeVelocityX * closestTime, offsetY + relativeVelocityY * closestTime);
+  const bend = 0.5 * Math.hypot(accelerationB.x - accelerationA.x, accelerationB.y - accelerationA.y) * remainingTimeSeconds ** 2;
+  return closestDistance - bend - touchDistance - margin > 0;
+}
+
 export function findEarliestWorldEvent(
   planned: readonly PlannedBody[],
   staticSurfaces: readonly MutableStaticBody[],
@@ -503,21 +541,19 @@ export function findEarliestWorldEvent(
     return earliest;
   }
 
-  // every pair of balls, once each.
-  for (let i = 0; i < planned.length; i += 1) {
-    for (let j = i + 1; j < planned.length; j += 1) {
-      const first = planned[i];
-      const second = planned[j];
-      if (first === undefined || second === undefined) {
+  // every pair of balls, once each, skipping those that cannot meet this substep without a sweep.
+  const balls = planned.filter((item) => item.body.shape.kind === "circle");
+  // Cheap first cut on x alone: the balls' widest possible spans (radius plus top-speed travel) do not overlap.
+  const lows = balls.map((item) => item.body.pose.positionMeters.x - circleRadiusMeters(item.body) - item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
+  const highs = balls.map((item) => item.body.pose.positionMeters.x + circleRadiusMeters(item.body) + item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
+  const slack = 1e-5;
+  for (let i = 0; i < balls.length; i += 1) {
+    for (let j = i + 1; j < balls.length; j += 1) {
+      if (lows[j]! > highs[i]! + slack || lows[i]! > highs[j]! + slack || cannotMeet(balls[i]!, balls[j]!, remainingTimeSeconds)) {
         continue;
       }
 
-      const event = findCirclePairEvent(
-        first,
-        second,
-        handledPairs,
-        remainingTimeSeconds,
-      );
+      const event = findCirclePairEvent(balls[i]!, balls[j]!, handledPairs, remainingTimeSeconds);
       if (event !== undefined && isEarlierEvent(event, earliest)) {
         earliest = event;
       }

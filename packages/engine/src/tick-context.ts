@@ -152,4 +152,6 @@ export interface BodyMotionPlan {
   readonly fullMotion: ReturnType<typeof integrateSmoothMotion>;
   readonly positionAtTime: (timeSeconds: number) => Vector2;
   readonly maximumSpeedMetersPerSecond: number;
+  // Set when only gravity moves the body, so x(t) = x + (v + a·t/2)·t exactly.
+  readonly constantAcceleration?: Vector2;
 }

@@ -94,6 +94,9 @@ function interactionForce(
   velocity: Vector2,
   spin: number,
 ): { x: number; y: number; torque: number } {
+  if (input.interactions.length === 0) {
+    return { x: 0, y: 0, torque: 0 };
+  }
   let totalX = 0;
   let totalY = 0;
   let totalTorque = 0;
