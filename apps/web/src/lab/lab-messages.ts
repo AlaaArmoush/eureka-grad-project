@@ -104,6 +104,10 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
     return `Target · ${shortNumber(entity.shape.radiusMeters)} m radius`;
   }
 
+  if (entity.shape.kind === "track") {
+    return "Track";
+  }
+
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;
   const angle = entity.pose.angleRadians * 180 / Math.PI;
   return angle === 0 ? `Surface · ${size}` : `Surface · ${size} at ${shortNumber(angle)}°`;

@@ -3,21 +3,23 @@ import { createPortal } from "react-dom";
 import { useStore } from "zustand";
 import { labelToolWindow } from "./browser-window.js";
 import { objectName } from "./lab-messages.js";
-import { ballPigment } from "./materials.js";
+import type { Body } from "@eureka/contracts";
+import { bodyPigment } from "./materials.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { labStore } from "./store.js";
 import { SwingGraph } from "./SwingGraph.js";
 
 // One body's swing graph in its own browser window, kept live by the lab's page.
-export function SwingWindow({ view, bodyId, record, theme, onClose }: {
+export function SwingWindow({ view, bodyId, body, record, theme, onClose }: {
   view: Window;
   bodyId: string;
+  body: Body | undefined;
   record: SwingRecord | undefined;
   theme: string;
   onClose(bodyId: string): void;
 }) {
   // The browser picks the title's text colour, which some themes make unreadable; an emoji keeps its own colour.
-  const emoji = useStore(labStore, (state) => ballPigment(state.ballColours.get(bodyId) ?? 0).emoji);
+  const emoji = useStore(labStore, (state) => body === undefined ? "🟠" : bodyPigment(body, state.ballColours.get(bodyId) ?? 0).emoji);
   useEffect(() => labelToolWindow(view, `${emoji} ${objectName(bodyId)} · swing`, theme), [view, emoji, bodyId, theme]);
 
   useEffect(() => {

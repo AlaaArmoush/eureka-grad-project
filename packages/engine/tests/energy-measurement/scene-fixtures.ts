@@ -1,7 +1,7 @@
 import { expect } from "vitest";
-import type { Body, DynamicCircleBody, EnergyLedger, Joint, SceneDefinition, SinusoidalForceDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
+import type { Body, Command, DynamicBoxBody, DynamicCircleBody, EnergyLedger, Joint, RestartState, SceneDefinition, SinusoidalForceDefinition, Snapshot, SnapshotBody, TargetTrigger } from "@eureka/contracts";
 import { expectNear, unwrap } from "../test-support.js";
-import { createEngine, type Engine } from "../../src/index.js";
+import { createEngine, type Engine, type EngineResult, type EngineStatus } from "../../src/index.js";
 
 export const gravityMetersPerSecondSquared = 9.81;
 export const tickSeconds = 1 / 60;
@@ -217,4 +217,98 @@ export function expectChannels(snapshot: Snapshot, expected: Partial<ReturnType<
     }
   }
   expectNear(ledgerOf(snapshot).residualJoules, 0, 0.005 * scaleJoules);
+}
+
+// Restart (tests 5 and 6): the proposed operations are not on `Engine` until E3 builds them.
+export type RestartEngine = Engine & {
+  exportRestartState(): EngineResult<RestartState>;
+  restoreRestartState(state: RestartState): EngineStatus;
+};
+
+export const restartTick = 60;
+export const restartRunTicks = 240;
+
+const restartMaterial = { restitution: 0, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 };
+const restartBlock = (id: string, x: number): DynamicBoxBody => ({
+  id,
+  kind: "dynamic",
+  shape: { kind: "box", widthMeters: 0.6, heightMeters: 0.4 },
+  massKilograms: 1,
+  material: restartMaterial,
+  pose: { positionMeters: { x, y: 0.2 }, angleRadians: 0 },
+  velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
+});
+const restartSupport = (id: string, x: number, y: number): Body => ({ ...makeSupport(x, y), id });
+const restartBall = (id: string, x: number, y: number, overrides: Partial<DynamicCircleBody> = {}) => makeFreeBall(id, x, y, { material: restartMaterial, ...overrides });
+
+// Gravity on, 5 s long. Left to right: a ball inside a target, a block pushed by a scheduled force, a block at rest, a
+// welded pair (it falls and lands), a rope over a pulley (taut from the start), a rod pendulum, a damped spring, and a ball
+// pulled toward a second target by the command at tick 30.
+export function makeRestartScene(): SceneDefinition {
+  const pair = makeClosingPairBodies(1, -1).map((body) => ({ ...body, pose: { ...body.pose, positionMeters: { x: body.pose.positionMeters.x - 4, y: 3 } } }));
+  const pulleyRadius = 0.5;
+  const pulley: DynamicCircleBody = { ...restartBall("pulley", 4, 12), shape: { kind: "circle", radiusMeters: pulleyRadius }, momentOfInertiaKilogramMetersSquared: 0.125 };
+  const bobAngle = Math.PI / 6;
+  const joints: Joint[] = [
+    { kind: "pin", id: "axle", bodyId: "pulley", anchorMeters: { x: 4, y: 12 } },
+    // The weights hang 2 m and 4 m below the pulley's tangent points.
+    { kind: "rope", id: "rope", bodyAId: "weight-a", bodyBId: "weight-b", lengthMeters: 6 + Math.PI * pulleyRadius, pulley: { bodyId: "pulley", wrap: "clockwise" } },
+    { kind: "rod", id: "rod", bodyAId: "rod-support", bodyBId: "bob", lengthMeters: 2 },
+    { kind: "spring", id: "spring", bodyAId: "spring-support", bodyBId: "spring-ball", restLengthMeters: 1, stiffnessNewtonsPerMeter: 20, dampingNewtonSecondsPerMeter: 0.4 },
+  ];
+  const zone: TargetTrigger = { id: "zone", kind: "target", shape: { kind: "circle", radiusMeters: 1 }, pose: { positionMeters: { x: -12, y: 0.4 }, angleRadians: 0 } };
+  const goal: TargetTrigger = { id: "goal", kind: "target", shape: { kind: "circle", radiusMeters: 0.6 }, pose: { positionMeters: { x: 17, y: 2 }, angleRadians: 0 } };
+  const scene = makeScene("restart-mixed", [
+    { id: "ground", kind: "static", shape: { kind: "box", widthMeters: 40, heightMeters: 1 }, material: restartMaterial, pose: { positionMeters: { x: 0, y: -0.5 }, angleRadians: 0 } },
+    restartBall("in-zone", -12, 0.25),
+    restartBlock("driven-block", -8),
+    restartBlock("rest-block", -6),
+    ...pair,
+    pulley,
+    restartBall("weight-a", 3.5, 10, { massKilograms: 1.05 }),
+    restartBall("weight-b", 4.5, 8),
+    restartSupport("rod-support", 8, 5),
+    restartBall("bob", 8 + 2 * Math.sin(bobAngle), 5 - 2 * Math.cos(bobAngle)),
+    restartSupport("spring-support", 12, 6),
+    restartBall("spring-ball", 12, 4.9, { shape: { kind: "circle", radiusMeters: 0.2 } }),
+    restartBall("pulled", 15, 0.25),
+  ], -gravityMetersPerSecondSquared, { joints, sinusoidalForces: [{ ...makePush("driven-block", { x: 8, y: 0 }, 0.5, 3), angularFrequencyRadiansPerSecond: 2 }] });
+
+  return { ...scene, triggers: [zone, goal] };
+}
+
+// The pull starts at tick 30 and is still on at the checkpoint; the edit and the end of the pull are still queued there.
+export const restartCommands: Command[] = [
+  { commandVersion: 1, id: "pull-start", targetTick: 30, payload: { kind: "setForceInteraction", interactionId: "pull", bodyId: "pulled", localAnchorMeters: { x: 0, y: 0 }, targetPositionMeters: { x: 17, y: 2 }, stiffnessNewtonsPerMeter: 30, dampingKilogramsPerSecond: 3, maximumForceNewtons: 40 } },
+  { commandVersion: 1, id: "queued-edit", targetTick: 100, payload: { kind: "editBody", bodyId: "rest-block", changes: { massKilograms: 2 } } },
+  { commandVersion: 1, id: "pull-end", targetTick: 150, payload: { kind: "endForceInteraction", interactionId: "pull" } },
+];
+
+// A new engine for the mixed scene with every command queued at tick 0.
+export function startRestartRun(): RestartEngine {
+  const engine = unwrap(createEngine(makeRestartScene())) as RestartEngine;
+  for (const command of restartCommands) {
+    unwrap(engine.enqueue(command));
+  }
+  return engine;
+}
+
+// JSON writes −0 as 0, so snapshots are compared after a trip through JSON text.
+export function writtenAsJson<T>(value: T): T {
+  return JSON.parse(JSON.stringify(value)) as T;
+}
+
+// Snapshots of ticks from+1 … from+ticks, one tick at a time.
+export function snapshotsOver(engine: Engine, ticks: number): Snapshot[] {
+  return Array.from({ length: ticks }, () => {
+    unwrap(engine.advance(1));
+    return writtenAsJson(snapshotOf(engine));
+  });
+}
+
+// The restart state at tick 60 of the mixed run, written to JSON text and read back.
+export function checkpointAtTick60(): RestartState {
+  const engine = startRestartRun();
+  unwrap(engine.advance(restartTick));
+  return writtenAsJson(unwrap(engine.exportRestartState()));
 }

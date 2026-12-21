@@ -1,5 +1,5 @@
 // The ruler's dimensions as editor state in world metres: their shape, the distance and legs, the snap points a click can land on and where an end attached to a body is now; no React, Pixi or engine.
-import type { BoxShape, CircleShape, Vector2 } from "@eureka/contracts";
+import type { BoxShape, CircleShape, TrackShape, Vector2 } from "@eureka/contracts";
 
 // One end of a dimension. An end attached to a body is kept as a point in that body's own frame, so it follows the body.
 export interface MeasureEnd {
@@ -26,7 +26,7 @@ export const NO_MEASURE: MeasureState = { dimensions: [], selectedId: null };
 export interface SnapBody {
   readonly id: string;
   readonly kind: "static" | "dynamic";
-  readonly shape: CircleShape | BoxShape;
+  readonly shape: CircleShape | BoxShape | TrackShape;
   readonly position: Vector2;
   readonly angleRadians: number;
 }

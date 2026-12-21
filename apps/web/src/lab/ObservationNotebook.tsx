@@ -125,7 +125,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
               <h4>Size</h4>
               <ReadingRows readings={target !== undefined
                 ? [{ label: "Radius", symbol: "r", unit: "m", value: target.shape.radiusMeters }]
-                : fixed !== undefined ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }] : []} />
+                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }] : []} />
             </section>
           </>
         ) : (

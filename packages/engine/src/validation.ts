@@ -1,7 +1,7 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import type { Body, BoxShape, CircleShape, Command, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, BoxShape, CircleShape, Command, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
 
@@ -72,7 +72,31 @@ function validateMaterial(material: Material, path: string): EngineFailure | und
     (kineticFriction > staticFriction ? failure("OUT_OF_RANGE", `${path}.kineticFrictionCoefficient`, "Kinetic friction must not exceed static friction.") : undefined);
 }
 
-function validateShape(shape: CircleShape | BoxShape, path: string): EngineFailure | undefined {
+// A line of joined pieces: at least one, each with a positive length or radius, and an arc turns by less than a full circle.
+function validateTrack(shape: TrackShape, path: string): EngineFailure | undefined {
+  if (shape.pieces.length === 0) {
+    return failure("OUT_OF_RANGE", `${path}.pieces`, "A track needs at least one piece.");
+  }
+
+  for (const [index, piece] of shape.pieces.entries()) {
+    const piecePath = `${path}.pieces[${index}]`;
+    const failureFound = piece.kind === "straight"
+      ? checkPositive(piece.lengthMeters, `${piecePath}.lengthMeters`)
+      : checkPositive(piece.radiusMeters, `${piecePath}.radiusMeters`) ?? checkFinite(piece.turnRadians, `${piecePath}.turnRadians`) ??
+        (piece.turnRadians === 0 || Math.abs(piece.turnRadians) >= 2 * Math.PI ? failure("OUT_OF_RANGE", `${piecePath}.turnRadians`, "An arc must turn by more than zero and less than a full circle.") : undefined);
+    if (failureFound !== undefined) {
+      return failureFound;
+    }
+  }
+
+  return undefined;
+}
+
+function validateShape(shape: CircleShape | BoxShape | TrackShape, path: string): EngineFailure | undefined {
+  if (shape.kind === "track") {
+    return validateTrack(shape, path);
+  }
+
   return shape.kind === "circle"
     ? checkPositive(shape.radiusMeters, `${path}.radiusMeters`)
     : checkPositive(shape.widthMeters, `${path}.widthMeters`) ?? checkPositive(shape.heightMeters, `${path}.heightMeters`);
@@ -82,6 +106,7 @@ function validateShape(shape: CircleShape | BoxShape, path: string): EngineFailu
 function validateBodyCommon(body: Body, path: string): EngineFailure | undefined {
   return checkId(body.id, `${path}.id`) ??
     validateMaterial(body.material, `${path}.material`) ??
+    (body.color === undefined || /^#[0-9a-fA-F]{6}$/.test(body.color) ? undefined : failure("OUT_OF_RANGE", `${path}.color`, "Color must look like #rrggbb.")) ??
     validateVector(body.pose.positionMeters, `${path}.pose.positionMeters`) ??
     checkFinite(body.pose.angleRadians, `${path}.pose.angleRadians`);
 }

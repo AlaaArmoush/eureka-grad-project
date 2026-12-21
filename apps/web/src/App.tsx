@@ -761,7 +761,7 @@ export function App() {
     }
 
     const { shape, pose } = copied.entity;
-    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters);
+    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : 0;
     return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
   }
 
@@ -1108,7 +1108,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} record={swings.get(bodyId)} theme={theme} onClose={closeSwingWindow} />)}
+            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} record={swings.get(bodyId)} theme={theme} onClose={closeSwingWindow} />)}
             <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} swings={swings} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
