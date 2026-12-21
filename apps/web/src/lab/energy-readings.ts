@@ -121,60 +121,69 @@ const FIRST_INTERVAL_SECONDS = 1 / 30;
 const MOST_SAMPLES = 1500;
 
 export interface EnergyRecorder {
-  // Take one snapshot's reading. Tick 0 starts the history over, and a tick that goes back drops what came after it, the lowest Ug included.
-  observe(tick: number, sample: EnergySample): void;
+  // Take one snapshot's reading; runTicks is the furthest tick on the timeline. Tick 0 of a new run starts the history over, and
+  // what lies past the timeline's end, a future an edit gave up, is dropped.
+  observe(tick: number, sample: EnergySample, runTicks: number): void;
+  // Up to the tick last observed; a rewind hides what came after it without forgetting it.
   read(): readonly EnergySample[];
-  // The lowest Ug (−m g·r) each body has had since the run began, from every observation and not only the kept samples.
+  // The lowest Ug (−m g·r) each body has had up to that tick, from every observation and not only the kept samples.
   lowest(): ReadonlyMap<string, number>;
 }
 
 export function createEnergyRecorder(): EnergyRecorder {
-  let samples: EnergySample[] = [];
+  let samples: { readonly tick: number; readonly sample: EnergySample }[] = [];
   let interval = FIRST_INTERVAL_SECONDS;
-  let lastTick = 0;
-  let lowest = new Map<string, number>();
-  // Each time a body's lowest Ug fell, so a rewind can take it back.
-  let lows: { readonly timeSeconds: number; readonly id: string; readonly value: number }[] = [];
+  let now = 0;
+  // Each time a body's lowest Ug fell.
+  let lows: { readonly tick: number; readonly id: string; readonly value: number }[] = [];
+
+  function lowest(): Map<string, number> {
+    const found = new Map<string, number>();
+
+    for (const { tick, id, value } of lows) {
+      if (tick <= now) {
+        found.set(id, Math.min(value, found.get(id) ?? Infinity));
+      }
+    }
+
+    return found;
+  }
 
   return {
-    observe(tick, sample) {
-      if (tick === 0) {
+    observe(tick, sample, runTicks) {
+      if (tick === 0 && runTicks === 0) {
         samples = [];
         interval = FIRST_INTERVAL_SECONDS;
-        lowest = new Map();
         lows = [];
       }
 
-      // A rewind keeps the history up to the tick it went back to.
-      if (tick < lastTick) {
-        samples = samples.filter((kept) => kept.timeSeconds <= sample.timeSeconds);
-        lows = lows.filter((kept) => kept.timeSeconds <= sample.timeSeconds);
-        lowest = new Map(lows.map((low) => [low.id, low.value]));
-      }
+      const end = Math.max(tick, runTicks);
+      samples = samples.filter((kept) => kept.tick <= end);
+      lows = lows.filter((kept) => kept.tick <= end);
+      now = tick;
+      const low = lowest();
 
       for (const [id, { gravitational }] of sample.bodies) {
-        if (gravitational < (lowest.get(id) ?? Infinity)) {
-          lowest.set(id, gravitational);
-          lows.push({ timeSeconds: sample.timeSeconds, id, value: gravitational });
+        if (gravitational < (low.get(id) ?? Infinity)) {
+          lows.push({ tick, id, value: gravitational });
         }
       }
 
-      lastTick = tick;
       const last = samples.at(-1);
 
-      if (tick === 0 || (last !== undefined && sample.timeSeconds - last.timeSeconds < interval)) {
+      if (tick === 0 || (last !== undefined && sample.timeSeconds - last.sample.timeSeconds < interval)) {
         return;
       }
 
-      samples.push(sample);
+      samples.push({ tick, sample });
 
       if (samples.length > MOST_SAMPLES) {
         samples = samples.filter((_, index) => index % 2 === 0);
         interval *= 2;
       }
     },
-    read: () => samples,
-    lowest: () => lowest,
+    read: () => samples.filter((kept) => kept.tick <= now).map((kept) => kept.sample),
+    lowest,
   };
 }
 

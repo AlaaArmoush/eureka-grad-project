@@ -549,6 +549,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     consumeRunBranch?.("fork");
+    publishTimeline();
   }
 
   function cancelSeek(): void {
