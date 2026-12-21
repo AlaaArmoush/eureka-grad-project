@@ -149,6 +149,9 @@ export function applyImpulseToBody(
 // Fixed number of passes the solver makes over all contacts in one solve.
 export const VELOCITY_ITERATIONS = 20;
 
+// Two points closer to dependent than this are solved one at a time.
+const MAX_CONDITION_NUMBER = 1000;
+
 // Fixed number of passes that push overlapping bodies apart.
 export const POSITION_ITERATIONS = 10;
 
@@ -274,36 +277,101 @@ export function solveContactVelocities(
 
   for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
     solveJoints?.();
-    for (const { contact, a, b, tangent, normalDenominator, tangentDenominator } of prepared) {
-      const change = (contact.targetNormalSpeed - relativeSpeed(a, b, contact.normal)) / normalDenominator;
-
-      // Clamp the running total, not the change: a contact may take back push it gave earlier, but may never pull.
-      const total = Math.max(contact.accumulatedNormalImpulse + change, 0);
-      const applied = total - contact.accumulatedNormalImpulse;
-      contact.accumulatedNormalImpulse = total;
-
-      // A is pushed backward along n and B forward by the same amount (Newton's third law).
-      pushSide(a, -applied * contact.normal.x, -applied * contact.normal.y);
-      pushSide(b, applied * contact.normal.x, applied * contact.normal.y);
-
-      // Friction along t (n turned 90°).
-      const wanted = contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangent) / tangentDenominator;
-
-      // Stick under μs, else slide with μk.
-      const staticLimit =
-        contact.staticFriction * contact.accumulatedNormalImpulse;
-      const kineticLimit =
-        contact.kineticFriction * contact.accumulatedNormalImpulse;
-      contact.slipping = Math.abs(wanted) > staticLimit;
-      const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
-      const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
-      contact.accumulatedTangentImpulse = tangentTotal;
-      pushSide(a, -tangentApplied * tangent.x, -tangentApplied * tangent.y);
-      pushSide(b, tangentApplied * tangent.x, tangentApplied * tangent.y);
+    for (let index = 0; index < prepared.length; index += 1) {
+      const first = prepared[index];
+      const second = prepared[index + 1];
+      if (first === undefined) {
+        continue;
+      }
+      const block = second === undefined ? undefined : pairStiffness(first, second);
+      if (second !== undefined && block !== undefined) {
+        solveFriction(first);
+        solveFriction(second);
+        solveNormalPair(first, second, block);
+        index += 1;
+      } else {
+        solveNormal(first);
+        solveFriction(first);
+      }
     }
   }
 
   return measureLosses(contacts, isHit, bodies, before);
+}
+
+// Push one contact's normal impulse toward its bounce target.
+function solveNormal({ contact, a, b, normalDenominator }: PreparedContact): void {
+  const change = (contact.targetNormalSpeed - relativeSpeed(a, b, contact.normal)) / normalDenominator;
+
+  // Clamp the running total, not the change: a contact may take back push it gave earlier, but may never pull.
+  const total = Math.max(contact.accumulatedNormalImpulse + change, 0);
+  const applied = total - contact.accumulatedNormalImpulse;
+  contact.accumulatedNormalImpulse = total;
+
+  // A is pushed backward along n and B forward by the same amount (Newton's third law).
+  pushSide(a, -applied * contact.normal.x, -applied * contact.normal.y);
+  pushSide(b, applied * contact.normal.x, applied * contact.normal.y);
+}
+
+// Friction along t (n turned 90°): stick under μs, else slide with μk.
+function solveFriction({ contact, a, b, tangent, tangentDenominator }: PreparedContact): void {
+  const wanted = contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangent) / tangentDenominator;
+  const staticLimit = contact.staticFriction * contact.accumulatedNormalImpulse;
+  const kineticLimit = contact.kineticFriction * contact.accumulatedNormalImpulse;
+  contact.slipping = Math.abs(wanted) > staticLimit;
+  const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
+  const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
+  contact.accumulatedTangentImpulse = tangentTotal;
+  pushSide(a, -tangentApplied * tangent.x, -tangentApplied * tangent.y);
+  pushSide(b, tangentApplied * tangent.x, tangentApplied * tangent.y);
+}
+
+// Two points of one box-box manifold share bodies and a normal, so their normal impulses are coupled; solving them one after
+// the other crawls when the points are close together. Returns the coupling k12, or undefined when they are not such a pair or nearly dependent.
+function pairStiffness(first: PreparedContact, second: PreparedContact): number | undefined {
+  const n = first.contact.normal;
+  if (first.a.body !== second.a.body || first.b.body !== second.b.body || n.x !== second.contact.normal.x || n.y !== second.contact.normal.y) {
+    return undefined;
+  }
+  const coupling =
+    first.a.inverseMassPerKilogram + first.b.inverseMassPerKilogram +
+    cross(first.a.offsetMeters, n) * cross(second.a.offsetMeters, n) * first.a.inverseInertia +
+    cross(first.b.offsetMeters, n) * cross(second.b.offsetMeters, n) * first.b.inverseInertia;
+  const determinant = first.normalDenominator * second.normalDenominator - coupling * coupling;
+  return first.normalDenominator * first.normalDenominator < MAX_CONDITION_NUMBER * determinant ? coupling : undefined;
+}
+
+// Solve both normal impulses at once: try both pushing, then each alone, then neither, and keep the first answer that pulls on nothing.
+function solveNormalPair(first: PreparedContact, second: PreparedContact, coupling: number): void {
+  const k1 = first.normalDenominator;
+  const k2 = second.normalDenominator;
+  const a1 = first.contact.accumulatedNormalImpulse;
+  const a2 = second.contact.accumulatedNormalImpulse;
+  // Speed beyond the bounce target at each point, with the old impulses taken out.
+  const excess1 = relativeSpeed(first.a, first.b, first.contact.normal) - first.contact.targetNormalSpeed - (k1 * a1 + coupling * a2);
+  const excess2 = relativeSpeed(second.a, second.b, second.contact.normal) - second.contact.targetNormalSpeed - (coupling * a1 + k2 * a2);
+
+  let x1 = 0;
+  let x2 = 0;
+  const determinant = k1 * k2 - coupling * coupling;
+  const bothX1 = (-k2 * excess1 + coupling * excess2) / determinant;
+  const bothX2 = (coupling * excess1 - k1 * excess2) / determinant;
+  if (bothX1 >= 0 && bothX2 >= 0) {
+    x1 = bothX1;
+    x2 = bothX2;
+  } else if (-excess1 / k1 >= 0 && coupling * (-excess1 / k1) + excess2 >= 0) {
+    x1 = -excess1 / k1;
+  } else if (-excess2 / k2 >= 0 && coupling * (-excess2 / k2) + excess1 >= 0) {
+    x2 = -excess2 / k2;
+  }
+
+  for (const [prepared, total] of [[first, x1], [second, x2]] as const) {
+    const { contact, a, b } = prepared;
+    const applied = total - contact.accumulatedNormalImpulse;
+    contact.accumulatedNormalImpulse = total;
+    pushSide(a, -applied * contact.normal.x, -applied * contact.normal.y);
+    pushSide(b, applied * contact.normal.x, applied * contact.normal.y);
+  }
 }
 
 // One side of a contact with its fixed arm and inverse masses; velocities are read live from the body.
