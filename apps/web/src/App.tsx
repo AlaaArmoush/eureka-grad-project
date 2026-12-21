@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
-import { copyEntity, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest } from "./lab/authoring";
+import { copyEntities, groupCentre, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
+import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
@@ -321,6 +322,7 @@ export function App() {
     labStore,
     (state) => state.selectedEntityId,
   );
+  const selectedEntityIds = useStore(labStore, (state) => state.selectedEntityIds);
   const selectionNotice = useStore(labStore, (state) => state.selectionNotice);
 
   // Hold the last reported playback metadata for HTML rendering.
@@ -423,6 +425,7 @@ export function App() {
     labStore.setState({
       // A loaded scene opens with nothing selected, on the Environment panel; the learner picks what to inspect.
       selectedEntityId: null,
+      selectedEntityIds: [],
       inspectorTab: "environment",
       selectionNotice: null,
       activeTool: { kind: "select" },
@@ -457,7 +460,7 @@ export function App() {
       setInspectorOpen(true);
       // A ball setting needs its ball selected so the field is on screen; scene settings need no selection.
       const guidedEntityId = field.tab === "properties" ? loaded.selectedEntityId : null;
-      labStore.setState({ selectedEntityId: guidedEntityId, inspectorTab: field.tab, fieldGuide: { fieldName: field.fieldName, message: FIELD_GUIDE } });
+      labStore.setState({ selectedEntityId: guidedEntityId, selectedEntityIds: guidedEntityId === null ? [] : [guidedEntityId], inspectorTab: field.tab, fieldGuide: { fieldName: field.fieldName, message: FIELD_GUIDE } });
     }
   }
 
@@ -558,6 +561,12 @@ export function App() {
         return;
       }
 
+      if (key === "a") {
+        event.preventDefault();
+        labStore.getState().selectEntities([...editableScene.triggers, ...editableScene.bodies].map((entity) => entity.id));
+        return;
+      }
+
       if (key !== "z" && key !== "y") {
         return;
       }
@@ -622,22 +631,25 @@ export function App() {
     };
   }, [activePage]);
   useEffect(() => {
-    if (selectedEntityId === null) {
+    const exists = (id: string) =>
+      editableScene.bodies.some((body) => body.id === id) ||
+      editableScene.triggers.some((trigger) => trigger.id === id) ||
+      (editableScene.joints ?? []).some((joint) => joint.id === id);
+    const remaining = selectedEntityIds.filter(exists);
+
+    if (remaining.length === selectedEntityIds.length) {
       return;
     }
 
-    const selectedEntityStillExists =
-      editableScene.bodies.some((body) => body.id === selectedEntityId) ||
-      editableScene.triggers.some((trigger) => trigger.id === selectedEntityId) ||
-      (editableScene.joints ?? []).some((joint) => joint.id === selectedEntityId);
-
-    if (!selectedEntityStillExists) {
+    if (remaining.length === 0) {
       labStore.getState().selectEntity(
         null,
         `Object no longer exists: ${selectedEntityId}. Select another object.`,
       );
+    } else {
+      labStore.getState().selectEntities(remaining);
     }
-  }, [editableScene, selectedEntityId]);
+  }, [editableScene, selectedEntityId, selectedEntityIds]);
   const handlePlacementRequested = useCallback((request: PlacementRequest) => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be added.");
@@ -664,7 +676,7 @@ export function App() {
     labStore.getState().setActiveTool({ kind: "select" });
   }, [reportLabResult, challengeActive]);
   const handleMoveRequested = useCallback(
-    (request: MoveEntityRequest): boolean => {
+    (moves: readonly MoveEntityRequest[]): boolean => {
       if (challengeActive) {
         setLabError("Locked by the challenge: objects cannot be moved.");
         return false;
@@ -677,10 +689,7 @@ export function App() {
         return false;
       }
 
-      const moveResult = controller.moveEntityWhilePaused(
-        request.entityId,
-        request.positionMeters,
-      );
+      const moveResult = controller.moveEntitiesWhilePaused(moves);
 
       if (!moveResult.ok) {
         reportLabResult("Couldn't move that", moveResult);
@@ -688,12 +697,33 @@ export function App() {
       }
 
       reportLabResult("Couldn't move that", moveResult);
-      labStore.getState().selectEntity(moveResult.value.entityId);
+
+      // A group stays selected as it is; one object is picked, as before.
+      if (moves.length === 1) {
+        labStore.getState().selectEntity(moves[0]?.entityId ?? null);
+      }
+
       return true;
     },
     [reportLabResult, challengeActive],
   );
-  const handleDeleteRequested = useCallback((entityId: string): boolean => {
+  const handleTrackReshape = useCallback((entityId: string, change: TrackReshape): boolean => {
+    if (challengeActive) {
+      setLabError("Locked by the challenge: objects cannot be changed.");
+      return false;
+    }
+
+    const result = controllerRef.current?.reshapeTrack(entityId, change);
+
+    if (result === undefined) {
+      setLabError(LAB_NOT_READY);
+      return false;
+    }
+
+    reportLabResult("Couldn't reshape that", result);
+    return result.ok;
+  }, [reportLabResult, challengeActive]);
+  const handleDeleteRequested = useCallback((entityIds: readonly string[]): boolean => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be deleted.");
       return false;
@@ -706,7 +736,7 @@ export function App() {
       return false;
     }
 
-    const deleteResult = controller.deleteEntity(entityId);
+    const deleteResult = controller.deleteEntities(entityIds);
 
     if (!deleteResult.ok) {
       reportLabResult("Couldn't delete that", deleteResult);
@@ -720,10 +750,10 @@ export function App() {
 
   // The canvas right-click menu, and the object Copy or Cut last kept (one at a time, for this page visit).
   const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
-  const [clipboard, setClipboard] = useState<CopiedEntity | null>(null);
+  const [clipboard, setClipboard] = useState<readonly CopiedEntity[] | null>(null);
   const closeObjectMenu = useCallback(() => setObjectMenu(null), []);
 
-  function pasteCopy(copied: CopiedEntity, positionMeters: Vector2): void {
+  function pasteCopy(copies: readonly CopiedEntity[], positionMeters: Vector2): void {
     const controller = controllerRef.current;
 
     if (controller === null) {
@@ -731,17 +761,17 @@ export function App() {
       return;
     }
 
-    const result = controller.pasteEntity(copied, positionMeters);
+    const result = controller.pasteEntities(copies, positionMeters);
     reportLabResult("Couldn't paste that", result);
 
     if (result.ok) {
-      labStore.getState().selectEntity(result.value.entityId);
+      labStore.getState().selectEntities(result.value.entityIds);
     }
   }
 
-  function cutEntity(copied: CopiedEntity): void {
-    if (handleDeleteRequested(copied.entity.id)) {
-      setClipboard(copied);
+  function cutEntities(copies: readonly CopiedEntity[]): void {
+    if (handleDeleteRequested(copies.map(({ entity }) => entity.id))) {
+      setClipboard(copies);
     }
   }
 
@@ -749,8 +779,8 @@ export function App() {
   const canvasPointerRef = useRef<Vector2 | null>(null);
   const canvasPageRef = useRef<HTMLDivElement>(null);
 
-  // Where Ctrl+V puts a copy: under the mouse on the canvas, otherwise beside the original (its width plus 0.5 m to the right), so the two do not overlap.
-  function keyboardPasteMeters(copied: CopiedEntity): Vector2 {
+  // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals (their width plus 0.5 m to the right), so the two do not overlap.
+  function keyboardPasteMeters(copies: readonly CopiedEntity[]): Vector2 {
     const pointer = canvasPointerRef.current;
     const canvas = canvasPageRef.current?.querySelector("canvas");
 
@@ -760,12 +790,13 @@ export function App() {
       return screenToWorld({ x: pointer.x - bounds.left, y: pointer.y - bounds.top }, { widthPixels: bounds.width, heightPixels: bounds.height, pixelsPerMeter, centerWorldMeters: cameraCenterWorldMeters });
     }
 
-    const { shape, pose } = copied.entity;
-    const size = shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : 0;
-    return { x: pose.positionMeters.x + size + 0.5, y: pose.positionMeters.y };
+    const sizes = copies.map(({ entity: { shape, pose } }) => ({ x: pose.positionMeters.x, size: shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape) }));
+    const width = Math.max(...sizes.map(({ x, size }) => x + size / 2)) - Math.min(...sizes.map(({ x, size }) => x - size / 2));
+    const centre = groupCentre(copies);
+    return { x: centre.x + width + 0.5, y: centre.y };
   }
 
-  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected object; the controller explains a refused change, such as one during a run.
+  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected objects; the controller explains a refused change, such as one during a run.
   function handleClipboardKey(key: "c" | "x" | "v", event: ReactKeyboardEvent<HTMLElement>): void {
     // Text the learner has highlighted keeps the browser's own copy and cut.
     if (key !== "v" && (window.getSelection()?.toString() ?? "") !== "") {
@@ -773,41 +804,36 @@ export function App() {
     }
 
     event.preventDefault();
-    const selectedId = labStore.getState().selectedEntityId;
-    const copied = selectedId === null ? undefined : copyEntity(editableScene, selectedId);
+    const copied = copyEntities(editableScene, labStore.getState().selectedEntityIds);
 
-    if (key === "c" && copied !== undefined) {
+    if (key === "c" && copied.length > 0) {
       setClipboard(copied);
-    } else if (key === "x" && copied !== undefined) {
-      cutEntity(copied);
+    } else if (key === "x" && copied.length > 0) {
+      cutEntities(copied);
     } else if (key === "v" && clipboard !== null && !challengeActive) {
       pasteCopy(clipboard, keyboardPasteMeters(clipboard));
     }
   }
 
   function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
-    const copied = menu.entityId === null ? undefined : copyEntity(editableScene, menu.entityId);
+    // A menu opened on one of several selected objects acts on all of them.
+    const picked = menu.entityId === null ? [] : selectedEntityIds.includes(menu.entityId) ? selectedEntityIds : [menu.entityId];
+    const copied = copyEntities(editableScene, picked);
     // Copy works at any time; changes need a paused or unstarted run outside a challenge, like every other edit.
     const canEdit = playbackReady && !playbackState.playing && !challengeActive;
 
     return [
-      { label: "Cut", shortcut: "Ctrl+X", disabled: copied === undefined || !canEdit, run: () => {
-        if (copied !== undefined) {
-          cutEntity(copied);
-        }
-      } },
-      { label: "Copy", shortcut: "Ctrl+C", disabled: copied === undefined, run: () => setClipboard(copied ?? null) },
+      { label: "Cut", shortcut: "Ctrl+X", disabled: copied.length === 0 || !canEdit, run: () => cutEntities(copied) },
+      { label: "Copy", shortcut: "Ctrl+C", disabled: copied.length === 0, run: () => setClipboard(copied) },
       { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !canEdit, run: () => {
         if (clipboard !== null) {
           pasteCopy(clipboard, menu.positionMeters);
         }
       } },
-      { label: "Delete", shortcut: "Del", danger: true, disabled: copied === undefined || !canEdit, run: () => {
-        if (copied !== undefined) {
-          handleDeleteRequested(copied.entity.id);
-        }
+      { label: "Delete", shortcut: "Del", danger: true, disabled: copied.length === 0 || !canEdit, run: () => {
+        handleDeleteRequested(copied.map(({ entity }) => entity.id));
       } },
-      ...transformLines(copied?.entity, canEdit),
+      ...transformLines(copied.length === 1 ? copied[0]?.entity : undefined, canEdit),
       { label: "Open swing in a new window", groupStart: true, disabled: menu.entityId === null || !swings.has(menu.entityId), run: () => {
         const { entityId } = menu;
 
@@ -932,6 +958,7 @@ export function App() {
           onOpenCollisions={() => navigateTo("collisions")}
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onOpenOscillations={() => navigateTo("oscillations")}
+          onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
@@ -952,7 +979,7 @@ export function App() {
                   <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
                 </div>
                 <div className="scene-content" hidden={dockTab !== "scene"}>
-                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityId={selectedEntityId} onClose={closeSceneOutline} />}
+                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityIds={selectedEntityIds} onClose={closeSceneOutline} />}
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
                 <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
@@ -1067,7 +1094,7 @@ export function App() {
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
                       onPlacementRequested={handlePlacementRequested}
-                      onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested}
+                      onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper. */}
@@ -1100,7 +1127,7 @@ export function App() {
               </div>
               <div id="inspector-dock" className="inspector-dock" hidden={!inspectorOpen}>
                 {challenge.session === null
-                  ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} displayedSnapshot={displayedSnapshot} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} playing={playbackState?.playing ?? false} />
+                  ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} displayedSnapshot={displayedSnapshot} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} selectedCount={selectedEntityIds.length} playing={playbackState?.playing ?? false} />
                   : <ChallengePanel session={challenge.session} playing={playbackState?.playing ?? false} canLaunch={playbackState !== null} onSetValue={challenge.setValue} onLaunch={() => handlePlaybackAction("play")} onRetry={challenge.retry} onShowSample={challenge.showSample} onExit={challenge.end} />}
               </div>
             </div>

@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "push-for-longer",
+  "revision": 1,
+  "topic": "energyMeasurement",
+  "order": 4,
+  "title": "Push for longer",
+  "question": "How much more work does pushing twice as long do?",
+  "summary": "In a place with no gravity, a 2 kg ball at rest is pushed along a line by a steady 4 N. Only how long the push lasts changes. The run stops two seconds after the start.",
+  "prediction": {
+    "prompt": "With the starting setups (A: pushed 1 s, B: pushed 2 s), how does the work done on B compare with A?",
+    "choices": [
+      "Twice as much",
+      "Four times as much",
+      "Eight times as much"
+    ],
+    "answerIndex": 1,
+    "reason": "In time t the ball covers d = Ft²/(2m), and the work is W = Fd = F²t²/(2m) = ΔK. Twice as long means twice the speed and four times the distance, so four times the work: 4 J for A (d = 1 m, v = 2 m/s) and 16 J for B (d = 4 m, v = 4 m/s). The kinetic energy equals the work done."
+  },
+  "scenarioReference": "T05-F 2 (work)",
+  "primary": {
+    "key": "push",
+    "label": "Push time",
+    "options": [{ "value": "1", "label": "1 s" }, { "value": "1.5", "label": "1.5 s" }, { "value": "2", "label": "2 s" }]
+  },
+  "reference": "1",
+  "comparison": "2",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "push-for-longer-t{push}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": { "gravityMetersPerSecondSquared": { "x": 0, "y": 0 }, "linearDragKilogramsPerSecond": 0 },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.25 },
+        "massKilograms": 2,
+        "momentOfInertiaKilogramMetersSquared": 0.05,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 1, "y": 1 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "default-ground",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 1200, "heightMeters": 0.5 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": -0.25 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "sinusoidalForces": [
+      {
+        "forceVersion": 1,
+        "id": "push",
+        "bodyId": "ball",
+        "amplitudeNewtons": { "x": 4, "y": 0 },
+        "angularFrequencyRadiansPerSecond": 0,
+        "startTimeSeconds": 0,
+        "endTimeSeconds": 1
+      }
+    ]
+  },
+  "bindings": [{ "setting": "push", "path": "sinusoidalForces.0.endTimeSeconds", "scale": 1, "offset": 0 }],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 6, "heightMeters": 1.5 },
+    "marginsMeters": { "left": 0.5, "right": 0.5, "bottom": 0.5, "top": 0.5 },
+    "pixelsPerMeter": 80,
+    "runSeconds": 2,
+    "layout": "sideBySide"
+  }
+}

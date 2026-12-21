@@ -4,7 +4,7 @@ import type { SceneDefinition, Snapshot, SnapshotEvent } from "@eureka/contracts
 // Creates the headless physical-state owner for this mounted lab.
 import { createEngine, type EngineStatus } from "@eureka/engine";
 // Supplies typed placement and movement requests from Pixi to React.
-import type { MoveEntityRequest, PlacementRequest } from "./authoring.js";
+import type { MoveEntityRequest, PlacementRequest, TrackReshape } from "./authoring.js";
 import type { RecordedCollision } from "./collision-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 // Creates and types the lab lifetime coordinator.
@@ -52,8 +52,9 @@ interface LabCanvasProps {
   onPlaybackChange(state: PlaybackState): void;
   onOperationResult(context: string, result: EngineStatus): void;
   onPlacementRequested(request: PlacementRequest): void;
-  onMoveRequested(request: MoveEntityRequest): boolean;
-  onDeleteRequested(entityId: string): boolean;
+  onMoveRequested(moves: readonly MoveEntityRequest[]): boolean;
+  onDeleteRequested(entityIds: readonly string[]): boolean;
+  onTrackReshape(entityId: string, change: TrackReshape): boolean;
   onContextMenuRequested(request: ContextMenuRequest): void;
   onTick?(snapshot: Snapshot): void;
 }
@@ -113,6 +114,9 @@ export function LabCanvas(props: LabCanvasProps) {
       release() {
         controllerRef.current?.endPull();
       },
+      isPlaying() {
+        return controllerRef.current?.getPlaybackState().playing === true;
+      },
     };
 
     function failSetup(result: EngineStatus): void {
@@ -147,8 +151,9 @@ export function LabCanvas(props: LabCanvasProps) {
       source,
       initialViewSnapshot,
       (request) => latest.current.onPlacementRequested(request),
-      (request) => latest.current.onMoveRequested(request),
-      (entityId) => latest.current.onDeleteRequested(entityId),
+      (moves) => latest.current.onMoveRequested(moves),
+      (entityIds) => latest.current.onDeleteRequested(entityIds),
+      (entityId, change) => latest.current.onTrackReshape(entityId, change),
       pullHandlers,
       (request) => latest.current.onContextMenuRequested(request),
     );

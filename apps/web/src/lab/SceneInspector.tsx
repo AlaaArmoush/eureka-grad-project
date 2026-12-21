@@ -10,7 +10,7 @@ import { labStore, OVERLAY_OPTIONS } from "./store.js";
 import { describeProblem, LAB_NOT_READY } from "./lab-messages.js";
 
 // Keep selected-object properties and identity in one stable inspector.
-export function SceneInspector({ onClose, ...props }: ComponentProps<typeof PropertiesPanel> & { onClose(): void }) {
+export function SceneInspector({ onClose, selectedCount, ...props }: ComponentProps<typeof PropertiesPanel> & { onClose(): void; selectedCount: number }) {
   // The store owns the active panel, so selecting an object elsewhere can switch it to Object.
   const activeTab = useStore(labStore, (state) => state.inspectorTab);
   const setActiveTab = labStore.getState().setInspectorTab;
@@ -119,7 +119,7 @@ export function SceneInspector({ onClose, ...props }: ComponentProps<typeof Prop
         <button className="tool-btn" type="button" aria-label="Close inspector" onClick={onClose}><X size={14} /></button>
       </header>
       <div id="inspector-properties" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden={activeTab !== "properties"}>
-        <PropertiesPanel {...props} />
+        {selectedCount > 1 ? <section className="properties"><p className="property-empty"><strong>{selectedCount} objects</strong></p></section> : <PropertiesPanel {...props} />}
       </div>
       <div id="inspector-environment" role="tabpanel" aria-labelledby="inspector-tab-environment" hidden={activeTab !== "environment"}>
         <section className="properties" aria-label="Scene environment">

@@ -62,10 +62,17 @@ export interface LabEditorState {
   // The closest zoom a fit may choose; a question about small things sets its own.
   readonly maximumFitPixelsPerMeter: number;
   fitCamera(): void;
+  // The primary (last picked) object, which the single-object panels and overlays follow.
   readonly selectedEntityId: string | null;
+  // Every selected object, the primary last.
+  readonly selectedEntityIds: readonly string[];
   readonly selectionNotice: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
+  selectEntities(entityIds: readonly string[]): void;
+  // The selected track's point (0 to count-1) whose handle is picked, for its corner radius and Delete.
+  readonly selectedTrackPoint: number | null;
+  selectTrackPoint(index: number | null): void;
   // The colour number the canvas gave each ball or box, so the lists show the same colour.
   readonly ballColours: ReadonlyMap<string, number>;
   readonly inspectorTab: InspectorTab;
@@ -109,7 +116,12 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
   fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
+  selectedEntityIds: [],
   selectionNotice: null,
+  selectedTrackPoint: null,
+  selectTrackPoint: (selectedTrackPoint) => {
+    set({ selectedTrackPoint });
+  },
   inspectedContact: null,
   inspectorTab: "environment",
   setInspectorTab: (inspectorTab) => {
@@ -160,10 +172,25 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   selectEntity: (selectedEntityId, notice) => {
     set((state) => ({
       selectedEntityId,
+      selectedEntityIds: selectedEntityId === null ? [] : [selectedEntityId],
       selectionNotice: notice ?? null,
+      ...(selectedEntityId !== state.selectedEntityId ? { selectedTrackPoint: null } : {}),
       ...(selectedEntityId !== null && selectedEntityId !== state.selectedEntityId ? { inspectorTab: "properties" as const } : {}),
       // With nothing selected the Properties panel is empty, so show the scene's environment instead.
       ...(selectedEntityId === null && state.inspectorTab === "properties" ? { inspectorTab: "environment" as const } : {}),
+    }));
+  },
+
+  // Several objects at once; the last is the primary.
+  selectEntities: (entityIds) => {
+    const primary = entityIds.at(-1) ?? null;
+    set((state) => ({
+      selectedEntityId: primary,
+      selectedEntityIds: [...entityIds],
+      selectionNotice: null,
+      selectedTrackPoint: null,
+      ...(primary !== null && primary !== state.selectedEntityId ? { inspectorTab: "properties" as const } : {}),
+      ...(primary === null && state.inspectorTab === "properties" ? { inspectorTab: "environment" as const } : {}),
     }));
   },
 

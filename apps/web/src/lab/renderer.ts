@@ -3,6 +3,7 @@ import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, S
 import {
   Application,
   Bounds,
+  Circle,
   Container,
   Graphics,
   TilingSprite,
@@ -18,13 +19,14 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type LabEditorState } from "./store.js";
-import { findBodyAt, isPulley, placeEntityInScene, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest } from "./authoring.js";
+import { entitiesInRect, findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { bodyPigment, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
+import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
@@ -51,6 +53,11 @@ const LABEL_GAP_PIXELS = 4;
 // Dash and gap lengths of a Curriculum question's setup A path.
 const REFERENCE_DASH_PIXELS = 8;
 const REFERENCE_GAP_PIXELS = 6;
+
+// A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
+const MARQUEE_MINIMUM_PIXELS = 4;
+const MARQUEE_DASH_PIXELS = 6;
+const MARQUEE_GAP_PIXELS = 4;
 
 // The symbol written at the tip of each free-body arrow.
 const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T", spring: "Fs", drive: "F" };
@@ -87,6 +94,16 @@ interface DragState {
   readonly pointerId: number; //prevent another pointer from finishing the drag
   readonly acceptedPositionMeters: Vector2; //restores the object after cancellation
   readonly pointerOffsetMeters: Vector2; // Preserves the exact point where the object was grabbed.
+  // The other selected objects, which move by the same shift.
+  readonly companions: readonly { readonly entityId: string; readonly acceptedPositionMeters: Vector2 }[];
+}
+
+// A selection rectangle being dragged on empty canvas; `base` is what stays selected when the drag adds to it.
+interface Marquee {
+  readonly pointerId: number;
+  readonly startPixels: Vector2;
+  currentPixels: Vector2;
+  readonly base: readonly string[];
 }
 
 // During a run, dragging a ball pulls it with a spring instead of moving it.
@@ -111,6 +128,7 @@ export interface PullHandlers {
   start(bodyId: string, localAnchorMeters: Vector2, targetMeters: Vector2): "started" | "notRunning" | "rejected";
   move(targetMeters: Vector2): boolean;
   release(): void;
+  isPlaying(): boolean;
 }
 
 interface PanState {
@@ -263,8 +281,9 @@ export function mountLabRenderer(
   scene: SceneDefinition,
   snapshot: Snapshot,
   onPlacementRequested: (request: PlacementRequest) => void,
-  onMoveRequested: (request: MoveEntityRequest) => boolean,
-  onDeleteRequested: (entityId: string) => boolean,
+  onMoveRequested: (moves: readonly MoveEntityRequest[]) => boolean,
+  onDeleteRequested: (entityIds: readonly string[]) => boolean,
+  onTrackReshape: (entityId: string, change: TrackReshape) => boolean,
   pullHandlers: PullHandlers,
   onContextMenuRequested: (request: ContextMenuRequest) => void,
 ): LabRenderer {
@@ -313,6 +332,7 @@ export function mountLabRenderer(
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
+  const marqueeGraphic = new Graphics({ label: "selection-rectangle", eventMode: "none" });
   const jointGraphic = new Graphics({ label: "joints", eventMode: "none" });
   const protractorGraphic = new Graphics();
   const protractorReading = notebookLabel("", sceneColors.trail, 18);
@@ -339,9 +359,18 @@ export function mountLabRenderer(
   const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container();
+  // One handle per point of the selected track, reused between selections.
+  const trackHandleLayer = new Container();
+  const trackHandles: Graphics[] = [];
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
+  let marquee: Marquee | null = null;
   let pullState: PullState | null = null;
+  // A track point being dragged, and the scene with the track as it would look, until the pointer is let go.
+  let trackHandleDrag: { readonly entityId: string; readonly index: number; readonly pointerId: number; preview: Body | null } | null = null;
+  let trackDragScene: SceneDefinition | null = null;
+  // The last press on a track, to tell a double-click from two single ones.
+  let lastTrackPress: { readonly entityId: string; readonly time: number; readonly x: number; readonly y: number } | null = null;
   // A newly loaded scene is fitted on the next draw.
   let fitPending = false;
   // The camera the last fit chose; while it is unchanged, the view refits when the canvas changes size.
@@ -390,6 +419,7 @@ export function mountLabRenderer(
 
   // Cancel temporary pointer work when the browser loses focus.
   function cancelInteractions(): void {
+    marquee = null;
     stopPan();
     measureOverlay.pointerUp();
     cancelActiveDrag();
@@ -457,7 +487,7 @@ export function mountLabRenderer(
     const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
     const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
 
-    if (item !== undefined) {
+    if (item !== undefined && !labStore.getState().selectedEntityIds.includes(item.entityId)) {
       labStore.getState().selectEntity(item.entityId);
     }
 
@@ -501,7 +531,16 @@ export function mountLabRenderer(
       event.preventDefault();
 
       if (!event.repeat && state.selectedEntityId !== null) {
-        onDeleteRequested(state.selectedEntityId);
+        const track = editableTrack(state.selectedEntityId);
+
+        // A picked point of a track with a point to spare goes alone; otherwise the whole selection goes.
+        if (track !== undefined && state.selectedTrackPoint !== null && track.geometry.points.length > 2 && !pullHandlers.isPlaying()) {
+          if (onTrackReshape(state.selectedEntityId, { kind: "remove", index: state.selectedTrackPoint })) {
+            state.selectTrackPoint(null);
+          }
+        } else {
+          onDeleteRequested(state.selectedEntityIds);
+        }
       }
 
       return;
@@ -536,12 +575,12 @@ export function mountLabRenderer(
   }
 
   function shownScene(): SceneDefinition {
-    return previewScene ?? currentScene;
+    return trackDragScene ?? previewScene ?? currentScene;
   }
 
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: Body | TargetTrigger): Body["pose"] | undefined {
-    return previewScene !== null || entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
+    return previewScene !== null || entity.kind === "target" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
   // Every ball draws its own trail in its own colour, selected or not.
@@ -1269,6 +1308,201 @@ export function mountLabRenderer(
     requestRender();
   }
 
+  // The selected track as its editable polyline, in world metres; undefined for anything else.
+  function editableTrack(entityId: string | null): { readonly body: Body; readonly geometry: TrackPoints } | undefined {
+    const body = shownScene().bodies.find((candidate) => candidate.id === entityId);
+    const geometry = body?.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
+    return body === undefined || geometry === undefined ? undefined : { body, geometry };
+  }
+
+  // Squares mark the ends and circles the corners; the picked one is filled. Shown only while the setup can be edited.
+  function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
+    const editable = (state.activeTool.kind === "select" || state.activeTool.kind === "move") && state.selectedEntityIds.length === 1 ? editableTrack(state.selectedEntityId) : undefined;
+    const points = editable === undefined || pullHandlers.isPlaying() ? [] : editable.geometry.points;
+
+    while (trackHandles.length < points.length) {
+      const index = trackHandles.length;
+      const handle = new Graphics({ eventMode: "static", cursor: "pointer" });
+      handle.hitArea = new Circle(0, 0, 11);
+      handle.on("pointerdown", (event: FederatedPointerEvent) => startTrackHandleDrag(index, event));
+      trackHandleLayer.addChild(handle);
+      trackHandles.push(handle);
+    }
+
+    trackHandles.forEach((handle, index) => {
+      const point = points[index];
+      handle.visible = point !== undefined;
+
+      if (point === undefined) {
+        return;
+      }
+
+      const screen = worldToScreen(point, viewport);
+      handle.position.set(screen.x, screen.y);
+      handle.clear();
+
+      if (index === 0 || index === points.length - 1) {
+        handle.rect(-5, -5, 10, 10);
+      } else {
+        handle.circle(0, 0, 5.5);
+      }
+
+      handle.fill({ color: state.selectedTrackPoint === index ? sceneColors.ink : sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1.3 });
+    });
+  }
+
+  function startTrackHandleDrag(index: number, event: FederatedPointerEvent): void {
+    const selected = labStore.getState().selectedEntityId;
+
+    if (event.button !== 0 || !event.isPrimary || panState !== null || trackHandleDrag !== null || selected === null) {
+      return;
+    }
+
+    labStore.getState().selectTrackPoint(index);
+    trackHandleDrag = { entityId: selected, index, pointerId: event.pointerId, preview: null };
+    event.stopPropagation();
+    requestRender();
+  }
+
+  // The track follows the pointer as a preview; the engine hears of it once, when the pointer is let go.
+  function moveTrackHandle(event: FederatedPointerEvent): void {
+    const drag = trackHandleDrag;
+
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    if ((event.buttons & 1) === 0) {
+      cancelTrackHandleDrag();
+      return;
+    }
+
+    const base = (previewScene ?? currentScene).bodies.find((body) => body.id === drag.entityId);
+    const next = base === undefined ? undefined : reshapeTrackBody(base, { kind: "move", index: drag.index, pointMeters: screenToWorld(event.global, getViewport()) });
+
+    // A position where the arcs would not fit leaves the track where it last fitted.
+    if (next === undefined) {
+      return;
+    }
+
+    drag.preview = next;
+    trackDragScene = { ...(previewScene ?? currentScene), bodies: (previewScene ?? currentScene).bodies.map((body) => body.id === drag.entityId ? next : body) };
+    syncRenderItems();
+    requestRender();
+  }
+
+  function cancelTrackHandleDrag(): void {
+    if (trackHandleDrag === null) {
+      return;
+    }
+
+    trackHandleDrag = null;
+    trackDragScene = null;
+    syncRenderItems();
+    requestRender();
+  }
+
+  function finishTrackHandleDrag(event: FederatedPointerEvent): void {
+    const drag = trackHandleDrag;
+
+    if (drag === null || drag.pointerId !== event.pointerId) {
+      return;
+    }
+
+    const pointMeters = drag.preview?.kind === "static" && drag.preview.shape.kind === "track" ? trackWorldPoints(drag.preview.shape, drag.preview.pose)?.points[drag.index] : undefined;
+    trackHandleDrag = null;
+    trackDragScene = null;
+
+    if (pointMeters !== undefined) {
+      onTrackReshape(drag.entityId, { kind: "move", index: drag.index, pointMeters });
+    }
+
+    syncRenderItems();
+    requestRender();
+  }
+  // Left to right selects what the rectangle fully holds (blue, solid); right to left, what it touches (green, dashed).
+  function redrawMarquee(): void {
+    marqueeGraphic.clear();
+
+    if (marquee === null || Math.hypot(marquee.currentPixels.x - marquee.startPixels.x, marquee.currentPixels.y - marquee.startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
+      return;
+    }
+
+    const x = Math.min(marquee.startPixels.x, marquee.currentPixels.x);
+    const y = Math.min(marquee.startPixels.y, marquee.currentPixels.y);
+    const width = Math.abs(marquee.currentPixels.x - marquee.startPixels.x);
+    const height = Math.abs(marquee.currentPixels.y - marquee.startPixels.y);
+    const touching = marquee.currentPixels.x < marquee.startPixels.x;
+    const color = touching ? sceneColors.ground : sceneColors.velocity;
+    marqueeGraphic.rect(x, y, width, height).fill({ color, alpha: 0.1 });
+
+    if (!touching) {
+      marqueeGraphic.rect(x, y, width, height).stroke({ color, width: 1, alpha: 0.8 });
+      return;
+    }
+
+    const corners = [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }, { x, y }];
+
+    for (let side = 0; side < 4; side += 1) {
+      const from = corners[side];
+      const to = corners[side + 1];
+
+      if (from === undefined || to === undefined) {
+        continue;
+      }
+
+      const length = Math.hypot(to.x - from.x, to.y - from.y);
+      const at = (distance: number) => ({ x: from.x + (to.x - from.x) * distance / length, y: from.y + (to.y - from.y) * distance / length });
+
+      for (let done = 0; done < length; done += MARQUEE_DASH_PIXELS + MARQUEE_GAP_PIXELS) {
+        const start = at(done);
+        const end = at(Math.min(done + MARQUEE_DASH_PIXELS, length));
+        marqueeGraphic.moveTo(start.x, start.y).lineTo(end.x, end.y);
+      }
+    }
+
+    marqueeGraphic.stroke({ color, width: 1, alpha: 0.8 });
+  }
+
+  // Release of a selection rectangle: a click on empty canvas clears; a drag selects what it holds or touches.
+  function finishMarquee(event: FederatedPointerEvent): void {
+    const active = marquee;
+
+    if (active === null || active.pointerId !== event.pointerId) {
+      return;
+    }
+
+    marquee = null;
+    requestRender();
+    const end = { x: event.global.x, y: event.global.y };
+
+    if (Math.hypot(end.x - active.startPixels.x, end.y - active.startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
+      if (active.base.length === 0) {
+        labStore.getState().selectEntity(null);
+      }
+
+      return;
+    }
+
+    const viewport = getViewport();
+    const from = screenToWorld(active.startPixels, viewport);
+    const to = screenToWorld(end, viewport);
+    const scene = shownScene();
+    // Test each object where it is drawn, which differs from the scene while it is dragged or running.
+    const drawn = [...scene.triggers, ...scene.bodies].flatMap((entity) => {
+      const item = renderItems.get(entity.id);
+      return item === undefined ? [] : [{ ...entity, pose: { positionMeters: item.positionMeters, angleRadians: item.angleRadians } }];
+    });
+    const found = entitiesInRect(drawn, { minX: Math.min(from.x, to.x), maxX: Math.max(from.x, to.x), minY: Math.min(from.y, to.y), maxY: Math.max(from.y, to.y) }, end.x >= active.startPixels.x);
+    const picked = [...new Set([...active.base, ...found])];
+
+    if (picked.length === 0) {
+      labStore.getState().selectEntity(null);
+    } else {
+      labStore.getState().selectEntities(picked);
+    }
+  }
+
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -1282,6 +1516,7 @@ export function mountLabRenderer(
     { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];
   const arrowOverlays: readonly Overlay[] = [
+    { graphic: trackHandleLayer, draw: redrawTrackHandles },
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
@@ -1293,6 +1528,7 @@ export function mountLabRenderer(
     { graphic: protractorLayer, draw: redrawProtractor },
     { graphic: forceLayer, draw: redrawForces },
     { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
+    { graphic: marqueeGraphic, draw: redrawMarquee },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
 
@@ -1380,7 +1616,7 @@ export function mountLabRenderer(
       item.updateAppearance(
         editorState.pixelsPerMeter,
         item.angleRadians,
-        editorState.selectedEntityId === item.entityId,
+        editorState.selectedEntityIds.includes(item.entityId),
         zone === undefined ? entered : zone,
         editorState.overlayVisibility.labels,
         worldToScreen(item.positionMeters, viewport),
@@ -1472,6 +1708,8 @@ export function mountLabRenderer(
 
     // Discard pointer work and events from the previous scene.
     dragState = null;
+    trackHandleDrag = null;
+    trackDragScene = null;
     pullState = null;
     runEvents = [];
     stopPan();
@@ -1566,7 +1804,7 @@ export function mountLabRenderer(
       return;
     }
 
-    onDeleteRequested(item.entityId);
+    onDeleteRequested([item.entityId]);
     event.stopPropagation();
   }
 
@@ -1585,6 +1823,10 @@ export function mountLabRenderer(
         x: item.positionMeters.x - pointerWorld.x,
         y: item.positionMeters.y - pointerWorld.y,
       },
+      companions: labStore.getState().selectedEntityIds.flatMap((entityId) => {
+        const companion = entityId === item.entityId ? undefined : renderItems.get(entityId);
+        return companion === undefined ? [] : [{ entityId, acceptedPositionMeters: { ...companion.positionMeters } }];
+      }),
     };
 
     item.graphic.cursor = "grabbing";
@@ -1663,7 +1905,40 @@ export function mountLabRenderer(
       return;
     }
 
-    labStore.getState().selectEntity(item.entityId);
+    const store = labStore.getState();
+    const picked = store.selectedEntityIds;
+    const others = picked.filter((entityId) => entityId !== item.entityId);
+
+    // Shift adds the object; Ctrl or Cmd toggles it. Neither starts a drag.
+    if (event.shiftKey || event.ctrlKey || event.metaKey) {
+      const removing = !event.shiftKey && picked.includes(item.entityId);
+      store.selectEntities(removing ? others : [...others, item.entityId]);
+      return;
+    }
+
+    // Pressing a member of a group with the Move tool keeps the group, and it drags together.
+    if (activeTool.kind === "move" && others.length > 0 && picked.includes(item.entityId)) {
+      store.selectEntities([...others, item.entityId]);
+    } else {
+      store.selectEntity(item.entityId);
+    }
+
+    // A second press on a track within a moment adds a corner there.
+    const track = editableTrack(item.entityId);
+    const last = lastTrackPress;
+    lastTrackPress = track === undefined ? null : { entityId: item.entityId, time: performance.now(), x: event.global.x, y: event.global.y };
+
+    if (track !== undefined && last !== null && last.entityId === item.entityId && performance.now() - last.time < 400 && Math.hypot(event.global.x - last.x, event.global.y - last.y) < 8 && !pullHandlers.isPlaying()) {
+      const pointMeters = screenToWorld(event.global, getViewport());
+      lastTrackPress = null;
+
+      if (onTrackReshape(item.entityId, { kind: "add", pointMeters })) {
+        labStore.getState().selectTrackPoint(nearestSegment(track.geometry.points, pointMeters).segment + 1);
+      }
+
+      event.stopPropagation();
+      return;
+    }
 
     if (activeTool.kind === "move" && !startPull(item, event)) {
       startDrag(item, event);
@@ -1671,6 +1946,11 @@ export function mountLabRenderer(
   }
 
   function previewDrag(event: FederatedPointerEvent): void {
+    if (trackHandleDrag !== null) {
+      moveTrackHandle(event);
+      return;
+    }
+
     if (pullState !== null && pullState.pointerId === event.pointerId) {
       updatePull(event);
       return;
@@ -1698,9 +1978,22 @@ export function mountLabRenderer(
       y: pointerWorld.y + dragState.pointerOffsetMeters.y,
     };
 
+    for (const { entityId, acceptedPositionMeters } of dragState.companions) {
+      const companion = renderItems.get(entityId);
+
+      if (companion !== undefined) {
+        companion.positionMeters = {
+          x: acceptedPositionMeters.x + item.positionMeters.x - dragState.acceptedPositionMeters.x,
+          y: acceptedPositionMeters.y + item.positionMeters.y - dragState.acceptedPositionMeters.y,
+        };
+      }
+    }
+
     requestRender();
   }
   function cancelActiveDrag(): void {
+    cancelTrackHandleDrag();
+
     // Ending a pull removes the force; the ball keeps moving.
     if (pullState !== null) {
       pullState = null;
@@ -1722,7 +2015,19 @@ export function mountLabRenderer(
       item.graphic.cursor = "pointer";
     }
 
+    restoreCompanions(cancelledDrag);
+
     requestRender();
+  }
+
+  function restoreCompanions(drag: DragState): void {
+    for (const { entityId, acceptedPositionMeters } of drag.companions) {
+      const companion = renderItems.get(entityId);
+
+      if (companion !== undefined) {
+        companion.positionMeters = { ...acceptedPositionMeters };
+      }
+    }
   }
 
   function cancelPointerDrag(event: FederatedPointerEvent): void {
@@ -1760,13 +2065,14 @@ export function mountLabRenderer(
       return;
     }
 
-    const accepted = onMoveRequested({
-      entityId: item.entityId,
-      positionMeters: { ...item.positionMeters },
-    });
+    const moves = [item, ...completedDrag.companions.flatMap(({ entityId }) => renderItems.get(entityId) ?? [])].map((moved) => ({
+      entityId: moved.entityId,
+      positionMeters: { ...moved.positionMeters },
+    }));
 
-    if (!accepted) {
+    if (!onMoveRequested(moves)) {
       item.positionMeters = { ...completedDrag.acceptedPositionMeters };
+      restoreCompanions(completedDrag);
     }
 
     requestRender();
@@ -1868,6 +2174,10 @@ export function mountLabRenderer(
         // A long ground establishes height without shrinking the experiment, whatever its id.
         const groundPlane = entity.kind !== "target" && isGroundPlane(entity);
         include(pose.positionMeters.x, pose.positionMeters.y, groundPlane ? 0 : halfWidth, halfHeight);
+      } else {
+        for (const point of trackLinePixels(entity.shape, pose.angleRadians, 1)) {
+          include(pose.positionMeters.x + point.x, pose.positionMeters.y - point.y);
+        }
       }
       if (entity.kind === "dynamic") {
         include(entity.pose.positionMeters.x, entity.pose.positionMeters.y);
@@ -1979,11 +2289,22 @@ export function mountLabRenderer(
     application.stage.on("globalpointermove", previewDrag);
     // Where no body was clicked, a spring or rod can be selected; the other tools are handled in the capture below.
     background.on("pointerdown", (event) => {
-      const jointId = event.button === 0 && event.isPrimary ? jointAt(event.global, getViewport()) : undefined;
+      if (event.button !== 0 || !event.isPrimary) {
+        return;
+      }
+
+      const jointId = jointAt(event.global, getViewport());
       const joint = shownScene().joints?.find((candidate) => candidate.id === jointId);
 
       if (joint?.kind === "spring" || joint?.kind === "rod") {
         labStore.getState().selectEntity(joint.id);
+        return;
+      }
+
+      // Empty canvas under Select starts a selection rectangle; Shift, Ctrl or Cmd keeps the current selection.
+      if (labStore.getState().activeTool.kind === "select") {
+        const point = { x: event.global.x, y: event.global.y };
+        marquee = { pointerId: event.pointerId, startPixels: point, currentPixels: point, base: event.shiftKey || event.ctrlKey || event.metaKey ? labStore.getState().selectedEntityIds : [] };
       }
     });
     application.stage.on("pointerdowncapture", (event) => {
@@ -2026,7 +2347,7 @@ export function mountLabRenderer(
         const jointId = jointAt(event.global, getViewport());
 
         if (jointId !== undefined) {
-          onDeleteRequested(jointId);
+          onDeleteRequested([jointId]);
           event.stopImmediatePropagation();
         }
         return;
@@ -2042,6 +2363,16 @@ export function mountLabRenderer(
       event.stopImmediatePropagation();
     });
     application.stage.on("globalpointermove", (event) => {
+      if (marquee !== null && marquee.pointerId === event.pointerId) {
+        if ((event.buttons & 1) === 0) {
+          marquee = null;
+        } else {
+          marquee.currentPixels = { x: event.global.x, y: event.global.y };
+        }
+
+        requestRender();
+      }
+
       measureOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport(), event.shiftKey);
 
       if (labStore.getState().activeTool.kind === "place") {
@@ -2066,9 +2397,18 @@ export function mountLabRenderer(
       }, pixelsPerMeter);
     });
 
+    application.stage.on("pointerup", finishMarquee);
+    application.stage.on("pointerupoutside", finishMarquee);
+    application.stage.on("pointercancel", () => {
+      marquee = null;
+      requestRender();
+    });
     application.stage.on("pointerup", finishPan);
     application.stage.on("pointerupoutside", finishPan);
     application.stage.on("pointercancel", finishPan);
+    application.stage.on("pointerup", finishTrackHandleDrag);
+    application.stage.on("pointerupoutside", finishTrackHandleDrag);
+    application.stage.on("pointercancel", cancelTrackHandleDrag);
     for (const type of ["pointerup", "pointerupoutside", "pointercancel"] as const) {
       application.stage.on(type, (event) => measureOverlay.pointerUp(event.pointerId));
     }
@@ -2102,6 +2442,9 @@ export function mountLabRenderer(
       if (state.selectedEntityId !== previousState.selectedEntityId) {
         raiseSelected();
       }
+      if (marquee !== null && state.activeTool !== previousState.activeTool) {
+        marquee = null;
+      }
       if ((dragState !== null && state.selectedEntityId !== dragState.entityId) || (pullState !== null && state.selectedEntityId !== pullState.entityId)) {
         cancelActiveDrag();
       }
@@ -2111,7 +2454,7 @@ export function mountLabRenderer(
         previousState.cameraCenterWorldMeters ||
         state.pixelsPerMeter !== previousState.pixelsPerMeter ||
         state.pendingCameraView !== previousState.pendingCameraView ||
-        state.selectedEntityId !== previousState.selectedEntityId ||
+        state.selectedEntityIds !== previousState.selectedEntityIds ||
         state.activeTool !== previousState.activeTool ||
         state.overlayVisibility !== previousState.overlayVisibility ||
         state.challengeOverlay !== previousState.challengeOverlay ||
@@ -2161,6 +2504,7 @@ export function mountLabRenderer(
     window.removeEventListener("blur", cancelInteractions);
     stopPan();
     dragState = null;
+    marquee = null;
     pullState = null;
     unsubscribeFromStore?.();
     if (initialized) {

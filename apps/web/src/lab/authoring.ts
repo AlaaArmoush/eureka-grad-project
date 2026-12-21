@@ -12,8 +12,11 @@ import type {
   StaticBody,
   StaticBoxBody,
   TargetTrigger,
+  TrackShape,
   Vector2,
 } from "@eureka/contracts";
+
+import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
 import { surfaceContactGeometry } from "@eureka/engine";
@@ -51,6 +54,7 @@ export type PlacementDefinition =
       readonly entityKind: "ramp";
       readonly rampProperties: RampPlacementProperties;
     }
+  | { readonly entityKind: "track"; readonly preset: TrackPreset }
   | {
       readonly entityKind: "target";
       readonly targetProperties: TargetPlacementProperties;
@@ -71,6 +75,12 @@ export type PlacementRequest = PlacementDefinition & {
 export interface MoveEntityRequest {
   readonly entityId: string;
   readonly positionMeters: Vector2;
+}
+
+// A change to several objects at once: the new scene and the objects it touched.
+export interface SceneGroupChange {
+  readonly scene: SceneDefinition;
+  readonly entityIds: readonly string[];
 }
 // reservedIds holds IDs used earlier in this run, so a removed object's ID is never given to a new one.
 export function createUniqueEntityId(
@@ -268,6 +278,93 @@ export function updateStaticBodyInScene(
     entityId: bodyId,
   };
 }
+// Tracks
+// What a track's inspector edits besides its shape: its surface.
+export interface TrackProperties extends FrictionProperties {
+  readonly restitution: number;
+}
+
+function createTrack(id: string, positionMeters: Vector2, preset: TrackPreset): StaticBody {
+  const { angleRadians, shape } = trackBlueprint(preset);
+
+  return {
+    id,
+    kind: "static",
+    shape,
+    material: { restitution: 0, ...DEFAULT_FRICTION },
+    pose: { positionMeters: { ...positionMeters }, angleRadians },
+  };
+}
+
+export function updateTrackInScene(scene: SceneDefinition, trackId: string, properties: TrackProperties): SceneDraftChange {
+  const bodies = scene.bodies.map<Body>((body) => body.id === trackId && body.kind === "static" && body.shape.kind === "track"
+    ? { ...body, material: { ...body.material, restitution: properties.restitution, staticFrictionCoefficient: properties.staticFrictionCoefficient, kineticFrictionCoefficient: properties.kineticFrictionCoefficient } }
+    : body);
+
+  return { scene: { ...scene, revision: scene.revision + 1, bodies }, entityId: trackId };
+}
+
+// One change to a track's shape: move a point, add a corner on a straight, remove a point, or set a corner's arc radius.
+export type TrackReshape =
+  | { readonly kind: "move"; readonly index: number; readonly pointMeters: Vector2 }
+  | { readonly kind: "add"; readonly pointMeters: Vector2 }
+  | { readonly kind: "remove"; readonly index: number }
+  | { readonly kind: "radius"; readonly index: number; readonly radiusMeters: number };
+
+// A new corner sits this far off the line, so the bend shows and can be dragged.
+const NEW_CORNER_OFFSET_METERS = 0.5;
+
+// The track with one change applied, its pieces rebuilt to stay straight and arc and smooth; undefined when the change would not fit.
+export function reshapeTrackBody(body: Body, change: TrackReshape): Body | undefined {
+  const geometry = body.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
+
+  if (body.kind !== "static" || geometry === undefined) {
+    return undefined;
+  }
+
+  const points = [...geometry.points];
+  let radii = [...geometry.radii];
+  const last = points.length - 1;
+
+  if (change.kind === "move" && change.index >= 0 && change.index <= last) {
+    points[change.index] = { ...change.pointMeters };
+    radii = fitRadii(points, radii);
+  } else if (change.kind === "add") {
+    const { segment, along } = nearestSegment(points, change.pointMeters);
+    const from = points[segment];
+    const to = points[segment + 1];
+
+    if (from === undefined || to === undefined) {
+      return undefined;
+    }
+
+    const length = Math.hypot(to.x - from.x, to.y - from.y);
+    // Toward the side of the line the click fell on.
+    const side = (to.x - from.x) * (change.pointMeters.y - from.y) - (to.y - from.y) * (change.pointMeters.x - from.x) < 0 ? -1 : 1;
+    const offset = Math.min(NEW_CORNER_OFFSET_METERS, length / 4) * side;
+    points.splice(segment + 1, 0, { x: from.x + (to.x - from.x) * along - (to.y - from.y) / length * offset, y: from.y + (to.y - from.y) * along + (to.x - from.x) / length * offset });
+    radii.splice(segment, 0, DEFAULT_CORNER_RADIUS_METERS);
+    radii = fitRadii(points, radii);
+  } else if (change.kind === "remove" && points.length > 2 && change.index >= 0 && change.index <= last) {
+    points.splice(change.index, 1);
+    radii.splice(change.index === 0 ? 0 : Math.min(change.index - 1, radii.length - 1), 1);
+  } else if (change.kind === "radius" && change.index >= 1 && change.index < last) {
+    radii[change.index - 1] = Math.max(MIN_TRACK_RADIUS_METERS, Math.min(change.radiusMeters, maxCornerRadius(points, radii, change.index)));
+  } else {
+    return undefined;
+  }
+
+  const built = buildTrack(points, radii);
+  const start = points[0];
+  return built === undefined || start === undefined ? undefined : { ...body, shape: built.shape, pose: { positionMeters: { ...start }, angleRadians: built.angleRadians } };
+}
+
+export function reshapeTrackInScene(scene: SceneDefinition, trackId: string, change: TrackReshape): SceneDraftChange | undefined {
+  const track = scene.bodies.find((body) => body.id === trackId);
+  const reshaped = track === undefined ? undefined : reshapeTrackBody(track, change);
+  return reshaped === undefined ? undefined : { scene: { ...scene, revision: scene.revision + 1, bodies: scene.bodies.map((body) => body.id === trackId ? reshaped : body) }, entityId: trackId };
+}
+
 // Dynamic Ball
 // How the ball's mass is spread, which sets I = β·m·R².
 export type BallShape = "solidDisk" | "solidSphere" | "hollow";
@@ -643,6 +740,9 @@ export function placeEntityInScene(
         createRamp(id, request.positionMeters, request.rampProperties),
       ];
       break;
+    case "track":
+      bodies = [...scene.bodies, createTrack(id, request.positionMeters, request.preset)];
+      break;
     case "target":
       triggers = [
         ...scene.triggers,
@@ -747,6 +847,32 @@ export function pasteEntityInScene(scene: SceneDefinition, copied: CopiedEntity,
   const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
   const joints: Joint[] = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...positionMeters } }];
   return { scene: { ...scene, revision, bodies, joints }, entityId: id };
+}
+
+export function copyEntities(scene: SceneDefinition, entityIds: readonly string[]): CopiedEntity[] {
+  return entityIds.flatMap((entityId) => copyEntity(scene, entityId) ?? []);
+}
+
+// A group of copies with their centre at positionMeters and their spacing kept, each with a new ID.
+export function pasteEntitiesInScene(scene: SceneDefinition, copies: readonly CopiedEntity[], positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneGroupChange {
+  const centre = groupCentre(copies);
+  const entityIds: string[] = [];
+  let pasted = scene;
+
+  for (const copied of copies) {
+    const at = { x: copied.entity.pose.positionMeters.x - centre.x + positionMeters.x, y: copied.entity.pose.positionMeters.y - centre.y + positionMeters.y };
+    const change = pasteEntityInScene(pasted, copied, at, reservedIds);
+    pasted = change.scene;
+    entityIds.push(change.entityId);
+  }
+
+  return { scene: { ...pasted, revision: scene.revision + 1 }, entityIds };
+}
+
+// The middle of the copies' centres.
+export function groupCentre(copies: readonly CopiedEntity[]): Vector2 {
+  const total = copies.reduce((sum, { entity }) => ({ x: sum.x + entity.pose.positionMeters.x, y: sum.y + entity.pose.positionMeters.y }), { x: 0, y: 0 });
+  return { x: total.x / copies.length, y: total.y / copies.length };
 }
 
 export type EntityTransform = "rotateClockwise" | "rotateCounterclockwise" | "resetAngle" | "flipHorizontal";
@@ -934,6 +1060,93 @@ export function ropeOverPulley(centre: Vector2, radius: number, wrap: "clockwise
   };
 }
 
+const TRACK_HIT_METERS = 0.15;
+
+// Whether a point, in the track's own frame (start at the origin, heading along +x), lies within the hit distance of its line.
+function nearTrackLine(shape: TrackShape, point: Vector2): boolean {
+  const line = trackLine(shape);
+
+  return line.some((from, index) => {
+    const to = line[index + 1];
+    if (to === undefined) {
+      return false;
+    }
+    const along = ((point.x - from.x) * (to.x - from.x) + (point.y - from.y) * (to.y - from.y)) / ((to.x - from.x) ** 2 + (to.y - from.y) ** 2);
+    const reach = Math.max(0, Math.min(1, along));
+    return Math.hypot(point.x - from.x - (to.x - from.x) * reach, point.y - from.y - (to.y - from.y) * reach) <= TRACK_HIT_METERS;
+  });
+}
+
+// A rectangle in world metres.
+export interface WorldRect {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+// Whether the segment from a to b crosses or lies in the rectangle (Liang-Barsky clipping).
+function segmentTouchesRect(a: Vector2, b: Vector2, rect: WorldRect): boolean {
+  const dx = b.x - a.x;
+  const dy = b.y - a.y;
+  let enter = 0;
+  let leave = 1;
+
+  for (const [p, q] of [[-dx, a.x - rect.minX], [dx, rect.maxX - a.x], [-dy, a.y - rect.minY], [dy, rect.maxY - a.y]] as const) {
+    if (p === 0) {
+      if (q < 0) {
+        return false;
+      }
+    } else if (p < 0) {
+      enter = Math.max(enter, q / p);
+    } else {
+      leave = Math.min(leave, q / p);
+    }
+  }
+
+  return enter <= leave;
+}
+
+// The IDs of the objects wholly inside the rectangle, or (inside false) touching it; a track counts as its line.
+export function entitiesInRect(entities: readonly (Body | TargetTrigger)[], rect: WorldRect, inside: boolean): string[] {
+  const within = (point: Vector2) => point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY;
+
+  return entities.filter(({ shape, pose }) => {
+    const { positionMeters: centre, angleRadians } = pose;
+
+    if (shape.kind === "circle") {
+      const radius = shape.radiusMeters;
+      const nearX = Math.max(rect.minX, Math.min(rect.maxX, centre.x));
+      const nearY = Math.max(rect.minY, Math.min(rect.maxY, centre.y));
+      return inside
+        ? centre.x - radius >= rect.minX && centre.x + radius <= rect.maxX && centre.y - radius >= rect.minY && centre.y + radius <= rect.maxY
+        : (centre.x - nearX) ** 2 + (centre.y - nearY) ** 2 <= radius * radius;
+    }
+
+    const cosine = Math.cos(angleRadians);
+    const sine = Math.sin(angleRadians);
+    const halfWidth = shape.kind === "box" ? shape.widthMeters / 2 : 0;
+    const halfHeight = shape.kind === "box" ? shape.heightMeters / 2 : 0;
+    const local = shape.kind === "box"
+      ? [{ x: -halfWidth, y: -halfHeight }, { x: halfWidth, y: -halfHeight }, { x: halfWidth, y: halfHeight }, { x: -halfWidth, y: halfHeight }, { x: -halfWidth, y: -halfHeight }]
+      : trackLine(shape);
+    const points = local.map((point) => ({ x: centre.x + point.x * cosine - point.y * sine, y: centre.y + point.x * sine + point.y * cosine }));
+
+    if (inside) {
+      return points.every(within);
+    }
+
+    // A rectangle lying wholly inside a box crosses none of its edges, so test its middle too.
+    const middleX = (rect.minX + rect.maxX) / 2 - centre.x;
+    const middleY = (rect.minY + rect.maxY) / 2 - centre.y;
+    const inBox = shape.kind === "box" && Math.abs(middleX * cosine + middleY * sine) <= halfWidth && Math.abs(-middleX * sine + middleY * cosine) <= halfHeight;
+    return inBox || points.some((point, index) => {
+      const next = points[index + 1];
+      return next !== undefined && segmentTouchesRect(point, next, rect);
+    });
+  }).map((entity) => entity.id);
+}
+
 // The top body (moving or fixed) whose shape contains the point, if any.
 export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body | undefined {
   for (let index = scene.bodies.length - 1; index >= 0; index -= 1) {
@@ -951,9 +1164,12 @@ export function findBodyAt(scene: SceneDefinition, pointMeters: Vector2): Body |
     const localX = dx * cos + dy * sin;
     const localY = -dx * sin + dy * cos;
 
+    // A track is a line, so a point is on it when it is within 0.15 m of one of its pieces' sampled segments.
     const inside = body.shape.kind === "circle"
       ? localX * localX + localY * localY <= body.shape.radiusMeters * body.shape.radiusMeters
-      : body.shape.kind === "box" && Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2;
+      : body.shape.kind === "box"
+        ? Math.abs(localX) <= body.shape.widthMeters / 2 && Math.abs(localY) <= body.shape.heightMeters / 2
+        : nearTrackLine(body.shape, { x: localX, y: localY });
 
     if (inside) {
       return body;
@@ -1053,6 +1269,12 @@ export function moveEntityInScene(
     entityId,
   };
 }
+// Several objects moved in one change, each joined object following as it does when moved alone.
+export function moveEntitiesInScene(scene: SceneDefinition, moves: readonly MoveEntityRequest[]): SceneGroupChange {
+  const moved = moves.reduce((current, move) => moveEntityInScene(current, move.entityId, move.positionMeters).scene, scene);
+  return { scene: { ...moved, revision: scene.revision + 1 }, entityIds: moves.map((move) => move.entityId) };
+}
+
 export type SpringProperties = Pick<SpringJoint, "restLengthMeters" | "stiffnessNewtonsPerMeter" | "dampingNewtonSecondsPerMeter">;
 
 export function updateSpringInScene(scene: SceneDefinition, springId: string, properties: SpringProperties): SceneDraftChange {
@@ -1114,6 +1336,11 @@ export function deleteEntityFromScene(
     },
     entityId,
   };
+}
+
+export function deleteEntitiesFromScene(scene: SceneDefinition, entityIds: readonly string[]): SceneGroupChange {
+  const kept = entityIds.reduce((current, entityId) => deleteEntityFromScene(current, entityId).scene, scene);
+  return { scene: { ...kept, revision: scene.revision + 1 }, entityIds };
 }
 
 // Every body a joint holds: the pinned body, or both rope ends and any pulley.

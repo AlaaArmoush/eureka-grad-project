@@ -14,7 +14,9 @@ import { ColorField } from "./ColorField.js";
 import { originalColor } from "./materials.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
+import { useStore } from "zustand";
 import { labStore } from "./store.js";
+import { trackPoints } from "./tracks.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
 
@@ -141,6 +143,9 @@ export function PropertiesPanel(props: {
       ? 0
       : (selectedStaticBody.pose.angleRadians * 180) / Math.PI;
 
+  const selectedTrackGeometry = selectedStaticBody?.shape.kind === "track" ? trackPoints(selectedStaticBody.shape) : undefined;
+  const selectedTrackPoint = useStore(labStore, (state) => state.selectedTrackPoint);
+
   const selectedTarget =
     selectedDefinition?.kind === "target" ? selectedDefinition : undefined;
 
@@ -218,10 +223,10 @@ export function PropertiesPanel(props: {
       return;
     }
 
-    const result = controller.moveEntityWhilePaused(selectedDefinition.id, {
-      ...selectedPose.positionMeters,
-      [axis]: value,
-    });
+    const result = controller.moveEntitiesWhilePaused([{
+      entityId: selectedDefinition.id,
+      positionMeters: { ...selectedPose.positionMeters, [axis]: value },
+    }]);
 
     if (!result.ok) {
       form.reset();
@@ -664,6 +669,115 @@ export function PropertiesPanel(props: {
               <p role="alert">{staticBodyEditError}</p>
             )}
 
+          </form>
+        )
+      }
+      {
+        selectedStaticBody !== undefined && selectedTrackGeometry !== undefined && selectedTrackPoint !== null && selectedTrackPoint > 0 && selectedTrackPoint < selectedTrackGeometry.points.length - 1 && (
+          <form
+            className="property-editor-inline"
+            key={`${selectedStaticBody.id}-${selectedTrackPoint}-${editableScene.revision}`}
+            onBlur={commitOnBlur}
+            onSubmit={(event) => {
+              event.preventDefault();
+
+              const formElement = event.currentTarget;
+              const radius = Number(String(new FormData(formElement).get("edit-corner-radius") ?? "").trim());
+              const controller = controllerRef.current;
+
+              if (!Number.isFinite(radius) || controller === null) {
+                setStaticBodyEditError("The curve radius must be a number.");
+                formElement.reset();
+                return;
+              }
+
+              const editResult = controller.reshapeTrack(selectedStaticBody.id, { kind: "radius", index: selectedTrackPoint, radiusMeters: radius });
+
+              if (!editResult.ok) {
+                setStaticBodyEditError("That curve doesn't fit between its neighbours.");
+                formElement.reset();
+                return;
+              }
+
+              setStaticBodyEditError(null);
+            }}
+          >
+            <fieldset className="property-group" disabled={props.playing === true}>
+              <legend>Corner</legend>
+              <NumberField label="Curve radius" unit="m" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
+            </fieldset>
+          </form>
+        )
+      }
+      {
+        selectedStaticBody !== undefined && selectedTrackGeometry !== undefined && (
+          <form
+            className="property-editor-inline"
+            key={`${selectedStaticBody.id}-${editableScene.revision}`}
+            onBlur={commitOnBlur}
+            onSubmit={(event) => {
+              event.preventDefault();
+
+              const formElement = event.currentTarget;
+              const form = new FormData(formElement);
+              const read = (name: string) => String(form.get(name) ?? "").trim();
+              const rejectEdit = (message: string) => {
+                setStaticBodyEditError(message);
+                formElement.reset();
+              };
+              const restitutionText = read("edit-static-restitution");
+
+              if (restitutionText === "") {
+                rejectEdit("Every field is required.");
+                return;
+              }
+
+              const restitution = Number(restitutionText);
+
+              if (!Number.isFinite(restitution)) {
+                rejectEdit("Every value must be a number.");
+                return;
+              }
+
+              if (restitution < 0 || restitution > 1) {
+                rejectEdit("Bounciness must be between 0 and 1.");
+                return;
+              }
+
+              const frictionReading = readFrictionFields(read);
+
+              if (!frictionReading.ok) {
+                rejectEdit(frictionReading.message);
+                return;
+              }
+
+              const controller = controllerRef.current;
+
+              if (controller === null) {
+                rejectEdit(LAB_NOT_READY);
+                return;
+              }
+
+              const editResult = controller.updateTrackProperties(selectedStaticBody.id, { restitution, ...frictionReading.friction });
+
+              if (!editResult.ok) {
+                rejectEdit(describeProblem(editResult.diagnostics, "That change couldn't be made."));
+                return;
+              }
+
+              setStaticBodyEditError(null);
+            }}
+          >
+            <fieldset className="property-group" disabled={props.playing === true}>
+              <legend>Surface</legend>
+              <NumberField label="Bounciness e (0–1)" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
+              <NumberField label="Static friction μs" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+              <NumberField label="Sliding friction μk" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+            </fieldset>
+
+            {staticBodyEditError !== null && (
+              <p role="alert">{staticBodyEditError}</p>
+            )}
           </form>
         )
       }
