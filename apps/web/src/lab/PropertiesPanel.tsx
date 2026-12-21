@@ -223,10 +223,10 @@ export function PropertiesPanel(props: {
       return;
     }
 
-    const result = controller.moveEntityWhilePaused(selectedDefinition.id, {
-      ...selectedPose.positionMeters,
-      [axis]: value,
-    });
+    const result = controller.moveEntitiesWhilePaused([{
+      entityId: selectedDefinition.id,
+      positionMeters: { ...selectedPose.positionMeters, [axis]: value },
+    }]);
 
     if (!result.ok) {
       form.reset();
