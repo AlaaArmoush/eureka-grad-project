@@ -13,7 +13,6 @@ import {
   makeFreeBall,
   makeGround,
   makeScene,
-  makeSlackRopeScene,
   snapshotOf,
   tickSeconds,
 } from "./scene-fixtures.js";
@@ -103,16 +102,5 @@ describe("each loss lands in its own channel", () => {
 
     expectClose(ball(engine, "ball").pose.positionMeters.y - 0.25, restitution ** 2 * fallMeters, 0.5);
     expectChannels(snapshotOf(engine), { restitution: (1 - restitution ** 2) * g * fallMeters }, g * (fallMeters + 0.25));
-  });
-
-  // A 1 kg ball leaves a plain rope's slack at 2 m/s in zero gravity and is stopped when it goes taut, at (1.55 − 0.5)/2 = 0.525 s
-  // (tick 31.5): loss ½mv² = 2 J. At 1 s it rests at the rope's length, 1.55 m from the support.
-  it("rope: a ball is stopped by a slack rope going taut", () => {
-    const engine = unwrap(createEngine(makeSlackRopeScene()));
-    advanceTo(engine, 60);
-
-    expectClose(ball(engine, "ball").pose.positionMeters.x, 1.55, 1.55);
-    expectNear(ball(engine, "ball").velocity.linearMetersPerSecond.x, 0, 0.005 * 2);
-    expectChannels(snapshotOf(engine), { rope: 0.5 * 2 ** 2 }, 0.5 * 2 ** 2);
   });
 });

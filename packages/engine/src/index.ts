@@ -5,7 +5,7 @@ export { createEngine } from "./engine.js";
 
 export { validateScene } from "./validation.js";
 
-export type { AdvanceReceipt, CommandAcceptance, Engine, RestartableEngine } from "./engine.js";
+export type { AdvanceReceipt, CommandAcceptance, Engine } from "./engine.js";
 
 export type {
   EngineDiagnostic,

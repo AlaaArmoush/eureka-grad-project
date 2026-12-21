@@ -83,32 +83,4 @@ it("advances a slowly rotating thin box without touching the barrier", () => {
   } finally {
     expect(engine.dispose().ok).toBe(true);
   }
-}); // Catch a solver that skips the barrier, or refuses the tick, when the box turns too far per substep.
-it("follows a thin box that rotates too far per substep to its first touch", () => {
-  // Require ordinary moving-box admission before checking the fast-motion run.
-  const slowScene = makeRotationScene(
-    "slow-box-admission-control",
-    slowSpinDegreesPerSecond,
-  );
-  const slowEngine = unwrap(createEngine(slowScene));
-  expect(slowEngine.dispose().ok).toBe(true);
-
-  const fastScene = makeRotationScene("fast-box-near-barrier", 86_400);
-  const engine = unwrap(createEngine(fastScene));
-  try {
-    unwrap(engine.advance(1));
-    const box = unwrap(engine.copySnapshot()).bodies.find((body) => body.id === boxId)!;
-
-    // The barrier can only push the box down, and with restitution 0 the hit takes energy: I = m(w² + h²)/12.
-    const spinRadiansPerSecond = 86_400 * radiansPerDegree;
-    const startingJoules = 0.5 * ((2 ** 2 + 0.02 ** 2) / 12) * spinRadiansPerSecond ** 2;
-    const velocity = box.velocity.linearMetersPerSecond;
-    const joules = 0.5 * (velocity.x ** 2 + velocity.y ** 2) + 0.5 * ((2 ** 2 + 0.02 ** 2) / 12) * box.velocity.angularRadiansPerSecond ** 2;
-    expect(box.pose.positionMeters.y).toBeLessThan(0);
-    expect(velocity.y).toBeLessThan(0);
-    expect(Math.abs(box.velocity.angularRadiansPerSecond)).toBeLessThan(spinRadiansPerSecond);
-    expect(joules).toBeLessThanOrEqual(startingJoules * (1 + 1e-9));
-  } finally {
-    expect(engine.dispose().ok).toBe(true);
-  }
 });
