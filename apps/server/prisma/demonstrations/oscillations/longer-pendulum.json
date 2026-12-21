@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "longer-pendulum",
-  "revision": 2,
+  "revision": 3,
   "topic": "oscillations",
   "order": 3,
   "title": "Longer pendulum",
@@ -61,6 +61,7 @@
         "kind": "dynamic",
         "shape": { "kind": "circle", "radiusMeters": 0.25 },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.025,
         "material": { "restitution": 0 },
         "pose": { "positionMeters": { "x": 0.17101007166283436, "y": 2.230153689607046 }, "angleRadians": 0 },
         "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }

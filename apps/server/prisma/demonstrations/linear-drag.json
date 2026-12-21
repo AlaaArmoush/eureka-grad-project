@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "linear-drag",
-  "revision": 4,
+  "revision": 5,
   "topic": "projectiles",
   "order": 2,
   "title": "Air resistance",
@@ -118,6 +118,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 0,
+        "momentOfInertiaKilogramMetersSquared": 0,
         "material": {
           "restitution": 0
         },
@@ -150,6 +151,12 @@
       "setting": "mass",
       "path": "bodies.1.massKilograms",
       "scale": 1,
+      "offset": 0
+    },
+    {
+      "setting": "mass",
+      "path": "bodies.1.momentOfInertiaKilogramMetersSquared",
+      "scale": 0.1,
       "offset": 0
     }
   ],

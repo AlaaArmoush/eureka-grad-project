@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "complementary-angles",
-  "revision": 6,
+  "revision": 7,
   "topic": "projectiles",
   "order": 5,
   "title": "Same landing spot",
@@ -115,6 +115,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 0
         },
@@ -141,6 +142,7 @@
           "radiusMeters": 0.5
         },
         "massKilograms": 1,
+        "momentOfInertiaKilogramMetersSquared": 0.1,
         "material": {
           "restitution": 0
         },
