@@ -1,19 +1,27 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "lucide-react";
-import type { Body, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import { useStore } from "zustand";
+import type { Body, Joint, Snapshot, SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
+import { EnergyPanel } from "./EnergyPanel.js";
+import { createEnergyRecorder, readEnergy } from "./energy-readings.js";
+import { labStore } from "./store.js";
+import { swatchColor } from "./materials.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { SwingGraph } from "./SwingGraph.js";
 import { objectName } from "./lab-messages.js";
 
+const NO_BODIES: readonly Body[] = [];
+const NO_JOINTS: readonly Joint[] = [];
+const NO_GRAVITY: Vector2 = { x: 0, y: 0 };
 const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 
 // Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
-type InstrumentId = "readouts" | "events" | "swing" | "collisions" | "notes";
+type InstrumentId = "readouts" | "events" | "collisions" | "swing" | "energy" | "notes";
 
-// Each tool's drawing, in the object icons' line and tint: a dial, a stopwatch, a ball in front of an impact burst, a pendulum, a note.
+// Each tool's drawing, in the object icons' line and tint: a dial, a stopwatch, a ball in front of an impact burst, a pendulum, stacked energy bars, a note.
 function InstrumentIcon({ id }: { readonly id: InstrumentId }) {
   const tint = { fill: "currentColor", fillOpacity: .2 } as const;
   let drawing: ReactNode;
@@ -23,6 +31,7 @@ function InstrumentIcon({ id }: { readonly id: InstrumentId }) {
     case "events": drawing = <><circle cx="12" cy="13.5" r="7.5" {...tint} /><path d="M10 2.5H14M12 2.5V6M12 13.5V9.5M18.2 6.6L19.6 5.2" /></>; break;
     case "collisions": drawing = <><path d="M14.0 1.5L15.5 5.8L19.5 3.5L17.9 7.8L22.4 8.5L18.4 10.8L21.4 14.2L16.9 13.4L16.9 18.0L14.0 14.5L11.1 18.0L11.1 13.4L6.6 14.2L9.6 10.8L5.6 8.5L10.1 7.8L8.5 3.5L12.5 5.8Z" {...tint} /><circle cx="7.5" cy="16" r="5" style={{ fill: "var(--bg-2)" }} /><circle cx="7.5" cy="16" r="5" {...tint} /></>; break;
     case "swing": drawing = <><path d="M8 3H16M12 3L16.2 14.5" /><circle cx="17.1" cy="17.1" r="2.8" {...tint} /><path d="M6.9 17.1A15 15 0 0 0 14.1 17.85" strokeDasharray="1.5 2.2" opacity=".6" /></>; break;
+    case "energy": drawing = <><rect x="3" y="4" width="11" height="4" rx="1.5" {...tint} /><rect x="3" y="10" width="17" height="4" rx="1.5" {...tint} /><rect x="3" y="16" width="7" height="4" rx="1.5" {...tint} /></>; break;
     case "notes": drawing = <><path d="M6 3H14L18 7V21H6Z" {...tint} /><path d="M14 3V7H18M9 12H15M9 16H13" /></>; break;
   }
 
@@ -44,7 +53,7 @@ interface DrawerPreferences {
 }
 
 const PREFERENCES_KEY = "eureka-measurement-drawer";
-const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "swing", "notes"];
+const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "swing", "energy", "notes"];
 const DEFAULT_PREFERENCES: DrawerPreferences = { open: true, tab: "readouts" };
 
 // The last open/closed state and tab this browser used.
@@ -76,10 +85,13 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId, runEvents, collisions = [], swings = NO_SWINGS, onInspectImpact }: {
+export function MeasurementDrawer({ snapshot, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, selectedEntityId, runEvents, collisions = [], swings = NO_SWINGS, onInspectImpact }: {
   snapshot: Snapshot;
   // The scene's bodies, for the readouts that need a mass.
   readonly bodies?: readonly Body[] | undefined;
+  // With gravity, what the Energy tab needs to read one body or spring.
+  readonly joints?: readonly Joint[] | undefined;
+  readonly gravity?: Vector2 | undefined;
   readonly targets?: readonly TargetTrigger[] | undefined;
   selectedEntityId: string | null;
   runEvents: readonly SnapshotEvent[];
@@ -94,6 +106,12 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
   // The impact an Events row opened, chosen when the Collisions tab shows.
   const [openedImpactId, setOpenedImpactId] = useState<string | null>(null);
   const open = preferences.open;
+  // The run's energy history is kept here, so it fills even while another tab is open.
+  const [energyRecorder] = useState(createEnergyRecorder);
+  const ballColours = useStore(labStore, (state) => state.ballColours);
+  const energyNow = readEnergy(snapshot, bodies, joints, gravity);
+  energyRecorder.observe(snapshot.tick, energyNow);
+  const energyBody = bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
 
   const events = selectionEvents(runEvents, selectedEntityId);
   const readouts: Instrument = { id: "readouts", label: "Readouts", content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedEntityId} bodies={bodies} targets={targets} /> };
@@ -106,6 +124,7 @@ export function MeasurementDrawer({ snapshot, bodies, targets, selectedEntityId,
     { id: "events", label: "Events", count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
     { id: "collisions", label: "Collisions", count: impacts.length, content: <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
     { id: "swing", label: "Swing", content: <SwingGraph record={swing} hint={swingHint} /> },
+    { id: "energy", label: "Energy", content: <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
     { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 

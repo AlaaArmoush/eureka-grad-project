@@ -1,15 +1,16 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useEffect, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
 import { EnergyBars } from "./EnergyBars.js";
 import { EnergyDivider, type EnergyPanelSize } from "./EnergyDivider.js";
+import { niceCeiling } from "./graph-axis.js";
 import { objectName } from "./lab-messages.js";
 import { SWING_HISTORY_SECONDS, type SwingRecord } from "./oscillation-readings.js";
 import { SwingStopwatch } from "./SwingStopwatch.js";
+import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
 const MARGIN = { left: 76, right: 20, top: 14, bottom: 44 };
 // A new run starts with this much time on the axis.
 const SHORTEST_SPAN_SECONDS = 10;
-const NICE_STEPS = [1, 2, 5, 10];
 // Angles read best against these, up to the top at 180°.
 const ANGLE_LIMITS_DEGREES = [1, 2, 5, 10, 20, 30, 60, 90, 180];
 const ENERGY_SIZE_KEY = "eureka-swing-energy";
@@ -27,12 +28,6 @@ function loadEnergySize(): EnergyPanelSize {
   }
 }
 
-// The smallest 1, 2 or 5 × 10ⁿ that is at least value.
-function niceCeiling(value: number): number {
-  const power = 10 ** Math.floor(Math.log10(value));
-  return (NICE_STEPS.find((step) => step * power >= value * (1 - 1e-9)) ?? 10) * power;
-}
-
 function signed(value: number, decimals: number): string {
   const text = value.toFixed(decimals);
   return Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
@@ -44,8 +39,7 @@ const GHOST_SWING = Array.from({ length: 49 }, (_, index) => ({ across: index / 
 // Displacement from equilibrium against simulation time, for the selected oscillating body, beside its energy at the
 // moment being read. Without a record it draws the same axes empty, with `hint` as its one line.
 export function SwingGraph({ record, hint = record === undefined ? "No swing recorded" : "Waiting for the run" }: { record: SwingRecord | undefined; hint?: string }) {
-  const frameRef = useRef<HTMLDivElement>(null);
-  const [size, setSize] = useState({ width: 0, height: 0 });
+  const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
   // The time under the pointer, or moved to with the arrow keys; null shows no reading.
   const [probeSeconds, setProbeSeconds] = useState<number | null>(null);
   const [energySize, setEnergySize] = useState(loadEnergySize);
@@ -57,24 +51,6 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
       // The size still applies for this visit.
     }
   }, [energySize]);
-
-  useEffect(() => {
-    const frame = frameRef.current;
-
-    if (frame === null) {
-      return;
-    }
-
-    // The graph can sit in its own browser window, which has its own observer.
-    const view = frame.ownerDocument.defaultView ?? window;
-    const observer = new view.ResizeObserver(([entry]) => {
-      if (entry !== undefined) {
-        setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
-      }
-    });
-    observer.observe(frame);
-    return () => observer.disconnect();
-  }, []);
 
   const last = record?.samples.at(-1);
   const waiting = last === undefined;

@@ -286,6 +286,9 @@ export function mountLabRenderer(
   let unsubscribeFromStore: (() => void) | undefined;
   // Each ball's simulated trail, recorded from the ticks this renderer is given to draw.
   let trails = new Map<string, TrailPoint[]>();
+  // The run before this one, kept apart from the live trails; Reset hands the old trails over, a new scene clears them.
+  let ghostTrails = new Map<string, TrailPoint[]>();
+  let ghostScale = 0;
   let trailStartTick = 0;
   let latestTrailTick: number | null = null;
   // Trails are rebuilt only when the run or the zoom changes.
@@ -299,6 +302,7 @@ export function mountLabRenderer(
   }
 
   const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
+  const ghostTrailGraphic = new Graphics({ label: "ghost-trails", eventMode: "none" });
   const predictionGraphic = new Graphics({ label: "selected-projectile-ideal-prediction", eventMode: "none" });
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
@@ -675,6 +679,37 @@ export function mountLabRenderer(
     }
   }
 
+
+  // The previous run: each ball's whole path as a wide, pale band of its own colour under the live trail, never dashed or thin like the other paths.
+  function redrawGhostTrails(viewport: ViewportTransform, state: LabEditorState): void {
+    const scale = viewport.pixelsPerMeter;
+    ghostTrailGraphic.visible = state.overlayVisibility.trail;
+    ghostTrailGraphic.position.set(viewport.widthPixels / 2 - viewport.centerWorldMeters.x * scale, viewport.heightPixels / 2 + viewport.centerWorldMeters.y * scale);
+    ghostTrailGraphic.scale.set(scale, -scale);
+
+    if (!ghostTrailGraphic.visible || ghostScale === scale) {
+      return;
+    }
+
+    ghostScale = scale;
+    ghostTrailGraphic.clear();
+
+    for (const ball of currentScene.bodies) {
+      const [first, ...rest] = ghostTrails.get(ball.id) ?? [];
+
+      if (first === undefined || rest.length === 0) {
+        continue;
+      }
+
+      ghostTrailGraphic.moveTo(first.positionMeters.x, first.positionMeters.y);
+
+      for (const point of rest) {
+        ghostTrailGraphic.lineTo(point.positionMeters.x, point.positionMeters.y);
+      }
+
+      ghostTrailGraphic.stroke({ color: ballPigment(colourIndex(ball.id)).edge, width: 5 / scale, alpha: 0.2, cap: "round", join: "round" });
+    }
+  }
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
@@ -1310,6 +1345,7 @@ export function mountLabRenderer(
 
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
+    { graphic: ghostTrailGraphic, draw: redrawGhostTrails },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
     { graphic: predictionGraphic, draw: redrawSelectedPrediction },
@@ -1430,6 +1466,12 @@ export function mountLabRenderer(
   // Record one drawn tick; a tick that does not move forward is a Reset or a new run, so the old path is cleared.
   function recordTrailSample(snapshot: Snapshot): void {
     if (latestTrailTick !== null && snapshot.tick <= latestTrailTick) {
+      // A run that never moved leaves the earlier ghost in place.
+      if ([...trails.values()].some((points) => points.length > 1)) {
+        ghostTrails = trails;
+        ghostScale = 0;
+      }
+
       trails = new Map();
       latestTrailTick = null;
       // Reset also removed the engine's pull.
@@ -1480,6 +1522,8 @@ export function mountLabRenderer(
     labStore.setState({ ballColours: new Map() });
     currentSnapshot = structuredClone(nextSnapshot);
     trails = new Map();
+    ghostTrails = new Map();
+    ghostScale = 0;
     latestTrailTick = null;
     recordTrailSample(currentSnapshot);
 
@@ -2107,16 +2151,16 @@ export function mountLabRenderer(
       if (state.activeTool !== previousState.activeTool) {
         stopPan();
         cancelActiveDrag();
+        measureOverlay.cancel();
+      }
+      if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.measure.selectedId !== null) {
+        state.setMeasure({ ...state.measure, selectedId: null });
       }
       if (state.selectedEntityId !== previousState.selectedEntityId) {
         raiseSelected();
       }
       if ((dragState !== null && state.selectedEntityId !== dragState.entityId) || (pullState !== null && state.selectedEntityId !== pullState.entityId)) {
         cancelActiveDrag();
-        measureOverlay.cancel();
-      }
-      if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.measure.selectedId !== null) {
-        state.setMeasure({ ...state.measure, selectedId: null });
       }
 
       if (
