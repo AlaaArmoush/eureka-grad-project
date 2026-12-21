@@ -5,7 +5,7 @@
 import type { Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
-import { boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import { boundsApart, boundsOf, boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import { createSolverContact, kineticEnergy, normalSpeedWith, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
@@ -49,16 +49,33 @@ function contactsOfHits(contacts: readonly SolverContact[], context: TickContext
     const up = parent.get(id) ?? id;
     return up === id ? id : root(up);
   };
-  const dynamicIds = (contact: SolverContact) => [contact.bodyA, contact.bodyB].flatMap((body) => (body.kind === "dynamic" ? [body.id] : []));
   for (const contact of contacts) {
-    const [first, second] = dynamicIds(contact);
-    if (first !== undefined && second !== undefined) {
-      parent.set(root(first), root(second));
+    if (contact.bodyA.kind === "dynamic" && contact.bodyB.kind === "dynamic") {
+      parent.set(root(contact.bodyA.id), root(contact.bodyB.id));
     }
   }
-  const struck = (contact: SolverContact) => isImpact(contact, context) || dynamicIds(contact).some((id) => context.hitBodyIds.has(id));
-  const hitRoots = new Set(contacts.filter(struck).flatMap((contact) => dynamicIds(contact).map(root)));
-  return new Set(contacts.filter((contact) => dynamicIds(contact).some((id) => hitRoots.has(root(id)))));
+  const hitRoots = new Set<string>();
+  for (const contact of contacts) {
+    const { bodyA, bodyB } = contact;
+    const aHit = bodyA.kind === "dynamic" && context.hitBodyIds.has(bodyA.id);
+    const bHit = bodyB.kind === "dynamic" && context.hitBodyIds.has(bodyB.id);
+    if (aHit || bHit || isImpact(contact, context)) {
+      if (bodyA.kind === "dynamic") {
+        hitRoots.add(root(bodyA.id));
+      }
+      if (bodyB.kind === "dynamic") {
+        hitRoots.add(root(bodyB.id));
+      }
+    }
+  }
+  const touched = new Set<SolverContact>();
+  for (const contact of contacts) {
+    const { bodyA, bodyB } = contact;
+    if ((bodyA.kind === "dynamic" && hitRoots.has(root(bodyA.id))) || (bodyB.kind === "dynamic" && hitRoots.has(root(bodyB.id)))) {
+      touched.add(contact);
+    }
+  }
+  return touched;
 }
 
 function shouldWeld(
@@ -358,11 +375,16 @@ export function findBoxContacts(
     left.id.localeCompare(right.id),
   );
 
+  const bounds = sorted.map(boundsOf);
+
   for (let i = 0; i < sorted.length; i += 1) {
     for (let j = i + 1; j < sorted.length; j += 1) {
       const first = sorted[i];
       const second = sorted[j];
       if (first === undefined || second === undefined) {
+        continue;
+      }
+      if (boundsApart(bounds[i]!, bounds[j]!)) {
         continue;
       }
 

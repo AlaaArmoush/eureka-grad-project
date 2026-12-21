@@ -2,7 +2,7 @@
 // Stepping uses it to find the exact moment within a substep that a ball first reaches a wall, another ball
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
-import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, Pose, TrackShape } from "@eureka/contracts";
+import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
 import { arcPointsFacing, nearestOnTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
@@ -11,6 +11,32 @@ export const CONTACT_TOLERANCE_METERS = 1e-10;
 // apart and leans by a hair; without this margin its contact comes and goes, or only the lower corner touches, and a
 // stack shakes itself apart.
 export const CONTACT_MARGIN_METERS = 5e-4;
+
+// The world-axis rectangle around a body; a track has no small one, so it never rules a pair out.
+export interface Bounds {
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+// Far wider than the contact margin, so a pair whose rectangles are this far apart cannot be touching.
+const BOUNDS_SLACK_METERS = 0.01;
+
+export function boundsOf(body: { readonly pose: Pose; readonly shape: BoxShape | CircleShape | TrackShape }): Bounds {
+  const { shape } = body;
+  const { x, y } = body.pose.positionMeters;
+  if (shape.kind === "track") {
+    return { minX: -Infinity, maxX: Infinity, minY: -Infinity, maxY: Infinity };
+  }
+  const halfX = shape.kind === "circle" ? shape.radiusMeters : Math.abs(Math.cos(body.pose.angleRadians)) * shape.widthMeters / 2 + Math.abs(Math.sin(body.pose.angleRadians)) * shape.heightMeters / 2;
+  const halfY = shape.kind === "circle" ? shape.radiusMeters : Math.abs(Math.sin(body.pose.angleRadians)) * shape.widthMeters / 2 + Math.abs(Math.cos(body.pose.angleRadians)) * shape.heightMeters / 2;
+  return { minX: x - halfX, maxX: x + halfX, minY: y - halfY, maxY: y + halfY };
+}
+
+export function boundsApart(a: Bounds, b: Bounds): boolean {
+  return a.minX - b.maxX > BOUNDS_SLACK_METERS || b.minX - a.maxX > BOUNDS_SLACK_METERS || a.minY - b.maxY > BOUNDS_SLACK_METERS || b.minY - a.maxY > BOUNDS_SLACK_METERS;
+}
 
 export interface MovingCircleState {
   readonly id: string;
@@ -486,6 +512,38 @@ function boxCorners(box: BoxState): Vector2[] {
   }));
 }
 
+// The four corners of a box as x, y pairs in the order boxCorners gives them; the search for touching boxes calls this often.
+function cornerCoordinates(box: BoxState): number[] {
+  const cosine = Math.cos(box.pose.angleRadians);
+  const sine = Math.sin(box.pose.angleRadians);
+  const halfWidth = box.shape.widthMeters / 2;
+  const halfHeight = box.shape.heightMeters / 2;
+  const centre = box.pose.positionMeters;
+  return [
+    centre.x + cosine * -halfWidth - sine * -halfHeight, centre.y + sine * -halfWidth + cosine * -halfHeight,
+    centre.x + cosine * halfWidth - sine * -halfHeight, centre.y + sine * halfWidth + cosine * -halfHeight,
+    centre.x + cosine * halfWidth - sine * halfHeight, centre.y + sine * halfWidth + cosine * halfHeight,
+    centre.x + cosine * -halfWidth - sine * halfHeight, centre.y + sine * -halfWidth + cosine * halfHeight,
+  ];
+}
+
+// How far the shadows of two boxes overlap on one axis, from their corner coordinates.
+function projectedOverlap(cornersA: readonly number[], cornersB: readonly number[], axis: Vector2): number {
+  let minA = Infinity;
+  let maxA = -Infinity;
+  let minB = Infinity;
+  let maxB = -Infinity;
+  for (let index = 0; index < 8; index += 2) {
+    const valueA = axis.x * cornersA[index]! + axis.y * cornersA[index + 1]!;
+    const valueB = axis.x * cornersB[index]! + axis.y * cornersB[index + 1]!;
+    minA = Math.min(minA, valueA);
+    maxA = Math.max(maxA, valueA);
+    minB = Math.min(minB, valueB);
+    maxB = Math.max(maxB, valueB);
+  }
+  return Math.min(maxA, maxB) - Math.max(minA, minB);
+}
+
 // A box's two edge normals: its rotated "right" and "up" directions (already unit length).
 function boxAxes(box: BoxState): Vector2[] {
   const cosine = Math.cos(box.pose.angleRadians);
@@ -540,18 +598,15 @@ export function findBoxBoxOverlap(
   velocityA?: Vector2,
   velocityB?: Vector2,
 ): BoxBoxOverlap | undefined {
-  const cornersA = boxCorners(a);
-  const cornersB = boxCorners(b);
+  const cornersA = cornerCoordinates(a);
+  const cornersB = cornerCoordinates(b);
 
   // A's two axes first, then B's, in a fixed order so ties pick the same axis every run.
   const allAxes = [...boxAxes(a), ...boxAxes(b)];
   const overlaps: number[] = [];
 
   for (const axis of allAxes) {
-    const overlap = intervalOverlap(
-      projectBox(cornersA, axis),
-      projectBox(cornersB, axis),
-    );
+    const overlap = projectedOverlap(cornersA, cornersB, axis);
 
     // A gap on any axis means the boxes are apart; the margin keeps boxes resting a hair apart in contact.
     if (overlap < -CONTACT_MARGIN_METERS) {

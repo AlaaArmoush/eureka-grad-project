@@ -1521,7 +1521,8 @@ export function mountLabRenderer(
       return;
     }
 
-    currentSnapshot = structuredClone(nextSnapshot);
+    // The engine builds a new snapshot every tick and never edits one, so it is kept as it is.
+    currentSnapshot = nextSnapshot;
     recordTrailSample(currentSnapshot);
 
     if (!initialized) {
