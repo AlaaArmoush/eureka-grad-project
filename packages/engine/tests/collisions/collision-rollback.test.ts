@@ -103,8 +103,8 @@ function readBody(snapshot: Snapshot, id: string): SnapshotBody {
   } finally {
     expect(engine.dispose().ok).toBe(true);
   }
-});// Catch a ninth impact that commits any of the attempted tick.
-it("keeps the last committed tick when a ninth impact exceeds the limit", () => {
+});// Catch a ninth impact that stops the tick instead of being followed.
+it("runs a ninth impact in one substep to the end of the tick", () => {
   const engine = unwrap(createEngine(makeCorridorScene(60)));
 
   try {
@@ -123,18 +123,14 @@ it("keeps the last committed tick when a ninth impact exceeds the limit", () => 
 
     unwrap(engine.enqueue(makeCorridorLaunch(552)));
 
-    for (let attempt = 1; attempt <= 2; attempt += 1) {
-      const advance = engine.advance(1);
-      if (advance.ok) {
-        throw new Error(`Attempt ${attempt} committed tick 2 despite the ninth impact.`);
-      }
+    // 552 m/s for 1/60 s is 9.2 m: nine wall hits (0.5 m, then every 1 m), leaving the puck 0.7 m past the last one, moving left.
+    unwrap(engine.advance(1));
+    const snapshot = unwrap(engine.getSnapshot());
+    const settled = readBody(snapshot, "puck");
 
-      expect(advance.diagnostics[0]).toMatchObject({
-        code: "UNRESOLVED_EVENT_LIMIT",
-        entityId: "puck",
-      });
-      expect(unwrap(engine.copySnapshot())).toEqual(lastValid);
-    }
+    expect(snapshot.tick).toBe(2);
+    expectNear(settled.pose.positionMeters.x, 0.8, 2e-6);
+    expectNear(settled.velocity.linearMetersPerSecond.x, -552, 1e-10 + 1e-8 * 552);
   } finally {
     expect(engine.dispose().ok).toBe(true);
   }

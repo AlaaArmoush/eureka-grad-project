@@ -37,7 +37,7 @@ interface QueuedCommand {
   readonly sequence: number;
 }
 
-// Most a tick's substeps are multiplied for a fast box or a stiff spring; bounds the work per tick.
+// A stiff spring reruns the tick with more substeps; past 64× it is softened to what they can follow, which bounds the work per tick.
 const MAXIMUM_SUBSTEP_SPLIT = 64;
 
 const NO_LOSSES: CollisionEnergyLosses = {
@@ -97,7 +97,7 @@ class EngineInstance implements Engine {
 
     this.#defaultMaximumForceNewtons = defaultMaximumForce;
     this.#world = createWorld(this.#scene);
-    this.#energyTotals = startingTotals(this.#world);
+    this.#energyTotals = startingTotals(this.#world, this.#finestSubstepSeconds);
 
     // Preserve detached calls and callbacks supported by the original public functions.
     this.enqueue = this.enqueue.bind(this);
@@ -195,7 +195,7 @@ class EngineInstance implements Engine {
     }
 
     for (let stepIndex = 0; stepIndex < tickCount; stepIndex += 1) {
-      // A box too fast or a spring too stiff for its substep reruns the tick from scratch with twice the substeps, up to 64×.
+      // A spring too stiff for its substep reruns the tick from scratch with twice the substeps.
       let split = 1;
       let draft: WorldState;
       let applied: EngineResult<ReadonlySet<string>>;
@@ -208,14 +208,14 @@ class EngineInstance implements Engine {
           return applied;
         }
         // Every kind of command counts: the energy it adds or takes is the stored energy after minus before.
-        editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft) - storedEnergyJoules(this.#world);
+        editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft, this.#finestSubstepSeconds) - storedEnergyJoules(this.#world, this.#finestSubstepSeconds);
 
         const settings = this.#stepSettings(draft);
         step = simulateTick(
           draft.bodies,
           draft.insideTargetPairs,
           this.#tick,
-          { ...settings, substepCount: settings.substepCount * split },
+          { ...settings, substepCount: settings.substepCount * split, atSubstepLimit: split >= MAXIMUM_SUBSTEP_SPLIT },
           draft.interactions,
           this.#userInteractionWorkJoules,
           draft.warmStarts,
@@ -250,7 +250,7 @@ class EngineInstance implements Engine {
         draft.weldClusters,
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
-        makeEnergyLedger(draft, totals, step.value.collisionEnergyLosses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules),
+        makeEnergyLedger(draft, totals, step.value.collisionEnergyLosses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
       );
 
       if (!nextSnapshot.ok) {
@@ -307,7 +307,7 @@ class EngineInstance implements Engine {
         this.#world.weldClusters,
         this.#sinusoidalForceWorkJoules,
         this.#world.joints,
-        makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules),
+        makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
       );
 
       if (!snapshot.ok) {
@@ -439,9 +439,15 @@ class EngineInstance implements Engine {
     return { ok: true };
   }
 
+  // The shortest substep a tick is ever run at; a spring too stiff for it is softened.
+  get #finestSubstepSeconds(): number {
+    const profile = this.#scene.numericalProfile;
+    return profile.fixedTimeStepSeconds / (profile.substeps * MAXIMUM_SUBSTEP_SPLIT);
+  }
+
   #restart(): void {
     this.#world = createWorld(this.#scene);
-    this.#energyTotals = startingTotals(this.#world);
+    this.#energyTotals = startingTotals(this.#world, this.#finestSubstepSeconds);
     this.#currentEvents = [];
     this.#currentContacts = [];
     this.#currentWelds = [];
@@ -469,6 +475,7 @@ class EngineInstance implements Engine {
     return {
       fixedTimeStepSeconds: this.#scene.numericalProfile.fixedTimeStepSeconds,
       substepCount: this.#scene.numericalProfile.substeps,
+      atSubstepLimit: false,
       gravityMetersPerSecondSquared:
         world.environment.gravityMetersPerSecondSquared,
       linearDragKilogramsPerSecond:

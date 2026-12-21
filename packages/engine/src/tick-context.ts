@@ -13,6 +13,7 @@ export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
 export interface StepSettings {
   readonly fixedTimeStepSeconds: number;
   readonly substepCount: number;
+  readonly atSubstepLimit: boolean; // the tick already runs at the most substeps it may be split into
   readonly gravityMetersPerSecondSquared: Vector2;
   readonly linearDragKilogramsPerSecond: number;
   readonly movingBodiesCollide: boolean; // D56
@@ -32,7 +33,7 @@ export interface WarmStartImpulse {
 export interface TickContext {
   readonly tick: number;
   readonly settings: StepSettings;
-  readonly internalTimeStepSeconds: number;
+  internalTimeStepSeconds: number; // the length of the step being run, shorter than the substep while a fast box is followed
   readonly staticSurfaces: readonly MutableStaticBody[];
   readonly nextInsideTargetPairs: Set<string>;
   readonly tickEvents: SnapshotEvent[];
@@ -51,6 +52,7 @@ export interface TickContext {
   sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
   dragLossJoules: number;
   springDampingLossJoules: number;
+  springStiffnessScale: number; // below 1 when a spring is stiffer than this substep can follow
   ropeLossJoules: number;
   readonly joints: readonly JointState[];
   readonly bodies: readonly MutableBodyState[];
