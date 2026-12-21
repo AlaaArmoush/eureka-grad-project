@@ -4,6 +4,7 @@ import type { CameraView } from "./coordinates.js";
 // Supplies a framework-independent editor store.
 import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
+import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 
 // Share the camera scale between wheel input, zoom controls and initial editor state.
 export const CAMERA_ZOOM = {
@@ -80,6 +81,10 @@ export interface LabEditorState {
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
+
+  // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
+  readonly measure: MeasureState;
+  setMeasure(measure: MeasureState): void;
 }
 
 export type LabTool =
@@ -87,6 +92,7 @@ export type LabTool =
   | { readonly kind: "move" }
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
+  | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
 // Share editor state outside React; keep it across canvas remounts.
@@ -168,5 +174,10 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
     set({ activeTool, selectionNotice: null });
+  },
+
+  measure: NO_MEASURE,
+  setMeasure: (measure) => {
+    set({ measure });
   },
 }));

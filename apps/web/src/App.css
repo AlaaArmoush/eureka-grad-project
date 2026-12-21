@@ -302,7 +302,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .canvas-heading { position: absolute; z-index: 2; top: 12px; left: 14px; right: 12px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; pointer-events: none; }
 .canvas-tools { max-width: 100%; pointer-events: auto; }
 .canvas-tool-group { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
-.canvas-toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; max-width: 320px; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); box-shadow: var(--shadow-pop); color-scheme: inherit; }
+.canvas-toolbar { display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 2px; max-width: 440px; padding: 4px; border: 1px solid var(--line-2); border-radius: var(--r-md); background: var(--bg-2); box-shadow: var(--shadow-pop); color-scheme: inherit; }
 .canvas-toolbar .tool-btn { width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-2); }
 .canvas-toolbar .tool-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .toolbar-divider { height: 16px; margin: 0 4px; border-left: 1px solid var(--line); }
@@ -489,7 +489,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
 /* Swing: displacement against time, in the Readouts' position colour. */
-.swing-graph { --swing: #7751b5; --kinetic: #2466da; --potential: #c26a12; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
+.swing-graph, .measurement-drawer { --kinetic: #2466da; --potential: #c26a12; }
+.measurement-drawer { --spring: #b3387f; }
+.swing-graph { --swing: #7751b5; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
 .swing-graph > .readouts-head { grid-column: 1 / -1; }
 /* The name, the stopwatch and the clock share one row, which leaves the plot the height. */
 .swing-head { justify-content: flex-start; gap: 4px 24px; }
@@ -544,6 +546,30 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .energy-bars { padding: 8px 16px; border-top: 1px solid var(--line); }
   .energy-bars dl { grid-template-columns: repeat(3, 1fr); }
 }
+
+/* Energy: one graph over the run, with the energy now as vertical bars beside it. */
+.energy-tab { --thermal: var(--red); --work: var(--accent); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(280px, 36%); height: 100%; }
+.energy-tab > .readouts-head { grid-column: 1 / -1; }
+.energy-plot { min-width: 0; min-height: 0; overflow: hidden; }
+.energy-plot svg { display: block; }
+.energy-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
+.energy-line.is-total { stroke-width: 3; }
+.energy-columns { display: flex; align-items: stretch; gap: 4px; min-width: 0; padding: 10px 16px 8px 8px; border-left: 1px solid var(--line); }
+.energy-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1 1 0; justify-items: center; gap: 6px; min-width: 0; border-radius: var(--r-sm); }
+.energy-column b { color: var(--text); font-size: 12px; font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.energy-well { position: relative; width: 100%; max-width: 28px; background: var(--bg-3); border-radius: 3px; }
+.energy-well::before { content: ""; position: absolute; left: -3px; right: -3px; bottom: var(--zero); height: 1px; background: var(--line-3); }
+.energy-well i { position: absolute; left: 0; right: 0; background: var(--channel); }
+.energy-name { color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
+.energy-name sub { font-size: .75em; line-height: 0; }
+.energy-tab .is-kinetic { --channel: var(--kinetic); }
+.energy-tab .is-gravitational { --channel: var(--potential); }
+.energy-tab .is-spring { --channel: var(--spring); }
+.energy-tab .is-thermal { --channel: var(--thermal); }
+.energy-tab .is-work { --channel: var(--work); }
+.energy-tab .is-total { --channel: var(--text); }
+.energy-line { stroke: var(--channel); }
+.energy-column.is-total { padding-left: 4px; border-left: 1px solid var(--line); }
 
 /* Events: one dense row per event; the numbers line up in columns across the drawer. */
 .event-log { --hit: #c26a12; height: 100%; overflow-y: auto; }
@@ -995,7 +1021,9 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .feedback.is-incorrect .feedback-verdict { color: #ecb1a4; }
 [data-theme="dark"] .prediction-choices:has(.is-answer) .prediction-choice.is-chosen:not(.is-answer) { border-color: #7a4b40; background: #33231f; color: #ecb1a4; }
 [data-theme="dark"] .drawer-tabs .is-alert .count-badge { background: #33231f; }
-[data-theme="dark"] .swing-graph { --swing: #9a79d6; --kinetic: #5b8def; --potential: #c97a2b; }
+[data-theme="dark"] :is(.swing-graph, .measurement-drawer) { --kinetic: #5b8def; --potential: #c97a2b; }
+[data-theme="dark"] .measurement-drawer { --spring: #d272a9; }
+[data-theme="dark"] .swing-graph { --swing: #9a79d6; }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: #18201d; fill: #18201d; }
 [data-theme="dark"] .preview-grid { stroke: #26322d; }
 [data-theme="dark"] .preview-ground { fill: #3a3627; stroke: #7d7759; }

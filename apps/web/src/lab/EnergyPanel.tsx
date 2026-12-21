@@ -1,0 +1,157 @@
+import type { CSSProperties, ReactNode } from "react";
+import type { Snapshot } from "@eureka/contracts";
+import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
+import { objectName } from "./lab-messages.js";
+import { niceCeiling } from "./graph-axis.js";
+import { useElementSize } from "./useElementSize.js";
+
+// Room for the axis names and numbers, in pixels.
+const MARGIN = { left: 64, right: 20, top: 14, bottom: 44 };
+const SHORTEST_SPAN_SECONDS = 10;
+// The empty graph's value axis.
+const EMPTY_AXIS = { min: 0, max: 4, step: 1 };
+
+type ChannelId = "kinetic" | "gravitational" | "spring" | "thermal" | "work" | "total";
+
+interface Channel {
+  readonly id: ChannelId;
+  readonly name: string;
+  readonly label: ReactNode;
+  readonly read: (channels: EnergyChannels) => number | undefined;
+}
+
+const CHANNELS: readonly Channel[] = [
+  { id: "kinetic", name: "Kinetic", label: "K", read: ({ kinetic }) => kinetic },
+  { id: "gravitational", name: "Gravitational", label: <>U<sub>g</sub></>, read: ({ gravitational }) => gravitational },
+  { id: "spring", name: "Spring", label: <>U<sub>s</sub></>, read: ({ spring }) => spring },
+  { id: "thermal", name: "Thermal", label: "Thermal", read: ({ thermal }) => thermal },
+  { id: "work", name: "Work in", label: "Work in", read: ({ work }) => work },
+  { id: "total", name: "Total", label: "Total", read: totalJoules },
+];
+
+const GRAVITY_TIP = "Height from y = 0, or from the lowest point if the body went lower";
+
+function breakdown(readings: readonly EnergyReading[], none: string): string {
+  const parts = readings.filter(({ joules }) => joules !== 0).map(({ label, joules }) => `${label} ${formatJoules(joules)} J`);
+  return parts.length === 0 ? none : parts.join(", ");
+}
+
+function tipOf(id: ChannelId, snapshot: Snapshot, body: boolean): string {
+  switch (id) {
+    case "kinetic": return "Kinetic energy, ½mv² + ½Iω²";
+    case "gravitational": return GRAVITY_TIP;
+    case "spring": return body ? "Energy of the springs attached to it" : "Energy stored in the springs";
+    case "thermal": return breakdown(lossReadings(snapshot), "Nothing lost yet");
+    case "work": return breakdown(workReadings(snapshot), "Nothing put in");
+    case "total": return body ? "K + Ug + Us" : "K + Ug + Us + Thermal";
+  }
+}
+
+// Whole units that cover every value, from zero or from the lowest negative, with about four steps.
+function axisOf(values: readonly number[]): { min: number; max: number; step: number } {
+  const high = Math.max(0, ...values);
+  const low = Math.min(0, ...values);
+
+  if (high - low < 1e-9) {
+    return EMPTY_AXIS;
+  }
+
+  const step = niceCeiling((high - low) / 4);
+  return { min: -Math.ceil(-low / step - 1e-9) * step, max: Math.ceil(high / step - 1e-9) * step, step };
+}
+
+// A faint exchange between two kinds of energy for the empty graph, as fractions of the plot's width and height.
+const GHOST_CURVES = [1, -1].map((sign) => Array.from({ length: 49 }, (_, index) => ({ across: index / 48, up: 0.5 + sign * 0.3 * Math.cos(2 * Math.PI * 1.5 * index / 48) })));
+
+// Energy against time for the run, beside the energy now as vertical bars, for the selected body or, with none, the whole scene. The
+// same layout shows before the run, with empty axes and bars.
+export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, bodyId, swatch }: {
+  snapshot: Snapshot;
+  now: EnergySample;
+  history: readonly EnergySample[];
+  // Each body's lowest Ug in the run, which its Ug is counted from.
+  lowest: ReadonlyMap<string, number>;
+  // The selected body; undefined means the whole scene.
+  bodyId: string | undefined;
+  readonly swatch: string | undefined;
+}) {
+  const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
+  const waiting = snapshot.tick === 0;
+  const now = fromLowest(reading, lowest);
+  const history = samples.map((sample) => fromLowest(sample, lowest));
+  const own = (sample: EnergySample): EnergyChannels | undefined => bodyId === undefined ? sample.scene : sample.bodies.get(bodyId);
+  const past = waiting ? [] : history.flatMap((sample) => { const channels = own(sample); return channels === undefined ? [] : [{ timeSeconds: sample.timeSeconds, channels }]; });
+  const current = waiting ? undefined : own(now);
+  const worked = past.some(({ channels }) => (channels.work ?? 0) !== 0) || (current?.work ?? 0) !== 0;
+  const shown = CHANNELS.filter(({ id }) => bodyId === undefined ? id !== "work" || worked : id !== "thermal" && id !== "work");
+
+  const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => shown.map(({ read }) => read(channels) ?? 0)));
+  const range = axis.max - axis.min;
+  const lastSeconds = past.at(-1)?.timeSeconds ?? 0;
+  const span = Math.max(SHORTEST_SPAN_SECONDS, niceCeiling(Math.max(lastSeconds, 1e-9)));
+  const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
+  const plotHeight = Math.max(0, size.height - MARGIN.top - MARGIN.bottom);
+  const toX = (seconds: number): number => MARGIN.left + seconds / span * plotWidth;
+  const toY = (joules: number): number => MARGIN.top + (axis.max - joules) / range * plotHeight;
+  const valueTicks = Array.from({ length: Math.round(range / axis.step) + 1 }, (_, index) => axis.min + index * axis.step);
+  const valueDecimals = Math.max(0, -Math.floor(Math.log10(axis.step) + 1e-9));
+  const timeStep = niceCeiling(span / 10);
+  const timeTicks = Array.from({ length: Math.floor(span / timeStep) + 1 }, (_, index) => index * timeStep);
+  // Total is drawn last, over the others.
+  const lines = [...shown.filter(({ id }) => id !== "total"), ...shown.filter(({ id }) => id === "total")];
+
+  return (
+    <div className="energy-tab">
+      <header className="readouts-head">
+        <div>
+          {swatch !== undefined && <span className="readouts-swatch" style={{ background: swatch }} aria-hidden="true" />}
+          <strong>{bodyId === undefined ? "Scene" : objectName(bodyId)}</strong>
+        </div>
+        <div className="readouts-clock">
+          <span>Time <b>{waiting ? "—" : now.timeSeconds.toFixed(2)}</b> s</span>
+        </div>
+      </header>
+      <div ref={frameRef} className="energy-plot">
+        <svg width={size.width} height={size.height} role="img" aria-label={waiting ? "Energy against time. Waiting for the run." : "Energy against time"}>
+          {valueTicks.map((joules) => (
+            <g key={joules}>
+              <line className={Math.abs(joules) < axis.step / 2 ? "swing-equilibrium" : "swing-grid"} x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={toY(joules)} y2={toY(joules)} />
+              {(!waiting || joules === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(joules)} textAnchor="end" dominantBaseline="central">{formatJoules(joules, valueDecimals).replace(/^−?0(\.0+)?$/, "0")}</text>}
+            </g>
+          ))}
+          {timeTicks.map((seconds) => (
+            <text key={seconds} className="swing-tick" x={toX(seconds)} y={size.height - 28} textAnchor="middle">{seconds}</text>
+          ))}
+          <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t (s)</text>
+          <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">Energy (J)</text>
+          {waiting && (
+            <>
+              {GHOST_CURVES.map((curve, index) => (
+                <path key={index} className="swing-ghost" d={curve.map(({ across, up }, point) => `${point === 0 ? "M" : "L"}${(MARGIN.left + across * plotWidth).toFixed(1)},${(MARGIN.top + (1 - up) * plotHeight).toFixed(1)}`).join("")} />
+              ))}
+              <text className="swing-hint" x={MARGIN.left + plotWidth / 2} y={MARGIN.top + plotHeight / 2} textAnchor="middle">Waiting for the run</text>
+            </>
+          )}
+          {lines.map(({ id, read }) => (
+            <path key={id} className={`energy-line is-${id}`} d={past.map(({ timeSeconds, channels }, index) => `${index === 0 ? "M" : "L"}${toX(timeSeconds).toFixed(1)},${toY(read(channels) ?? 0).toFixed(1)}`).join("")} />
+          ))}
+        </svg>
+      </div>
+      <div className="energy-columns" style={{ "--zero": `${(-axis.min / range) * 100}%` } as CSSProperties}>
+        {shown.map(({ id, name, label, read }) => {
+          const joules = current === undefined ? undefined : read(current);
+          const from = Math.min(0, joules ?? 0);
+          return (
+            <div key={id} className={`energy-column is-${id}`} tabIndex={0} aria-label={`${name} ${formatJoules(joules)} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined)}>
+              <b>{formatJoules(joules)}</b>
+              <span className="energy-well" aria-hidden="true">
+                <i style={{ bottom: `${(from - axis.min) / range * 100}%`, height: `${Math.abs(joules ?? 0) / range * 100}%` }} />
+              </span>
+              <span className="energy-name">{label}</span>
+            </div>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
