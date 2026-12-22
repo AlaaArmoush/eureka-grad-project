@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from "react";
-import { Play, RefreshCw } from "lucide-react";
+import { Play, RefreshCw } from "../icons.js";
 import type { ChallengeDefinition } from "@eureka/contracts";
 import { fetchChallengeCatalogue, type ChallengeCatalogue } from "../lab/challenge-client.js";
 import { TOPIC_LABEL } from "../lab/challenge-player.js";

@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Lock, Play, RotateCcw, X } from "lucide-react";
+import { Lock, Play, RotateCcw, X } from "../icons.js";
 import type { ChallengeDefinition, ChallengeSample, ChallengeStatus, CriterionResult } from "@eureka/contracts";
 import { TOPIC_LABEL, valueKey } from "./challenge-player.js";
 import { steppedText } from "./number-steps.js";

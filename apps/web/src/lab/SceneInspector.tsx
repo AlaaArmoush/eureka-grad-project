@@ -1,5 +1,5 @@
 import { useState, type ComponentProps } from "react";
-import { X } from "lucide-react";
+import { X } from "../icons.js";
 import { useStore } from "zustand";
 import { Tooltip } from "./Tooltip.js";
 import { NumberField } from "./NumberField.js";

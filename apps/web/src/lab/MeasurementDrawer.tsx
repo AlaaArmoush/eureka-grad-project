@@ -1,5 +1,5 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore } from "zustand";
 import type { Body, Joint, Snapshot, SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
@@ -23,19 +23,19 @@ type InstrumentId = "readouts" | "events" | "collisions" | "swing" | "energy" | 
 
 // Each tool's drawing, in the object icons' line and tint: a dial, a stopwatch, a ball in front of an impact burst, a pendulum, stacked energy bars, a note.
 function InstrumentIcon({ id }: { readonly id: InstrumentId }) {
-  const tint = { fill: "currentColor", fillOpacity: .2 } as const;
+  const line = { fill: "none", stroke: "currentColor", strokeWidth: 2.5, strokeLinecap: "round", strokeLinejoin: "round" } as const;
   let drawing: ReactNode;
 
   switch (id) {
-    case "readouts": drawing = <><path d="M3.5 17A8.5 8.5 0 1 1 20.5 17" /><path d="M12 17L16 10.5" /><circle cx="12" cy="17" r="1.6" fill="currentColor" stroke="none" /></>; break;
-    case "events": drawing = <><circle cx="12" cy="13.5" r="7.5" {...tint} /><path d="M10 2.5H14M12 2.5V6M12 13.5V9.5M18.2 6.6L19.6 5.2" /></>; break;
-    case "collisions": drawing = <><path d="M14.0 1.5L15.5 5.8L19.5 3.5L17.9 7.8L22.4 8.5L18.4 10.8L21.4 14.2L16.9 13.4L16.9 18.0L14.0 14.5L11.1 18.0L11.1 13.4L6.6 14.2L9.6 10.8L5.6 8.5L10.1 7.8L8.5 3.5L12.5 5.8Z" {...tint} /><circle cx="7.5" cy="16" r="5" style={{ fill: "var(--bg-2)" }} /><circle cx="7.5" cy="16" r="5" {...tint} /></>; break;
-    case "swing": drawing = <><path d="M8 3H16M12 3L16.2 14.5" /><circle cx="17.1" cy="17.1" r="2.8" {...tint} /><path d="M6.9 17.1A15 15 0 0 0 14.1 17.85" strokeDasharray="1.5 2.2" opacity=".6" /></>; break;
-    case "energy": drawing = <><rect x="3" y="4" width="11" height="4" rx="1.5" {...tint} /><rect x="3" y="10" width="17" height="4" rx="1.5" {...tint} /><rect x="3" y="16" width="7" height="4" rx="1.5" {...tint} /></>; break;
-    case "notes": drawing = <><path d="M6 3H14L18 7V21H6Z" {...tint} /><path d="M14 3V7H18M9 12H15M9 16H13" /></>; break;
+    case "readouts": drawing = <><path d="M4 17A8.2 8.2 0 1 1 20 17" {...line} opacity=".5" /><path d="M12 16.5L16 9.5" {...line} /><circle className="icon-ball" cx="12" cy="17" r="2.6" /></>; break;
+    case "events": drawing = <><circle cx="12" cy="13.5" r="7.8" opacity=".5" /><path d="M10 2.8H14M12 13V9.5" {...line} /><circle className="icon-ball" cx="12" cy="13.5" r="2.2" /></>; break;
+    case "collisions": drawing = <><circle className="icon-ball" cx="7" cy="14" r="5" /><circle cx="18" cy="14" r="4" opacity=".5" /><path d="M12.6 7.5V3.5M8.5 6.5L7 4M16.7 6.5L18.2 4" {...line} strokeWidth="2.2" /></>; break;
+    case "swing": drawing = <><path d="M6 3.5H18" {...line} /><path d="M12 4L16 14" {...line} strokeWidth="1.8" /><circle className="icon-ball" cx="17.2" cy="17" r="3.8" /><circle cx="6.5" cy="17" r="3" opacity=".4" /></>; break;
+    case "energy": drawing = <><rect x="3" y="3.5" width="11" height="4.8" rx="2.2" opacity=".5" /><rect x="3" y="9.7" width="18" height="4.8" rx="2.2" /><rect x="3" y="15.9" width="7.5" height="4.8" rx="2.2" opacity=".5" /></>; break;
+    case "notes": drawing = <path fillRule="evenodd" d="M7.4 3H13.5L19 8.5V18.6A2.4 2.4 0 0 1 16.6 21H7.4A2.4 2.4 0 0 1 5 18.6V5.4A2.4 2.4 0 0 1 7.4 3ZM8.5 11V13H15.5V11ZM8.5 15.3V17.3H13V15.3Z" />; break;
   }
 
-  return <svg viewBox="0 0 24 24" width={18} height={18} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false">{drawing}</svg>;
+  return <svg viewBox="0 0 24 24" width={18} height={18} fill="currentColor" aria-hidden="true" focusable="false">{drawing}</svg>;
 }
 
 interface Instrument {

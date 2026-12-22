@@ -1,4 +1,4 @@
-import { Download, SkipBack } from "lucide-react";
+import { Download, SkipBack } from "../icons.js";
 import { createContext, useContext, useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";

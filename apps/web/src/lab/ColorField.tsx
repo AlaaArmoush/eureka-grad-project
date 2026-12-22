@@ -1,4 +1,4 @@
-import { ChevronDown } from "lucide-react";
+import { ChevronDown } from "../icons.js";
 import { useState, type PointerEvent } from "react";
 
 const SWATCHES = [

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, Search } from "lucide-react";
+import { ChevronDown, Search } from "../icons.js";
 import { useStore } from "zustand";
 import {
   DEFAULT_MOVING_BOX_PROPERTIES,

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
-import { ChevronRight } from "lucide-react";
+import { ChevronRight } from "../icons.js";
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { impactForHit, impactSpeeds, momentOfInertia, type RecordedCollision } from "./collision-readings.js";

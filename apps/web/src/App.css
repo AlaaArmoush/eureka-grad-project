@@ -1,4 +1,13 @@
 @font-face {
+  font-family: Outfit;
+  src: url("/fonts/outfit-latin.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+  /* Plex draws the middle dot: Outfit's is too tight in kg·m². */
+  unicode-range: U+0000-00B6, U+00B8-00FF, U+2000-206F;
+}
+@font-face {
   font-family: Kalam;
   src: url("/fonts/kalam-latin.woff2") format("woff2");
   font-style: normal;
@@ -28,7 +37,7 @@
 }
 
 /* Design system. Type: 11 (section labels), 12 (meta), 13 (UI), 14 (titles), 16, 20, 26, 32 (pages).
-   Controls: 28, 32 or 40 px tall. Corners: 6 (controls), 8 (popovers, figures), 12 (windows). Plex digits are tabular, so numbers use the UI font. */
+   Controls: 28, 32 or 40 px tall. Corners: 6 (controls), 8 (popovers, figures), 12 (windows). Outfit is the UI font, with tabular digits; Plex draws what it lacks (Greek, arrows). */
 :root {
   color-scheme: light;
   --bg-0: #f4f5f2;
@@ -61,10 +70,12 @@
   --h-sm: 28px;
   --h-md: 32px;
   --h-lg: 40px;
-  --font-sans: "Eureka Plex Sans", sans-serif;
+  --font-sans: Outfit, "Eureka Plex Sans", sans-serif;
   --ease-out: cubic-bezier(.2, .7, .2, 1);
   font-family: var(--font-sans);
   font-size: 13px;
+  font-variant-numeric: tabular-nums;
+  word-spacing: .05em;
   line-height: 1.45;
   color: var(--text);
   background: var(--bg-1);
@@ -99,9 +110,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .eureka-app { display: grid; grid-template-columns: 60px minmax(0, 1fr); min-height: 100dvh; transition: grid-template-columns 220ms var(--ease-out); }
 .eureka-app.navigation-open { grid-template-columns: 200px minmax(0, 1fr); }
 .site-rail { position: sticky; top: 0; height: 100dvh; display: flex; flex-direction: column; min-width: 0; overflow-x: hidden; background: #213431; border-right: 1px solid #172926; color: #e0e7df; }
-.brand { display: flex; align-items: center; gap: 10px; height: 56px; padding: 0 18px; border-bottom: 1px solid #ffffff12; color: #f2efe7; text-decoration: none; }
-.brand svg { color: #8fdcbc; }
-.brand > span { font-size: 16px; font-weight: 600; letter-spacing: -.01em; }
+.brand { display: flex; align-items: center; height: 56px; padding: 0 18px; border-bottom: 1px solid #ffffff12; }
+.brand-word { height: 28px; }
+.brand-icon { height: 36px; }
+.navigation-open .brand-icon { display: none; }
 .site-rail nav { display: grid; gap: 18px; width: 100%; padding: 18px 10px; overflow-y: auto; }
 .rail-close, .navigation-backdrop { display: none; }
 .navigation-group { display: grid; gap: 2px; }
@@ -111,15 +123,16 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .rail-link:hover:enabled { color: #f4f6ef; background: #2c4540; }
 .rail-link.is-current { color: #fff; background: #335049; box-shadow: inset 0 0 0 1px #46695f; }
 .rail-link.is-current svg { color: #8fdcbc; }
+.rail-link.is-current .icon-ball { fill: #f7c548; }
 .rail-bottom { margin-top: auto; padding: 8px 10px 0; }
 .rail-footer { display: flex; align-items: center; gap: 10px; margin: 12px -10px 0; padding: 14px 16px; border-top: 1px solid #ffffff12; color: #dbe3d9; font-size: 12px; font-weight: 500; }
 .rail-footer small { display: block; margin-top: 1px; color: #9fb3a9; font-size: 12px; font-weight: 400; }
 .guest-avatar { display: grid; place-items: center; width: 28px; height: 28px; border-radius: 50%; background: #335049; color: #c8d7ca; }
-.eureka-app:not(.navigation-open) .brand > span, .eureka-app:not(.navigation-open) .rail-label, .eureka-app:not(.navigation-open) .rail-link > span, .eureka-app:not(.navigation-open) .rail-footer > span:last-child { display: none; }
+.eureka-app:not(.navigation-open) .brand-word, .eureka-app:not(.navigation-open) .rail-label, .eureka-app:not(.navigation-open) .rail-link > span, .eureka-app:not(.navigation-open) .rail-footer > span:last-child { display: none; }
 .eureka-app:not(.navigation-open) .rail-link { justify-content: center; padding: 0; }
 .eureka-app:not(.navigation-open) .brand { justify-content: center; padding: 0; }
 .eureka-app:not(.navigation-open) .rail-footer { justify-content: center; padding: 14px 0; }
-.navigation-open .brand > span, .navigation-open .rail-label, .navigation-open .rail-link > span, .navigation-open .rail-footer > span:last-child { animation: fade-in 220ms var(--ease-out); }
+.navigation-open .brand-word, .navigation-open .rail-label, .navigation-open .rail-link > span, .navigation-open .rail-footer > span:last-child { animation: fade-in 220ms var(--ease-out); }
 .status-dot { display: inline-block; flex-shrink: 0; width: 6px; height: 6px; margin-right: 7px; border-radius: 50%; background: #6c8b7a; vertical-align: middle; }
 .workspace { grid-column: 2; min-width: 0; }
 /* The top bar lines up with the rail's brand row. */

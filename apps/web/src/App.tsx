@@ -9,7 +9,7 @@ import { ObjectLibrary } from "./lab/ObjectLibrary";
 import { HoverTips } from "./lab/HoverTips.js";
 import { Select } from "./lab/Select.js";
 import {
-  Atom,
+  PendulumStand,
   Moon,
   Sun,
   ArrowLeft,
@@ -35,7 +35,7 @@ import {
   PanelLeft,
   Expand,
   Shrink,
-} from "lucide-react";
+} from "./icons.js";
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./lab/store";
 import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
@@ -71,7 +71,7 @@ const WORKSPACE_NAVIGATION = [
   {
     label: "Workspace", items: [
       { id: "dashboard", label: "Dashboard", Icon: LayoutDashboard },
-      { id: "laboratory", label: "Physics lab", Icon: Atom },
+      { id: "laboratory", label: "Physics lab", Icon: PendulumStand },
       { id: "experiments", label: "My experiments", Icon: FolderOpen },
     ]
   },
@@ -932,15 +932,9 @@ export function App() {
           event.preventDefault();
           navigateTo("laboratory");
         }}>
-          {/* Eureka mark: the king's crown sinking into the bath water. */}
-          <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
-            <path d="M5.2 15L4 7.5l4.5 3.5L12 5.5l3.5 5.5L20 7.5 18.8 15" />
-            <circle cx="4" cy="5.3" r=".9" /><circle cx="12" cy="3.3" r=".9" /><circle cx="20" cy="5.3" r=".9" />
-            <path d="M12 10.6l1.3 1.6-1.3 1.6-1.3-1.6Z" strokeWidth="1.4" />
-            <path d="M2 17c1.7-1.2 3.3-1.2 5 0s3.3 1.2 5 0 3.3-1.2 5 0 3.3 1.2 5 0" />
-            <path d="M2 21c1.7-1.2 3.3-1.2 5 0s3.3 1.2 5 0 3.3-1.2 5 0 3.3 1.2 5 0" />
-          </svg>
-          <span>Eureka</span>
+          {/* The "!" is a falling ball at equal time steps. */}
+          <img className="brand-word" src="/logo.svg" alt="" />
+          <img className="brand-icon" src="/icon.svg" alt="" />
         </a>
         <button className="rail-close" type="button" aria-label="Close main navigation" onClick={() => setNavigationOpen(false)}><X size={17} /></button>
         <nav aria-label="Main navigation">

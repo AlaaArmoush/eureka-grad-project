@@ -1,6 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
-import { Layers, Search } from "lucide-react";
+import { Layers, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.

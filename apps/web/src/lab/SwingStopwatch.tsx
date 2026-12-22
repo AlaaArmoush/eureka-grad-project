@@ -1,4 +1,4 @@
-import { Timer } from "lucide-react";
+import { Timer } from "../icons.js";
 import { TIMED_SWINGS, type SwingRecord } from "./oscillation-readings.js";
 
 // Times a swing as in a hands-on experiment, in simulation time: it starts at the body's first pass through equilibrium

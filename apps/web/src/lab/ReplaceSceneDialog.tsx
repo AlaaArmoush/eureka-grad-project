@@ -1,5 +1,5 @@
 import { useEffect, useRef } from "react";
-import { FlaskConical } from "lucide-react";
+import { FlaskConical } from "../icons.js";
 
 // A site-styled confirmation, shown only when opening a setup would discard work in the lab.
 export function ReplaceSceneDialog({ title, onConfirm, onCancel }: {
