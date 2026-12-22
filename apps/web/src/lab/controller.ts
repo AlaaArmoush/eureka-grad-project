@@ -61,32 +61,33 @@ import {
   setBodyColorInScene
 } from "./authoring.js";
 import { PULL_NEEDS_RUN } from "./lab-messages.js";
-
-export const PLAYBACK_SPEEDS = [0.25, 0.5, 1, 2, 4] as const;
-export type PlaybackSpeed = (typeof PLAYBACK_SPEEDS)[number];
+import { sceneTime, withFittingTick } from "./timescale.js";
 
 // Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
 export const RUN_EVENT_LIMIT = 100;
 
-const CONTINUING_CONTACT_GAP_SECONDS = 0.1;
+const CONTINUING_CONTACT_GAP_TICKS = 6;
 
 // The pull is a spring scaled by mass (k = m·ω², c = 2·m·ω), so every ball settles in about half a second.
-const PULL_ANGULAR_FREQUENCY_RADIANS_PER_SECOND = 10;
+const PULL_ANGULAR_FREQUENCY_RADIANS_PER_TICK = 1 / 6;
 // Largest pull per kilogram, about ten times g.
 const PULL_MAXIMUM_ACCELERATION_METERS_PER_SECOND_SQUARED = 100;
 const POINTER_PULL_INTERACTION_ID = "pointer-pull";
 // How many setup edits Undo can go back.
 const HISTORY_LIMIT = 100;
 
-// A restart state is kept at tick 0 and every 10 ticks for the last minute of the run, so a seek replays at most 10 ticks. Longer
+// A restart state is kept at tick 0 and every 10 ticks for the last 3600 ticks of the run, so a seek replays at most 10 ticks. Longer
 // spacing (a multiple of 10) keeps the restart states of a big scene within this many characters of their JSON.
 const CHECKPOINT_TICKS = 10;
-const CHECKPOINT_WINDOW_SECONDS = 60;
+const CHECKPOINT_WINDOW_TICKS = 3600;
 const CHECKPOINT_BUDGET_CHARACTERS = 16_000_000;
 // Going forward, a restart state this many ticks ahead is worth restoring; closer than that, advancing is cheaper.
 const FORWARD_JUMP_TICKS = 8;
 // A long rewind replays in slices this long, so the page stays responsive.
 const SEEK_SLICE_MILLISECONDS = 12;
+
+// A tick on screen for longer than this is drawn in between, so the picture stays smooth.
+const LONGEST_UNDRAWN_TICK_SECONDS = 1 / 60;
 
 // How long the slow message stays after the lab last fell behind.
 const SLOW_NOTICE_MILLISECONDS = 1000;
@@ -105,6 +106,8 @@ interface Checkpoint {
 export interface TimelineState {
   readonly tick: number;
   readonly lastTick: number;
+  // Where the picture stands, in ticks; between two while slow playback draws its way to the next.
+  readonly position: number;
   readonly seek: { readonly fromTick: number; readonly toTick: number } | null;
 }
 
@@ -120,7 +123,6 @@ interface PullSettings {
 // Expose playback information without exposing the mutable clock accumulator.
 export interface PlaybackState {
   readonly playing: boolean;
-  readonly speed: PlaybackSpeed;
   readonly unableToMaintainRealTimeSpeed: boolean;
   readonly droppedWallTimeSeconds: number;
 }
@@ -157,7 +159,6 @@ export interface LabController {
   endPull(): EngineStatus;
   play(): EngineStatus;
   pause(): void;
-  setSpeed(speed: PlaybackSpeed): EngineStatus;
   advanceFrame(): EngineStatus;
   getPlaybackState(): PlaybackState;
 
@@ -223,6 +224,8 @@ export interface LabControllerOptions {
   readonly engine: Engine;
   readonly initialScene: SceneDefinition;
   readonly consumeSnapshot: SnapshotConsumer;
+  // The picture between two ticks, or back at the real one; not a new tick.
+  readonly consumeBetween?: SnapshotConsumer | undefined;
   readonly consumeReadout?: SnapshotConsumer | undefined;
   readonly consumeTick?: SnapshotConsumer | undefined;
   readonly consumeScene?: ((view: LabSceneView, snapshot: Snapshot) => void) | undefined;
@@ -232,9 +235,14 @@ export interface LabControllerOptions {
   readonly consumeSwings?: ((swings: ReadonlyMap<string, SwingRecord>) => void) | undefined;
   // The timeline's position, sent with every readout and while a long seek replays.
   readonly consumeTimeline?: ((timeline: TimelineState) => void) | undefined;
+  // The timeline position alone, sent every frame of a run.
+  readonly consumePlayhead?: ((position: number) => void) | undefined;
   // The next snapshot lands after a seek ("seek") or the recorded future ahead has just been given up ("fork"), so trails must not treat it as a new run.
   readonly consumeRunBranch?: ((branch: "seek" | "fork") => void) | undefined;
   readonly releaseView: () => void;
+  // The simulated time that passes in one second of watching, read every frame; 1 when missing.
+  readonly timescaleSeconds?: (() => number) | undefined;
+  readonly viewWidthMeters?: (() => number) | undefined;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
   readonly onPlaybackChange?: ((state: PlaybackState) => void) | undefined;
@@ -242,6 +250,26 @@ export interface LabControllerOptions {
 
 function same(left: unknown, right: unknown): boolean {
   return JSON.stringify(left) === JSON.stringify(right);
+}
+
+// The picture a share of the way from one tick to the next.
+function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot {
+  const mix = (a: number, b: number): number => a + share * (b - a);
+  const mixPoint = (a: Vector2, b: Vector2): Vector2 => ({ x: mix(a.x, b.x), y: mix(a.y, b.y) });
+  const earlier = new Map(from.bodies.map((body) => [body.id, body]));
+  return {
+    ...to,
+    tick: from.tick,
+    simulationTimeSeconds: mix(from.simulationTimeSeconds, to.simulationTimeSeconds),
+    bodies: to.bodies.map((body) => {
+      const before = earlier.get(body.id) ?? body;
+      return {
+        id: body.id,
+        pose: { positionMeters: mixPoint(before.pose.positionMeters, body.pose.positionMeters), angleRadians: mix(before.pose.angleRadians, body.pose.angleRadians) },
+        velocity: { linearMetersPerSecond: mixPoint(before.velocity.linearMetersPerSecond, body.velocity.linearMetersPerSecond), angularRadiansPerSecond: mix(before.velocity.angularRadiansPerSecond, body.velocity.angularRadiansPerSecond) },
+      };
+    }),
+  };
 }
 
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
@@ -327,7 +355,9 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
-    engine, initialScene, consumeSnapshot, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumeRunBranch, releaseView,
+    engine, initialScene, consumeSnapshot, consumeBetween, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumePlayhead, consumeRunBranch, releaseView,
+    timescaleSeconds = () => 1,
+    viewWidthMeters = () => 1,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -383,9 +413,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
   showScene(initialSnapshot.value);
   consumeSnapshot(initialSnapshot.value);
 
-  const fixedTimeStepSeconds = initialScene.numericalProfile.fixedTimeStepSeconds;
+  const tickSeconds = (): number => start.numericalProfile.fixedTimeStepSeconds;
   const maximumFrameElapsedSeconds = 0.25;
-  const maximumOuterTicksPerFrame = 16;
   // Ticks beyond the first stop once a frame has spent half the time since the last frame, between these limits, so a heavy
   // scene runs slower instead of freezing the page, and a slow frame still gets enough ticks to keep up.
   const minimumTickBudgetMilliseconds = 12;
@@ -393,8 +422,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   let disposed = false;
   let playing = false;
-  let speed: PlaybackSpeed = 1;
-  let accumulatedSimulationSeconds = 0;
+  // Ticks of watched time not run yet. In slow playback the engine is one tick ahead of the picture, and this is the picture's share of the way there.
+  let ticksOwed = 0;
+  // The tick slow playback is drawing away from.
+  let drawnFrom: Snapshot | null = null;
   let lastFrameTimeMilliseconds = 0;
   // The lab counts as slow until this browser time.
   let slowUntilMilliseconds = 0;
@@ -424,7 +455,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
         lastContactTimes.set(pair, event.timeSeconds);
 
         // Reports this close together are the same contact continuing, not a new hit.
-        if (previousTime !== undefined && event.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_SECONDS) {
+        if (previousTime !== undefined && event.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_TICKS * tickSeconds()) {
           continue;
         }
       }
@@ -458,7 +489,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       const previousTime = lastImpactTimes.get(pairKey);
       lastImpactTimes.set(pairKey, contact.timeSeconds);
 
-      if (runCollisions.length >= RUN_EVENT_LIMIT || (previousTime !== undefined && contact.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_SECONDS)) {
+      if (runCollisions.length >= RUN_EVENT_LIMIT || (previousTime !== undefined && contact.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_TICKS * tickSeconds())) {
         continue;
       }
 
@@ -474,7 +505,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   // The run on the timeline: restart states with what was recorded up to them, and every command the run accepted, in order.
   const checkpoints = new Map<number, Checkpoint>();
-  const checkpointWindowTicks = Math.round(CHECKPOINT_WINDOW_SECONDS / fixedTimeStepSeconds);
   let recordedCommands: ReplayCommand[] = [];
   // How many of them the engine has been given; the rest are the recorded future, given when the run reaches their tick.
   let commandCursor = 0;
@@ -517,12 +547,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     // Re-measured now and then: a scene gains bodies and events.
     if (capturedCount % 16 === 1) {
-      const windowCheckpoints = checkpointWindowTicks / CHECKPOINT_TICKS;
+      const windowCheckpoints = CHECKPOINT_WINDOW_TICKS / CHECKPOINT_TICKS;
       checkpointSpacing = Math.max(CHECKPOINT_TICKS, CHECKPOINT_TICKS * Math.ceil(windowCheckpoints * JSON.stringify(exported.value).length / CHECKPOINT_BUDGET_CHARACTERS));
     }
 
     for (const tick of checkpoints.keys()) {
-      if (tick !== 0 && tick < lastTick - checkpointWindowTicks) {
+      if (tick !== 0 && tick < lastTick - CHECKPOINT_WINDOW_TICKS) {
         checkpoints.delete(tick);
       }
     }
@@ -576,12 +606,17 @@ export function createLabController(options: LabControllerOptions): EngineResult
     cancelSeek();
   }
 
+  function position(): number {
+    return drawnFrom === null ? runTick : drawnFrom.tick + Math.min(1, ticksOwed);
+  }
+
   function timelineState(): TimelineState {
-    return { tick: runTick, lastTick, seek: seekJob === null ? null : { fromTick: seekJob.fromTick, toTick: seekJob.toTick } };
+    return { tick: runTick, lastTick, position: position(), seek: seekJob === null ? null : { fromTick: seekJob.fromTick, toTick: seekJob.toTick } };
   }
 
   function publishTimeline(): void {
     consumeTimeline?.(timelineState());
+    consumePlayhead?.(position());
   }
 
   function refreshWorld(): void {
@@ -633,6 +668,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Protect the starting scene from physical edits during an active run.
   function pausedAuthoringStatus(): EngineStatus {
     settleSeek();
+    showRealTick();
     const status = activeStatus();
 
     if (status.ok && seekJob !== null) {
@@ -656,7 +692,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function getPlaybackState(): PlaybackState {
     return {
       playing,
-      speed,
       unableToMaintainRealTimeSpeed: slowUntilMilliseconds > lastFrameTimeMilliseconds,
       droppedWallTimeSeconds,
     };
@@ -673,7 +708,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const previous = lastReportedPlaybackState;
     const unchanged = previous !== undefined &&
       previous.playing === next.playing &&
-      previous.speed === next.speed &&
       previous.unableToMaintainRealTimeSpeed === next.unableToMaintainRealTimeSpeed;
 
     if (unchanged) {
@@ -710,9 +744,30 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
   }
 
+  // Paused slow playback keeps its picture between two ticks; a step, a seek or an edit needs the tick the engine stands at.
+  function showRealTick(): boolean {
+    if (playing || drawnFrom === null) {
+      return false;
+    }
+
+    drawnFrom = null;
+    const snapshot = currentEngine.getSnapshot();
+
+    if (snapshot.ok) {
+      consumeBetween?.(snapshot.value);
+    }
+
+    publishReadout(true);
+    return true;
+  }
+
+  function shownSnapshot(): EngineResult<Snapshot> {
+    const result = currentEngine.getSnapshot();
+    return drawnFrom === null || !result.ok ? result : { ok: true, value: snapshotBetween(drawnFrom, result.value, Math.min(1, ticksOwed)) };
+  }
+
   function pause(): void {
     playing = false;
-    accumulatedSimulationSeconds = 0;
     lastFrameTimeMilliseconds = 0;
 
     if (pendingFrameHandle !== null && playbackBrowser !== undefined) {
@@ -723,6 +778,21 @@ export function createLabController(options: LabControllerOptions): EngineResult
     // Show the exact paused state even if the normal readout interval has not elapsed.
     publishReadout(true);
     reportPlaybackChange();
+  }
+
+  // A particle alone is timed by the view it is watched in, which is known only when the run starts.
+  function fitTickToView(): void {
+    if (runTick !== 0 || checkpoints.size > 0 || sceneTime(start) !== undefined) {
+      return;
+    }
+
+    const fitted = withFittingTick(start, viewWidthMeters());
+
+    if (fitted !== start && currentEngine.setInitialScene(fitted).ok) {
+      start = structuredClone(fitted);
+      world = structuredClone(fitted);
+      scenePublishDue = true;
+    }
   }
 
   function play(): EngineStatus {
@@ -749,43 +819,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
       };
     }
 
-    accumulatedSimulationSeconds = 0;
+    fitTickToView();
+    ticksOwed = drawnFrom === null ? 0 : ticksOwed;
     lastFrameTimeMilliseconds = nowMilliseconds();
     slowUntilMilliseconds = 0;
     playing = true;
     reportPlaybackChange();
     requestNextFrame();
-
-    return { ok: true };
-  }
-
-  function setSpeed(nextSpeed: PlaybackSpeed): EngineStatus {
-    const status = activeStatus();
-
-    if (!status.ok) {
-      return status;
-    }
-
-    if (!PLAYBACK_SPEEDS.includes(nextSpeed)) {
-      return {
-        ok: false,
-        diagnostics: [{
-          code: "OUT_OF_RANGE",
-          path: "playback.speed",
-          message: "Choose a speed of 0.25×, 0.5×, 1×, 2× or 4×.",
-        }],
-      };
-    }
-
-    if (nextSpeed === speed) {
-      return { ok: true };
-    }
-
-    speed = nextSpeed;
-    accumulatedSimulationSeconds = 0;
-    lastFrameTimeMilliseconds = playing ? nowMilliseconds() : 0;
-    slowUntilMilliseconds = 0;
-    reportPlaybackChange();
 
     return { ok: true };
   }
@@ -847,7 +887,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return;
     }
 
-    const result = currentEngine.getSnapshot();
+    const result = shownSnapshot();
 
     if (!result.ok) {
       return;
@@ -916,6 +956,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     settleSeek();
 
+    // The engine has already run the tick that slow playback was drawing toward.
+    if (showRealTick()) {
+      return { ok: true, value: { lastValidTick: runTick } };
+    }
+
+    fitTickToView();
+
     // A paused step must update HTML immediately, regardless of the running cadence.
     const result = advanceOneTick();
 
@@ -947,34 +994,56 @@ export function createLabController(options: LabControllerOptions): EngineResult
     lastFrameTimeMilliseconds = currentTimeMilliseconds;
 
     const acceptedWallSeconds = Math.min(elapsedWallSeconds, maximumFrameElapsedSeconds);
-    accumulatedSimulationSeconds += acceptedWallSeconds * speed;
+    const shownTickSeconds = tickSeconds() / timescaleSeconds();
+    const drawsBetween = shownTickSeconds > LONGEST_UNDRAWN_TICK_SECONDS;
 
-    const wholeTicksDue = Math.floor(accumulatedSimulationSeconds / fixedTimeStepSeconds);
-    const ticksToRun = Math.min(wholeTicksDue, maximumOuterTicksPerFrame);
+    // Back to a faster scale: the tick the engine is ahead by has been run already.
+    if (!drawsBetween && drawnFrom !== null) {
+      drawnFrom = null;
+      ticksOwed -= 1;
+    }
 
-    // Retain the fractional tick and remove all whole-tick time from the accumulator.
-    accumulatedSimulationSeconds -= wholeTicksDue * fixedTimeStepSeconds;
+    ticksOwed += acceptedWallSeconds / shownTickSeconds;
+    const wholeTicksDue = Math.max(0, Math.floor(ticksOwed));
+    const ticksToRun = wholeTicksDue + (drawsBetween && drawnFrom === null ? 1 : 0);
+
+    // Keep only the fraction of a tick.
+    ticksOwed -= wholeTicksDue;
 
     // Publish each accepted tick and stop before another tick if playback is paused or the frame's tick time is used up.
     const tickBudgetMilliseconds = Math.min(maximumTickBudgetMilliseconds, Math.max(minimumTickBudgetMilliseconds, elapsedWallSeconds * 500));
-    let ticksSkipped = wholeTicksDue - ticksToRun;
+    let ticksSkipped = 0;
 
     for (let ticksRun = 0; playing && ticksRun < ticksToRun; ticksRun += 1) {
       if (ticksRun > 0 && nowMilliseconds() - currentTimeMilliseconds > tickBudgetMilliseconds) {
-        ticksSkipped += ticksToRun - ticksRun;
+        ticksSkipped = ticksToRun - ticksRun;
         break;
       }
+
+      const before = drawsBetween ? currentEngine.getSnapshot() : undefined;
 
       const advanceResult = advanceOneTick();
 
       if (!advanceResult.ok) {
         return advanceResult;
       }
+
+      if (playing && before?.ok === true) {
+        drawnFrom = before.value;
+      }
     }
+
+    const shown = drawnFrom === null ? undefined : shownSnapshot();
+
+    if (shown?.ok === true) {
+      consumeBetween?.(shown.value);
+    }
+
+    consumePlayhead?.(position());
 
     // Record discarded browser time, including whole ticks beyond this frame's budget.
     const droppedThisFrameSeconds =
-      elapsedWallSeconds - acceptedWallSeconds + (ticksSkipped * fixedTimeStepSeconds) / speed;
+      elapsedWallSeconds - acceptedWallSeconds + ticksSkipped * shownTickSeconds;
 
     droppedWallTimeSeconds += droppedThisFrameSeconds;
 
@@ -1101,6 +1170,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       pause();
     }
 
+    showRealTick();
     cancelSeek();
     const target = Math.min(lastTick, Math.max(0, Math.round(toTick)));
 
@@ -1143,6 +1213,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     pause();
+    showRealTick();
 
     const resetResult = currentEngine.reset();
 
@@ -1276,13 +1347,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: false, diagnostics: [{ code: "INVALID_BODY_KIND", path: "pull.bodyId", message: "Only a ball can be pulled.", entityId: bodyId }] };
     }
 
-    const omega = PULL_ANGULAR_FREQUENCY_RADIANS_PER_SECOND;
+    const omega = PULL_ANGULAR_FREQUENCY_RADIANS_PER_TICK / tickSeconds();
+    const isPoint = ball.shape.kind === "circle" && "point" in ball && ball.point === true;
     const pull: PullSettings = {
       bodyId,
       localAnchorMeters: { ...localAnchorMeters },
       stiffnessNewtonsPerMeter: ball.massKilograms * omega * omega,
       dampingKilogramsPerSecond: 2 * ball.massKilograms * omega,
-      maximumForceNewtons: ball.massKilograms * PULL_MAXIMUM_ACCELERATION_METERS_PER_SECOND_SQUARED,
+      maximumForceNewtons: ball.massKilograms * (isPoint ? omega * omega * viewWidthMeters() : PULL_MAXIMUM_ACCELERATION_METERS_PER_SECOND_SQUARED),
     };
     const result = enqueueAtCurrentTick({ kind: "setForceInteraction", interactionId: POINTER_PULL_INTERACTION_ID, ...pull, targetPositionMeters: { ...targetPositionMeters } });
 
@@ -1364,9 +1436,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return built;
     }
 
-    const nextScene = built.value.scene;
-
     if (tick === 0) {
+      const nextScene = withFittingTick(built.value.scene);
+
       // A real change records the old start for Undo and drops the undone ones; every edit raises the revision, so it is left out.
       const result = replaceStart(nextScene, () => {
         if (same({ ...start, revision: 0 }, { ...nextScene, revision: 0 })) {
@@ -1377,8 +1449,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
         undoScenes.splice(0, undoScenes.length - HISTORY_LIMIT);
         redoScenes.length = 0;
       });
-      return result.ok ? { ok: true, value: structuredClone(built.value) } : result;
+      return result.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(nextScene) } } : result;
     }
+
+    const nextScene = built.value.scene;
 
     // The engine has no run command for pins and ropes, so they change only in the starting scene.
     // A body removed mid-run may still take its own joints with it; the engine drops those itself.
@@ -1641,6 +1715,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return missingEntity("bodyId", bodyId);
     }
 
+    showRealTick();
     const snapshotResult = currentEngine.getSnapshot();
 
     if (!snapshotResult.ok) {
@@ -1716,7 +1791,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
       endPull,
       play,
       pause,
-      setSpeed,
       advanceFrame,
       getPlaybackState,
       stepOnce,

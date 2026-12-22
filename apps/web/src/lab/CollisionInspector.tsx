@@ -1,10 +1,12 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useStore } from "zustand";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
 import { objectName } from "./lab-messages.js";
 import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
+import { timeText } from "./timescale.js";
 
 // A body in its lab colour, as in the scene list, for the drawing, the table and the impact list.
 function bodyColor(bodyId: string, bodies: readonly Body[]): CSSProperties | undefined {
@@ -201,6 +203,7 @@ function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, React
 
 // One impact: the drawing, every body's motion before and after with the pair's totals, then the push.
 export function CollisionInspector({ collision }: { collision: RecordedCollision }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const { contact } = collision;
   const reading = readCollision(contact, collision.bodies);
   const bodies = [reading.bodyA, reading.bodyB];
@@ -227,7 +230,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
     <section className="collision-inspector" aria-labelledby="collision-title">
       <header className="collision-heading">
         <h3 id="collision-title">{objectName(contact.bodyAId)} and {objectName(contact.bodyBId)}</h3>
-        <span>{contact.timeSeconds.toFixed(3)} s</span>
+        <span>{timeText(contact.timeSeconds, timescale)}</span>
         <span>Tick {contact.tick}</span>
       </header>
       <div className="collision-detail">
@@ -264,7 +267,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
           </div>
           <CollisionFacts facts={[
             [<><span className="key-line is-push" aria-hidden="true" />Push</>, `${formatValue(contact.normalImpulseNewtonSeconds)} N·s`],
-            ["Contact time", `${collision.stepSeconds.toFixed(3)} s`],
+            ["Contact time", timeText(collision.stepSeconds, timescale)],
             ["Average force", `${formatValue(force)} N`],
             ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0],
           ]} />
@@ -322,6 +325,7 @@ export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCoun
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const [chosenId, setChosenId] = useState<string | null>(initialChosenId);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
   const chosen = impacts.find(({ contact }) => contact.id === chosenId) ?? impacts[0];
@@ -342,7 +346,7 @@ export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCoun
           <li key={contact.id}>
             <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
               <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
-              <span>{contact.timeSeconds.toFixed(3)} s</span>
+              <span>{timeText(contact.timeSeconds, timescale)}</span>
             </button>
           </li>
         ))}

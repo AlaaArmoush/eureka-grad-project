@@ -14,6 +14,7 @@ export interface SceneLoad {
   readonly initialSnapshot: Snapshot;
   readonly selectedEntityId: string | null;
   readonly camera: CameraView;
+  readonly timescaleSeconds: number;
   readonly overlays: DemonstrationDefinition["overlays"];
 }
 
@@ -122,14 +123,14 @@ export function copyInitialSnapshot(scene: SceneDefinition): EngineResult<Snapsh
   }
 }
 
-function prepareSceneLoad(title: string, scene: SceneDefinition, selectedEntityId: string | null, camera: CameraView, overlays: SceneLoad["overlays"]): EngineResult<SceneLoad> {
+function prepareSceneLoad(title: string, scene: SceneDefinition, selectedEntityId: string | null, camera: CameraView, overlays: SceneLoad["overlays"], timescaleSeconds = 1): EngineResult<SceneLoad> {
   const snapshotResult = copyInitialSnapshot(scene);
 
   if (!snapshotResult.ok) {
     return snapshotResult;
   }
 
-  return { ok: true, value: { title, scene, initialSnapshot: snapshotResult.value, selectedEntityId, camera, overlays } };
+  return { ok: true, value: { title, scene, initialSnapshot: snapshotResult.value, selectedEntityId, camera, overlays, timescaleSeconds } };
 }
 
 // Prepare independent starting data without changing the mounted lab or editor store. The questions are the catalogue loaded from the server.
@@ -160,7 +161,7 @@ export function prepareDemonstrationLoad(selection: DemonstrationSelection, demo
   const referencePaths = combined === undefined ? (runPreview(sceneA) ?? []).map((ball) => ball.trail) : [];
   const camera = comparison === undefined ? group.frame(parameters) : unionFrames([group.frame(parameters), group.frame(comparison)]);
   const title = sceneB === undefined ? group.title : `${group.title}: setups A and B`;
-  const loaded = prepareSceneLoad(title, scene, scene.bodies.find((body) => body.kind === "dynamic")?.id ?? null, camera, { ...group.overlays });
+  const loaded = prepareSceneLoad(title, scene, scene.bodies.find((body) => body.kind === "dynamic")?.id ?? null, camera, { ...group.overlays }, group.framing.timescaleSeconds);
 
   if (!loaded.ok) {
     return loaded;

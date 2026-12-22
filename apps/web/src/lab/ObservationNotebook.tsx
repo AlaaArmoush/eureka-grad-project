@@ -8,6 +8,7 @@ import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
 import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
+import { timescaleOf, timeText } from "./timescale.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
@@ -89,6 +90,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   readonly targets?: readonly TargetTrigger[] | undefined;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
+  const unit = useStore(labStore, (state) => timescaleOf(state.timescaleSeconds).unit);
   const target = targets.find((item) => item.id === selectedEntityId);
   // A target is not in the snapshot; it never moves, so its scene pose is its position.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined ? undefined : { id: target.id, pose: target.pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
@@ -114,7 +116,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules)}</span>}
         </div>
         <div className="readouts-clock">
-          <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds)}</b> s</span>
+          <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds)}</b> {unit.symbol}</span>
           <span>Tick <b>{snapshot.tick}</b></span>
         </div>
       </header>
@@ -184,6 +186,7 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const logRef = useRef<HTMLDivElement>(null);
   const grid = useStore(labStore, (state) => state.grid);
   const following = useRef(true);
@@ -233,8 +236,8 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
 
             return (
               <tr key={event.id} className={event.kind === "targetEntered" ? "is-enter" : "is-hit"}>
-                <td data-tip={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</td>
-                <td>{previous === undefined ? "–" : `+${(event.timeSeconds - previous.timeSeconds).toFixed(3)} s`}</td>
+                <td data-tip={`${event.timeSeconds} s, tick ${event.tick}`}>{timeText(event.timeSeconds, timescale)}</td>
+                <td>{previous === undefined ? "–" : `+${timeText(event.timeSeconds - previous.timeSeconds, timescale)}`}</td>
                 <td>
                   <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
                   {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}

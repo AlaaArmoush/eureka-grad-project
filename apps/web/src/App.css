@@ -1092,37 +1092,45 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .color-hex:hover { border-color: var(--line-2); }
 .color-hex:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 
-/* The time ruler fills the top row between the speed selector and the status. */
+/* The time ruler fills the top row between the timescale and the status. */
 .timeline-readout { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.timeline-readout input { width: 62px; height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.timeline-readout input { width: 88px; height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 .timeline-readout input:hover:enabled { border-color: var(--line-2); }
 .timeline-readout input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 .timeline-readout input:disabled { color: var(--text-3); }
-/* The ruler: ticks and second labels, the recorded run shaded, a playhead with a handle. */
+/* The ruler: marks and their labels, a thin line under the part run, a playhead with a handle. */
 .timeline-ruler { user-select: none; position: relative; z-index: 6; flex: 1 1 0; min-width: 0; height: 32px; border-radius: var(--r-sm); cursor: pointer; touch-action: none; }
 .timeline-ruler svg { display: block; border-radius: var(--r-sm); }
 .timeline-ruler.is-off { cursor: default; }
 .timeline-ruler:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
-.ruler-recorded { fill: color-mix(in srgb, var(--accent) 11%, transparent); }
-.ruler-replayed { fill: color-mix(in srgb, var(--accent) 18%, transparent); }
 .ruler-baseline { stroke: var(--line-3); }
 .ruler-tick { stroke: var(--text-3); opacity: .75; }
 .ruler-label { fill: var(--text-3); font-family: var(--font-sans); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
+.ruler-run { stroke: var(--accent); stroke-width: 2; }
 .ruler-hover { stroke: var(--accent); opacity: .35; }
 .ruler-playhead { stroke: var(--accent); stroke-width: 1.5; }
 .ruler-handle { fill: var(--accent); stroke: var(--bg-2); stroke-width: 1; stroke-linejoin: round; }
 .timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
 .timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
 .ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
+/* Without room for a 260 px ruler beside everything, two full rows: run and view buttons, then the timescale, the ruler and the clock. */
+@container workbench (max-width: 1330px) {
+  .playback-bar { column-gap: 6px; }
+  .playback-bar > :is(.timescale, .timeline-ruler, .playback-status, .timeline-readout) { order: 1; }
+  .playback-bar .viewport-actions { flex: 1 1 calc(100% - 300px); justify-content: flex-end; }
+  .playback-bar .playback-status { padding: 0 2px; }
+  .timescale { gap: 0; }
+}
 /* A narrow canvas column has no room for the ruler: the step buttons, the typed time and the CSV remain. */
 @container workbench (max-width: 480px) {
   .timeline-ruler { display: none; }
-  .timeline-readout input { width: 56px; }
   .viewport-actions { padding-left: 0; border-left: 0; }
   .viewport-actions .transport-divider { display: none; }
 }
 
-.playback-bar button.select#simulation-speed { padding: 0 20px 0 8px; background-position: right 5px center; }
+.timescale { display: flex; align-items: center; gap: 2px; }
+.playback-bar .timescale button.select { justify-content: center; min-width: 62px; padding: 0 8px; background-image: none; font-variant-numeric: tabular-nums; }
+.playback-bar button.timescale-suggestion { width: auto; height: 28px; margin-left: 4px; padding: 0 11px; border-radius: 99px; background: var(--accent-wash); color: var(--accent-2); font-weight: 600; white-space: nowrap; }
 
 /* ── Shared shapes ──────────────────────────────────────────────
    Pills for tabs, buttons and the current page, soft blocks instead of rules, and values larger than their labels. */
@@ -1157,7 +1165,7 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .display-options label, .property-editor-inline label.property-check { flex-direction: row-reverse; align-items: center; justify-content: space-between; min-height: 38px; }
 .bodies button .object-icon, .object-tool-button .object-icon { box-sizing: content-box; margin: 0; padding: 6px; border-radius: 10px; background: var(--bg-3); }
 .bodies button[aria-pressed="true"] .object-icon, .bodies button:hover .object-icon, .object-tool-button:hover .object-icon { background: var(--bg-2); }
-.playback-bar button:not(.run-button, .select) { width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
+.playback-bar button:not(.run-button, .select, .timescale-suggestion) { width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .playback-bar .run-button, .playback-bar button.select { height: 34px; }
 .playback-bar button:has(.tool-label) { width: auto; padding: 0 12px; border-radius: 99px; }
 .readout-card:not(:has(> svg)) .readout-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }

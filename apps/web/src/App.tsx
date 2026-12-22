@@ -7,7 +7,6 @@ import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
 import { HoverTips } from "./lab/HoverTips.js";
-import { Select } from "./lab/Select.js";
 import {
   PendulumStand,
   Moon,
@@ -41,8 +40,8 @@ import {
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { CAMERA_ZOOM, labStore, type LabReadouts } from "./lab/store";
-import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
-import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack } from "./lab/Timeline.js";
+import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
+import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
 import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
@@ -478,6 +477,7 @@ export function App() {
       pendingCameraView: null,
       maximumFitPixelsPerMeter: Math.max(CAMERA_ZOOM.basePixelsPerMeter, loaded.camera.pixelsPerMeter),
       overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
+      timescaleSeconds: loaded.timescaleSeconds,
       fieldGuide: null,
     });
 
@@ -680,19 +680,6 @@ export function App() {
     } else if (key === "r") {
       handlePlaybackAction("reset");
     }
-  }
-
-  // Accept only a speed listed by the existing controller boundary.
-  function handleSpeedChange(value: string): void {
-    const controller = controllerRef.current;
-    const selectedSpeed = PLAYBACK_SPEEDS.find((candidate) => String(candidate) === value);
-
-    if (controller === null || selectedSpeed === undefined) {
-      setLabError("That speed isn't available.");
-      return;
-    }
-
-    reportLabResult("Couldn't change the speed", controller.setSpeed(selectedSpeed));
   }
 
   useEffect(() => {
@@ -1100,14 +1087,6 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
-                    <Select
-                      id="simulation-speed"
-                      value={String(playbackState?.speed ?? 1)}
-                      disabled={playbackState === null}
-                      options={PLAYBACK_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
-                      onChange={handleSpeedChange}
-                    />
                     <TimelineStepBack />
                     <span className="playback-action" data-tip="Forward one tick (.)">
                       <button
@@ -1120,7 +1099,8 @@ export function App() {
                       </button>
                     </span>
                   </div>
-                  <TimelineRuler />
+                  <TimescaleControl scene={editableScene} />
+                  <TimelineRuler playing={playbackState?.playing ?? false} />
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
                     <span className="status-dot" />
                   </span>

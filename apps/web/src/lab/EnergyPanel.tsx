@@ -1,13 +1,17 @@
 import type { CSSProperties, ReactNode } from "react";
+import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
 import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
 import { objectName } from "./lab-messages.js";
 import { niceCeiling } from "./graph-axis.js";
+import { labStore } from "./store.js";
+import { timescaleOf } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
 const MARGIN = { left: 64, right: 20, top: 14, bottom: 44 };
-const SHORTEST_SPAN_SECONDS = 10;
+// 10 s of an everyday scene.
+const SHORTEST_SPAN_TICKS = 600;
 // The empty graph's value axis.
 const EMPTY_AXIS = { min: 0, max: 4, step: 1 };
 
@@ -76,6 +80,8 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   readonly swatch: string | undefined;
 }) {
   const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
+  const timeUnit = timescaleOf(timescale).unit;
   const waiting = snapshot.tick === 0;
   const now = fromLowest(reading, lowest);
   const history = samples.map((sample) => fromLowest(sample, lowest));
@@ -87,16 +93,17 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
 
   const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => shown.map(({ read }) => read(channels) ?? 0)));
   const range = axis.max - axis.min;
-  const lastSeconds = past.at(-1)?.timeSeconds ?? 0;
-  const span = Math.max(SHORTEST_SPAN_SECONDS, niceCeiling(Math.max(lastSeconds, 1e-9)));
+  const tickSeconds = waiting ? timescale / 60 : snapshot.simulationTimeSeconds / snapshot.tick;
+  // The time axis, in the chosen unit.
+  const span = niceCeiling(Math.max(SHORTEST_SPAN_TICKS * tickSeconds, past.at(-1)?.timeSeconds ?? 0) / timeUnit.seconds);
   const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
   const plotHeight = Math.max(0, size.height - MARGIN.top - MARGIN.bottom);
-  const toX = (seconds: number): number => MARGIN.left + seconds / span * plotWidth;
+  const toX = (seconds: number): number => MARGIN.left + seconds / timeUnit.seconds / span * plotWidth;
   const toY = (joules: number): number => MARGIN.top + (axis.max - joules) / range * plotHeight;
   const valueTicks = Array.from({ length: Math.round(range / axis.step) + 1 }, (_, index) => axis.min + index * axis.step);
   const valueDecimals = Math.max(0, -Math.floor(Math.log10(axis.step) + 1e-9));
   const timeStep = niceCeiling(span / 10);
-  const timeTicks = Array.from({ length: Math.floor(span / timeStep) + 1 }, (_, index) => index * timeStep);
+  const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
   // Total is drawn last, over the others.
   const lines = [...shown.filter(({ id }) => id !== "total"), ...shown.filter(({ id }) => id === "total")];
 
@@ -108,7 +115,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
           <strong>{bodyId === undefined ? "Scene" : objectName(bodyId)}</strong>
         </div>
         <div className="readouts-clock">
-          <span>Time <b>{waiting ? "—" : now.timeSeconds.toFixed(2)}</b> s</span>
+          <span>Time <b>{waiting ? "—" : (now.timeSeconds / timeUnit.seconds).toFixed(2)}</b> {timeUnit.symbol}</span>
         </div>
       </header>
       <div ref={frameRef} className="energy-plot">
@@ -119,10 +126,10 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
               {(!waiting || joules === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(joules)} textAnchor="end" dominantBaseline="central">{formatJoules(joules, valueDecimals).replace(/^−?0(\.0+)?$/, "0")}</text>}
             </g>
           ))}
-          {timeTicks.map((seconds) => (
-            <text key={seconds} className="swing-tick" x={toX(seconds)} y={size.height - 28} textAnchor="middle">{seconds}</text>
+          {timeTicks.map((time) => (
+            <text key={time} className="swing-tick" x={toX(time * timeUnit.seconds)} y={size.height - 28} textAnchor="middle">{time}</text>
           ))}
-          <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t (s)</text>
+          <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t ({timeUnit.symbol})</text>
           <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">Energy (J)</text>
           {waiting && (
             <>

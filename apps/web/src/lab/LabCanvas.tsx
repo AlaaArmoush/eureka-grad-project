@@ -13,7 +13,8 @@ import { createLabController, type LabController, type LabSceneView, type Playba
 import { mountLabRenderer, type ContextMenuRequest, type LabRenderer, type PullHandlers } from "./renderer.js";
 // Names a failed tick so App can tell it apart from other rejected actions.
 import { placementStep, PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
-import { labStore } from "./store.js";
+import { labStore, viewWidthMeters } from "./store.js";
+import { useElementSize } from "./useElementSize.js";
 import { useStore } from "zustand";
 
 // Supply browser facilities and forward failures from scheduled playback.
@@ -61,7 +62,7 @@ interface LabCanvasProps {
 
 export function LabCanvas(props: LabCanvasProps) {
   const source = props.source;
-  const hostRef = useRef<HTMLDivElement>(null);
+  const { ref: hostRef, size } = useElementSize<HTMLDivElement>();
   // Keep the same Pixi application across sources.
   const rendererRef = useRef<LabRenderer | null>(null);
   const controllerRef = useRef<LabController | null>(null);
@@ -169,6 +170,7 @@ export function LabCanvas(props: LabCanvasProps) {
       initialScene: source,
       // Draw every tick directly while sending React only bounded readouts.
       consumeSnapshot: renderer.updateSnapshot,
+      consumeBetween: renderer.updateBetween,
       consumeReadout: (snapshot) => latest.current.setDisplayedSnapshot(snapshot),
       consumeTick: (snapshot) => latest.current.onTick?.(snapshot),
       consumeScene: (view, snapshot) => {
@@ -182,6 +184,9 @@ export function LabCanvas(props: LabCanvasProps) {
       consumeRunCollisions: (collisions) => latest.current.setRunCollisions(collisions),
       consumeSwings: (swings) => latest.current.setSwings(swings),
       consumeTimeline: (timeline) => labStore.getState().setTimeline(timeline),
+      consumePlayhead: (playhead) => labStore.setState({ playhead }),
+      viewWidthMeters: () => viewWidthMeters(labStore.getState()),
+      timescaleSeconds: () => labStore.getState().timescaleSeconds,
       consumeRunBranch: renderer.branchTrails,
       releaseView: renderer.dispose,
       playbackBrowser: createPlaybackBrowser((context, result) => latest.current.onOperationResult(context, result)),
@@ -206,7 +211,9 @@ export function LabCanvas(props: LabCanvasProps) {
       controllerRef.current = null;
       setActiveController(null);
     };
-  }, [source]);
+  }, [source, hostRef]);
+
+  useEffect(() => labStore.setState({ canvasWidthPixels: size.width }), [size.width]);
 
   // Release Pixi when this canvas host actually leaves the mounted lab.
   useEffect(() => {

@@ -117,7 +117,7 @@ export function fromLowest(sample: EnergySample, lowest: ReadonlyMap<string, num
 }
 
 // A new sample at least this far after the last, doubled each time the history is halved, so a long run stays small.
-const FIRST_INTERVAL_SECONDS = 1 / 30;
+const FIRST_INTERVAL_TICKS = 2;
 const MOST_SAMPLES = 1500;
 
 export interface EnergyRecorder {
@@ -132,7 +132,7 @@ export interface EnergyRecorder {
 
 export function createEnergyRecorder(): EnergyRecorder {
   let samples: { readonly tick: number; readonly sample: EnergySample }[] = [];
-  let interval = FIRST_INTERVAL_SECONDS;
+  let interval = FIRST_INTERVAL_TICKS;
   let now = 0;
   // Each time a body's lowest Ug fell.
   let lows: { readonly tick: number; readonly id: string; readonly value: number }[] = [];
@@ -153,7 +153,7 @@ export function createEnergyRecorder(): EnergyRecorder {
     observe(tick, sample, runTicks) {
       if (tick === 0 && runTicks === 0) {
         samples = [];
-        interval = FIRST_INTERVAL_SECONDS;
+        interval = FIRST_INTERVAL_TICKS;
         lows = [];
       }
 
@@ -171,7 +171,7 @@ export function createEnergyRecorder(): EnergyRecorder {
 
       const last = samples.at(-1);
 
-      if (tick === 0 || (last !== undefined && sample.timeSeconds - last.sample.timeSeconds < interval)) {
+      if (tick === 0 || (last !== undefined && tick - last.tick < interval)) {
         return;
       }
 

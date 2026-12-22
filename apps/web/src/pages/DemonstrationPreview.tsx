@@ -3,6 +3,7 @@ import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
+import { timeText } from "../lab/timescale.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
@@ -200,9 +201,13 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+// How long a run plays in the picture: at its own timescale, within limits that keep it watchable.
+const watchedSeconds = (seconds: number, timescaleSeconds: number): number => Math.min(Math.max(seconds / timescaleSeconds, 0.6), 8);
+
 // One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
 // with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
-function PreviewPicture({ setups, view, label, runId, width, still = false, requested = false }: {
+function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, still = false, requested = false }: {
+  readonly timescaleSeconds: number;
   readonly still?: boolean;
   readonly requested?: boolean;
   readonly setups: readonly PreviewSetup[];
@@ -226,7 +231,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
   const motions = new Map(setups.flatMap((setup) => (setup.balls ?? []).filter((ball) => ball.trail.length > 1).map((ball) => [`${setup.key}-${ball.id}`, {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
     angles: ball.angles,
-    duration: Math.min(Math.max(ball.flightTimeSeconds, 0.6), 8),
+    duration: watchedSeconds(ball.flightTimeSeconds, timescaleSeconds),
     animate: !reducedMotion && !still,
   }] as const)));
   const verticalLines = Array.from({ length: Math.floor(shown.widthMeters / step) + 1 }, (_, index) => Math.ceil(xMin / step) * step + index * step)
@@ -285,7 +290,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
               <circle className="preview-apex" cx={apex.x} cy={apex.y} r={3.5} />
               {ball.peakHeightMeters > 0.05 && <text className="preview-apex-label" {...labelAnchor(apex.x, width)} y={labelY(apex.y, 10, labelRow, 15)}>{setup.key}: peak {ball.peakHeightMeters.toFixed(1)} m</text>}
               <circle cx={toX(last.x)} cy={toY(last.y)} r={5} />
-              <text {...labelAnchor(toX(last.x), width)} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {ball.rangeMeters.toFixed(1)} m in {ball.flightTimeSeconds.toFixed(2)} s</text>
+              <text {...labelAnchor(toX(last.x), width)} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {ball.rangeMeters.toFixed(1)} m in {timeText(ball.flightTimeSeconds, timescaleSeconds, 2)}</text>
             </g>}
           </g>
         );
@@ -331,7 +336,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
           groups.set(key, [...(groups.get(key) ?? []), ball]);
         }
 
-        const duration = Math.min(Math.max(moving[0]?.flightTimeSeconds ?? 0, 0.6), 8);
+        const duration = watchedSeconds(moving[0]?.flightTimeSeconds ?? 0, timescaleSeconds);
         const reveal = { animationDelay: reducedMotion ? "0s" : `${duration}s` };
         const series = setup.key === "A" ? "series-a" : "series-b";
 
@@ -361,7 +366,9 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
 
 
 // The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
-export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false, requested = false }: {
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", timescaleSeconds = 1, still = false, requested = false }: {
+  // The simulated time that passes in one second of watching.
+  readonly timescaleSeconds?: number | undefined;
   // Draws the finished run without playing it.
   readonly still?: boolean | undefined;
   // The viewer pressed Run, so the run plays even when the system asks for reduced motion: here the motion is the lesson.
@@ -374,7 +381,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
   readonly layout?: "overlay" | "sideBySide" | undefined;
 }) {
   if (layout === "overlay") {
-    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} requested={requested} />;
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} timescaleSeconds={timescaleSeconds} still={still} requested={requested} />;
   }
 
   return (
@@ -382,7 +389,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
       {setups.map((setup) => (
         <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
           <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
-          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} requested={requested} />
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} timescaleSeconds={timescaleSeconds} still={still} requested={requested} />
         </div>
       ))}
     </div>

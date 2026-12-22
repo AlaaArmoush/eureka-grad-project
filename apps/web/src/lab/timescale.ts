@@ -1,0 +1,149 @@
+// The timescale is what one mark of the timeline stands for; one mark passes each second. This file names the scales the student can
+// choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it and how long its tick should be.
+import type { Body, DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
+import { electricStrength, gravityStrength } from "@eureka/engine";
+
+const SMALL_COUNTS = [1, 2, 5, 10, 20, 50, 100, 200, 500];
+const CLOCK_COUNTS = [1, 2, 5, 10, 20, 30];
+
+export const TIME_UNITS = [
+  { symbol: "as", name: "Attoseconds", seconds: 1e-18, counts: SMALL_COUNTS },
+  { symbol: "fs", name: "Femtoseconds", seconds: 1e-15, counts: SMALL_COUNTS },
+  { symbol: "ps", name: "Picoseconds", seconds: 1e-12, counts: SMALL_COUNTS },
+  { symbol: "ns", name: "Nanoseconds", seconds: 1e-9, counts: SMALL_COUNTS },
+  { symbol: "µs", name: "Microseconds", seconds: 1e-6, counts: SMALL_COUNTS },
+  { symbol: "ms", name: "Milliseconds", seconds: 1e-3, counts: SMALL_COUNTS },
+  { symbol: "s", name: "Seconds", seconds: 1, counts: CLOCK_COUNTS },
+  { symbol: "min", name: "Minutes", seconds: 60, counts: CLOCK_COUNTS },
+  { symbol: "h", name: "Hours", seconds: 3600, counts: [1, 2, 5, 12] },
+  { symbol: "d", name: "Days", seconds: 86400, counts: [1, 2, 5, 10, 20, 50, 100] },
+  { symbol: "yr", name: "Years", seconds: 31557600, counts: [1, 2, 5, 10, 20, 50, 100] },
+] as const;
+
+export type TimeUnit = (typeof TIME_UNITS)[number];
+
+export interface Timescale {
+  readonly unit: TimeUnit;
+  readonly count: number;
+  readonly seconds: number;
+}
+
+export const TIMESCALES: readonly Timescale[] = TIME_UNITS.flatMap((unit) => unit.counts.map((count) => ({ unit, count, seconds: count * unit.seconds })));
+
+// The nearest scale by ratio, as its place in the list.
+export function timescaleIndex(seconds: number): number {
+  const distance = (scale: Timescale): number => Math.abs(Math.log(scale.seconds / seconds));
+  return TIMESCALES.reduce((best, scale, index) => distance(scale) < distance(TIMESCALES[best] as Timescale) ? index : best, 0);
+}
+
+export const timescaleOf = (seconds: number): Timescale => TIMESCALES[timescaleIndex(seconds)] as Timescale;
+
+export const timescaleText = ({ count, unit }: Timescale): string => `${count} ${unit.symbol}`;
+
+// A time written in the chosen scale's unit.
+export function timeText(seconds: number, timescaleSeconds: number, decimals = 3): string {
+  const { unit } = timescaleOf(timescaleSeconds);
+  return `${(seconds / unit.seconds).toFixed(decimals)} ${unit.symbol}`;
+}
+
+// Everyday scenes keep this tick; a scene much faster or slower gets TICKS_PER_SCENE_TIME ticks in its own time.
+const EVERYDAY_TICK_SECONDS = 1 / 60;
+const EVERYDAY_SECONDS = { shortest: 0.1, longest: 60 };
+const TICKS_PER_SCENE_TIME = 90;
+// What an ordinary body no field acts on counts as.
+const EVERYDAY_SCENE_SECONDS = 2;
+// Closer than this share of the distance between centres, a body lies on the surface.
+const RESTING_GAP_SHARE = 1e-9;
+// The suggested scale shows the scene's own time in this many seconds.
+const WATCHED_SECONDS = 1.5;
+const SUGGEST_BEYOND_RATIO = 30;
+
+const NO_VELOCITY: Vector2 = { x: 0, y: 0 };
+const velocityOf = (body: Body): Vector2 => body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : NO_VELOCITY;
+const reachOf = ({ shape }: Body): number => shape.kind === "circle" ? shape.radiusMeters : shape.kind === "box" ? Math.min(shape.widthMeters, shape.heightMeters) / 2 : 0;
+const isPoint = (body: Body): boolean => body.kind === "dynamic" && body.shape.kind === "circle" && "point" in body && body.point === true;
+
+function hasFields(scene: SceneDefinition): boolean {
+  return (scene.regions ?? []).length > 0 || scene.bodies.some((body) => isPoint(body) || (body.chargeCoulombs ?? 0) !== 0 || ("attractingMassKilograms" in body && (body.attractingMassKilograms ?? 0) !== 0));
+}
+
+// The times one charge or planet gives a moving body: crossing twice their distance, and falling in or being pushed away.
+function pairTimes(body: DynamicBody, other: Body): number[] {
+  const strength = electricStrength(body, other) + gravityStrength(body, other);
+
+  if (strength === 0) {
+    return [];
+  }
+
+  const offset = { x: body.pose.positionMeters.x - other.pose.positionMeters.x, y: body.pose.positionMeters.y - other.pose.positionMeters.y };
+  const velocity = { x: velocityOf(body).x - velocityOf(other).x, y: velocityOf(body).y - velocityOf(other).y };
+  const distance = Math.hypot(offset.x, offset.y);
+  const speed = Math.hypot(velocity.x, velocity.y);
+  const gap = distance - reachOf(body) - reachOf(other);
+
+  // Lying on a planet: still, or rolling along it at an everyday pace.
+  if (strength < 0 && gap <= RESTING_GAP_SHARE * distance) {
+    return speed === 0 || isPoint(body) ? [] : [EVERYDAY_SCENE_SECONDS];
+  }
+
+  const acceleration = Math.abs(strength) / distance ** 2 * (1 / body.massKilograms + (other.kind === "dynamic" ? 1 / other.massKilograms : 0));
+  const sideways = (offset.x * velocity.y - offset.y * velocity.x) / distance;
+  const inward = acceleration - sideways ** 2 / distance;
+  return [2 * distance / speed, strength > 0 ? Math.sqrt(2 * distance / acceleration) : inward > 0 ? Math.sqrt(2 * gap / inward) : Infinity];
+}
+
+function regionTimes(body: DynamicBody, regions: NonNullable<SceneDefinition["regions"]>): number[] {
+  const chargePerMass = Math.abs(body.chargeCoulombs ?? 0) / body.massKilograms;
+  const speed = Math.hypot(velocityOf(body).x, velocityOf(body).y);
+  return chargePerMass === 0 ? [] : regions.flatMap(({ widthMeters, electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic }) => [
+    widthMeters / speed,
+    Math.sqrt(2 * widthMeters / (chargePerMass * Math.hypot(electric?.x ?? 0, electric?.y ?? 0))),
+    2 * Math.PI / (chargePerMass * Math.abs(magnetic ?? 0)),
+  ]);
+}
+
+// How long the quickest moving body takes to do something worth watching; undefined when nothing in the scene says. A particle alone
+// crosses the view, when its width is given.
+export function sceneTime(scene: SceneDefinition, viewWidthMeters = Infinity): number | undefined {
+  if (!hasFields(scene)) {
+    return EVERYDAY_SCENE_SECONDS;
+  }
+
+  const shortest = Math.min(...scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic").map((body) => {
+    const others = scene.bodies.filter((other) => other !== body);
+    const times = [...others.flatMap((other) => pairTimes(body, other)), ...regionTimes(body, scene.regions ?? [])];
+
+    if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
+      return Math.min(...times);
+    }
+
+    if (!isPoint(body)) {
+      return EVERYDAY_SCENE_SECONDS;
+    }
+
+    // A particle nothing acts on crosses the scene to the nearest other object, or the view when it is alone.
+    const { x, y } = body.pose.positionMeters;
+    const distance = others.length === 0 ? viewWidthMeters : Math.min(...others.map((other) => Math.hypot(other.pose.positionMeters.x - x, other.pose.positionMeters.y - y)));
+    return distance / Math.hypot(velocityOf(body).x, velocityOf(body).y);
+  }));
+
+  return shortest > 0 && Number.isFinite(shortest) ? shortest : undefined;
+}
+
+// The scale to offer beside the chosen one; undefined when the chosen one is near enough.
+export function suggestTimescale(sceneSeconds: number | undefined, timescaleSeconds: number): Timescale | undefined {
+  if (sceneSeconds === undefined) {
+    return undefined;
+  }
+
+  const suited = timescaleOf(sceneSeconds / WATCHED_SECONDS);
+  return Math.abs(Math.log(suited.seconds / timescaleSeconds)) > Math.log(SUGGEST_BEYOND_RATIO) ? suited : undefined;
+}
+
+// The same scene with the tick its own time needs.
+export function withFittingTick<T extends SceneDefinition>(scene: T, viewWidthMeters?: number): T {
+  const seconds = sceneTime(scene, viewWidthMeters) ?? EVERYDAY_SCENE_SECONDS;
+  const everyday = seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest;
+  const fixedTimeStepSeconds = everyday ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
+  return fixedTimeStepSeconds === scene.numericalProfile.fixedTimeStepSeconds ? scene : { ...scene, numericalProfile: { ...scene.numericalProfile, fixedTimeStepSeconds } };
+}

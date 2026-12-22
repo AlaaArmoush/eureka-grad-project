@@ -67,6 +67,7 @@ export interface LabReadouts {
 export interface LabEditorState {
   readonly cameraCenterWorldMeters: Vector2;
   readonly pixelsPerMeter: number;
+  readonly canvasWidthPixels: number;
   readonly cameraInitialized: boolean;
   // A new object for every request, so asking twice moves twice.
   readonly cameraRequest: CameraRequest | null;
@@ -110,6 +111,12 @@ export interface LabEditorState {
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
   setTimeline(timeline: TimelineState): void;
+  // The timeline position in ticks, every frame of a run; only the ruler reads it.
+  readonly playhead: number;
+
+  // What one timeline mark stands for, and so the simulated time that passes each second.
+  readonly timescaleSeconds: number;
+  setTimescale(timescaleSeconds: number): void;
 }
 
 export type LabTool =
@@ -120,6 +127,8 @@ export type LabTool =
   | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
+export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
+
 // Share editor state outside React; keep it across canvas remounts.
 export const labStore = createStore<LabEditorState>()((set) => ({
   cameraCenterWorldMeters: {
@@ -128,6 +137,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   },
   // Startup framing may reduce this scale; later resizing preserves zoom.
   pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
+  canvasWidthPixels: 0,
   cameraInitialized: false,
   cameraRequest: null,
   requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
@@ -227,8 +237,14 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     set({ measure });
   },
 
-  timeline: { tick: 0, lastTick: 0, seek: null },
+  timeline: { tick: 0, lastTick: 0, position: 0, seek: null },
   setTimeline: (timeline) => {
     set({ timeline });
+  },
+  playhead: 0,
+
+  timescaleSeconds: 1,
+  setTimescale: (timescaleSeconds) => {
+    set({ timescaleSeconds });
   },
 }));

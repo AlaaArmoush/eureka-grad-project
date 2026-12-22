@@ -50,7 +50,8 @@ export interface PreviewBall {
   readonly energy: PreviewEnergy | undefined;
 }
 
-const MAXIMUM_PREVIEW_SECONDS = 12;
+// 12 s of an everyday scene.
+const MAXIMUM_PREVIEW_TICKS = 720;
 
 // Run a scene headlessly until every ball touches a surface, or for runSeconds when given, collecting each ball's path.
 // This uses the same engine as the lab and never draws or advances any visible controller.
@@ -79,7 +80,7 @@ export function runPreview(scene: SceneDefinition, runSeconds?: number): readonl
     const airborne = new Set<string>();
     const peaks = new Map(balls.map((ball) => [ball.id, 0]));
     const stepSeconds = scene.numericalProfile.fixedTimeStepSeconds;
-    const stepLimit = Math.ceil((runSeconds ?? MAXIMUM_PREVIEW_SECONDS) / stepSeconds);
+    const stepLimit = runSeconds === undefined ? MAXIMUM_PREVIEW_TICKS : Math.ceil(runSeconds / stepSeconds);
     let elapsedSeconds = 0;
     let energy: PreviewEnergy | undefined;
 

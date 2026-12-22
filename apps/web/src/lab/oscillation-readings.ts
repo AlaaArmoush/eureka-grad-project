@@ -47,6 +47,7 @@ export interface SwingSample {
 
 export interface SwingRecord {
   readonly oscillator: Oscillator;
+  readonly tickSeconds: number;
   readonly samples: readonly SwingSample[];
   // The most KE + PE the body has had in this run.
   readonly peakJoules: number;
@@ -56,8 +57,8 @@ export interface SwingRecord {
   readonly fullSwings: number;
 }
 
-// The graph shows this much of a run; older samples are dropped.
-export const SWING_HISTORY_SECONDS = 30;
+// The graph shows this much of a run, 30 s of an everyday scene; older samples are dropped.
+export const SWING_HISTORY_TICKS = 1800;
 // Timing this many swings and dividing is how a period is measured by hand.
 export const TIMED_SWINGS = 10;
 // A pass counts only after the body went at least this far below equilibrium (metres or radians), and at least this
@@ -197,7 +198,7 @@ export function createSwingRecorder(): SwingRecorder {
         const kept = previous.get(oscillator.bodyId);
         const timing = { passTimesSeconds: [], fullSwings: 0, below: false, largestDisplacement: 0 };
         const retimed = kept !== undefined && swingSettings(kept.oscillator) !== swingSettings(oscillator);
-        return [oscillator.bodyId, { samples: [], peakJoules: 0, ...timing, ...kept, ...(retimed ? timing : {}), oscillator }];
+        return [oscillator.bodyId, { samples: [], peakJoules: 0, ...timing, ...kept, ...(retimed ? timing : {}), oscillator, tickSeconds: scene.numericalProfile.fixedTimeStepSeconds }];
       }));
 
       for (const record of records.values()) {
@@ -213,7 +214,7 @@ export function createSwingRecorder(): SwingRecorder {
         samples.push(sample);
         record.peakJoules = Math.max(record.peakJoules, sample.kineticJoules + sample.potentialJoules);
 
-        while (samples[0] !== undefined && samples[0].timeSeconds < snapshot.simulationTimeSeconds - SWING_HISTORY_SECONDS) {
+        while (samples[0] !== undefined && samples[0].timeSeconds < snapshot.simulationTimeSeconds - SWING_HISTORY_TICKS * record.tickSeconds) {
           samples.shift();
         }
       }

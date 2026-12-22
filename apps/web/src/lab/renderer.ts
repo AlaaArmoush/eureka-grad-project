@@ -76,7 +76,7 @@ const RESTING_SPEED_METERS_PER_SECOND = 0.01;
 const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 
 // A body's whole trail stays while it flies; this long after it first touches a surface or rests on a body that does, the trail starts erasing from its start.
-const TRAIL_AFTER_CONTACT_SECONDS = 3;
+const TRAIL_AFTER_CONTACT_TICKS = 180;
 // Wheel zoom goes this many times in or out from the scene.
 const WHEEL_REACH = 200;
 // One notch of the wheel zooms by 30%.
@@ -96,7 +96,7 @@ const RETAINED_TRAIL_TICKS = 4 * MAXIMUM_TRAIL_SAMPLES;
 // A body adds a trail point once it has moved this far, or a thousandth of its radius when that is less.
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
 // A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
-const PULLEY_TRAIL_SECONDS = 1.5;
+const PULLEY_TRAIL_TICKS = 90;
 // Also frees each child's drawing data and caption style.
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
@@ -161,6 +161,8 @@ interface PanState {
 }
 export interface LabRenderer {
   updateSnapshot(snapshot: Snapshot): void;
+  // The picture between two ticks: moves the bodies without recording a tick.
+  updateBetween(snapshot: Snapshot): void;
   updateRunEvents(events: readonly SnapshotEvent[]): void;
   // Replace an authored scene without replacing the mounted canvas.
   // A new simulation source: redraw everything and fit the view.
@@ -709,8 +711,6 @@ export function mountLabRenderer(
     trailsDirty = false;
     trailScale = scale;
     trailZero = zeroMeters;
-    const waitTicks = Math.round(TRAIL_AFTER_CONTACT_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
-    const pulleyTailTicks = Math.round(PULLEY_TRAIL_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
     const firstTick = firstKeptTick();
     // Bodies tied by a rope that runs over a pulley or ends at one.
     const onPulleyRope = new Set((currentScene.joints ?? []).flatMap((joint) => {
@@ -735,8 +735,8 @@ export function mountLabRenderer(
       // Erasing starts a few seconds after the first touch, at the body's own first point, and moves forward one tick per tick.
       const contactTick = firstContactTicks.get(ball.id);
       const startTick = Math.max(firstTick, points[0]?.tick ?? firstTick);
-      const erasedTick = contactTick === undefined ? firstTick : startTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
-      const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
+      const erasedTick = contactTick === undefined ? firstTick : startTick + Math.max(0, currentSnapshot.tick - contactTick - TRAIL_AFTER_CONTACT_TICKS);
+      const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - PULLEY_TRAIL_TICKS) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
       const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, currentSnapshot.tick)) - 1);
       return [{ bodyId: ball.id, points, from, to: firstPointAfter(points, currentSnapshot.tick), color: bodyPigment(ball, colourIndex(ball.id)).edge }];
@@ -1895,8 +1895,18 @@ export function mountLabRenderer(
     }
 
     // The engine builds a new snapshot every tick and never edits one, so it is kept as it is.
+    recordTrailSample(nextSnapshot);
+    updateBetween(nextSnapshot);
+  }
+
+  function updateBetween(nextSnapshot: Snapshot): void {
+    if (disposed) {
+      return;
+    }
+
+    // The trail ends at the tick shown.
+    trailsDirty ||= nextSnapshot.tick !== currentSnapshot.tick;
     currentSnapshot = nextSnapshot;
-    recordTrailSample(currentSnapshot);
 
     if (!initialized) {
       return;
@@ -2768,6 +2778,7 @@ export function mountLabRenderer(
 
   return {
     updateSnapshot,
+    updateBetween,
     updateRunEvents,
     branchTrails,
     updateScene,

@@ -1,16 +1,19 @@
 import { useEffect, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useStore } from "zustand";
 import { EnergyBars } from "./EnergyBars.js";
 import { EnergyDivider, type EnergyPanelSize } from "./EnergyDivider.js";
 import { niceCeiling } from "./graph-axis.js";
 import { objectName } from "./lab-messages.js";
-import { SWING_HISTORY_SECONDS, type SwingRecord } from "./oscillation-readings.js";
+import { SWING_HISTORY_TICKS, type SwingRecord } from "./oscillation-readings.js";
+import { labStore } from "./store.js";
 import { SwingStopwatch } from "./SwingStopwatch.js";
+import { timescaleOf, timeText } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
 const MARGIN = { left: 76, right: 20, top: 14, bottom: 44 };
-// A new run starts with this much time on the axis.
-const SHORTEST_SPAN_SECONDS = 10;
+// A new run starts with this much time on the axis, 10 s of an everyday scene.
+const SHORTEST_SPAN_TICKS = 600;
 // Angles read best against these, up to the top at 180°.
 const ANGLE_LIMITS_DEGREES = [1, 2, 5, 10, 20, 30, 60, 90, 180];
 const ENERGY_SIZE_KEY = "eureka-swing-energy";
@@ -52,6 +55,8 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
     }
   }, [energySize]);
 
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
+  const timeUnit = timescaleOf(timescale).unit;
   const last = record?.samples.at(-1);
   const waiting = last === undefined;
   const spring = record?.oscillator.kind === "spring";
@@ -60,8 +65,11 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   const toShown = (displacement: number): number => spring ? displacement : displacement * 180 / Math.PI;
   const samples = (record?.samples ?? []).map((sample) => ({ seconds: sample.timeSeconds, value: toShown(sample.displacement), source: sample }));
 
-  const from = last === undefined ? 0 : Math.max(0, last.timeSeconds - SWING_HISTORY_SECONDS);
-  const span = last === undefined ? SHORTEST_SPAN_SECONDS : Math.min(SWING_HISTORY_SECONDS, Math.max(SHORTEST_SPAN_SECONDS, last.timeSeconds));
+  const tickSeconds = record?.tickSeconds ?? timescale / 60;
+  const longest = SWING_HISTORY_TICKS * tickSeconds;
+  const shortest = SHORTEST_SPAN_TICKS * tickSeconds;
+  const from = last === undefined ? 0 : Math.max(0, last.timeSeconds - longest);
+  const span = last === undefined ? shortest : Math.min(longest, Math.max(shortest, last.timeSeconds));
   const largest = samples.reduce((most, sample) => Math.max(most, Math.abs(sample.value)), spring ? 0.01 : 1);
   const limit = spring ? niceCeiling(largest) : ANGLE_LIMITS_DEGREES.find((degrees) => degrees >= largest * (1 - 1e-4)) ?? 180;
   const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
@@ -77,8 +85,12 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   }).join("");
   const ghostPath = GHOST_SWING.map(({ across, up }, index) => `${index === 0 ? "M" : "L"}${(MARGIN.left + across * plotWidth).toFixed(1)},${(MARGIN.top + (1 - up) / 2 * plotHeight).toFixed(1)}`).join("");
 
-  const timeStep = span <= 12 ? 1 : 5;
-  const timeTicks = Array.from({ length: Math.floor((from + span) / timeStep) + 1 }, (_, index) => index * timeStep).filter((seconds) => seconds >= from);
+  // Labels at round values of the chosen unit.
+  const shownFrom = from / timeUnit.seconds;
+  const shownSpan = span / timeUnit.seconds;
+  const timeStep = niceCeiling(shownSpan / (span <= 1.2 * shortest ? 12 : 6.1));
+  const firstLabel = Math.ceil(shownFrom / timeStep);
+  const timeTicks = Array.from({ length: Math.floor((shownFrom + shownSpan) / timeStep + 1e-9) - firstLabel + 1 }, (_, index) => Number(((firstLabel + index) * timeStep).toPrecision(12)));
   const valueTicks = [limit, limit / 2, 0, -limit / 2, -limit];
   const tickDecimals = spring ? Math.max(0, 1 - Math.floor(Math.log10(limit))) : Number.isInteger(limit / 2) ? 0 : 1;
   const probe = probeSeconds === null ? undefined : samples.reduce<(typeof samples)[number] | undefined>((nearest, sample) => nearest === undefined || Math.abs(sample.seconds - probeSeconds) < Math.abs(nearest.seconds - probeSeconds) ? sample : nearest, undefined);
@@ -93,7 +105,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   }
 
   function moveProbe(event: KeyboardEvent<SVGSVGElement>): void {
-    const step = event.key === "ArrowLeft" ? -0.1 : event.key === "ArrowRight" ? 0.1 : 0;
+    const step = (event.key === "ArrowLeft" ? -6 : event.key === "ArrowRight" ? 6 : 0) * tickSeconds;
 
     if (step !== 0) {
       event.preventDefault();
@@ -110,7 +122,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
         <SwingStopwatch record={record} />
         <div className="readouts-clock">
           <span>Now <b>{current === undefined ? "—" : signed(current, decimals)}</b> {unit}</span>
-          <span>Time <b>{last === undefined ? "—" : last.timeSeconds.toFixed(2)}</b> s</span>
+          <span>Time <b>{last === undefined ? "—" : (last.timeSeconds / timeUnit.seconds).toFixed(2)}</b> {timeUnit.symbol}</span>
         </div>
       </header>
       <div ref={frameRef} className="swing-plot">
@@ -119,7 +131,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
           height={size.height}
           role="img"
           tabIndex={waiting ? undefined : 0}
-          aria-label={waiting ? `${name} against time. ${hint}.` : `${name} against time. Now ${signed(current ?? 0, decimals)} ${unit} at ${last.timeSeconds.toFixed(2)} s. Left and right arrow keys read earlier values.`}
+          aria-label={waiting ? `${name} against time. ${hint}.` : `${name} against time. Now ${signed(current ?? 0, decimals)} ${unit} at ${timeText(last.timeSeconds, timescale, 2)}. Left and right arrow keys read earlier values.`}
           onPointerMove={waiting ? undefined : followPointer}
           onPointerLeave={() => setProbeSeconds(null)}
           onKeyDown={moveProbe}
@@ -131,10 +143,10 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
               {(!waiting || value === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(value)} textAnchor="end" dominantBaseline="central">{signed(value, waiting ? 0 : tickDecimals)}</text>}
             </g>
           ))}
-          {timeTicks.map((seconds) => (
-            <text key={seconds} className="swing-tick" x={toX(seconds)} y={size.height - 28} textAnchor="middle">{seconds}</text>
+          {timeTicks.map((time) => (
+            <text key={time} className="swing-tick" x={toX(time * timeUnit.seconds)} y={size.height - 28} textAnchor="middle">{time}</text>
           ))}
-          <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t (s)</text>
+          <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t ({timeUnit.symbol})</text>
           <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">{valueAxis}</text>
           {waiting && (
             <>
@@ -153,7 +165,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
               <line className="swing-probe" x1={toX(probe.seconds)} x2={toX(probe.seconds)} y1={MARGIN.top} y2={MARGIN.top + plotHeight} />
               <circle className="swing-now" cx={toX(probe.seconds)} cy={toY(probe.value)} r={4} />
               <text className="swing-value" x={toX(probe.seconds) + (toX(probe.seconds) > size.width - 150 ? -8 : 8)} y={MARGIN.top + 10} textAnchor={toX(probe.seconds) > size.width - 150 ? "end" : "start"}>
-                {signed(probe.value, decimals)} {unit} at {probe.seconds.toFixed(2)} s
+                {signed(probe.value, decimals)} {unit} at {timeText(probe.seconds, timescale, 2)}
               </text>
             </g>
           )}

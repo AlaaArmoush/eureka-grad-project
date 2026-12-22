@@ -101,6 +101,7 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
           ]}
           view={view}
           layout={definition.framing.layout}
+          timescaleSeconds={definition.framing.timescaleSeconds}
           label={`${definition.title}: setup A and setup B, drawn to scale${hasRun ? ", with their flight paths" : ""}`}
           runId={`${state.runCount}-${sceneA.id}-${sceneB.id}`}
           requested
@@ -267,6 +268,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
       setups: [{ key: "A" as const, scene: sceneA, balls: runPreview(sceneA, runSeconds) }, { key: "B" as const, scene: sceneB, balls: runPreview(sceneB, runSeconds) }],
       view,
       layout: definition.framing.layout,
+      timescaleSeconds: definition.framing.timescaleSeconds,
     };
   }, [definition]);
 
@@ -287,6 +289,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
             setups={preview.setups}
             view={preview.view}
             layout={preview.layout}
+            timescaleSeconds={preview.timescaleSeconds}
             label=""
             runId={`topic-${plays}`}
             still={!playing}
