@@ -2,6 +2,7 @@
 // Dynamic bodies only; a body that comes or goes during the run has empty cells where it is missing.
 import type { Replay, Snapshot } from "@eureka/contracts";
 import { createEngine, type EngineResult } from "@eureka/engine";
+import { sceneHasFields } from "./length-units.js";
 
 // Ticks replayed before the page gets a turn.
 const TICKS_PER_SLICE = 2000;
@@ -26,6 +27,12 @@ const LEDGER_COLUMNS: readonly [string, (snapshot: Snapshot) => number | undefin
   ["residual (J)", (snapshot) => snapshot.energy?.residualJoules],
 ];
 
+// Written only when the scene has fields, or an edit during the run gave it some.
+const FIELD_COLUMNS: typeof LEDGER_COLUMNS = [
+  ["Ue (J)", (snapshot) => snapshot.energy?.electricPotentialJoules],
+  ["work: field regions (J)", (snapshot) => snapshot.fieldWorkJoules],
+];
+
 export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
   const engineResult = createEngine(replay.startScene);
 
@@ -44,6 +51,8 @@ export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
   }
 
   const rows: string[][] = [];
+  const fieldCells: string[][] = [];
+  let hasFields = sceneHasFields(replay.startScene);
 
   function addRow(snapshot: Snapshot): void {
     const row = [String(snapshot.tick), String(snapshot.simulationTimeSeconds)];
@@ -59,6 +68,9 @@ export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
     }
 
     rows.push([...row, ...LEDGER_COLUMNS.map(([, read]) => cell(read(snapshot)))]);
+    const fieldValues = FIELD_COLUMNS.map(([, read]) => read(snapshot));
+    fieldCells.push(fieldValues.map(cell));
+    hasFields ||= fieldValues.some((value) => (value ?? 0) !== 0);
   }
 
   let snapshot = engine.getSnapshot();
@@ -102,7 +114,8 @@ export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
     "tick", "time (s)",
     ...[...bodyIds].flatMap((id) => ["x (m)", "y (m)", "angle (rad)", "vx (m/s)", "vy (m/s)", "omega (rad/s)", "contact force (N, impulse / tick)"].map((name) => text(`${id} ${name}`))),
     ...LEDGER_COLUMNS.map(([name]) => name),
+    ...(hasFields ? FIELD_COLUMNS.map(([name]) => name) : []),
   ];
   const header = [["scene", text(replay.startScene.id)], ["engine build", text(engineBuild)], ["tick length (s)", String(fixedTimeStepSeconds)], ["substeps", String(substeps)]];
-  return { ok: true, value: [...header.map((line) => line.join(",")), columns.join(","), ...rows.map((row) => row.join(","))].join("\n") + "\n" };
+  return { ok: true, value: [...header.map((line) => line.join(",")), columns.join(","), ...rows.map((row, index) => [...row, ...(hasFields ? fieldCells[index] ?? [] : [])].join(","))].join("\n") + "\n" };
 }

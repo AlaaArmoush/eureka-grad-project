@@ -507,7 +507,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 
 /* Swing: displacement against time, in the Readouts' position colour. */
 .swing-graph, .measurement-drawer { --kinetic: #2466da; --potential: #c26a12; }
-.measurement-drawer { --spring: #b3387f; --bg-2: var(--results); background: var(--results); border-top-color: var(--line); }
+.measurement-drawer { --spring: #b3387f; --electric: #0b7f91; --bg-2: var(--results); background: var(--results); border-top-color: var(--line); }
 .swing-graph { --swing: #7751b5; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
 .swing-graph > .readouts-head { grid-column: 1 / -1; }
 /* The name, the stopwatch and the clock share one row, which leaves the plot the height. */
@@ -574,6 +574,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-columns { display: flex; align-items: stretch; gap: 4px; min-width: 0; margin: 0 14px 14px 0; padding: 14px 14px 10px; border-left: 0; border-radius: 16px; background: var(--block); }
 .energy-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1 1 0; justify-items: center; gap: 6px; min-width: 0; border-radius: var(--r-sm); }
 .energy-column b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 14px; }
+.energy-column b small { display: block; font-size: 11px; font-weight: 500; }
 .energy-well { position: relative; width: 100%; max-width: 22px; border-radius: 99px; background: var(--bg-4); }
 .energy-well::before { position: absolute; left: -3px; right: -3px; bottom: var(--zero); height: 1px; background: var(--line-3); content: none; }
 .energy-well i { position: absolute; left: 0; right: 0; background: var(--channel); border-radius: 99px; }
@@ -582,6 +583,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-tab .is-kinetic { --channel: var(--kinetic); }
 .energy-tab .is-gravitational { --channel: var(--potential); }
 .energy-tab .is-spring { --channel: var(--spring); }
+.energy-tab .is-electric { --channel: var(--electric); }
 .energy-tab .is-thermal { --channel: var(--thermal); }
 .energy-tab .is-work { --channel: var(--work); }
 .energy-tab .is-total { --channel: var(--text); }
@@ -1039,7 +1041,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .prediction-choices:has(.is-answer) .prediction-choice.is-chosen:not(.is-answer) { border-color: var(--wrong-line); background: var(--wrong); color: var(--red); }
 [data-theme="dark"] .drawer-tabs .is-alert .count-badge { background: var(--wrong); }
 [data-theme="dark"] :is(.swing-graph, .measurement-drawer) { --kinetic: var(--blue); --potential: var(--amber); }
-[data-theme="dark"] .measurement-drawer { --spring: #e6b0cd; }
+[data-theme="dark"] .measurement-drawer { --spring: #e6b0cd; --electric: #86cfda; }
 [data-theme="dark"] .swing-graph { --swing: var(--violet); }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: var(--bg-0); fill: var(--bg-0); }
 [data-theme="dark"] .preview-grid { stroke: var(--line); }

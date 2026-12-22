@@ -91,6 +91,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const unit = useStore(labStore, (state) => timescaleOf(state.timescaleSeconds).unit);
+  const hasFields = useStore(labStore, (state) => state.grid.hasFields);
   const target = targets.find((item) => item.id === selectedEntityId);
   // A target is not in the snapshot; it never moves, so its scene pose is its position.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined ? undefined : { id: target.id, pose: target.pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
@@ -113,7 +114,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
-          {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules)}</span>}
+          {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
         <div className="readouts-clock">
           <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds)}</b> {unit.symbol}</span>
@@ -243,8 +244,8 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
                   {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
                 </td>
                 <td>{event.kind === "groundContact" ? pointText(event.pointMeters, grid) : "–"}</td>
-                <td>{speeds === undefined ? "–" : `${speeds.before.toFixed(2)} m/s`}</td>
-                <td>{speeds === undefined ? "–" : `${speeds.after.toFixed(2)} m/s`}</td>
+                <td>{speeds === undefined ? "–" : `${readoutText(speeds.before, 2, grid.hasFields)} m/s`}</td>
+                <td>{speeds === undefined ? "–" : `${readoutText(speeds.after, 2, grid.hasFields)} m/s`}</td>
                 <td>{speeds?.bounce === undefined ? "–" : speeds.bounce.toFixed(2)}</td>
               </tr>
             );

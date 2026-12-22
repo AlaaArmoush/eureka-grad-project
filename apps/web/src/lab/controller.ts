@@ -256,11 +256,21 @@ function same(left: unknown, right: unknown): boolean {
 function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot {
   const mix = (a: number, b: number): number => a + share * (b - a);
   const mixPoint = (a: Vector2, b: Vector2): Vector2 => ({ x: mix(a.x, b.x), y: mix(a.y, b.y) });
+  const mixAll = <T extends object>(a: T | undefined, b: T): T => Object.fromEntries(Object.entries(b).map(([key, value]: [string, number]) => [key, mix((a as Record<string, number> | undefined)?.[key] ?? 0, value)])) as T;
+  const work = ({ userInteractionWorkJoules, sinusoidalForceWorkJoules, fieldWorkJoules }: Snapshot) => ({
+    ...(userInteractionWorkJoules === undefined ? {} : { userInteractionWorkJoules }),
+    ...(sinusoidalForceWorkJoules === undefined ? {} : { sinusoidalForceWorkJoules }),
+    ...(fieldWorkJoules === undefined ? {} : { fieldWorkJoules }),
+  });
   const earlier = new Map(from.bodies.map((body) => [body.id, body]));
   return {
     ...to,
     tick: from.tick,
     simulationTimeSeconds: mix(from.simulationTimeSeconds, to.simulationTimeSeconds),
+    // The ledger moves with the bodies, or the energy graph would add up two different moments.
+    ...(to.energy === undefined ? {} : { energy: mixAll(from.energy, to.energy) }),
+    ...(to.collisionEnergyLosses === undefined ? {} : { collisionEnergyLosses: mixAll(from.collisionEnergyLosses, to.collisionEnergyLosses) }),
+    ...mixAll(work(from), work(to)),
     bodies: to.bodies.map((body) => {
       const before = earlier.get(body.id) ?? body;
       return {

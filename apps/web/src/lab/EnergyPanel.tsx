@@ -2,6 +2,7 @@ import type { CSSProperties, ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
 import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
+import { powerText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { niceCeiling } from "./graph-axis.js";
 import { labStore } from "./store.js";
@@ -15,7 +16,7 @@ const SHORTEST_SPAN_TICKS = 600;
 // The empty graph's value axis.
 const EMPTY_AXIS = { min: 0, max: 4, step: 1 };
 
-type ChannelId = "kinetic" | "gravitational" | "spring" | "thermal" | "work" | "total";
+type ChannelId = "kinetic" | "gravitational" | "spring" | "electric" | "thermal" | "work" | "total";
 
 interface Channel {
   readonly id: ChannelId;
@@ -28,35 +29,38 @@ const CHANNELS: readonly Channel[] = [
   { id: "kinetic", name: "Kinetic", label: "K", read: ({ kinetic }) => kinetic },
   { id: "gravitational", name: "Gravitational", label: <>U<sub>g</sub></>, read: ({ gravitational }) => gravitational },
   { id: "spring", name: "Spring", label: <>U<sub>s</sub></>, read: ({ spring }) => spring },
+  { id: "electric", name: "Electric", label: <>U<sub>e</sub></>, read: ({ electric }) => electric },
   { id: "thermal", name: "Thermal", label: "Thermal", read: ({ thermal }) => thermal },
   { id: "work", name: "Work in", label: "Work in", read: ({ work }) => work },
   { id: "total", name: "Total", label: "Total", read: totalJoules },
 ];
 
 const GRAVITY_TIP = "Height from y = 0, or from the lowest point if the body went lower";
+const PLANET_TIP = "Counted from infinitely far away, so it is below zero near a planet";
 
-function breakdown(readings: readonly EnergyReading[], none: string): string {
-  const parts = readings.filter(({ joules }) => joules !== 0).map(({ label, joules }) => `${label} ${formatJoules(joules)} J`);
+function breakdown(readings: readonly EnergyReading[], none: string, hasFields: boolean): string {
+  const parts = readings.filter(({ joules }) => joules !== 0).map(({ label, joules }) => `${label} ${formatJoules(joules, hasFields)} J`);
   return parts.length === 0 ? none : parts.join(", ");
 }
 
-function tipOf(id: ChannelId, snapshot: Snapshot, body: boolean): string {
+function tipOf(id: ChannelId, snapshot: Snapshot, body: boolean, planet: boolean, electric: boolean, hasFields: boolean): string {
   switch (id) {
     case "kinetic": return "Kinetic energy, ½mv² + ½Iω²";
-    case "gravitational": return GRAVITY_TIP;
+    case "gravitational": return planet ? PLANET_TIP : GRAVITY_TIP;
     case "spring": return body ? "Energy of the springs attached to it" : "Energy stored in the springs";
-    case "thermal": return breakdown(lossReadings(snapshot), "Nothing lost yet");
-    case "work": return breakdown(workReadings(snapshot), "Nothing put in");
-    case "total": return body ? "K + Ug + Us" : "K + Ug + Us + Thermal";
+    case "electric": return body ? "Energy of its charge near the others; two moving charges share theirs equally" : "Energy of the charges near each other, below zero when they attract";
+    case "thermal": return breakdown(lossReadings(snapshot), "Nothing lost yet", hasFields);
+    case "work": return breakdown(workReadings(snapshot), "Nothing put in", hasFields);
+    case "total": return `K + Ug + Us${electric ? " + Ue" : ""}${body ? "" : " + Thermal"}`;
   }
 }
 
 // Whole units that cover every value, from zero or from the lowest negative, with about four steps.
-function axisOf(values: readonly number[]): { min: number; max: number; step: number } {
+function axisOf(values: readonly number[], hasFields: boolean): { min: number; max: number; step: number } {
   const high = Math.max(0, ...values);
   const low = Math.min(0, ...values);
 
-  if (high - low < 1e-9) {
+  if (hasFields ? high === low : high - low < 1e-9) {
     return EMPTY_AXIS;
   }
 
@@ -82,6 +86,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const timeUnit = timescaleOf(timescale).unit;
+  const hasFields = useStore(labStore, (state) => state.grid.hasFields);
   const waiting = snapshot.tick === 0;
   const now = fromLowest(reading, lowest);
   const history = samples.map((sample) => fromLowest(sample, lowest));
@@ -89,9 +94,11 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const past = waiting ? [] : history.flatMap((sample) => { const channels = own(sample); return channels === undefined ? [] : [{ timeSeconds: sample.timeSeconds, channels }]; });
   const current = waiting ? undefined : own(now);
   const worked = past.some(({ channels }) => (channels.work ?? 0) !== 0) || (current?.work ?? 0) !== 0;
-  const shown = CHANNELS.filter(({ id }) => bodyId === undefined ? id !== "work" || worked : id !== "thermal" && id !== "work");
+  const electric = [...reading.bodies.values()].some((channels) => channels.electric !== undefined);
+  const planet = [...reading.bodies.values()].some((channels) => channels.planet !== undefined);
+  const shown = CHANNELS.filter(({ id }) => id === "electric" ? electric : bodyId === undefined ? id !== "work" || worked || hasFields : id !== "thermal" && id !== "work");
 
-  const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => shown.map(({ read }) => read(channels) ?? 0)));
+  const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => shown.map(({ read }) => read(channels) ?? 0)), hasFields);
   const range = axis.max - axis.min;
   const tickSeconds = waiting ? timescale / 60 : snapshot.simulationTimeSeconds / snapshot.tick;
   // The time axis, in the chosen unit.
@@ -101,7 +108,10 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const toX = (seconds: number): number => MARGIN.left + seconds / timeUnit.seconds / span * plotWidth;
   const toY = (joules: number): number => MARGIN.top + (axis.max - joules) / range * plotHeight;
   const valueTicks = Array.from({ length: Math.round(range / axis.step) + 1 }, (_, index) => axis.min + index * axis.step);
-  const valueDecimals = Math.max(0, -Math.floor(Math.log10(axis.step) + 1e-9));
+  // In a scene with fields the axis title carries the power of ten of tiny and huge values.
+  const largest = Math.max(-axis.min, axis.max);
+  const power = hasFields && (largest < 1e-3 || largest >= 1e5) ? 10 ** Math.floor(Math.log10(largest)) : 1;
+  const valueDecimals = Math.max(0, -Math.floor(Math.log10(axis.step / power) + 1e-9));
   const timeStep = niceCeiling(span / 10);
   const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
   // Total is drawn last, over the others.
@@ -123,14 +133,14 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
           {valueTicks.map((joules) => (
             <g key={joules}>
               <line className={Math.abs(joules) < axis.step / 2 ? "swing-equilibrium" : "swing-grid"} x1={MARGIN.left} x2={MARGIN.left + plotWidth} y1={toY(joules)} y2={toY(joules)} />
-              {(!waiting || joules === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(joules)} textAnchor="end" dominantBaseline="central">{formatJoules(joules, valueDecimals).replace(/^−?0(\.0+)?$/, "0")}</text>}
+              {(!waiting || joules === 0) && <text className="swing-tick" x={MARGIN.left - 8} y={toY(joules)} textAnchor="end" dominantBaseline="central">{formatJoules(joules / power, false, valueDecimals).replace(/^−?0(\.0+)?$/, "0")}</text>}
             </g>
           ))}
           {timeTicks.map((time) => (
             <text key={time} className="swing-tick" x={toX(time * timeUnit.seconds)} y={size.height - 28} textAnchor="middle">{time}</text>
           ))}
           <text className="swing-axis" x={MARGIN.left + plotWidth / 2} y={size.height - 8} textAnchor="middle">Time t ({timeUnit.symbol})</text>
-          <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">Energy (J)</text>
+          <text className="swing-axis" transform={`translate(16 ${MARGIN.top + plotHeight / 2}) rotate(-90)`} textAnchor="middle">Energy ({power === 1 ? "" : `${powerText(power, 1).slice(4)} `}J)</text>
           {waiting && (
             <>
               {GHOST_CURVES.map((curve, index) => (
@@ -148,9 +158,11 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
         {shown.map(({ id, name, label, read }) => {
           const joules = current === undefined ? undefined : read(current);
           const from = Math.min(0, joules ?? 0);
+          const text = formatJoules(joules, hasFields);
+          const [mantissa, tenPower] = text.split(" × ");
           return (
-            <div key={id} className={`energy-column is-${id}`} tabIndex={0} aria-label={`${name} ${formatJoules(joules)} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined)}>
-              <b>{formatJoules(joules)}</b>
+            <div key={id} className={`energy-column is-${id}`} tabIndex={0} aria-label={`${name} ${text} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined, planet, electric, hasFields)}>
+              <b>{mantissa}{tenPower !== undefined && <small>× {tenPower}</small>}</b>
               <span className="energy-well" aria-hidden="true">
                 <i style={{ bottom: `${(from - axis.min) / range * 100}%`, height: `${Math.abs(joules ?? 0) / range * 100}%` }} />
               </span>

@@ -3,6 +3,7 @@ import { useStore } from "zustand";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
+import { readoutText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
@@ -18,7 +19,7 @@ function formatValue(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
     return "Unavailable";
   }
-  const text = value.toFixed(2);
+  const text = readoutText(value, 2, labStore.getState().grid.hasFields);
   return Number(text) === 0 ? "0" : text;
 }
 
@@ -128,7 +129,8 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
   const fastest = Math.max(...layout.filter(({ body }) => !body.isStatic).flatMap(({ before, after }) => [Math.hypot(before.x, before.y), Math.hypot(after.x, after.y)]), 1e-9);
   const scale = Math.min(LONGEST_ARROW / fastest, ...limits);
   const impulse = { x: pushed.sign * (contact.normal.x * contact.normalImpulseNewtonSeconds - contact.normal.y * contact.tangentImpulseNewtonSeconds), y: pushed.sign * (contact.normal.y * contact.normalImpulseNewtonSeconds + contact.normal.x * contact.tangentImpulseNewtonSeconds) };
-  const impulseScale = 32 / Math.max(Math.hypot(impulse.x, impulse.y), 1e-9);
+  const impulseSize = Math.hypot(impulse.x, impulse.y);
+  const impulseScale = impulseSize > 0 && labStore.getState().grid.hasFields ? 32 / impulseSize : 32 / Math.max(impulseSize, 1e-9);
 
   return (
     <svg className="collision-diagram" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`} role="img" aria-label={`Velocities before and after the hit, and the push on ${objectName(pushed.bodyId)}`}>
@@ -217,7 +219,9 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const after = total((body) => body.after);
   const force = contact.normalImpulseNewtonSeconds / collision.stepSeconds;
   // Red only when the hit really lost energy; a loss that displays as 0 is not one.
-  const lost = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
+  const difference = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
+  // Rounding in a perfect bounce of particles is not a loss, though a power of ten would show it.
+  const lost = difference !== undefined && Math.abs(difference) < 1e-9 * (before.energy ?? 0) ? 0 : difference;
   const cells = (motion: MotionReading) => (
     <>
       <td>{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>

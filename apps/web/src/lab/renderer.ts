@@ -66,7 +66,7 @@ const MARQUEE_DASH_PIXELS = 6;
 const MARQUEE_GAP_PIXELS = 4;
 
 // The symbol written at the tip of each free-body arrow.
-const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T", spring: "Fs", drive: "F" };
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T", spring: "Fs", drive: "F", electric: "Fe", magnetic: "Fb", planet: "Fg" };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -375,6 +375,9 @@ export function mountLabRenderer(
     tension: notebookLabel("", sceneColors.tension, 14),
     spring: notebookLabel("", sceneColors.spring, 14),
     drive: notebookLabel("", sceneColors.drive, 14),
+    electric: notebookLabel("", sceneColors.electric, 14),
+    magnetic: notebookLabel("", sceneColors.magnetic, 14),
+    planet: notebookLabel("", sceneColors.planet, 14),
   };
   // Paper patches behind the force and velocity labels. They and the labels sit in the top layer, so an arrow
   // that crosses a label passes behind its text.

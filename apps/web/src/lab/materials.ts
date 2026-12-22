@@ -90,6 +90,9 @@ export const sceneColors = {
   tension: 0x08758d,
   spring: 0xb3387f,
   drive: 0x7751b5,
+  electric: 0x0b7f91,
+  magnetic: 0x3f4fa6,
+  planet: 0x207949,
 } as const;
 
 // One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.

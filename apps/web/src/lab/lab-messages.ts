@@ -1,7 +1,7 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
-import { lengthText, positionText, type GridFrame } from "./length-units.js";
+import { lengthText, positionText, readoutText, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -67,8 +67,8 @@ export function pointText({ x, y }: Vector2, grid: GridFrame): string {
 }
 
 // The engine's signed work total for the pointer pull since the run started or was reset.
-export function pullWorkText(joules: number): string {
-  return `Your pull did ${joules.toFixed(2)} J of work`;
+export function pullWorkText(joules: number, hasFields: boolean): string {
+  return `Your pull did ${readoutText(joules, 2, hasFields)} J of work`;
 }
 
 // Shown over an empty canvas.
