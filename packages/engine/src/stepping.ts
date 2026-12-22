@@ -3,7 +3,7 @@
 // handled, and the rest of the substep is replanned, so fast balls never pass through anything. Scheduled pushes
 // and springs land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
 // engine.ts decides whether the draft becomes the real state.
-import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
+import type { BoxShape, CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
 import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
@@ -14,7 +14,7 @@ import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
-import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS, type Bounds } from "./geometry.js";
+import { boundsApart, boundsOf, boxesTouch, boxFrame, CONTACT_TOLERANCE_METERS, type Bounds, type BoxFrame } from "./geometry.js";
 import { trackLengthMeters } from "./track.js";
 import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
@@ -320,6 +320,7 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
     }
   }
 
+  // Nothing moves while this runs, so each body is measured once and each pair tested once.
   const bounds = new Map<MutableBodyState, Bounds>();
   const boundsFor = (item: MutableBodyState) => {
     let found = bounds.get(item);
@@ -329,10 +330,36 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
     }
     return found;
   };
+  const frames = new Map<MutableBodyState, BoxFrame>();
+  const frameFor = (item: MutableBodyState, shape: BoxShape) => {
+    let found = frames.get(item);
+    if (found === undefined) {
+      found = boxFrame({ pose: item.pose, shape });
+      frames.set(item, found);
+    }
+    return found;
+  };
+  const tested = new Map<MutableBodyState, Map<MutableBodyState, boolean>>();
+  const touch = (part: MutableBodyState, other: MutableBodyState) => {
+    if (boundsApart(boundsFor(part), boundsFor(other))) {
+      return false;
+    }
+    let answer = tested.get(other)?.get(part);
+    if (answer === undefined) {
+      answer = part.shape.kind === "box" && other.shape.kind === "box" ? boxesTouch(frameFor(part, part.shape), frameFor(other, other.shape)) : contactsBetween(part, other, 0).length > 0;
+      const answers = tested.get(part);
+      if (answers === undefined) {
+        tested.set(part, new Map([[other, answer]]));
+      } else {
+        answers.set(other, answer);
+      }
+    }
+    return answer;
+  };
 
   const resting = new Map<string, readonly MutableBodyState[]>();
   for (const [key, parts] of candidates) {
-    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => !boundsApart(boundsFor(part), boundsFor(other)) && contactsBetween(part, other, 0).length > 0));
+    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => touch(part, other)));
     if (touching.length > 0) {
       resting.set(key, touching);
     }
