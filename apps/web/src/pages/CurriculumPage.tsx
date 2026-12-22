@@ -1,5 +1,5 @@
 import { memo, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw } from "lucide-react";
+import { ArrowLeft, ArrowRight, Check, FlaskConical, Play, RefreshCw, RotateCcw } from "../icons.js";
 import type { SceneDefinition } from "@eureka/contracts";
 import { setupParameters, unionFrames, type DemonstrationControl, type DemonstrationDefinition } from "../lab/demonstrations.js";
 import type { DemonstrationCatalogue } from "../lab/demonstration-client.js";

@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
-import { ChevronDown, ChevronUp } from "lucide-react";
+import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore } from "zustand";
 import { steppedText, type NumberRule } from "./number-steps.js";
 import { labStore } from "./store.js";

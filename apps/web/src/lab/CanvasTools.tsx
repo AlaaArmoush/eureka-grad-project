@@ -1,11 +1,11 @@
 import { useState } from "react";
-import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "lucide-react";
+import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "../icons.js";
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./store.js";
 
 // The ruler's drawing, in the object icons' line weight and pale tint.
 function RulerIcon({ size }: { readonly size: number }) {
-  return <svg className="object-icon" viewBox="0 0 24 24" width={size} height={size} fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true" focusable="false"><path d="M3 15.5L15.5 3L21 8.5L8.5 21Z" fill="currentColor" fillOpacity=".3" /><path d="M7 12L9.5 14.5M10 9L12 11M13 6L15.5 8.5M11 17.5L13 19.5" /></svg>;
+  return <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.5 15.5L15.5 3.5L20.5 8.5L8.500 20.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /><path d="M7.3 12L9.500 14.2M10.2 9L12 10.8M13.2 6.2L15.400 8.4" fill="none" stroke="var(--bg-2)" strokeWidth="1.8" strokeLinecap="round" /></svg>;
 }
 
 // Camera and tool intent live in the editor store; these controls never edit physics.

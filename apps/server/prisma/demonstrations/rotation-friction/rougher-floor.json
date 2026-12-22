@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "rougher-floor",
-  "revision": 1,
+  "revision": 2,
   "topic": "rotationFriction",
   "order": 3,
   "scene": {
