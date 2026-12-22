@@ -1,6 +1,6 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
-// exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls and
-// environment changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
+// environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload } from "@eureka/contracts";
@@ -50,11 +50,16 @@ export function findReferenceFailure(
   switch (payload.kind) {
     case "endForceInteraction":
     case "setEnvironment":
-    case "setRegions":
       return undefined;
 
+    case "setRegions": {
+      const index = payload.regions.findIndex((region) => hasEntity(world, region.id) || world.joints.some((state) => state.joint.id === region.id));
+      const taken = payload.regions[index];
+      return taken === undefined ? undefined : failure("DUPLICATE_ENTITY_ID", `payload.regions[${index}].id`, `Entity ID "${taken.id}" already exists.`, taken.id);
+    }
+
     case "addEntity":
-      return hasEntity(world, payload.entity.id)
+      return hasEntity(world, payload.entity.id) || world.regions.some((region) => region.id === payload.entity.id)
         ? failure(
             "DUPLICATE_ENTITY_ID",
             "payload.entity.id",
@@ -129,6 +134,10 @@ export function findReferenceFailure(
     );
   }
 
+  if (payload.kind === "editBody" && payload.changes.attractingMassKilograms !== undefined && (targetBody.kind !== "static" || targetBody.shape.kind !== "circle")) {
+    return failure("INVALID_BODY_KIND", "payload.changes.attractingMassKilograms", "Only a fixed circle can have an attracting mass.", targetBody.id);
+  }
+
   if (
     payload.kind === "setForceInteraction" &&
     payload.maximumForceNewtons === undefined &&
@@ -190,6 +199,14 @@ function applyBodyCommand(
     body.declaredMomentOfInertiaKilogramMetersSquared = payload.changes.momentOfInertiaKilogramMetersSquared;
   }
 
+  if (payload.changes.chargeCoulombs !== undefined) {
+    body.chargeCoulombs = payload.changes.chargeCoulombs;
+  }
+
+  if (payload.changes.attractingMassKilograms !== undefined && body.kind === "static") {
+    body.attractingMassKilograms = payload.changes.attractingMassKilograms;
+  }
+
   if (payload.changes.material !== undefined) {
     body.material = { ...payload.changes.material };
   }
@@ -214,10 +231,7 @@ function applyBodyCommand(
   const shape = payload.changes.shape;
 
   if (shape !== undefined) {
-    if (body.kind === "dynamic" && shape.kind !== "track") {
-      body.shape = { ...shape };
-    } else if (shape.kind === "box") {
-      //static
+    if (shape.kind !== "track") {
       body.shape = { ...shape };
     }
     changes.placed.add(body.id);
@@ -320,6 +334,10 @@ function applyCommand(
 
     case "setEnvironment":
       world.environment = copyEnvironment(payload.environment);
+      return;
+
+    case "setRegions":
+      world.regions = payload.regions;
       return;
 
     case "addEntity": {

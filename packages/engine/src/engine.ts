@@ -63,9 +63,9 @@ function defaultMaximumForce(scene: SceneDefinition): number {
   return force;
 }
 
-function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
+// The tick may differ: the lab picks one that suits the scene before each run.
+function sameProfileExceptTick(left: NumericalProfile, right: NumericalProfile): boolean {
   return (
-    left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
     left.substeps === right.substeps &&
     left.restitutionSpeedThresholdMetersPerSecond ===
       right.restitutionSpeedThresholdMetersPerSecond &&
@@ -375,6 +375,7 @@ class EngineInstance implements Engine {
         triggers: this.#world.targets.map(copyTarget),
         ...(this.#world.joints.length === 0 ? {} : { joints: this.#world.joints.map((state) => structuredClone(state.joint)) }),
         ...(this.#world.sinusoidalForces.length === 0 ? {} : { sinusoidalForces: structuredClone(this.#world.sinusoidalForces) }),
+        ...(this.#world.regions.length === 0 ? {} : { regions: structuredClone(this.#world.regions) }),
       },
     };
   }
@@ -416,7 +417,7 @@ class EngineInstance implements Engine {
       );
     }
 
-    if (!sameProfile(scene.numericalProfile, this.#scene.numericalProfile)) {
+    if (!sameProfileExceptTick(scene.numericalProfile, this.#scene.numericalProfile)) {
       return failure(
         "SOURCE_CHANGED",
         "numericalProfile",

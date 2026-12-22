@@ -82,7 +82,7 @@ export interface MotionSegment {
   readonly maximumSpeedMetersPerSecond: number;
 }
 
-export function circleRadiusMeters(body: MutableDynamicBody): number {
+export function circleRadiusMeters(body: MutableBodyState): number {
   if (body.shape.kind !== "circle")
     throw new Error(
       "Internal error: a moving box reached circle-only contact code.",
@@ -90,8 +90,8 @@ export function circleRadiusMeters(body: MutableDynamicBody): number {
   return body.shape.radiusMeters;
 }
 
-// Give contact geometry only the projectile fields it needs.
-export function movingCircleState(body: MutableDynamicBody): MovingCircleState {
+// Give contact geometry only the circle fields it needs.
+export function movingCircleState(body: MutableBodyState): MovingCircleState {
   return {
     id: body.id,
     radiusMeters: circleRadiusMeters(body),

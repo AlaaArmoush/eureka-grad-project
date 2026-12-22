@@ -520,8 +520,8 @@ export function contactsBetween(
     });
   }
 
-  // Two balls: one touching point.
-  if (first.kind === "dynamic" && first.shape.kind === "circle" && second.kind === "dynamic" && second.shape.kind === "circle") {
+  // Two balls, one of them perhaps fixed: one touching point.
+  if (first.shape.kind === "circle" && second.shape.kind === "circle") {
     const geometry = circleCircleContactGeometry(movingCircleState(first), movingCircleState(second));
     return geometry.clearanceMeters > CONTACT_TOLERANCE_METERS
       ? []
@@ -531,7 +531,7 @@ export function contactsBetween(
   // A ball and a box: one touching point.
   const ball = first.shape.kind === "circle" ? first : second;
   const box = ball === first ? second : first;
-  if (ball.kind !== "dynamic" || box.shape.kind === "circle") {
+  if (ball.shape.kind !== "circle" || box.shape.kind === "circle") {
     return [];
   }
   const geometry = surfaceContactGeometry(movingCircleState(ball), { pose: box.pose, shape: box.shape });

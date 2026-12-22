@@ -1,7 +1,7 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import type { Body, BoxShape, CircleShape, Command, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
+import type { Body, BoxShape, CircleShape, Command, FieldRegion, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
 
@@ -108,14 +108,25 @@ function validateBodyCommon(body: Body, path: string): EngineFailure | undefined
     validateMaterial(body.material, `${path}.material`) ??
     (body.color === undefined || /^#[0-9a-fA-F]{6}$/.test(body.color) ? undefined : failure("OUT_OF_RANGE", `${path}.color`, "Color must look like #rrggbb.")) ??
     validateVector(body.pose.positionMeters, `${path}.pose.positionMeters`) ??
-    checkFinite(body.pose.angleRadians, `${path}.pose.angleRadians`);
+    checkFinite(body.pose.angleRadians, `${path}.pose.angleRadians`) ??
+    (body.chargeCoulombs === undefined ? undefined : checkFinite(body.chargeCoulombs, `${path}.chargeCoulombs`));
 }
 
 function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
-  if (body.kind === "static") {
-    if (body.shape.kind === "circle") {
-      return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.shape.kind`, "Fixed circles are not supported yet.", body.id);
+  const isCircle = body.shape.kind === "circle";
+  if ("point" in body && body.point !== undefined && !(isCircle && body.kind === "dynamic")) {
+    return failure("INVALID_BODY_KIND", `${path}.point`, "Only a moving circle can be a point.", body.id);
+  }
+  if ("attractingMassKilograms" in body && body.attractingMassKilograms !== undefined) {
+    const massFailure = isCircle && body.kind === "static"
+      ? checkNonnegative(body.attractingMassKilograms, `${path}.attractingMassKilograms`)
+      : failure("INVALID_BODY_KIND", `${path}.attractingMassKilograms`, "Only a fixed circle can have an attracting mass.", body.id);
+    if (massFailure !== undefined) {
+      return massFailure;
     }
+  }
+
+  if (body.kind === "static") {
     return validateShape(body.shape, `${path}.shape`);
   }
 
@@ -136,6 +147,32 @@ function validateTarget(target: TargetTrigger, path: string): EngineFailure | un
 function validateEnvironment(environment: SceneDefinition["environment"], path: string): EngineFailure | undefined {
   return validateVector(environment.gravityMetersPerSecondSquared, `${path}.gravityMetersPerSecondSquared`) ??
     checkNonnegative(environment.linearDragKilogramsPerSecond, `${path}.linearDragKilogramsPerSecond`);
+}
+
+// Adds each region's ID to the ones already taken.
+function validateRegions(regions: readonly FieldRegion[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+  for (const [index, region] of regions.entries()) {
+    const regionPath = `${path}[${index}]`;
+    const electric = region.electricFieldNewtonsPerCoulomb ?? { x: 0, y: 0 };
+    const magnetic = region.magneticFieldTeslas ?? 0;
+    const regionFailure =
+      checkId(region.id, `${regionPath}.id`) ??
+      (entityIds.has(region.id) ? failure("DUPLICATE_ENTITY_ID", `${regionPath}.id`, `Entity ID "${region.id}" is duplicated.`, region.id) : undefined) ??
+      validateVector(region.centerMeters, `${regionPath}.centerMeters`) ??
+      checkPositive(region.widthMeters, `${regionPath}.widthMeters`) ??
+      checkPositive(region.heightMeters, `${regionPath}.heightMeters`) ??
+      validateVector(electric, `${regionPath}.electricFieldNewtonsPerCoulomb`) ??
+      checkFinite(magnetic, `${regionPath}.magneticFieldTeslas`) ??
+      (electric.x === 0 && electric.y === 0 && magnetic === 0 ? failure("OUT_OF_RANGE", regionPath, "A region needs an electric or a magnetic field that is not zero.", region.id) : undefined);
+
+    if (regionFailure !== undefined) {
+      return regionFailure;
+    }
+
+    entityIds.add(region.id);
+  }
+
+  return undefined;
 }
 
 function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string, bodies: readonly Body[]): EngineFailure | undefined {
@@ -367,11 +404,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  if (scene.regions !== undefined) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", "regions", "Field regions are not supported yet.");
-  }
-
-  const relationFailure = validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
@@ -412,6 +445,22 @@ export function validateCommand(command: Command): EngineFailure | undefined {
 
         if (inertiaFailure !== undefined) {
           return inertiaFailure;
+        }
+      }
+
+      if (changes.chargeCoulombs !== undefined) {
+        const chargeFailure = checkFinite(changes.chargeCoulombs, "payload.changes.chargeCoulombs");
+
+        if (chargeFailure !== undefined) {
+          return chargeFailure;
+        }
+      }
+
+      if (changes.attractingMassKilograms !== undefined) {
+        const attractingMassFailure = checkNonnegative(changes.attractingMassKilograms, "payload.changes.attractingMassKilograms");
+
+        if (attractingMassFailure !== undefined) {
+          return attractingMassFailure;
         }
       }
 
@@ -522,6 +571,6 @@ export function validateCommand(command: Command): EngineFailure | undefined {
       return validateEnvironment(payload.environment, "payload.environment");
 
     case "setRegions":
-      return failure("UNSUPPORTED_COMMAND", "payload.kind", "Field regions are not supported yet.");
+      return validateRegions(payload.regions, "payload.regions", new Set());
   }
 }

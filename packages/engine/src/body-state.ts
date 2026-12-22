@@ -8,6 +8,7 @@ interface MutableBodyBase {
   material: Material;
   // Display only; carried so a saved scene keeps it.
   readonly color?: string;
+  chargeCoulombs?: number;
   pose: {
     positionMeters: { x: number; y: number };
     angleRadians: number;
@@ -23,6 +24,7 @@ export interface MutableDynamicBody extends MutableBodyBase {
   readonly kind: "dynamic";
   shape: BoxShape | CircleShape;
   massKilograms: number;
+  readonly point?: true;
   declaredMomentOfInertiaKilogramMetersSquared: number | undefined;
   flight: {
     readonly launchTick: number;
@@ -38,7 +40,9 @@ export interface MutableDynamicBody extends MutableBodyBase {
 
 export interface MutableStaticBody extends MutableBodyBase {
   readonly kind: "static";
-  shape: BoxShape | TrackShape;
+  shape: BoxShape | TrackShape | CircleShape;
+  // Only on a fixed circle: a planet.
+  attractingMassKilograms?: number;
 }
 
 export type MutableBodyState = MutableDynamicBody | MutableStaticBody;
@@ -52,6 +56,7 @@ export function createMutableBody(
     id: body.id,
     material: { ...body.material },
     ...(body.color === undefined ? {} : { color: body.color }),
+    ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
     pose: {
       positionMeters: { ...body.pose.positionMeters },
       angleRadians: body.pose.angleRadians,
@@ -64,6 +69,7 @@ export function createMutableBody(
       kind: "dynamic",
       shape: { ...body.shape },
       massKilograms: body.massKilograms,
+      ...("point" in body && body.point ? { point: body.point } : {}),
       declaredMomentOfInertiaKilogramMetersSquared:
         body.momentOfInertiaKilogramMetersSquared,
       flight: {
@@ -80,14 +86,11 @@ export function createMutableBody(
     };
   }
 
-  if (body.shape.kind === "circle") {
-    throw new Error("Fixed circles are refused by validation until they are built.");
-  }
-
   return {
     ...sharedState,
     kind: "static",
     shape: { ...body.shape },
+    ...("attractingMassKilograms" in body && body.attractingMassKilograms !== undefined ? { attractingMassKilograms: body.attractingMassKilograms } : {}),
     velocity: {
       linearMetersPerSecond: { x: 0, y: 0 },
       angularRadiansPerSecond: 0,
@@ -104,6 +107,7 @@ export function cloneBodies(
       id: body.id,
       material: { ...body.material },
       ...(body.color === undefined ? {} : { color: body.color }),
+      ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
       pose: {
         positionMeters: { ...body.pose.positionMeters },
         angleRadians: body.pose.angleRadians,
@@ -120,6 +124,7 @@ export function cloneBodies(
         kind: "dynamic",
         shape: { ...body.shape },
         massKilograms: body.massKilograms,
+        ...(body.point ? { point: body.point } : {}),
         declaredMomentOfInertiaKilogramMetersSquared:
           body.declaredMomentOfInertiaKilogramMetersSquared,
 
@@ -133,6 +138,7 @@ export function cloneBodies(
       ...sharedState,
       kind: "static",
       shape: { ...body.shape },
+      ...(body.attractingMassKilograms === undefined ? {} : { attractingMassKilograms: body.attractingMassKilograms }),
     };
   });
 }
@@ -158,6 +164,7 @@ export function describeBody(body: MutableBodyState): Body {
           }),
       material: { ...body.material },
       ...(body.color === undefined ? {} : { color: body.color }),
+      ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
       pose,
       velocity: {
         linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
@@ -167,7 +174,7 @@ export function describeBody(body: MutableBodyState): Body {
 
     // Checking the shape tag lets TypeScript match a circle body or a box body exactly.
     if (body.shape.kind === "circle") {
-      return { ...movingBody, shape: { ...body.shape } };
+      return { ...movingBody, shape: { ...body.shape }, ...(body.point ? { point: body.point } : {}) };
     }
 
     return { ...movingBody, shape: { ...body.shape } };
@@ -177,10 +184,14 @@ export function describeBody(body: MutableBodyState): Body {
     kind: "static" as const,
     material: { ...body.material },
     ...(body.color === undefined ? {} : { color: body.color }),
+    ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
     pose,
   };
   if (body.shape.kind === "track") {
     return { ...fixedBody, shape: { ...body.shape } };
+  }
+  if (body.shape.kind === "circle") {
+    return { ...fixedBody, shape: { ...body.shape }, ...(body.attractingMassKilograms === undefined ? {} : { attractingMassKilograms: body.attractingMassKilograms }) };
   }
 
   return { ...fixedBody, shape: { ...body.shape } };

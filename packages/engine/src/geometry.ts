@@ -2,7 +2,7 @@
 // Stepping uses it to find the exact moment within a substep that a ball first reaches a wall, another ball
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
-import type { Body, StaticBoxBody, StaticTrackBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
+import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
 import { arcPointsFacing, clearOfTrack, nearestOnTrack, type PlacedTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
@@ -63,7 +63,7 @@ export interface BoxState {
 // Any fixed surface a ball can touch.
 export interface SurfaceState {
   readonly pose: Pose;
-  readonly shape: BoxShape | TrackShape;
+  readonly shape: BoxShape | TrackShape | CircleShape;
 }
 export interface InitialSurfaceOverlap {
   readonly bodyIndex: number;
@@ -105,7 +105,7 @@ export function circleCircleContactGeometry(
     normal: { x: normalX, y: normalY },
   };
 }
-// Find the gap, closest contact point, and direction pointing from any box (static or moving) or track toward the circle.
+// Find the gap, closest contact point, and direction pointing from any box (static or moving), track or fixed circle toward the circle.
 export function surfaceContactGeometry(
   circle: MovingCircleState,
   surface: SurfaceState,
@@ -113,6 +113,11 @@ export function surfaceContactGeometry(
   const shape = surface.shape;
   if (shape.kind === "track") {
     return trackContactGeometry(circle, { pose: surface.pose, shape });
+  }
+  if (shape.kind === "circle") {
+    const centre = surface.pose.positionMeters;
+    const { clearanceMeters, normal } = circleCircleContactGeometry({ id: "", radiusMeters: shape.radiusMeters, positionMeters: centre }, circle);
+    return { clearanceMeters, pointMeters: { x: centre.x + normal.x * shape.radiusMeters, y: centre.y + normal.y * shape.radiusMeters }, normal };
   }
 
   const cosine = Math.cos(surface.pose.angleRadians);
@@ -257,7 +262,7 @@ export function findInitialSurfaceOverlap(
   changedIds?: ReadonlySet<string>,
 ): InitialSurfaceOverlap | undefined {
   const surfaces = bodies
-    .filter((body): body is StaticBoxBody | StaticTrackBody => body.kind === "static" && body.shape.kind !== "circle")
+    .filter((body): body is StaticBody => body.kind === "static")
     .sort((left, right) => left.id.localeCompare(right.id));
 
   for (let bodyIndex = 0; bodyIndex < bodies.length; bodyIndex += 1) {
@@ -290,6 +295,10 @@ export function findInitialSurfaceOverlap(
       } else if (surface.shape.kind === "track") {
         // A corner across the line means the track runs through the box.
         overlapping = boxTrackContacts({ pose: body.pose, shape: body.shape }, { pose: surface.pose, shape: surface.shape }).some((contact) => contact.clearanceMeters < -CONTACT_TOLERANCE_METERS);
+      } else if (surface.shape.kind === "circle") {
+        // The same ball-and-box check with the fixed circle as the ball.
+        const circle: MovingCircleState = { id: surface.id, radiusMeters: surface.shape.radiusMeters, positionMeters: surface.pose.positionMeters };
+        overlapping = surfaceContactGeometry(circle, { pose: body.pose, shape: body.shape }).clearanceMeters < -CONTACT_TOLERANCE_METERS;
       } else {
         // Just touching is fine; only a real overlap is rejected.
         const overlap = findBoxBoxOverlap(
