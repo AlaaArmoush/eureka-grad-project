@@ -75,9 +75,9 @@ export function copyWorld(world: WorldState): WorldState {
     interactions: new Map(world.interactions),
     insideTargetPairs: new Set(world.insideTargetPairs),
     warmStarts: new Map(world.warmStarts),
-    weldClusters: structuredClone(world.weldClusters),
+    weldClusters: world.weldClusters.length === 0 ? [] : structuredClone(world.weldClusters),
     sinusoidalForces: [...world.sinusoidalForces],
-    joints: structuredClone(world.joints),
+    joints: world.joints.length === 0 ? [] : structuredClone(world.joints),
     regions: world.regions,
   };
 }

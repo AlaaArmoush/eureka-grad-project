@@ -1,7 +1,7 @@
 // The engine's own working copy of each body. Scene bodies are read-only public data; these records are what the
 // simulation changes. They are copied at the start of every tick so a failed tick can be thrown away, and turned
 // back into scene bodies when the scene is saved.
-import type { Body, Material, BoxShape, CircleShape, TrackShape } from "@eureka/contracts";
+import type { Body, Material, BoxShape, CircleShape, TrackShape, Vector2 } from "@eureka/contracts";
 
 interface MutableBodyBase {
   readonly id: string;
@@ -19,12 +19,27 @@ interface MutableBodyBase {
   };
 }
 
+// Where a point is, as a shift from its own start, so one far from the scene's zero loses no digits; pose is their sum.
+export interface PointPath {
+  readonly startMeters: Vector2;
+  readonly shiftMeters: { x: number; y: number };
+  // What the point stuck to; the offset is in the frame of an ordinary body.
+  hold?: { readonly byId: string; readonly offsetMeters: Vector2 };
+  // The fixed surface the point lies on without sticking.
+  restingOnId?: string;
+}
+
+export function startPath({ x, y }: Vector2): PointPath {
+  return { startMeters: { x, y }, shiftMeters: { x: 0, y: 0 } };
+}
+
 // Keep each dynamic body measurement reference with its engine-owned state.
 export interface MutableDynamicBody extends MutableBodyBase {
   readonly kind: "dynamic";
   shape: BoxShape | CircleShape;
   massKilograms: number;
   readonly point?: true;
+  path?: PointPath; // on every point
   declaredMomentOfInertiaKilogramMetersSquared: number | undefined;
   flight: {
     readonly launchTick: number;
@@ -69,7 +84,7 @@ export function createMutableBody(
       kind: "dynamic",
       shape: { ...body.shape },
       massKilograms: body.massKilograms,
-      ...("point" in body && body.point ? { point: body.point } : {}),
+      ...("point" in body && body.point ? { point: body.point, path: startPath(body.pose.positionMeters) } : {}),
       declaredMomentOfInertiaKilogramMetersSquared:
         body.momentOfInertiaKilogramMetersSquared,
       flight: {
@@ -103,44 +118,35 @@ export function cloneBodies(
   bodies: readonly MutableBodyState[],
 ): MutableBodyState[] {
   return bodies.map((body) => {
-    const sharedState = {
-      id: body.id,
-      material: { ...body.material },
-      ...(body.color === undefined ? {} : { color: body.color }),
-      ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
-      pose: {
-        positionMeters: { ...body.pose.positionMeters },
-        angleRadians: body.pose.angleRadians,
-      },
-      velocity: {
-        linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
-        angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
-      },
-    };
-
-    if (body.kind === "dynamic") {
-      return {
-        ...sharedState,
-        kind: "dynamic",
-        shape: { ...body.shape },
-        massKilograms: body.massKilograms,
-        ...(body.point ? { point: body.point } : {}),
-        declaredMomentOfInertiaKilogramMetersSquared:
-          body.declaredMomentOfInertiaKilogramMetersSquared,
-
-        flight: { ...body.flight },
-        sleepSeconds: body.sleepSeconds,
-        asleep: body.asleep,
-      };
+    const material = { ...body.material };
+    const pose = { positionMeters: { ...body.pose.positionMeters }, angleRadians: body.pose.angleRadians };
+    const velocity = { linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond }, angularRadiansPerSecond: body.velocity.angularRadiansPerSecond };
+    if (body.kind === "static") {
+      return { ...body, material, pose, velocity, shape: { ...body.shape } };
     }
-
-    return {
-      ...sharedState,
-      kind: "static",
-      shape: { ...body.shape },
-      ...(body.attractingMassKilograms === undefined ? {} : { attractingMassKilograms: body.attractingMassKilograms }),
-    };
+    const copy: MutableDynamicBody = { ...body, material, pose, velocity, shape: { ...body.shape }, flight: { ...body.flight } };
+    if (body.path !== undefined) {
+      copy.path = { ...body.path, shiftMeters: { ...body.path.shiftMeters } };
+    }
+    return copy;
   });
+}
+
+// The way from one centre to another, keeping the digits of points that are close together far from zero.
+export function separationMeters(from: MutableBodyState, to: MutableBodyState): Vector2 {
+  const pathOf = (body: MutableBodyState) => (body.kind === "dynamic" ? body.path : undefined) ?? { startMeters: body.pose.positionMeters, shiftMeters: { x: 0, y: 0 } };
+  const [a, b] = [pathOf(from), pathOf(to)];
+  return { x: b.startMeters.x - a.startMeters.x + (b.shiftMeters.x - a.shiftMeters.x), y: b.startMeters.y - a.startMeters.y + (b.shiftMeters.y - a.shiftMeters.y) };
+}
+
+// Points held by a body, or resting on it, go free when it is edited, launched or removed, and so does the point itself.
+export function releasePoints(bodies: readonly MutableBodyState[], id: string): void {
+  for (const body of bodies) {
+    if (body.kind === "dynamic" && body.path !== undefined && (body.id === id || body.path.hold?.byId === id || body.path.restingOnId === id)) {
+      delete body.path.hold;
+      delete body.path.restingOnId;
+    }
+  }
 }
 
 // Describe engine-owned state as a portable scene body.

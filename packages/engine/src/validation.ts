@@ -229,6 +229,9 @@ function validateSinusoidalForces(scene: SceneDefinition): EngineFailure | undef
 
 function findJointBody(bodies: readonly Body[], id: string, path: string): EngineResult<Body> {
   const body = bodies.find((candidate) => candidate.id === id);
+  if (body !== undefined && "point" in body && body.point) {
+    return failure("INVALID_BODY_KIND", path, "A point cannot be joined to anything.", id);
+  }
   return body === undefined ? failure("UNKNOWN_ENTITY_ID", path, `Joint body "${id}" does not exist.`, id) : { ok: true, value: body };
 }
 

@@ -18,6 +18,7 @@ import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS } from "./geometry.js";
 import { placeTrack, trackLengthMeters } from "./track.js";
 import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
+import { advancePoints } from "./points.js";
 
 // A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
@@ -522,6 +523,7 @@ function advanceWorldSubstep(
 ): EngineFailure | undefined {
   context.internalTimeStepSeconds = durationSeconds;
   const { tick, settings, internalTimeStepSeconds, staticSurfaces } = context;
+  const startPositions = new Map(context.points.length === 0 ? [] : bodies.map((body) => [body.id, { ...body.pose.positionMeters }]));
   let remainingTimeSeconds = internalTimeStepSeconds;
   let substepElapsedSeconds = 0;
   const handledPairs = new Set<string>();
@@ -746,6 +748,13 @@ function advanceWorldSubstep(
     return clusterFailure;
   }
 
+  if (context.points.length > 0) {
+    const pointFailure = advancePoints(context, startPositions, substepStartSeconds, internalTimeStepSeconds);
+    if (pointFailure !== undefined) {
+      return pointFailure;
+    }
+  }
+
   // bodies inside a group never touch each other as contacts
   const weldedNow = weldedBodyIds(context.weldClusters);
   const freeBodies = context.sortedBodies.filter((body) => !weldedNow.has(body.id));
@@ -842,7 +851,7 @@ function sortTickEvents(tickEvents: SnapshotEvent[]): void {
 
 // Mutate only the caller's draft bodies; successful observations are committed by the engine.
 export function simulateTick(
-  bodies: MutableBodyState[],
+  allBodies: readonly MutableBodyState[],
   insideTargetPairs: ReadonlySet<string>,
   tick: number,
   settings: StepSettings,
@@ -855,6 +864,8 @@ export function simulateTick(
   joints: readonly JointState[],
   energyLosses: EnergyLosses,
 ): EngineResult<TickObservations> {
+  const points = allBodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic" && body.point === true);
+  const bodies = points.length === 0 ? allBodies : allBodies.filter((body) => body.kind === "static" || !body.point);
   const sortedBodies = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
   const staticSurfaces = sortedBodies.filter((body): body is MutableStaticBody => body.kind === "static");
   const placedTracks = new Map(staticSurfaces.flatMap(({ id, pose, shape }) => (shape.kind === "track" ? [[id, placeTrack({ pose, shape })] as const] : [])));
@@ -894,6 +905,9 @@ export function simulateTick(
     bodies,
     sortedBodies,
     jointBodies: withGroupViews(bodies, weldClusters),
+    points,
+    ordinaryBodies: bodies,
+    pointReactions: new Map(),
     supportedBoxIds: new Set(),
   };
 

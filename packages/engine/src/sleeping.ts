@@ -152,7 +152,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
   const movers: MutableDynamicBody[] = [];
   const indexOf = new Map<string, number>();
   for (const body of bodies) {
-    if (body.kind !== "dynamic" || body.asleep) {
+    if (body.kind !== "dynamic" || body.asleep || body.point) {
       continue;
     }
     const was = poseBefore.get(body.id);

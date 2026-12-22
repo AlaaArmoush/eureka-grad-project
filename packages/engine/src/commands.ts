@@ -4,7 +4,7 @@
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload } from "@eureka/contracts";
-import { createMutableBody, describeBody } from "./body-state.js";
+import { createMutableBody, describeBody, releasePoints, startPath } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { refreshTargetMembership } from "./targets.js";
 import { forgetWarmStarts } from "./contact-solve.js";
@@ -186,6 +186,9 @@ function applyBodyCommand(
         launchPositionXMeters: payload.positionMeters.x,
         firstContactTimeSeconds: undefined,
       };
+      if (body.path !== undefined) {
+        body.path = startPath(payload.positionMeters);
+      }
     }
     changes.placed.add(body.id);
     return;
@@ -216,6 +219,9 @@ function applyBodyCommand(
       positionMeters: { ...payload.changes.pose.positionMeters },
       angleRadians: payload.changes.pose.angleRadians,
     };
+    if (body.kind === "dynamic" && body.path !== undefined) {
+      body.path = startPath(payload.changes.pose.positionMeters);
+    }
     changes.placed.add(body.id);
   }
 
@@ -275,10 +281,12 @@ export function applyCommands(
     const payload = command.payload;
     // An edited launched or removed body also leaves its weld group
     if (payload.kind === "editBody" || payload.kind === "launchBody") {
+      releasePoints(world.bodies, payload.bodyId);
       forgetWarmStarts(world.warmStarts, payload.bodyId);
       world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
     } else if (payload.kind === "removeEntity") {
+      releasePoints(world.bodies, payload.entityId);
       forgetWarmStarts(world.warmStarts, payload.entityId);
       world.weldClusters = breakWeldsWith(
         world.weldClusters,

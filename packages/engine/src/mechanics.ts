@@ -87,8 +87,8 @@ export function sinusoidalImpulse(
 }
 
 // Spring-damper at each grab point: F = k(target − p) − c·v_p, τ = r × F.
-function interactionForce(
-  input: SmoothMotionStepInput,
+export function interactionForce(
+  input: Pick<SmoothMotionStepInput, "interactions">,
   position: Vector2,
   angle: number,
   velocity: Vector2,

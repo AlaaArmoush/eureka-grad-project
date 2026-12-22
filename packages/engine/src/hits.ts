@@ -189,7 +189,7 @@ function resolveWallHit(body: MutableDynamicBody, surface: MutableStaticBody, no
 }
 
 // Write down one push a fixed surface gave a ball; the ball already has its new velocity.
-function recordSurfacePush(
+export function recordSurfacePush(
   body: MutableDynamicBody,
   surfaceId: string,
   pointMeters: Vector2,

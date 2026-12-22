@@ -31,13 +31,16 @@ export function gravityStrength(a: FieldBody, b: FieldBody): number {
 
 // strength·r/|r|³: the force on the body that offset r points to from the other centre; the other gets the opposite.
 export function centralForce(strength: number, offsetMeters: Vector2): Vector2 {
-  const factor = strength / Math.hypot(offsetMeters.x, offsetMeters.y) ** 3;
+  const distance = Math.hypot(offsetMeters.x, offsetMeters.y);
+  // Two centres in one place have no line between them.
+  const factor = distance === 0 ? 0 : strength / distance ** 3;
   return { x: factor * offsetMeters.x, y: factor * offsetMeters.y };
 }
 
 // strength/|r|: the potential energy of the pair, zero when infinitely far apart.
 export function centralEnergy(strength: number, offsetMeters: Vector2): number {
-  return strength / Math.hypot(offsetMeters.x, offsetMeters.y);
+  const distance = Math.hypot(offsetMeters.x, offsetMeters.y);
+  return distance === 0 ? 0 : strength / distance;
 }
 
 // The summed fields of the regions that hold a point, edges included.

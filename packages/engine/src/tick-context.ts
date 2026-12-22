@@ -62,6 +62,9 @@ export interface TickContext {
   bodies: readonly MutableBodyState[]; // the bodies awake now; sleepers are left out
   sortedBodies: readonly MutableBodyState[]; // the same bodies, sorted by name
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
+  readonly points: readonly MutableDynamicBody[]; // moved by points.ts; no other list here holds them
+  readonly ordinaryBodies: readonly MutableBodyState[]; // every body that is not a point, sleepers included
+  readonly pointReactions: Map<string, Vector2>; // impulse (N·s) the points gave each moving ordinary body in this substep, by ID
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
 
