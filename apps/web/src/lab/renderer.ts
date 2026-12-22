@@ -70,7 +70,7 @@ export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
 const RESTING_SPEED_METERS_PER_SECOND = 0.01;
 const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 
-// A ball's whole trail stays while it flies; this long after it first touches a surface, the trail starts erasing from its start.
+// A body's whole trail stays while it flies; this long after it first touches a surface or rests on a body that does, the trail starts erasing from its start.
 const TRAIL_AFTER_CONTACT_SECONDS = 3;
 // Memory bound for very long runs: keep at most this many recorded ticks (one minute at 60 Hz).
 const MAXIMUM_TRAIL_SAMPLES = 3600;
@@ -309,8 +309,10 @@ export function mountLabRenderer(
   let latestTrailTick: number | null = null;
   let shownTrailTick: number | null = null;
   let trailSeeking = false;
-  // The tick each body first touched a fixed surface; its trail starts erasing a few seconds later.
+  // The tick each body first touched a fixed surface or rested on others that do; its trail starts erasing a few seconds later.
   let firstContactTicks = new Map<string, number>();
+  // The bodies held up by a fixed one in the last recorded tick.
+  let lastHeldIds: ReadonlySet<string> = new Set();
   // Trails are rebuilt only when the run or the zoom changes.
   let trailsDirty = true;
   let trailScale = 0;
@@ -626,9 +628,10 @@ export function mountLabRenderer(
         return [];
       }
 
-      // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
+      // Erasing starts a few seconds after the first touch, at the body's own first point, and moves forward one tick per tick.
       const contactTick = firstContactTicks.get(ball.id);
-      const erasedTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
+      const startTick = Math.max(firstTick, points[0]?.tick ?? firstTick);
+      const erasedTick = contactTick === undefined ? firstTick : startTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
       const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
       const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, currentSnapshot.tick)) - 1);
@@ -1617,8 +1620,26 @@ export function mountLabRenderer(
       ...snapshot.events.flatMap((event) => event.kind === "groundContact" ? [event.bodyId] : []),
       ...(snapshot.contacts ?? []).flatMap((contact) => fixedIds.has(contact.bodyAId) ? [contact.bodyBId] : fixedIds.has(contact.bodyBId) ? [contact.bodyAId] : []),
     ];
+    // Bodies held up by a fixed one through a stack, or welded to one that is. Each pass climbs at least one body further up.
+    const heldIds = new Set([...fixedIds, ...touches]);
+    const touching = [...(snapshot.contacts ?? []).map((contact) => [contact.bodyAId, contact.bodyBId]), ...(snapshot.weldClusters ?? []).map((cluster) => cluster.bodyIds)];
+    let heldCount = 0;
 
-    for (const id of touches) {
+    while (heldCount < heldIds.size) {
+      heldCount = heldIds.size;
+
+      for (const ids of touching) {
+        if (ids.some((id) => heldIds.has(id))) {
+          ids.forEach((id) => heldIds.add(id));
+        }
+      }
+    }
+
+    // Resting on others lasts for ticks in a row, unlike being hit by a body that touches a wall at that moment.
+    const resting = [...ballIds].filter((id) => heldIds.has(id) && lastHeldIds.has(id));
+    lastHeldIds = heldIds;
+
+    for (const id of [...touches, ...resting]) {
       if (!firstContactTicks.has(id)) {
         firstContactTicks.set(id, snapshot.tick);
       }
