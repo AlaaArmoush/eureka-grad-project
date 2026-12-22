@@ -15,3 +15,5 @@ export type {
 } from "./diagnostics.js";
 
 export { surfaceContactGeometry } from "./geometry.js";
+
+export { sampleField } from "./fields.js";

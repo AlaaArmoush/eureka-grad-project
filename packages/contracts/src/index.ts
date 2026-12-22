@@ -48,11 +48,15 @@ interface DynamicBodyProperties {
   readonly velocity: Velocity;
   // Inertia about the centre; omission selects the uniform model for the shape
   readonly momentOfInertiaKilogramMetersSquared?: number;
+  // Missing means uncharged.
+  readonly chargeCoulombs?: number;
 }
 
 // A moving circle has a radius
 export interface DynamicCircleBody extends DynamicBodyProperties {
   readonly shape: CircleShape;
+  // Moves as a point, without spin, friction or welding: particles and satellites. Missing means an ordinary ball.
+  readonly point?: true;
 }
 
 // A moving box has width and height
@@ -90,6 +94,8 @@ interface StaticBodyProperties {
   // Display only, "#rrggbb"; the engine never reads it. Missing means the lab's own colour for the object.
   readonly color?: string;
   readonly pose: Pose;
+  // Missing means uncharged.
+  readonly chargeCoulombs?: number;
 }
 
 export interface StaticBoxBody extends StaticBodyProperties {
@@ -100,7 +106,14 @@ export interface StaticTrackBody extends StaticBodyProperties {
   readonly shape: TrackShape;
 }
 
-export type StaticBody = StaticBoxBody | StaticTrackBody;
+// A fixed charge or planet: a solid ball that pushes or pulls from its centre.
+export interface StaticCircleBody extends StaticBodyProperties {
+  readonly shape: CircleShape;
+  // A planet's mass, which pulls every moving body by Newton's law; nonnegative, missing means none.
+  readonly attractingMassKilograms?: number;
+}
+
+export type StaticBody = StaticBoxBody | StaticTrackBody | StaticCircleBody;
 
 export type Body = DynamicBody | StaticBody;
 
@@ -182,6 +195,17 @@ export interface RodJoint {
 
 export type Joint = PinJoint | RopeJoint | SpringJoint | RodJoint;
 
+// A level rectangle holding a uniform electric field, magnetic field or both; at least one must be present and nonzero.
+export interface FieldRegion {
+  readonly id: string;
+  readonly centerMeters: Vector2;
+  readonly widthMeters: number;
+  readonly heightMeters: number;
+  readonly electricFieldNewtonsPerCoulomb?: Vector2;
+  // Signed Bz: positive points out of the page.
+  readonly magneticFieldTeslas?: number;
+}
+
 export interface SceneDefinition {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -198,7 +222,22 @@ export interface SceneDefinition {
   readonly sinusoidalForces?: readonly SinusoidalForceDefinition[];
   readonly triggers: readonly TargetTrigger[];
   readonly joints?: readonly Joint[];
+  readonly regions?: readonly FieldRegion[];
 }
+
+// The fields at one point, or the body the point lies inside, where no value is given.
+export type FieldSample =
+  | { readonly kind: "inside"; readonly bodyId: string }
+  | {
+    readonly kind: "field";
+    // Charges and regions together.
+    readonly electricFieldNewtonsPerCoulomb: Vector2;
+    // Charges only: a region that stops at an edge has no potential.
+    readonly electricPotentialVolts: number;
+    // Uniform gravity and planets together.
+    readonly gravityMetersPerSecondSquared: Vector2;
+    readonly magneticFieldTeslas: number;
+  };
 
 export interface Diagnostic {
   readonly code: string;
@@ -313,10 +352,12 @@ export interface CollisionEnergyLosses {
 export interface EnergyLedger {
   // Σ ½m|v|² + ½Iω² over dynamic bodies, never negative. A welded body counts through its members; fixed bodies are left out.
   readonly kineticJoules: number;
-  // Σ −m g·r, r from the origin to each body's centre. Signed: below y = 0 it is negative when gravity points along −y.
+  // Σ −m g·r, r from the origin to each body's centre, plus Σ −GMm/r over planets. Signed: below y = 0 it is negative when gravity points along −y.
   readonly gravitationalPotentialJoules: number;
   // Σ ½k(d − L0)² over spring joints, never negative.
   readonly springPotentialJoules: number;
+  // Σ ke·qi·qj/r over pairs of charged bodies, each pair once, signed. Pairs of fixed bodies are left out; missing means zero.
+  readonly electricPotentialJoules?: number;
   readonly dragLossJoules: number;
   readonly springDampingLossJoules: number;
   // Taken from a slack rope when it is pulled taut.
@@ -324,7 +365,7 @@ export interface EnergyLedger {
   // Signed: energy after minus energy before each tick's commands, summed. Positive when an edit adds energy.
   readonly editedEnergyJoules: number;
   // E(t) + D(t) − E(0) − W(t) − X(t), signed: numerical error, never heat. D adds collisionEnergyLosses to the
-  // losses above, W adds the two work fields, X is editedEnergyJoules.
+  // losses above, W adds the three work fields, X is editedEnergyJoules.
   readonly residualJoules: number;
 }
 export interface Snapshot {
@@ -350,6 +391,8 @@ export interface Snapshot {
 
   // Missing means unavailable; supported runs start/reset at zero
   readonly sinusoidalForceWorkJoules?: number;
+  // Signed work done on bodies by electric regions since create/reset; missing means zero.
+  readonly fieldWorkJoules?: number;
   // Missing means unavailable
   readonly ropes?: readonly RopeObservation[];
   // Missing means unavailable
@@ -369,6 +412,9 @@ export interface EditBodyCommand {
     readonly pose?: Pose;
     readonly velocity?: Velocity;
     readonly shape?: CircleShape | BoxShape | TrackShape;
+    readonly chargeCoulombs?: number;
+    // Only for a fixed circle.
+    readonly attractingMassKilograms?: number;
   };
 }
 
@@ -419,6 +465,12 @@ export interface SetEnvironmentCommand {
   readonly environment: SceneDefinition["environment"];
 }
 
+// Replaces the whole list of regions from the command's tick.
+export interface SetRegionsCommand {
+  readonly kind: "setRegions";
+  readonly regions: readonly FieldRegion[];
+}
+
 export type CommandPayload =
   | EditBodyCommand
   | LaunchBodyCommand
@@ -427,7 +479,8 @@ export type CommandPayload =
   | AddEntityCommand
   | RemoveEntityCommand
   | EditTargetCommand
-  | SetEnvironmentCommand;
+  | SetEnvironmentCommand
+  | SetRegionsCommand;
 
 export interface Command {
   readonly commandVersion: 1;
@@ -710,6 +763,8 @@ export interface DemonstrationFrame {
   readonly pixelsPerMeter: number;
   // How long the preview runs; missing means until every ball lands (12 s at most).
   readonly runSeconds?: number;
+  // The simulated time that passes in one second of watching; missing means 1 s.
+  readonly timescaleSeconds?: number;
   // Setups drawn over each other in one picture (missing), or in two panels side by side.
   readonly layout?: "overlay" | "sideBySide";
 }

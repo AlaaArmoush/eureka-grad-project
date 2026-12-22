@@ -113,6 +113,9 @@ function validateBodyCommon(body: Body, path: string): EngineFailure | undefined
 
 function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
   if (body.kind === "static") {
+    if (body.shape.kind === "circle") {
+      return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.shape.kind`, "Fixed circles are not supported yet.", body.id);
+    }
     return validateShape(body.shape, `${path}.shape`);
   }
 
@@ -364,6 +367,10 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
+  if (scene.regions !== undefined) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "regions", "Field regions are not supported yet.");
+  }
+
   const relationFailure = validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
@@ -513,5 +520,8 @@ export function validateCommand(command: Command): EngineFailure | undefined {
 
     case "setEnvironment":
       return validateEnvironment(payload.environment, "payload.environment");
+
+    case "setRegions":
+      return failure("UNSUPPORTED_COMMAND", "payload.kind", "Field regions are not supported yet.");
   }
 }

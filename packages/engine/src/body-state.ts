@@ -80,6 +80,10 @@ export function createMutableBody(
     };
   }
 
+  if (body.shape.kind === "circle") {
+    throw new Error("Fixed circles are refused by validation until they are built.");
+  }
+
   return {
     ...sharedState,
     kind: "static",

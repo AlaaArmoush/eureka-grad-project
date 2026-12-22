@@ -50,6 +50,7 @@ export function findReferenceFailure(
   switch (payload.kind) {
     case "endForceInteraction":
     case "setEnvironment":
+    case "setRegions":
       return undefined;
 
     case "addEntity":

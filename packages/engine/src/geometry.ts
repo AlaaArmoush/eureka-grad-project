@@ -2,7 +2,7 @@
 // Stepping uses it to find the exact moment within a substep that a ball first reaches a wall, another ball
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
-import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
+import type { Body, StaticBoxBody, StaticTrackBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
 import { arcPointsFacing, clearOfTrack, nearestOnTrack, type PlacedTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
@@ -257,7 +257,7 @@ export function findInitialSurfaceOverlap(
   changedIds?: ReadonlySet<string>,
 ): InitialSurfaceOverlap | undefined {
   const surfaces = bodies
-    .filter((body): body is StaticBody => body.kind === "static")
+    .filter((body): body is StaticBoxBody | StaticTrackBody => body.kind === "static" && body.shape.kind !== "circle")
     .sort((left, right) => left.id.localeCompare(right.id));
 
   for (let bodyIndex = 0; bodyIndex < bodies.length; bodyIndex += 1) {
