@@ -2,20 +2,10 @@ import { memo, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
 import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "../icons.js";
 import { useStore } from "zustand";
-import { gridStepMeters, lengthText, neighbourStepMeters } from "./length-units.js";
+import { FAMILIAR_SIZES, gridStepMeters, lengthText, neighbourStepMeters } from "./length-units.js";
 import { ObjectMenu } from "./ObjectMenu.js";
 import { labStore } from "./store.js";
 
-// Each size as the grid square that shows it.
-const FAMILIAR_SIZES = [
-  { label: "Planet", stepMeters: 5e6 },
-  { label: "City", stepMeters: 1000 },
-  { label: "Room", stepMeters: 1 },
-  { label: "Coin", stepMeters: 5e-3 },
-  { label: "Cell", stepMeters: 5e-6 },
-  { label: "Atom", stepMeters: 2e-11 },
-  { label: "Nucleus", stepMeters: 2e-15 },
-] as const;
 const LARGEST_SQUARE_METERS = 1e11;
 const SMALLEST_SQUARE_METERS = 1e-16;
 

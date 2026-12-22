@@ -3,6 +3,7 @@ import type {
   BoxShape,
   CircleShape,
   CommandPayload,
+  DynamicCircleBody,
   Material,
   Pose,
   Replay,
@@ -60,6 +61,7 @@ import {
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
+import { editFieldObject, isFixedSource, isFreeBall, isPlanet, sceneObjects, type FieldEdit } from "./field-objects.js";
 import { PULL_NEEDS_RUN } from "./lab-messages.js";
 import { sceneTime, withFittingTick } from "./timescale.js";
 
@@ -208,6 +210,8 @@ export interface LabController {
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
   updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   // Display colour only: at the start it is an undoable setup edit; during a run it also applies while playing and sends no engine command.
+  // The edits only charges, particles, planets and field regions have. Except for a point's launch and holding a ball, they also reach a playing run.
+  editField(objectId: string, edit: FieldEdit, options?: { readonly relaunch?: boolean }): EngineResult<SceneDraftChange>;
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
   // Several objects move, or are deleted, as one edit and one Undo step.
   moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange>;
@@ -293,8 +297,13 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "setEnvironment", environment: structuredClone(after.environment) });
   }
 
-  for (const id of previousEntities.keys()) {
-    if (!nextIds.has(id)) {
+  if (!same(before.regions ?? [], after.regions ?? [])) {
+    payloads.push({ kind: "setRegions", regions: structuredClone(after.regions ?? []) });
+  }
+
+  for (const [id, previous] of previousEntities) {
+    // A ball that is held or let go becomes another kind of body.
+    if (!nextIds.has(id) || nextEntities.some((entity) => entity.id === id && entity.kind !== previous.kind)) {
       payloads.push({ kind: "removeEntity", entityId: id });
     }
   }
@@ -302,7 +311,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
   for (const entity of nextEntities) {
     const previous = previousEntities.get(entity.id);
 
-    if (previous === undefined) {
+    if (previous === undefined || previous.kind !== entity.kind) {
       payloads.push({ kind: "addEntity", entity: structuredClone(entity) });
       continue;
     }
@@ -329,7 +338,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
       continue;
     }
 
-    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape | TrackShape } = {};
+    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape | TrackShape; chargeCoulombs?: number; attractingMassKilograms?: number } = {};
 
     if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.massKilograms !== previous.massKilograms) {
       changes.massKilograms = entity.massKilograms;
@@ -337,6 +346,14 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
     if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.momentOfInertiaKilogramMetersSquared !== undefined && entity.momentOfInertiaKilogramMetersSquared !== previous.momentOfInertiaKilogramMetersSquared) {
       changes.momentOfInertiaKilogramMetersSquared = entity.momentOfInertiaKilogramMetersSquared;
+    }
+
+    if ((previous.chargeCoulombs ?? 0) !== (entity.chargeCoulombs ?? 0)) {
+      changes.chargeCoulombs = entity.chargeCoulombs ?? 0;
+    }
+
+    if (isPlanet(entity) && isPlanet(previous) && entity.attractingMassKilograms !== undefined && entity.attractingMassKilograms !== previous.attractingMassKilograms) {
+      changes.attractingMassKilograms = entity.attractingMassKilograms;
     }
 
     if (!same(previous.material, entity.material)) {
@@ -385,12 +402,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Starting scenes before each tick-0 edit (newest last), and the ones Undo stepped back from.
   const undoScenes: SceneDefinition[] = [];
   const redoScenes: SceneDefinition[] = [];
+  // Balls as they were before "Held in place", so letting go gives back their mass.
+  const heldBalls = new Map<string, DynamicCircleBody>();
   // Every ID this engine has held, so a new object never takes a removed object's ID.
   const usedIds = new Set<string>();
   rememberIds(initialScene);
 
   function rememberIds(scene: SceneDefinition): void {
-    for (const entity of [...scene.bodies, ...scene.triggers, ...(scene.joints ?? [])]) {
+    for (const entity of [...sceneObjects(scene), ...(scene.joints ?? [])]) {
       usedIds.add(entity.id);
     }
   }
@@ -675,8 +694,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
-  // Protect the starting scene from physical edits during an active run.
-  function pausedAuthoringStatus(): EngineStatus {
+  // Protect the starting scene from physical edits during an active run. A live edit may join a playing run once it has begun.
+  function pausedAuthoringStatus(live = false): EngineStatus {
     settleSeek();
     showRealTick();
     const status = activeStatus();
@@ -685,7 +704,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return seekingFailure();
     }
 
-    if (!status.ok || !playing) {
+    if (!status.ok || !playing || (live && runTick > 0)) {
       return status;
     }
 
@@ -1413,8 +1432,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function applySceneEdit<T extends { readonly scene: SceneDefinition }>(
     build: (base: SceneDefinition) => EngineResult<T>,
     relaunchBodyId?: string,
+    live = false,
   ): EngineResult<T> {
-    const status = pausedAuthoringStatus();
+    const status = pausedAuthoringStatus(live);
 
     if (!status.ok) {
       return status;
@@ -1482,7 +1502,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
 
     for (const payload of payloads) {
-      const result = queueRunEdit(payload);
+      const result = enqueueAtCurrentTick(payload);
 
       if (!result.ok) {
         return result;
@@ -1714,6 +1734,29 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("rodId", rodId));
   }
 
+  function editField(objectId: string, edit: FieldEdit, options: { readonly relaunch?: boolean } = {}): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const object = sceneObjects(base).find((candidate) => candidate.id === objectId);
+
+      if (object === undefined) {
+        return missingEntity("objectId", objectId);
+      }
+
+      if (edit.kind === "held") {
+        // During a run the engine would drop the joints of a body that changes kind.
+        if (runTick > 0 && base.joints?.some((joint) => jointBodyIds(joint).includes(objectId))) {
+          return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to hold or let go of a joined ball." }] };
+        }
+
+        if (isFreeBall(object)) {
+          heldBalls.set(objectId, object);
+        }
+      }
+
+      return { ok: true, value: { scene: editFieldObject(base, objectId, edit.kind === "held" ? { ...edit, free: heldBalls.get(objectId) } : edit), entityId: objectId } };
+    }, options.relaunch === true ? objectId : undefined, edit.kind !== "point" && edit.kind !== "held");
+  }
+
   function setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange> {
     const status = activeStatus();
 
@@ -1749,7 +1792,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function hasEntity(scene: SceneDefinition, entityId: string): boolean {
-    return scene.bodies.some((body) => body.id === entityId) || scene.triggers.some((trigger) => trigger.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
+    return sceneObjects(scene).some((object) => object.id === entityId) || (scene.joints ?? []).some((joint) => joint.id === entityId);
   }
 
   function moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange> {
@@ -1768,7 +1811,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       return { ok: true, value: change };
-    });
+    }, undefined, moves.every((move) => sceneObjects(world).some((object) => object.id === move.entityId && isFixedSource(object))));
   }
 
   function deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange> {
@@ -1823,6 +1866,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateDrive,
       updateSpringProperties,
       updateRodLength,
+      editField,
       setBodyColor,
       moveEntitiesWhilePaused,
       deleteEntities,

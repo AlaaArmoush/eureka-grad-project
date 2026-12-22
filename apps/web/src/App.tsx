@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import { copyEntities, groupCentre, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
+import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
 import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
@@ -39,7 +40,7 @@ import {
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CAMERA_ZOOM, labStore, type LabReadouts } from "./lab/store";
+import { CAMERA_ZOOM, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
 import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
@@ -47,7 +48,7 @@ import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { Body, ChallengeDefinition, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { ChallengeDefinition, SnapshotEvent, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -612,12 +613,12 @@ export function App() {
       return;
     }
 
-    const before = new Set([...editableScene.bodies, ...editableScene.triggers, ...(editableScene.joints ?? [])].map((entity) => entity.id));
+    const before = new Set([...sceneObjects(editableScene), ...(editableScene.joints ?? [])].map((entity) => entity.id));
     const result = controller[direction]();
     reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
 
     // Objects brought back (an undone Delete, a redone placement) become the selection.
-    const returned = result.ok ? [...result.value.triggers, ...result.value.bodies, ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
+    const returned = result.ok ? [...sceneObjects(result.value), ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
 
     if (returned.length > 0) {
       labStore.getState().selectEntities(returned);
@@ -627,7 +628,7 @@ export function App() {
     // Undoing a placement removes the object, so it can no longer stay selected.
     const selectedId = labStore.getState().selectedEntityId;
 
-    if (result.ok && selectedId !== null && ![...result.value.bodies, ...result.value.triggers].some((entity) => entity.id === selectedId)) {
+    if (result.ok && selectedId !== null && !sceneObjects(result.value).some((entity) => entity.id === selectedId)) {
       labStore.getState().selectEntity(null);
     }
   }
@@ -653,7 +654,7 @@ export function App() {
 
       if (key === "a") {
         event.preventDefault();
-        labStore.getState().selectEntities([...editableScene.triggers, ...editableScene.bodies].map((entity) => entity.id));
+        labStore.getState().selectEntities(sceneObjects(editableScene).map((entity) => entity.id));
         return;
       }
 
@@ -709,8 +710,7 @@ export function App() {
   }, [activePage]);
   useEffect(() => {
     const exists = (id: string) =>
-      editableScene.bodies.some((body) => body.id === id) ||
-      editableScene.triggers.some((trigger) => trigger.id === id) ||
+      sceneObjects(editableScene).some((object) => object.id === id) ||
       (editableScene.joints ?? []).some((joint) => joint.id === id);
     const remaining = selectedEntityIds.filter(exists);
 
@@ -857,7 +857,7 @@ export function App() {
   const canvasPointerRef = useRef<Vector2 | null>(null);
   const canvasPageRef = useRef<HTMLDivElement>(null);
 
-  // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals (their width plus 0.5 m to the right), so the two do not overlap.
+  // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals, clear of them in this view.
   function keyboardPasteMeters(copies: readonly CopiedEntity[]): Vector2 {
     const pointer = canvasPointerRef.current;
     const canvas = canvasPageRef.current?.querySelector("canvas");
@@ -871,7 +871,7 @@ export function App() {
     const sizes = copies.map(({ entity: { shape, pose } }) => ({ x: pose.positionMeters.x, size: shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape) }));
     const width = Math.max(...sizes.map(({ x, size }) => x + size / 2)) - Math.min(...sizes.map(({ x, size }) => x - size / 2));
     const centre = groupCentre(copies);
-    return { x: centre.x + width + 0.5, y: centre.y };
+    return { x: centre.x + width + 0.05 * viewWidthMeters(labStore.getState()), y: centre.y };
   }
 
   // Ctrl+C, Ctrl+X and Ctrl+V act on the selected objects; the controller explains a refused change, such as one during a run.
@@ -930,9 +930,9 @@ export function App() {
     ];
   }
 
-  // A target zone is a round sensor with no angle, so it cannot be turned.
-  function transformLines(entity: Body | TargetTrigger | undefined, canEdit: boolean): MenuAction[] {
-    const body = entity?.kind === "target" ? undefined : entity;
+  // A target zone is a round sensor with no angle, and a region is always level, so they cannot be turned; nor can a point.
+  function transformLines(entity: EditorObject | undefined, canEdit: boolean): MenuAction[] {
+    const body = entity?.kind === "target" || entity?.kind === "region" || (entity !== undefined && isPoint(entity)) ? undefined : entity;
     const line = (label: string, transform: EntityTransform, extra = false): MenuAction => ({
       label,
       disabled: body === undefined || !canEdit || extra,
@@ -1162,7 +1162,7 @@ export function App() {
                       onContextMenuRequested={setObjectMenu}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper. */}
-                    {editableScene.bodies.length + editableScene.triggers.length === 0 && (
+                    {sceneObjects(editableScene).length === 0 && (
                       <div className="canvas-empty">
                         <p>{EMPTY_SCENE_HINT}</p>
                         <button type="button" className="tool-btn" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
@@ -1200,7 +1200,7 @@ export function App() {
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={editableScene.regions?.some((region) => region.id === selectedEntityId) === true ? null : selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

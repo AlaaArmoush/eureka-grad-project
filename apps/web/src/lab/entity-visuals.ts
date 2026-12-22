@@ -1,10 +1,11 @@
 // Owns pigment, exact hit geometry and upright captions for one scene object.
-import type { Body, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
-import { ballPigment, bodyPigment, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
+import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
+import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
@@ -17,7 +18,7 @@ function trackBand(line: readonly Vector2[], reach: number): number[] {
 // The clickable shape, as large as the drawing, turned by the body's angle.
 function hitAreaOf(paint: EntityPaint, angle: number): { contains(x: number, y: number): boolean } {
   if (paint.kind === "circle") {
-    return new Circle(0, 0, paint.radius);
+    return new Circle(0, 0, paint.radius + (paint.ring ?? 0));
   }
 
   if (paint.kind === "hugeCircle") {
@@ -38,18 +39,25 @@ function hitAreaOf(paint: EntityPaint, angle: number): { contains(x: number, y: 
   return { contains: (x, y) => bands.some((band) => band.contains(x, y)) };
 }
 
+const PARTICLE_NAMES = { electron: "Electron", proton: "Proton", "alpha-particle": "Alpha particle", ion: "Ion" } as const;
+
+function fieldObjectName(entity: EditorObject): string | undefined {
+  const particle = particleOf(entity);
+  return particle !== undefined ? PARTICLE_NAMES[particle] : isPoint(entity) ? "Satellite" : isPlanet(entity) ? "Planet" : isFixedBall(entity) ? "Ball" : entity.kind !== "region" ? undefined : entity.region.electricFieldNewtonsPerCoulomb === undefined ? "Magnetic field" : "Electric field";
+}
+
 // ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
-export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, pulley = false) {
-  const pigment = entity.kind === "target" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
+export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley = false) {
+  const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
   const selection = new Graphics({ eventMode: "none" });
   // Only this layer turns with a ball or pulley; its light stays put.
   const spin = new Graphics({ eventMode: "none" });
-  const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "solidDisk";
+  const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : isPlanet(entity) || isFixedBall(entity) ? "solidSphere" : "solidDisk";
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
-  const name = entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform";
+  const name = fieldObjectName(entity) ?? (entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform");
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
   graphic.addChild(selection, geometry, spin, caption);
@@ -59,7 +67,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
 
   function paintSelection(paint: EntityPaint, washColor: number, color: number, edgeColor: number): void {
     if (paint.kind === "circle") {
-      const radius = paint.radius + 8;
+      const radius = paint.radius + (paint.ring ?? 0) + 8;
       selection.circle(0, 0, radius).stroke({ color: washColor, width: 6, alpha: .2 });
       pencilEllipse(selection, 0, 0, radius, radius - 1, color, 1);
     } else if (paint.kind === "hugeCircle") {
@@ -98,7 +106,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
         origin = middle;
         placeKey = [position.x, position.y, viewportWidth, viewportHeight].join(":");
       } else {
-        paint = { kind: "circle", radius };
+        paint = circlePaint(entity, shape.radiusMeters, scale);
       }
     } else if (shape.kind === "box") {
       // Rotate the padded viewport back into the body's local drawing coordinates.
@@ -170,7 +178,7 @@ export function createEntityVisual(entity: Body | TargetTrigger, ballIndex = 0, 
     caption.style.fontSize = compact ? 15 : 17;
     caption.visible = labels && paint !== undefined && paint.kind !== "hugeCircle" && (!compact || selected || entity.kind === "target");
     let x = entity.kind === "target" ? 22 : -48;
-    let y = paint?.kind === "circle" ? -paint.radius - 30 : -38;
+    let y = paint?.kind === "circle" ? -paint.radius - (paint.ring ?? 0) - 30 : -38;
     if (shape.kind === "box") {
       const halfHeight = scale * (Math.abs(Math.sin(angle)) * shape.widthMeters + Math.abs(Math.cos(angle)) * shape.heightMeters) / 2;
       x = -Math.min(shape.widthMeters * scale / 2, 55);

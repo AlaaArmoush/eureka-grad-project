@@ -1,6 +1,7 @@
 // How the lab writes and reads lengths and numbers: the grid's unit, a size's own unit, powers of ten, and typed text such as
 // "5 mm" or "1.6e-19". Everything stored stays SI; only this module turns SI into what is on screen and back.
 import type { SceneDefinition, Vector2 } from "@eureka/contracts";
+import { ELEMENTARY_CHARGE_COULOMBS } from "./field-objects.js";
 
 export interface LengthUnit {
   readonly symbol: string;
@@ -19,6 +20,12 @@ const LENGTH_UNITS: readonly LengthUnit[] = [
   { symbol: "nm", meters: 1e-9 },
   { symbol: "pm", meters: 1e-12 },
   { symbol: "fm", meters: 1e-15 },
+];
+// Every unit a field accepts, by what it measures, with its size in SI. The first of each is the SI unit itself.
+const UNIT_FAMILIES: readonly (readonly { readonly symbol: string; readonly si: number }[])[] = [
+  [METERS, ...LENGTH_UNITS.filter((unit) => unit !== METERS)].map(({ symbol, meters }) => ({ symbol, si: meters })),
+  [{ symbol: "C", si: 1 }, { symbol: "mC", si: 1e-3 }, { symbol: "µC", si: 1e-6 }, { symbol: "nC", si: 1e-9 }, { symbol: "pC", si: 1e-12 }, { symbol: "e", si: ELEMENTARY_CHARGE_COULOMBS }],
+  [{ symbol: "m/s", si: 1 }, { symbol: "km/s", si: 1000 }],
 ];
 const SMALLEST_UNIT: LengthUnit = { symbol: "fm", meters: 1e-15 };
 // Squares from 0.05 m up are counted in metres.
@@ -44,6 +51,23 @@ export function gridStepMeters(pixelsPerMeter: number): number {
   const magnitude = 10 ** Math.floor(Math.log10(desired));
   const ratio = desired / magnitude;
   return (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * magnitude;
+}
+
+// The sizes the toolbar's menu offers, each as the grid square that shows it.
+export const FAMILIAR_SIZES = [
+  { label: "Planet", stepMeters: 5e6 },
+  { label: "City", stepMeters: 1000 },
+  { label: "Room", stepMeters: 1 },
+  { label: "Coin", stepMeters: 5e-3 },
+  { label: "Cell", stepMeters: 5e-6 },
+  { label: "Atom", stepMeters: 2e-11 },
+  { label: "Nucleus", stepMeters: 2e-15 },
+] as const;
+
+// The familiar size nearest to a grid square, by ratio.
+export function familiarStepMeters(stepMeters: number): number {
+  const distance = (step: number) => Math.abs(Math.log(step / stepMeters));
+  return FAMILIAR_SIZES.reduce<number>((best, size) => distance(size.stepMeters) < distance(best) ? size.stepMeters : best, FAMILIAR_SIZES[0].stepMeters);
 }
 
 // The next smaller or larger square in the 1, 2, 5 row.
@@ -140,7 +164,7 @@ export function splitNumber(text: string): NumberParts | undefined {
   return { mantissa, tail: typed.slice(mantissaText.length), value: Number(exponent === "" ? mantissa : `${mantissa}e${exponent}`), unit };
 }
 
-// The number a field's text stands for, in SI. `unit` is the field's own length unit; without one no unit may be typed. NaN when it is neither.
+// The number a field's text stands for, in SI. `unit` is the field's own unit, one of UNIT_FAMILIES; without one no unit may be typed. NaN when it is neither.
 export function parseQuantity(text: string, unit?: string): number {
   const parts = splitNumber(text);
 
@@ -152,13 +176,27 @@ export function parseQuantity(text: string, unit?: string): number {
     return parts.unit === "" ? parts.value : Number.NaN;
   }
 
-  const symbol = parts.unit === "" ? unit : parts.unit.replace(/^[uμ]m$/, "µm");
-  const meters = LENGTH_UNITS.find((candidate) => candidate.symbol === symbol)?.meters;
-  return meters === undefined ? Number.NaN : meters === 1 ? parts.value : Number((parts.value * meters).toPrecision(15));
+  const symbol = parts.unit === "" ? unit : parts.unit.replace(/^[uμ](?=[mC]$)/, "µ");
+  const si = familyOf(unit)?.find((candidate) => candidate.symbol === symbol)?.si;
+  return si === undefined ? Number.NaN : si === 1 ? parts.value : fromUnit(parts.value, symbol);
 }
 
-// "size" follows the grid's unit, "x" and "y" also its zero, "meters" is always in metres.
-export type LengthQuantity = "size" | "x" | "y" | "meters";
+function familyOf(unit: string): (typeof UNIT_FAMILIES)[number] | undefined {
+  return UNIT_FAMILIES.find((family) => family.some(({ symbol }) => symbol === unit));
+}
+
+export const siUnitOf = (unit: string): string => familyOf(unit)?.[0]?.symbol ?? unit;
+
+// A whole number of elementary charges is their exact product, as particles store it.
+function fromUnit(value: number, unit: string): number {
+  const si = familyOf(unit)?.find(({ symbol }) => symbol === unit)?.si ?? 1;
+  return unit === "e" ? value * si : Number((value * si).toPrecision(15));
+}
+
+// Lengths: "size" follows the grid's unit, "x" and "y" also its zero, "meters" is always in metres. The others have a unit of their own.
+export type FieldQuantity = "size" | "x" | "y" | "meters" | "charge" | "particleCharge" | "orbitSpeed";
+
+const OWN_UNITS = { charge: { symbol: "µC", si: 1e-6 }, particleCharge: { symbol: "e", si: ELEMENTARY_CHARGE_COULOMBS }, orbitSpeed: { symbol: "km/s", si: 1000 } } as const;
 
 export interface FieldValue {
   readonly text: string;
@@ -166,9 +204,14 @@ export interface FieldValue {
   readonly zeroMeters: number;
 }
 
-export function fieldValue(value: number | string, quantity: LengthQuantity | undefined, grid: GridFrame): FieldValue {
+export function fieldValue(value: number | string, quantity: FieldQuantity | undefined, grid: GridFrame): FieldValue {
   if (quantity === undefined) {
     return { text: fieldNumberText(value, grid.hasFields), zeroMeters: 0 };
+  }
+
+  if (quantity === "charge" || quantity === "particleCharge" || quantity === "orbitSpeed") {
+    const { symbol, si } = OWN_UNITS[quantity];
+    return { text: fieldNumberText(Number((Number(value) / si).toPrecision(12)), grid.hasFields), unit: symbol, zeroMeters: 0 };
   }
 
   const meters = Number(value);

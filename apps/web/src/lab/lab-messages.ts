@@ -1,7 +1,8 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
-import { lengthText, positionText, readoutText, type GridFrame } from "./length-units.js";
+import { ELEMENTARY_CHARGE_COULOMBS, isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
+import { lengthText, positionText, powerText, readoutText, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -79,6 +80,11 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+// Two decimals, or a power of ten when those would hide or flood the number.
+function shortPower(value: number): string {
+  return value !== 0 && (Math.abs(value) < 0.01 || Math.abs(value) >= 1e5) ? powerText(value) : shortNumber(value);
+}
+
 // Metres, or a length's own unit when metres would hide or flood it.
 function shortLength(meters: number): string {
   return (meters > 0 && meters < 0.01) || meters >= 1e5 ? lengthText(Number(meters.toPrecision(3))) : `${shortNumber(meters)} m`;
@@ -90,13 +96,37 @@ export function shortened(value: number): number {
 }
 
 // One line for the scene list: what an object is and the numbers that matter most for it.
-export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): string {
+export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): string {
   if (entity.kind === "spring") {
     return `Spring · ${shortNumber(entity.stiffnessNewtonsPerMeter)} N/m`;
   }
 
   if (entity.kind === "rod") {
     return `Rod · ${shortLength(entity.lengthMeters)}`;
+  }
+
+  if (entity.kind === "region") {
+    const { electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic } = entity.region;
+    return [...(electric === undefined ? [] : [`E ${shortPower(Math.hypot(electric.x, electric.y))} N/C`]), ...(magnetic === undefined ? [] : [`B ${shortPower(Math.abs(magnetic))} T ${magnetic > 0 ? "out" : "in"}`])].join(" · ");
+  }
+
+  if (isPlanet(entity)) {
+    return `Planet · ${shortPower(entity.attractingMassKilograms ?? 0)} kg`;
+  }
+
+  if (isPoint(entity)) {
+    const { x, y } = entity.velocity.linearMetersPerSecond;
+    const speed = Math.hypot(x, y);
+
+    if (particleOf(entity) === undefined) {
+      return `Satellite · ${speed === 0 ? "at rest" : `${shortNumber(speed / 1000)} km/s`}`;
+    }
+
+    return `${shortNumber((entity.chargeCoulombs ?? 0) / ELEMENTARY_CHARGE_COULOMBS).replace("-", "−")} e · ${speed === 0 ? "at rest" : `${shortPower(speed)} m/s`}`;
+  }
+
+  if (isFixedBall(entity)) {
+    return `Held · ${shortPower((entity.chargeCoulombs ?? 0) * 1e6).replace("-", "−")} µC`;
   }
 
   if (entity.kind === "dynamic") {
@@ -115,10 +145,6 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
     return angle === 0 ? `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long` : `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long at ${shortNumber(angle)}°`;
   }
 
-  if (entity.shape.kind === "circle") {
-    return `Fixed ball · ${shortLength(entity.shape.radiusMeters)} radius`;
-  }
-
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;
   const angle = entity.pose.angleRadians * 180 / Math.PI;
   return angle === 0 ? `Surface · ${size}` : `Surface · ${size} at ${shortNumber(angle)}°`;
@@ -134,6 +160,8 @@ export function eventLimitNote(limit: number): string {
 
 // Plain names for the scene fields a diagnostic path can point at.
 const FIELD_NAMES: readonly (readonly [string, string])[] = [
+  ["attractingMassKilograms", "Mass"],
+  ["chargeCoulombs", "Charge"],
   ["massKilograms", "Mass"],
   ["radiusMeters", "Radius"],
   ["widthMeters", "Width"],

@@ -1,5 +1,6 @@
 import { memo, useEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
+import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
 import { Layers, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
@@ -11,12 +12,21 @@ import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
 import { objectName, objectSummary } from "./lab-messages.js";
 
-type SceneEntity = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
-
 // A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
-function OutlineIcon({ entity, scene, ballColours }: { entity: SceneEntity | Extract<Joint, { kind: "spring" | "rod" }>; scene: SceneDefinition; ballColours: ReadonlyMap<string, number> }) {
+function OutlineIcon({ entity, scene, ballColours }: { entity: EditorObject | Extract<Joint, { kind: "spring" | "rod" }>; scene: SceneDefinition; ballColours: ReadonlyMap<string, number> }) {
   if (entity.kind === "spring" || entity.kind === "rod" || entity.kind === "target") {
     return <ObjectIcon kind={entity.kind} size={20} />;
+  }
+
+  if (entity.kind === "region") {
+    return <ObjectIcon kind={entity.region.electricFieldNewtonsPerCoulomb === undefined ? "magnetic-region" : "electric-region"} size={20} />;
+  }
+
+  const ballCharge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
+  const special = particleOf(entity) ?? (isPoint(entity) ? "satellite" : isPlanet(entity) ? "planet" : ballCharge < 0 ? "negative-ball" : ballCharge > 0 ? "charged-ball" : undefined);
+
+  if (special !== undefined) {
+    return <ObjectIcon kind={special} size={20} color={special === "satellite" && entity.color === undefined ? undefined : bodyPigment(entity, 0).fill} />;
   }
 
   if (entity.kind === "static") {
@@ -48,6 +58,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
     ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
     ...props.scene.bodies.filter((body) => body.kind === "static"),
     ...props.scene.triggers,
+    ...sceneObjects(props.scene).filter((object) => object.kind === "region"),
     ...(props.scene.joints ?? []).flatMap((joint) => (joint.kind === "spring" || joint.kind === "rod" ? [joint] : [])),
   ];
   const [search, setSearch] = useState("");

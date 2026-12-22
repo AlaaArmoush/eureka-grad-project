@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore } from "zustand";
-import { fieldValue, parseQuantity, type FieldValue, type LengthQuantity } from "./length-units.js";
+import { fieldValue, parseQuantity, siUnitOf, type FieldQuantity, type FieldValue } from "./length-units.js";
 import { steppedText, type NumberRule } from "./number-steps.js";
 import { labStore } from "./store.js";
 
@@ -25,8 +25,8 @@ export function NumberField(props: {
   compact?: boolean;
   // Shown inside the box; screen readers hear it as part of the label.
   unit?: string;
-  // A length: `defaultValue` is in metres and the field shows it in the grid's unit. Read the form with fieldText.
-  quantity?: LengthQuantity;
+  // `defaultValue` is in SI and the field shows it in the unit this names. Read the form with fieldText.
+  quantity?: FieldQuantity;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
@@ -199,7 +199,7 @@ export function NumberField(props: {
       data-si={props.defaultValue}
       data-unit={shown.unit}
       data-zero={shown.zeroMeters}
-      data-tip={shown.text === String(props.defaultValue) || shown.unit === "m" ? undefined : `${props.defaultValue} ${props.quantity === undefined ? props.unit ?? "" : "m"}`.trim()}
+      data-tip={shown.text === String(props.defaultValue) || shown.unit === "m" ? undefined : `${props.defaultValue} ${shown.unit === undefined ? props.unit ?? "" : siUnitOf(shown.unit)}`.trim()}
       autoFocus={props.autoFocus ?? false}
       required
       aria-invalid={error !== null}

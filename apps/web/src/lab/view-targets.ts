@@ -1,9 +1,10 @@
 // Decides where the camera should go: the view an object is added in, the view that shows one object, and where the grid counts
 // from. It only works out poses from the scene; camera-motion.ts moves there and the renderer draws.
-import type { Body, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { SceneDefinition, StaticCircleBody, Vector2 } from "@eureka/contracts";
 import { findBodyAt } from "./authoring.js";
 import type { CameraPose } from "./camera-motion.js";
 import type { ViewportTransform } from "./coordinates.js";
+import { isPlanet, particleOf, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
 import { SCENE_ZERO } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
@@ -11,10 +12,6 @@ import { trackLengthMeters } from "./tracks.js";
 // A grid square asked for by name or by the − and + buttons is drawn this wide.
 const SQUARE_PIXELS = 80;
 const PARTICLE_SQUARE_METERS = 5e-12;
-// Points smaller than this are particles; larger ones are satellites.
-const PARTICLE_RADIUS_METERS = 1e-12;
-// The electron's stored radius: it has no known size to zoom to.
-const SIZELESS_RADIUS_METERS = 1e-19;
 // An object is shown in a view this many times its size.
 const VIEW_PER_SIZE = 3.6;
 const BESIDE_PARTICLE_METERS = 3 * PARTICLE_SQUARE_METERS;
@@ -33,15 +30,9 @@ export function squareScale(stepMeters: number): number {
   return SQUARE_PIXELS / stepMeters;
 }
 
-function isParticle(entity: Body | TargetTrigger): boolean {
-  return entity.kind === "dynamic" && entity.shape.kind === "circle" && "point" in entity && entity.shape.radiusMeters < PARTICLE_RADIUS_METERS;
-}
+const isParticle = (object: EditorObject): boolean => particleOf(object) !== undefined;
 
-function isPlanet(body: Body): body is StaticCircleBody {
-  return "attractingMassKilograms" in body;
-}
-
-function sizeOf({ shape }: Body | TargetTrigger): number {
+function sizeOf({ shape }: EditorObject): number {
   return shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.max(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape);
 }
 
@@ -59,6 +50,15 @@ export function arrivalOf(tool: LabTool): { readonly kind: ArrivalKind; readonly
     case "target": return { kind: "body", sizeMeters: 2 * tool.targetProperties.radiusMeters };
     case "track":
     case "pulley": return { kind: "body", sizeMeters: 1 };
+    case "charged-ball": return { kind: "body", sizeMeters: 1 };
+    case "electric-region":
+    case "magnetic-region": return { kind: "region", sizeMeters: 1 };
+    case "electron":
+    case "proton":
+    case "alpha-particle":
+    case "ion": return { kind: "particle", sizeMeters: 1 };
+    case "planet":
+    case "satellite": return { kind: "planet", sizeMeters: 1 };
     default: return null;
   }
 }
@@ -153,10 +153,10 @@ export function arrivalView({ kind, sizeMeters }: { readonly kind: ArrivalKind; 
   return { center: kind === "region" ? clearSpot(scene, SCENE_ZERO, goesTo / 2) : sceneCenter, pixelsPerMeter };
 }
 
-// The view a size from the menu goes to: around the selected object when it is on screen and fits, otherwise in a clear spot near here.
+// The view a size from the menu goes to when it does not show the whole scene: around the selected object when it is on screen and fits, otherwise in a clear spot near here.
 export function squareView(stepMeters: number, selectedId: string | null, scene: SceneDefinition, viewport: ViewportTransform): CameraPose {
   const pixelsPerMeter = squareScale(stepMeters);
-  const selected = [...scene.bodies, ...scene.triggers].find((entity) => entity.id === selectedId);
+  const selected = sceneObjects(scene).find((entity) => entity.id === selectedId);
 
   if (selected !== undefined && onScreen(selected.pose.positionMeters, 0, 0, viewport) && sizeOf(selected) * pixelsPerMeter <= viewport.widthPixels) {
     return { center: selected.pose.positionMeters, pixelsPerMeter };
@@ -167,7 +167,7 @@ export function squareView(stepMeters: number, selectedId: string | null, scene:
 }
 
 // The view double-clicking an object goes to. A particle comes to 5 pm squares, and from there to its true size when it has one.
-export function objectView(entity: Body | TargetTrigger, position: Vector2, viewport: ViewportTransform): CameraPose {
+export function objectView(entity: EditorObject, position: Vector2, viewport: ViewportTransform): CameraPose {
   const particleScale = squareScale(PARTICLE_SQUARE_METERS);
   const size = sizeOf(entity);
 

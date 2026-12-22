@@ -14,4 +14,11 @@ export const objectFills = {
   rope: 0xa97a44,
   spring: 0x4777b8,
   rod: 0xa97a44,
+  positive: 0xc8523a,
+  negative: 0x3d6fb4,
+  alpha: 0x97690f,
+  ion: 0x6b5ca5,
+  electricRegion: 0xa9701a,
+  magneticRegion: 0x4a6a94,
+  satellite: 0x8199b3,
 } as const;

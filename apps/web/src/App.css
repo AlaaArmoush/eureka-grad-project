@@ -853,6 +853,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-start text { fill: var(--series); font: 600 14px var(--font-sans); opacity: .85; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .preview-start .preview-arrow { opacity: .85; }
 /* A ring that carries a label hides the path behind it. */
+.preview-particle-ring { fill: none; stroke: var(--series); stroke-width: 1.6; }
 .preview-ball.is-ring { fill: none; stroke: var(--series); stroke-width: 3; }
 .preview-ball.is-ring.is-solid { fill: var(--bg-0); }
 .preview-landing { opacity: 0; animation: reveal-landing .3s ease forwards; }

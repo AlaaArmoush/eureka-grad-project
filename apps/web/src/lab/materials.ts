@@ -1,6 +1,7 @@
-import type { Body, StaticBody, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
 import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
 import type { BallShape } from "./authoring.js";
+import { isPlanet, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { offsetLine } from "./tracks.js";
 
@@ -30,7 +31,8 @@ export interface HugeCirclePaint {
 
 // How an entity is painted at this zoom.
 export type EntityPaint =
-  | { readonly kind: "circle"; readonly radius: number }
+  // `ring` is a particle's: its dot is larger than the particle, and a ring this far outside says so.
+  | { readonly kind: "circle"; readonly radius: number; readonly ring?: number }
   | { readonly kind: "hugeCircle"; readonly part: HugeCirclePaint }
   | { readonly kind: "box"; readonly box: BoxPaint }
   | { readonly kind: "track"; readonly lines: readonly (readonly Vector2[])[] };
@@ -39,6 +41,22 @@ export type EntityPaint =
 export function drawnRadiusPixels(radiusMeters: number, pixelsPerMeter: number): number {
   const radius = radiusMeters * pixelsPerMeter;
   return radius < 1.5 ? 2.5 : radius;
+}
+
+const PARTICLE_RING_PIXELS = 6;
+
+// A particle keeps the size of its dot until its true size is larger.
+export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): { readonly kind: "circle"; readonly radius: number; readonly ring?: number } {
+  const particle = particleOf(object);
+  const dot = particle === undefined ? 0 : PARTICLES[particle].dotRadiusPixels;
+  const radius = radiusMeters * pixelsPerMeter;
+  return radius < dot ? { kind: "circle", radius: dot, ring: PARTICLE_RING_PIXELS } : { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter) };
+}
+
+// How far a round object's drawing reaches from its centre.
+export function circleReachPixels(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): number {
+  const { radius, ring = 0 } = circlePaint(object, radiusMeters, pixelsPerMeter);
+  return radius + ring;
 }
 
 // Undefined when the circle misses the canvas. Its centre is measured from the canvas centre; `reach` is half the canvas diagonal.
@@ -93,6 +111,11 @@ export const sceneColors = {
   electric: 0x0b7f91,
   magnetic: 0x3f4fa6,
   planet: 0x207949,
+  electricRegion: 0xa9701a,
+  magneticRegion: 0x4a6a94,
+  positive: PARTICLES.proton.color,
+  negative: PARTICLES.electron.color,
+  planetBody: 0x66bd7d,
 } as const;
 
 // One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.
@@ -274,9 +297,36 @@ export function colorPigment(text: string): BallPigment {
   return { fill, shade: mixColors(fill, 0x1a0f10, .45), light: mixColors(fill, 0xffffff, .6), edge: mixColors(fill, 0, Math.max(.26, 1 - .45 / Math.max(lightness(fill), .01))), emoji: colorEmoji(fill) };
 }
 
-// The pigment a body is drawn in: its own colour, or the one its place among the scene's balls gives it.
+// The colour that says what a body is: which particle, a planet, or the sign of a charged ball. Undefined for the rest.
+function fieldColor(entity: Body): number | undefined {
+  const particle = particleOf(entity);
+
+  if (particle !== undefined) {
+    return PARTICLES[particle].color;
+  }
+
+  if (isPlanet(entity)) {
+    return sceneColors.planetBody;
+  }
+
+  const charge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
+  return charge === 0 ? undefined : charge > 0 ? sceneColors.positive : sceneColors.negative;
+}
+
+// The pigment a body is drawn in: its own colour, the one that says what it is, or the one its place among the scene's balls gives it.
 export function bodyPigment(entity: Body, ballIndex: number): BallPigment {
-  return entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : ballPigment(ballIndex);
+  if (entity.color !== undefined && COLOR_TEXT.test(entity.color)) {
+    return colorPigment(entity.color);
+  }
+
+  const color = fieldColor(entity);
+
+  if (color === undefined) {
+    return ballPigment(ballIndex);
+  }
+
+  // A particle is one flat colour, trail and arrows too.
+  return particleOf(entity) === undefined ? colorPigment(cssColor(color)) : { ...colorPigment(cssColor(color)), edge: color };
 }
 
 // The nth ball in a scene gets the nth pigment, repeating after the last.
@@ -287,23 +337,28 @@ export function ballPigment(index: number): BallPigment {
 // The colour an object is known by: its canvas caption and its swatch in the scene list.
 // An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
 // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
-export function swatchColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
-  return entity.kind !== "target" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? entity.color : originalColor(entity, bodies, ballColours);
+export function swatchColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  return entity.kind !== "target" && entity.kind !== "region" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? entity.color : originalColor(entity, bodies, ballColours);
 }
 
 // The colour an object has until one is chosen for it.
-export function originalColor(entity: Body | TargetTrigger, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+export function originalColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
   const ballIndex = ballColours.get(entity.id) ?? bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id);
-  const color = entity.kind === "dynamic" ? ballPigment(ballIndex).fill : entity.kind === "target" ? zoneColors.waiting.ink : staticColor(entity);
+  const color = entity.kind === "target" ? zoneColors.waiting.ink : entity.kind === "region" ? regionColor(entity.region)
+    : fieldColor(entity) ?? (entity.kind === "dynamic" ? ballPigment(ballIndex).fill : staticColor(entity));
   return `#${color.toString(16).padStart(6, "0")}`;
 }
 
-export function objectColor(entity: Body | TargetTrigger, ballIndex: number): number {
+export function objectColor(entity: EditorObject, ballIndex: number): number {
+  if (entity.kind === "region") {
+    return regionColor(entity.region);
+  }
+
   if (entity.kind === "target") {
     return sceneColors.target;
   }
 
-  if (entity.kind === "dynamic") {
+  if (entity.kind === "dynamic" || entity.shape.kind === "circle") {
     return bodyPigment(entity, ballIndex).edge;
   }
 
@@ -312,6 +367,10 @@ export function objectColor(entity: Body | TargetTrigger, ballIndex: number): nu
   }
 
   return staticColor(entity);
+}
+
+function regionColor(region: FieldRegion): number {
+  return region.electricFieldNewtonsPerCoulomb === undefined ? sceneColors.magneticRegion : sceneColors.electricRegion;
 }
 
 function staticColor(entity: StaticBody): number {
@@ -459,16 +518,80 @@ function paintHugeCircle(g: Graphics, { area, edge }: HugeCirclePaint, fill: num
   if (edge.length > 0) g.poly([...edge], false).stroke({ color: edgeColor, width: 1.3 });
 }
 
+// A white + or −, as strokes over about half the size given.
+function paintSign(g: Graphics, charge: number, radius: number): void {
+  if (charge === 0) return;
+  const reach = radius * .5;
+  g.moveTo(-reach, 0).lineTo(reach, 0);
+  if (charge > 0) g.moveTo(0, -reach).lineTo(0, reach);
+  g.stroke({ color: 0xffffff, width: Math.max(1.2, radius * .26), cap: "round" });
+}
+
+function paintParticle(g: Graphics, { radius, ring }: { readonly radius: number; readonly ring?: number }, pigment: BallPigment): void {
+  g.circle(0, 0, radius).fill(pigment.fill);
+  if (ring !== undefined) g.circle(0, 0, radius + ring).stroke({ color: pigment.fill, width: 1.4 });
+}
+
+const REGION_MARK_SPACING_PIXELS = 44;
+
+// A light tint with marks at fixed distances: dots for B out of the page, crosses for B into it, thin arrows along E.
+function paintRegion(g: Graphics, box: BoxPaint, { electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic }: FieldRegion): void {
+  const { edges, visible } = box;
+  const color = electric === undefined ? sceneColors.magneticRegion : sceneColors.electricRegion;
+  drawnRect(g, box).fill({ color, alpha: .08 });
+  drawnRect(g, box).stroke({ color, width: 1.3, alpha: .8 });
+
+  // Counted from the region's middle, so the marks belong to it and not to the view.
+  const eachMark = (shift: number, reach: number, mark: (x: number, y: number) => void) => {
+    const places = (low: number, high: number, from: number, to: number) => {
+      const middle = (low + high) / 2 + shift;
+      const first = middle + Math.ceil((Math.max(low + reach, from) - middle) / REGION_MARK_SPACING_PIXELS) * REGION_MARK_SPACING_PIXELS;
+      const last = Math.min(high - reach, to);
+      return Array.from({ length: Math.max(0, Math.floor((last - first) / REGION_MARK_SPACING_PIXELS) + 1) }, (_, index) => first + index * REGION_MARK_SPACING_PIXELS);
+    };
+    const rows = places(edges.top, edges.bottom, visible.top, visible.bottom);
+    for (const x of places(edges.left, edges.right, visible.left, visible.right)) for (const y of rows) mark(x, y);
+  };
+
+  if (magnetic !== undefined && magnetic > 0) {
+    eachMark(0, 4, (x, y) => g.circle(x, y, 2.4));
+    g.fill({ color: sceneColors.magneticRegion, alpha: .8 });
+  } else if (magnetic !== undefined && magnetic < 0) {
+    eachMark(0, 5, (x, y) => g.moveTo(x - 4, y - 4).lineTo(x + 4, y + 4).moveTo(x + 4, y - 4).lineTo(x - 4, y + 4));
+    g.stroke({ color: sceneColors.magneticRegion, width: 1.5, alpha: .8, cap: "round" });
+  }
+
+  if (electric !== undefined) {
+    const strength = Math.hypot(electric.x, electric.y);
+    const ux = electric.x / strength;
+    const uy = -electric.y / strength;
+    // Between the marks of B when the region has both.
+    eachMark(magnetic === undefined ? 0 : REGION_MARK_SPACING_PIXELS / 2, 4, (x, y) => {
+      const tip = { x: x + 11 * ux, y: y + 11 * uy };
+      g.moveTo(x - 11 * ux, y - 11 * uy).lineTo(tip.x, tip.y);
+      for (const side of [-1, 1]) g.moveTo(tip.x - 5 * ux + side * 3 * uy, tip.y - 5 * uy - side * 3 * ux).lineTo(tip.x, tip.y);
+    });
+    g.stroke({ color: sceneColors.electricRegion, width: 1.2, alpha: .75, cap: "round" });
+  }
+}
+
 // `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.
-export function paintEntity(g: Graphics, entity: Body | TargetTrigger, paint: EntityPaint, targetPaint: TargetPaint, pigment: BallPigment, pulley: boolean, spin: Graphics, ballShape: BallShape): void {
+export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPaint, targetPaint: TargetPaint, pigment: BallPigment, pulley: boolean, spin: Graphics, ballShape: BallShape): void {
   g.clear();
   spin.clear();
+  if (entity.kind === "region") {
+    if (paint.kind === "box") paintRegion(g, paint.box, entity.region);
+    return;
+  }
+  const charge = entity.kind === "target" ? 0 : entity.chargeCoulombs ?? 0;
   const custom = entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined;
   switch (paint.kind) {
     case "circle":
       if (entity.kind === "target") paintTarget(g, paint.radius, targetPaint);
       else if (pulley) paintPulley(g, spin, paint.radius);
+      else if (particleOf(entity) !== undefined) paintParticle(g, paint, pigment);
       else paintBall(g, spin, paint.radius, pigment, ballShape);
+      if (paint.radius >= 5) paintSign(g, charge, paint.radius);
       break;
     case "hugeCircle":
       if (entity.kind === "target") paintHugeCircle(g, paint.part, targetPaint.wash, .28, targetPaint.ink);
@@ -482,6 +605,7 @@ export function paintEntity(g: Graphics, entity: Body | TargetTrigger, paint: En
       if (entity.kind === "dynamic") paintMovingBox(g, paint.box, pigment);
       else if (entity.id.toLowerCase().includes("ground")) paintGround(g, paint.box, custom);
       else paintSurface(g, paint.box, entity.id.toLowerCase().includes("ramp"), custom);
+      if (paint.box.drawn === paint.box.edges) paintSign(g, charge, Math.min(paint.box.edges.right, paint.box.edges.bottom) * .7);
       break;
   }
 }

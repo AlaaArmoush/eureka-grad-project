@@ -5,6 +5,8 @@ import type { RodJoint, SceneDefinition, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
+import { ChargeProperties, HeldBallProperties, PlanetProperties, PointProperties, RegionProperties } from "./FieldProperties.js";
+import { isFixedBall, isFixedSource, isPlanet, isPoint, sceneObjects } from "./field-objects.js";
 import { JointProperties } from "./JointProperties.js";
 import { fieldText, positionText, powerText, readoutText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
@@ -85,6 +87,35 @@ function inertiaText(value: number): string {
   return text.includes("e") ? powerText(value, 4) : text;
 }
 
+// The selected body's forces, for a ball or box and for a particle or satellite.
+function Forces({ freeBody, hasFields }: { readonly freeBody: ReturnType<typeof freeBodyFor>; readonly hasFields: boolean }) {
+  return (
+    <fieldset className="property-group">
+      <legend>Forces</legend>
+      <div className="property-readout">
+        <span>Tension T</span>
+        <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons, hasFields)}</output>
+      </div>
+      {freeBody.springsNewtons.length > 0 && <div className="property-readout">
+        <span>Spring force Fs</span>
+        <output>{newtonsText(freeBody.springsNewtons, hasFields)}</output>
+      </div>}
+      {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
+        <span>Drive F</span>
+        <output>{newtonsText(freeBody.drivesNewtons, hasFields)}</output>
+      </div>}
+      <div className="property-readout">
+        <span>Friction f</span>
+        <output>{freeBody.frictionNewtons === undefined ? "—" : `${readoutText(freeBody.frictionNewtons, 2, hasFields)} N`}</output>
+      </div>
+      <div className="property-readout">
+        <span>Angular accel. α</span>
+        <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared).toFixed(2)} rad/s²`}</output>
+      </div>
+    </fieldset>
+  );
+}
+
 export function PropertiesPanel(props: {
   controllerRef: RefObject<LabController | null>;
   readoutStore: StoreApi<LabReadouts>;
@@ -107,22 +138,20 @@ export function PropertiesPanel(props: {
   const selectedBody = displayedSnapshot.bodies.find(
     (body) => body.id === selectedEntityId,
   );
-  const selectedTrigger = editableScene.triggers.find(
-    (trigger) => trigger.id === selectedEntityId,
-  );
-  const selectedDefinition =
-    editableScene.bodies.find((body) => body.id === selectedEntityId) ??
-    selectedTrigger;
+  const selectedDefinition = sceneObjects(editableScene).find((object) => object.id === selectedEntityId);
   // A paused edit shows where the object was put, not where the last tick left it.
   const selectedPose = selectedDefinition === undefined
     ? undefined
-    : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
+    : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedDefinition.pose;
 
   const selectedJoint = editableScene.joints?.find((joint): joint is SpringJoint | RodJoint => joint.id === selectedEntityId && (joint.kind === "spring" || joint.kind === "rod"));
   const shownBodies = queuedForTick !== null ? editableScene.bodies : displayedSnapshot.bodies;
   const jointEnds = selectedJoint === undefined ? [] : [selectedJoint.bodyAId, selectedJoint.bodyBId].map((id) => shownBodies.find((body) => body.id === id)?.pose.positionMeters);
 
   const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
+  const selectedPoint = selectedDefinition !== undefined && isPoint(selectedDefinition) ? selectedDefinition : undefined;
+  // Fields change with these, so they can be moved while the run plays.
+  const movesLive = selectedDefinition !== undefined && isFixedSource(selectedDefinition);
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
   const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
@@ -295,7 +324,7 @@ export function PropertiesPanel(props: {
             <Fragment key={`${selectedDefinition.id}-${axis}`}>
               <dt>{axis.toUpperCase()}</dt>
               <dd>
-                {props.playing ? (
+                {props.playing && !movesLive ? (
                   // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
                   <div className="coordinate-editor">
                     <label className="number-field-inline">
@@ -321,7 +350,7 @@ export function PropertiesPanel(props: {
                     }}
                   >
                     {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
-                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis]} quantity={axis} compact />
+                    <NumberField key={`${movesLive ? "" : displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis]} quantity={axis} compact />
                   </form>
                 )}
               </dd>
@@ -330,7 +359,7 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && !isPulley(editableScene, selectedDefinition) && (
+      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && !isPulley(editableScene, selectedDefinition) && (
         <ColorField
           key={selectedDefinition.id}
           color={selectedDefinition.color}
@@ -338,7 +367,20 @@ export function PropertiesPanel(props: {
           onChange={(color) => controllerRef.current?.setBodyColor(selectedDefinition.id, color)}
         />
       )}
-      {selectedMoving !== undefined && (
+      {selectedPoint !== undefined && (
+        <PointProperties key={`${selectedPoint.id}-${editableScene.revision}`} objectId={selectedPoint.id} point={selectedPoint} playing={props.playing === true} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition?.kind === "region" && (
+        <RegionProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} region={selectedDefinition.region} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition !== undefined && isPlanet(selectedDefinition) && (
+        <PlanetProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} planet={selectedDefinition} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition !== undefined && isFixedBall(selectedDefinition) && (
+        <HeldBallProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} radiusMeters={selectedDefinition.shape.radiusMeters} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedPoint !== undefined && freeBody !== undefined && <div className="property-editor-inline"><Forces freeBody={freeBody} hasFields={grid.hasFields} /></div>}
+      {selectedMoving !== undefined && selectedPoint === undefined && (
         <form
           className="property-editor-inline"
           key={`${selectedMoving.id}-${editableScene.revision}`}
@@ -497,29 +539,7 @@ export function PropertiesPanel(props: {
             <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
             <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
           </fieldset>
-          {freeBody !== undefined && <fieldset className="property-group">
-            <legend>Forces</legend>
-            <div className="property-readout">
-              <span>Tension T</span>
-              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons, grid.hasFields)}</output>
-            </div>
-            {freeBody.springsNewtons.length > 0 && <div className="property-readout">
-              <span>Spring force Fs</span>
-              <output>{newtonsText(freeBody.springsNewtons, grid.hasFields)}</output>
-            </div>}
-            {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
-              <span>Drive F</span>
-              <output>{newtonsText(freeBody.drivesNewtons, grid.hasFields)}</output>
-            </div>}
-            <div className="property-readout">
-              <span>Friction f</span>
-              <output>{freeBody.frictionNewtons === undefined ? "—" : `${readoutText(freeBody.frictionNewtons, 2, grid.hasFields)} N`}</output>
-            </div>
-            <div className="property-readout">
-              <span>Angular accel. α</span>
-              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared).toFixed(2)} rad/s²`}</output>
-            </div>
-          </fieldset>}
+          {freeBody !== undefined && <Forces freeBody={freeBody} hasFields={grid.hasFields} />}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
@@ -542,6 +562,17 @@ export function PropertiesPanel(props: {
         </form>
       )
       }
+      {selectedDefinition !== undefined && selectedPoint === undefined && (selectedMoving !== undefined || isFixedBall(selectedDefinition)) && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && (
+        <ChargeProperties
+          key={`charge-${selectedDefinition.id}-${editableScene.revision}`}
+          objectId={selectedDefinition.id}
+          chargeCoulombs={selectedDefinition.chargeCoulombs ?? 0}
+          held={selectedDefinition.shape.kind === "circle" ? selectedDefinition.kind === "static" : undefined}
+          playing={props.playing === true}
+          controllerRef={controllerRef}
+          commitOnBlur={commitOnBlur}
+        />
+      )}
       {selectedMoving !== undefined && (
         <DriveProperties
           key={`drive-${selectedMoving.id}-${editableScene.revision}`}

@@ -14,12 +14,13 @@ import {
 } from "./authoring.js";
 import { labStore, type LabTool } from "./store.js";
 import { Select } from "./Select.js";
+import { FIELD_OBJECT_KINDS } from "./field-objects.js";
 import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
 
-const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints" } as const;
+const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints", fields: "Fields" } as const;
 type Group = keyof typeof GROUP_NAMES;
 const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 interface LibraryObject {
@@ -30,7 +31,7 @@ interface LibraryObject {
   readonly tip: string;
   // The other words a student might type for it.
   readonly words: string;
-  // Chosen straight away; an object without one opens its placement form.
+  // Chosen straight away, as the field objects are; any other object without one opens its placement form.
   readonly tool?: LabTool;
 }
 
@@ -49,6 +50,15 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "spring", name: "Spring", group: "connectors", icon: "spring", tip: "Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.", words: "coil elastic bungee stretch stiffness oscillation joint", tool: { kind: "place", entityKind: "spring", firstBodyId: null } },
   { id: "rod", name: "Rod", group: "connectors", icon: "rod", tip: "Click two bodies to hold their centres at a fixed distance. It pulls and pushes.", words: "bar stick pole beam link rigid pendulum joint", tool: { kind: "place", entityKind: "rod", firstBodyId: null } },
   { id: "pulley", name: "Pulley", group: "connectors", icon: "pulley", tip: "A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.", words: "wheel sheave rope tension inertia", tool: { kind: "place", entityKind: "pulley" } },
+  { id: "charged-ball", name: "Charged ball", group: "fields", icon: "charged-ball", tip: "A ball with electric charge. It can be held in place.", words: "coulomb electric electrostatic charge sphere positive negative" },
+  { id: "electric-region", name: "Electric region", group: "fields", icon: "electric-region", tip: "A rectangle with the same electric field everywhere in it.", words: "uniform field capacitor plates voltage e" },
+  { id: "magnetic-region", name: "Magnetic region", group: "fields", icon: "magnetic-region", tip: "A rectangle with the same magnetic field everywhere in it.", words: "uniform field magnet lorentz tesla b" },
+  { id: "electron", name: "Electron", group: "fields", icon: "electron", tip: "The real charge and mass. Near a proton it starts on a circle.", words: "particle negative atom hydrogen charge" },
+  { id: "proton", name: "Proton", group: "fields", icon: "proton", tip: "The real charge, mass and size.", words: "particle positive nucleus hydrogen atom charge" },
+  { id: "alpha-particle", name: "Alpha particle", group: "fields", icon: "alpha-particle", tip: "A helium nucleus: twice a proton's charge, four times its mass.", words: "helium nucleus positive charge" },
+  { id: "ion", name: "Ion", group: "fields", icon: "ion", tip: "A charged atom whose charge and mass you choose.", words: "particle sodium atom charge mass" },
+  { id: "planet", name: "Planet", group: "fields", icon: "planet", tip: "Pulls by Newton's law, with Earth's values to start. The uniform gravity is turned off.", words: "earth gravity moon star sun gravitation" },
+  { id: "satellite", name: "Satellite", group: "fields", icon: "satellite", tip: "Near a planet it starts on a circular orbit.", words: "orbit moon spacecraft space station gravity" },
 ];
 
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
@@ -137,9 +147,12 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
   }
 
   function choose(object: LibraryObject): void {
-    if (object.tool !== undefined) {
+    const fieldKind = FIELD_OBJECT_KINDS.find((kind) => kind === object.id);
+    const tool = object.tool ?? (fieldKind === undefined ? undefined : { kind: "place", entityKind: fieldKind } as const);
+
+    if (tool !== undefined) {
       setOpenForm(null);
-      labStore.getState().setActiveTool(object.tool);
+      labStore.getState().setActiveTool(tool);
       return;
     }
 
