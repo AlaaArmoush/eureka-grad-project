@@ -35,6 +35,7 @@ import {
   PanelLeft,
   Expand,
   Shrink,
+  Timer,
 } from "./icons.js";
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./lab/store";
@@ -90,6 +91,15 @@ const WORKSPACE_NAVIGATION = [
 ] as const;
 
 const THEME_KEY = "eureka-theme";
+
+// The English letter or sign of a shortcut. On an Arabic, Greek or Russian keyboard the pressed key names another letter, so its place on the keyboard decides.
+function shortcutKey(event: ReactKeyboardEvent): string {
+  if (/^[\x20-\x7e]+$/.test(event.key)) {
+    return event.key.toLowerCase();
+  }
+
+  return event.code === "Period" ? "." : event.code.replace(/^Key/, "").toLowerCase();
+}
 
 // A saved choice wins; otherwise the app starts light.
 function initialTheme(): "light" | "dark" {
@@ -531,6 +541,7 @@ export function App() {
   }
 
   const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : displayedSnapshot.tick === 0 ? "Ready" : "Paused";
+  const slowNotice = <div className={`slow-notice${playbackState?.playing && playbackState.unableToMaintainRealTimeSpeed ? " is-shown" : ""}`} role="status"><span><Timer size={14} />Unable to maintain real-time speed.</span></div>;
 
   function handleSeek(tick: number): void {
     const controller = controllerRef.current;
@@ -600,9 +611,10 @@ export function App() {
       return;
     }
 
+    const key = shortcutKey(event);
+
     // Ctrl on Windows and Linux, Cmd on a Mac.
     if (event.ctrlKey || event.metaKey) {
-      const key = event.key.toLowerCase();
       const redo = key === "y" || (key === "z" && event.shiftKey);
 
       if (key === "c" || key === "x" || key === "v") {
@@ -631,12 +643,12 @@ export function App() {
     }
 
     // A focused button already answers Space itself.
-    if (event.key === " " && target.closest("button") === null) {
+    if (key === " " && target.closest("button") === null) {
       event.preventDefault();
       handlePlaybackAction(playbackState.playing ? "pause" : "play");
-    } else if (event.key === "." && !playbackState.playing) {
+    } else if (key === "." && !playbackState.playing) {
       handlePlaybackAction("stepOnce");
-    } else if (event.key === "r" || event.key === "R") {
+    } else if (key === "r") {
       handlePlaybackAction("reset");
     }
   }
@@ -1013,7 +1025,9 @@ export function App() {
         <main id="laboratory" className="lab-shell" hidden={activePage !== "laboratory"} onKeyDown={handleLabShortcut}>
           {/* The breadcrumb already names the page; this heading is for screen readers and focus after navigation. */}
           <h1 ref={labHeadingRef} tabIndex={-1} className="visually-hidden">Physics lab</h1>
+          {!viewportExpanded && slowNotice}
           <div ref={viewportRef} className={`lab-layout${sceneOutlineOpen ? " scene-open" : ""}${inspectorOpen ? "" : " inspector-closed"}`}>
+            {viewportExpanded && slowNotice}
             {/* Scene, canvas and inspector share one row of the same height. */}
             <div className="lab-top">
               <aside id="editor-panels" className="scene-dock" aria-label="Scene and object library" hidden={!sceneOutlineOpen}>
@@ -1079,9 +1093,6 @@ export function App() {
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
                     <span className="status-dot" />
                   </span>
-                  {playbackState?.unableToMaintainRealTimeSpeed && (
-                    <span role="status">Unable to maintain real-time speed.</span>
-                  )}
                   <TimelineReadout exporting={exportingCsv} onCsv={() => { void handleCsv(); }} />
                   <div className="viewport-actions">
                     {/* Setup edits only: during a run, Reset is the way back. */}

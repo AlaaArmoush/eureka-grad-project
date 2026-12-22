@@ -88,6 +88,9 @@ const FORWARD_JUMP_TICKS = 8;
 // A long rewind replays in slices this long, so the page stays responsive.
 const SEEK_SLICE_MILLISECONDS = 12;
 
+// How long the slow message stays after the lab last fell behind.
+const SLOW_NOTICE_MILLISECONDS = 1000;
+
 // A restart state with what the controller recorded up to the same tick.
 interface Checkpoint {
   readonly state: RestartState;
@@ -393,7 +396,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let speed: PlaybackSpeed = 1;
   let accumulatedSimulationSeconds = 0;
   let lastFrameTimeMilliseconds = 0;
-  let unableToMaintainRealTimeSpeed = false;
+  // The lab counts as slow until this browser time.
+  let slowUntilMilliseconds = 0;
   let droppedWallTimeSeconds = 0;
   let pendingFrameHandle: number | null = null;
   let lastReportedPlaybackState: PlaybackState | undefined;
@@ -653,7 +657,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return {
       playing,
       speed,
-      unableToMaintainRealTimeSpeed,
+      unableToMaintainRealTimeSpeed: slowUntilMilliseconds > lastFrameTimeMilliseconds,
       droppedWallTimeSeconds,
     };
   }
@@ -747,7 +751,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     accumulatedSimulationSeconds = 0;
     lastFrameTimeMilliseconds = nowMilliseconds();
-    unableToMaintainRealTimeSpeed = false;
+    slowUntilMilliseconds = 0;
     playing = true;
     reportPlaybackChange();
     requestNextFrame();
@@ -780,7 +784,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     speed = nextSpeed;
     accumulatedSimulationSeconds = 0;
     lastFrameTimeMilliseconds = playing ? nowMilliseconds() : 0;
-    unableToMaintainRealTimeSpeed = false;
+    slowUntilMilliseconds = 0;
     reportPlaybackChange();
 
     return { ok: true };
@@ -973,7 +977,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       elapsedWallSeconds - acceptedWallSeconds + (ticksSkipped * fixedTimeStepSeconds) / speed;
 
     droppedWallTimeSeconds += droppedThisFrameSeconds;
-    unableToMaintainRealTimeSpeed = droppedThisFrameSeconds > 0;
+
+    // Held a moment, because the lab can fall behind and catch up many times a second.
+    if (droppedThisFrameSeconds > 0) {
+      slowUntilMilliseconds = currentTimeMilliseconds + SLOW_NOTICE_MILLISECONDS;
+    }
 
     // Publish the callback's latest tick rather than an intermediate catch-up tick.
     publishReadout();
@@ -1157,7 +1165,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     publishRunCollisions();
 
     droppedWallTimeSeconds = 0;
-    unableToMaintainRealTimeSpeed = false;
+    slowUntilMilliseconds = 0;
     reportPlaybackChange();
 
     // Draw and retain the restored tick-zero state immediately.
