@@ -4,17 +4,28 @@
 // contact-solve.
 import type { BoxShape, Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { boxTrackContacts, CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { type Bounds, boundsApart, boxTrackContacts, CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
 import { nearestOnTrack } from "./track.js";
 import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
 import { cross, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
+// Room each listed ball gets beyond its own travel, so small bounces do not list the pairs again.
+const NEARBY_PADDING_METERS = 1e-3;
+// Wider than the contact tolerance, so a pair left out is never one that touches.
+const NEARBY_SLACK_METERS = 1e-5;
+
+// The farthest a body can get in this time, a little widened so rounding never makes it too short.
+function travelMeters(maximumSpeedMetersPerSecond: number, seconds: number): number {
+  return maximumSpeedMetersPerSecond * seconds * (1 + 1e-6);
+}
+
 // Choose the earliest unhandled contact, retaining the existing time and ID rules.
 function findEarliestContact(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
+  staticBounds: readonly Bounds[],
   handledSurfaceIds: ReadonlySet<string>,
   remainingTimeSeconds: number,
   positionAtTime: (timeSeconds: number) => Vector2,
@@ -23,8 +34,15 @@ function findEarliestContact(
   const circle = movingCircleState(body);
   const velocity = body.velocity.linearMetersPerSecond;
   let earliestContact: SelectedStaticContact | undefined;
+  const { x, y } = circle.positionMeters;
+  const centre: Bounds = { minX: x, maxX: x, minY: y, maxY: y };
+  const reachMeters = circle.radiusMeters + travelMeters(maximumSpeedMetersPerSecond, remainingTimeSeconds);
 
-  for (const surface of staticSurfaces) {
+  for (const [surfaceIndex, surface] of staticSurfaces.entries()) {
+    // Too far away to reach in the time left.
+    if (boundsApart(centre, staticBounds[surfaceIndex]!, reachMeters)) {
+      continue;
+    }
     const candidate = findStaticContactCandidate(
       circle,
       surface,
@@ -484,12 +502,14 @@ function isEarlierEvent(
 function findSurfaceEvent(
   item: PlannedBody,
   staticSurfaces: readonly MutableStaticBody[],
+  staticBounds: readonly Bounds[],
   remainingTimeSeconds: number,
 ): SurfaceEvent | undefined {
   if (item.body.shape.kind !== "circle") return undefined;
   const contact = findEarliestContact(
     item.body,
     staticSurfaces,
+    staticBounds,
     item.handledSurfaceIds,
     remainingTimeSeconds,
     item.plan.positionAtTime,
@@ -601,9 +621,58 @@ function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSecond
   return closestDistance - bend - touchDistance - margin > 0;
 }
 
+// The balls of a substep and the pairs of them near enough to meet. Each ball was listed with a padded reach around
+// the place it had then; as long as every ball stays inside its own, the pairs left out cannot meet.
+export interface NearbyBalls {
+  readonly balls: readonly PlannedBody[];
+  readonly listed: { x: number; y: number; reachMeters: number }[]; // one per ball, empty before the first listing
+  pairs: (readonly [PlannedBody, PlannedBody])[]; // in the order of the balls
+}
+
+export function startNearbyBalls(planned: readonly PlannedBody[]): NearbyBalls {
+  return { balls: planned.filter((item) => item.body.shape.kind === "circle"), listed: [], pairs: [] };
+}
+
+// List the pairs again if any ball could leave its reach in the time left. Whatever moved or sped a ball up since the
+// last listing, its position and top speed now are what is checked.
+function refreshNearbyPairs(nearby: NearbyBalls, remainingTimeSeconds: number): void {
+  const { balls, listed } = nearby;
+  const staysInReach = (ball: PlannedBody, index: number) => {
+    const place = listed[index];
+    if (place === undefined) {
+      return false;
+    }
+    const { x, y } = ball.body.pose.positionMeters;
+    const travel = travelMeters(ball.plan.maximumSpeedMetersPerSecond, remainingTimeSeconds);
+    return Math.abs(x - place.x) + travel <= place.reachMeters && Math.abs(y - place.y) + travel <= place.reachMeters;
+  };
+  if (balls.every(staysInReach)) {
+    return;
+  }
+
+  balls.forEach((ball, index) => {
+    const { x, y } = ball.body.pose.positionMeters;
+    listed[index] = { x, y, reachMeters: 1.5 * travelMeters(ball.plan.maximumSpeedMetersPerSecond, remainingTimeSeconds) + NEARBY_PADDING_METERS };
+  });
+  nearby.pairs = [];
+  for (let i = 0; i < balls.length; i += 1) {
+    const first = listed[i]!;
+    const firstReach = first.reachMeters + circleRadiusMeters(balls[i]!.body) + NEARBY_SLACK_METERS;
+    for (let j = i + 1; j < balls.length; j += 1) {
+      const second = listed[j]!;
+      const reach = firstReach + second.reachMeters + circleRadiusMeters(balls[j]!.body);
+      if (Math.abs(first.x - second.x) <= reach && Math.abs(first.y - second.y) <= reach) {
+        nearby.pairs.push([balls[i]!, balls[j]!]);
+      }
+    }
+  }
+}
+
 export function findEarliestWorldEvent(
   planned: readonly PlannedBody[],
+  nearby: NearbyBalls,
   staticSurfaces: readonly MutableStaticBody[],
+  staticBounds: readonly Bounds[],
   handledPairs: ReadonlySet<string>,
   remainingTimeSeconds: number,
   movingBodiesCollide: boolean,
@@ -612,7 +681,7 @@ export function findEarliestWorldEvent(
 
   // every ball against the walls.
   for (const item of planned) {
-    const event = findSurfaceEvent(item, staticSurfaces, remainingTimeSeconds);
+    const event = findSurfaceEvent(item, staticSurfaces, staticBounds, remainingTimeSeconds);
     if (event !== undefined && isEarlierEvent(event, earliest)) {
       earliest = event;
     }
@@ -622,22 +691,16 @@ export function findEarliestWorldEvent(
     return earliest;
   }
 
-  // every pair of balls, once each, skipping those that cannot meet this substep without a sweep.
-  const balls = planned.filter((item) => item.body.shape.kind === "circle");
-  // Cheap first cut on x alone: the balls' widest possible spans (radius plus top-speed travel) do not overlap.
-  const lows = balls.map((item) => item.body.pose.positionMeters.x - circleRadiusMeters(item.body) - item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
-  const highs = balls.map((item) => item.body.pose.positionMeters.x + circleRadiusMeters(item.body) + item.plan.maximumSpeedMetersPerSecond * remainingTimeSeconds);
-  const slack = 1e-5;
-  for (let i = 0; i < balls.length; i += 1) {
-    for (let j = i + 1; j < balls.length; j += 1) {
-      if (lows[j]! > highs[i]! + slack || lows[i]! > highs[j]! + slack || cannotMeet(balls[i]!, balls[j]!, remainingTimeSeconds)) {
-        continue;
-      }
+  // every pair of nearby balls, once each, skipping those that cannot meet this substep without a sweep.
+  refreshNearbyPairs(nearby, remainingTimeSeconds);
+  for (const [first, second] of nearby.pairs) {
+    if (cannotMeet(first, second, remainingTimeSeconds)) {
+      continue;
+    }
 
-      const event = findCirclePairEvent(balls[i]!, balls[j]!, handledPairs, remainingTimeSeconds);
-      if (event !== undefined && isEarlierEvent(event, earliest)) {
-        earliest = event;
-      }
+    const event = findCirclePairEvent(first, second, handledPairs, remainingTimeSeconds);
+    if (event !== undefined && isEarlierEvent(event, earliest)) {
+      earliest = event;
     }
   }
 

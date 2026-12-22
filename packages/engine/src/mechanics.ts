@@ -27,7 +27,7 @@ interface SmoothMotionStepInput {
   readonly interactions: readonly ForceInteraction[];
 }
 
-interface SmoothMotionStepResult {
+export interface SmoothMotionStepResult {
   readonly positionMeters: Vector2;
   readonly velocityMetersPerSecond: Vector2;
   readonly angleRadians: number;

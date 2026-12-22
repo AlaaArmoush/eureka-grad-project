@@ -8,10 +8,10 @@ import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./
 import type { EnergyLosses } from "./energy.js";
 import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
-import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
+import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
-import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
+import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
 import { boundsApart, boundsOf, boxesTouch, boxFrame, CONTACT_TOLERANCE_METERS, type Bounds, type BoxFrame } from "./geometry.js";
@@ -109,14 +109,8 @@ function collectBodyForces(
   };
 }
 
-// Build the free-flight path and speed limit that the contact sweeps need.
-function planBodyMotion(
-  body: MutableDynamicBody,
-  forces: BodyForces,
-  remainingTimeSeconds: number,
-  context: TickContext,
-): EngineResult<BodyMotionPlan> {
-  const { tick, settings } = context;
+// The most speed the body can reach in the time left.
+function maximumSpeed(body: MutableDynamicBody, forces: BodyForces, remainingTimeSeconds: number, settings: StepSettings): number {
   const gravity = settings.gravityMetersPerSecondSquared;
   const velocity = body.velocity.linearMetersPerSecond;
   const initialSpeed = Math.hypot(velocity.x, velocity.y);
@@ -142,7 +136,18 @@ function planBodyMotion(
       initialSpeed *
       forces.interactionDampingRate;
   }
+  return maximumSpeedMetersPerSecond;
+}
 
+// Build the free-flight path and speed limit that the contact sweeps need.
+function planBodyMotion(
+  body: MutableDynamicBody,
+  forces: BodyForces,
+  remainingTimeSeconds: number,
+  context: TickContext,
+): EngineResult<BodyMotionPlan> {
+  const { tick, settings } = context;
+  const maximumSpeedMetersPerSecond = maximumSpeed(body, forces, remainingTimeSeconds, settings);
   const fullMotion = smoothMotion(
     body,
     remainingTimeSeconds,
@@ -164,7 +169,7 @@ function planBodyMotion(
   }
 
   // Gravity alone moves the body: the sweeps can use a closed form.
-  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : gravity;
+  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared;
 
   return {
     ok: true,
@@ -188,11 +193,35 @@ function planBodyMotion(
   };
 }
 
+// The plan for the time left after a hit. Gravity alone keeps the same path formula, so only the top speed is new; the
+// end of the path is checked here but built only if the body gets that far.
+function replanBodyMotion(mover: PlannedBody, remainingTimeSeconds: number, context: TickContext): EngineResult<BodyMotionPlan> {
+  const { body, forces, plan } = mover;
+  const acceleration = plan.constantAcceleration;
+  if (acceleration !== undefined) {
+    const maximumSpeedMetersPerSecond = maximumSpeed(body, forces, remainingTimeSeconds, context.settings);
+    const { pose, velocity } = body;
+    const halfSeconds = 0.5 * remainingTimeSeconds;
+    const middleX = velocity.linearMetersPerSecond.x + acceleration.x * halfSeconds;
+    const middleY = velocity.linearMetersPerSecond.y + acceleration.y * halfSeconds;
+    // One value that is not finite makes the whole sum so; planBodyMotion then finds and reports it.
+    const sum =
+      maximumSpeedMetersPerSecond +
+      (pose.positionMeters.x + middleX * remainingTimeSeconds) + (pose.positionMeters.y + middleY * remainingTimeSeconds) +
+      (middleX + acceleration.x * halfSeconds) + (middleY + acceleration.y * halfSeconds) +
+      (pose.angleRadians + velocity.angularRadiansPerSecond * remainingTimeSeconds) + velocity.angularRadiansPerSecond;
+    if (Number.isFinite(sum)) {
+      return { ok: true, value: { fullMotion: undefined, maximumSpeedMetersPerSecond, constantAcceleration: acceleration, positionAtTime: plan.positionAtTime } };
+    }
+  }
+  return planBodyMotion(body, forces, remainingTimeSeconds, context);
+}
+
 // Move one body forward by one segment (subset time between events) of the world loop, and apply its wall hit if it has one.
 function advanceBodySegment(
   mover: PlannedBody,
   segment: MotionSegment,
-  remainingTimeSeconds: number,
+  fullMotion: SmoothMotionStepResult | undefined, // its path to the substep end, when the segment goes that far
   staticContact: SelectedStaticContact | undefined,
   context: TickContext,
 ): EngineFailure | undefined {
@@ -203,16 +232,7 @@ function advanceBodySegment(
   //  Record targets the body enters during this segment.
   recordTargetEntries(body, segment, staticContact, context);
 
-  // End of the segment: reuse the full path if the segment is all the time left, otherwise recompute.
-  let nextMotion = mover.plan.fullMotion;
-  if (segment.segmentDurationSeconds !== remainingTimeSeconds) {
-    nextMotion = smoothMotion(
-      body,
-      segment.segmentDurationSeconds,
-      settings,
-      mover.forces,
-    );
-  }
+  const nextMotion = fullMotion ?? smoothMotion(body, segment.segmentDurationSeconds, settings, mover.forces);
 
   // Any failure discards this outer tick and all proposed events.
   const nextTimeSeconds = (tick + 1) * settings.fixedTimeStepSeconds;
@@ -598,12 +618,15 @@ function advanceWorldSubstep(
     });
   }
 
+  let nearbyBalls = startNearbyBalls(cards);
   let settleTogether = false;
   while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
     //  What happens first in the whole world?
     let event = findEarliestWorldEvent(
       cards,
+      nearbyBalls,
       staticSurfaces,
+      context.staticBounds,
       handledPairs,
       remainingTimeSeconds,
       settings.movingBodiesCollide,
@@ -632,8 +655,11 @@ function advanceWorldSubstep(
     }
     const segmentStartTimeSeconds = substepStartSeconds + substepElapsedSeconds;
 
+    // Take every path to the substep end before any body moves: a hit on a jointed ball changes other bodies too.
+    const fullMotions = segmentDurationSeconds === remainingTimeSeconds ? cards.map((card) => card.plan.fullMotion ?? smoothMotion(card.body, remainingTimeSeconds, settings, card.forces)) : undefined;
+
     //  Move EVERY body by the same segment; only the body in a wall hit gets that hit.
-    for (const card of cards) {
+    for (const [cardIndex, card] of cards.entries()) {
       let staticContact: SelectedStaticContact | undefined = undefined;
       if (
         event !== undefined &&
@@ -652,7 +678,7 @@ function advanceWorldSubstep(
       const moveFailure = advanceBodySegment(
         card,
         segment,
-        remainingTimeSeconds,
+        fullMotions?.[cardIndex],
         staticContact,
         context,
       );
@@ -683,7 +709,10 @@ function advanceWorldSubstep(
       }
       // Bodies the hit welded follow their group from here on, which moves them at the substep end.
       const welded = weldedBodyIds(context.weldClusters);
-      cards.splice(0, cards.length, ...cards.filter((card) => !welded.has(card.body.id)));
+      if (cards.some((card) => welded.has(card.body.id))) {
+        cards.splice(0, cards.length, ...cards.filter((card) => !welded.has(card.body.id)));
+        nearbyBalls = startNearbyBalls(cards);
+      }
     }
 
     //  Use up the time of this segment; stop if nothing happened.
@@ -698,12 +727,7 @@ function advanceWorldSubstep(
 
     //  Bodies moved and maybe bounced, so update every card's plan for the time that's left.
     for (const card of cards) {
-      const plan = planBodyMotion(
-        card.body,
-        card.forces,
-        remainingTimeSeconds,
-        context,
-      );
+      const plan = replanBodyMotion(card, remainingTimeSeconds, context);
       if (!plan.ok) {
         return plan;
       }
@@ -862,6 +886,7 @@ export function simulateTick(
     internalTimeStepSeconds:
       settings.fixedTimeStepSeconds / settings.substepCount,
     staticSurfaces,
+    staticBounds: staticSurfaces.map(boundsOf),
     nextInsideTargetPairs: new Set(insideTargetPairs),
     tickEvents: [],
     tickContacts: [],

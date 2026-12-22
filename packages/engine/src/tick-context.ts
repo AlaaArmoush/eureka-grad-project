@@ -5,8 +5,8 @@
 import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
-import { type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
-import { integrateSmoothMotion, type ForceInteraction } from "./mechanics.js";
+import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import { type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 
 export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
 
@@ -35,6 +35,7 @@ export interface TickContext {
   readonly settings: StepSettings;
   internalTimeStepSeconds: number; // the length of the step being run, shorter than the substep while a fast box is followed
   readonly staticSurfaces: readonly MutableStaticBody[];
+  readonly staticBounds: readonly Bounds[]; // one per static surface, which never move during a tick
   readonly nextInsideTargetPairs: Set<string>;
   readonly tickEvents: SnapshotEvent[];
   readonly tickContacts: ContactObservation[];
@@ -151,7 +152,8 @@ export interface BodyForces {
 // How one body would move over the remaining time if nothing hit it.
 export interface BodyMotionPlan {
   //WHERE it ends up (and its speed there) at the END of the remaining time
-  readonly fullMotion: ReturnType<typeof integrateSmoothMotion>;
+  // (undefined after a hit when gravity alone moves it: most such plans are replaced before they are used)
+  readonly fullMotion: SmoothMotionStepResult | undefined;
   readonly positionAtTime: (timeSeconds: number) => Vector2;
   readonly maximumSpeedMetersPerSecond: number;
   // Set when only gravity moves the body, so x(t) = x + (v + a·t/2)·t exactly.
