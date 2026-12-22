@@ -2,10 +2,11 @@
 // (balls that just met, and at each substep end every box contact), welds a pair when a sticky hit calls for it,
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
 // take part as single rigid bodies, and a sticky hit on one joins the body that hit it to the group.
-import type { Velocity } from "@eureka/contracts";
+import type { BoxShape, Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
-import { boundsApart, boundsOf, boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import { type Bounds, boundsApart, boundsOf, boxClearOfTrack, boxBoxContact, boxesTouch, boxFrame, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxFrame, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import type { PlacedTrack } from "./track.js";
 import { createSolverContact, kineticEnergy, normalSpeedWith, HIT_POSITION_ITERATIONS, HIT_VELOCITY_ITERATIONS, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
@@ -43,7 +44,7 @@ function isImpact(contact: SolverContact, context: TickContext): boolean {
 // The contacts of every touching group that holds a real hit. One hit passes along a row of touching bodies, so the
 // whole group's bounce loss is physical; a stack at rest holds none, and a hit elsewhere does not touch it.
 // Fixed bodies do not join groups.
-function contactsOfHits(contacts: readonly SolverContact[], context: TickContext): ReadonlySet<SolverContact> {
+function contactsOfHits(contacts: readonly SolverContact[], impacts: readonly boolean[], context: TickContext): ReadonlySet<SolverContact> {
   const parent = new Map<string, string>();
   const root = (id: string): string => {
     const up = parent.get(id) ?? id;
@@ -55,11 +56,11 @@ function contactsOfHits(contacts: readonly SolverContact[], context: TickContext
     }
   }
   const hitRoots = new Set<string>();
-  for (const contact of contacts) {
+  for (const [index, contact] of contacts.entries()) {
     const { bodyA, bodyB } = contact;
     const aHit = bodyA.kind === "dynamic" && context.hitBodyIds.has(bodyA.id);
     const bHit = bodyB.kind === "dynamic" && context.hitBodyIds.has(bodyB.id);
-    if (aHit || bHit || isImpact(contact, context)) {
+    if (aHit || bHit || impacts[index] === true) {
       if (bodyA.kind === "dynamic") {
         hitRoots.add(root(bodyA.id));
       }
@@ -202,6 +203,7 @@ export function solveAndRecordContacts(
 ): void {
   const entries = contacts.map((contact) => ({
     contact,
+    key: "",
     aBefore: recordedVelocity(contact.memberA ?? contact.bodyA),
     bBefore: recordedVelocity(contact.memberB ?? contact.bodyB),
   }));
@@ -211,6 +213,7 @@ export function solveAndRecordContacts(
   for (const entry of entries) {
     const contact = followWelds(entry.contact, context);
     entry.contact = contact;
+    entry.key = warmStartKey(contact);
     const { bodyA, bodyB } = contact;
     if (bodyA === bodyB) {
       continue;
@@ -218,26 +221,24 @@ export function solveAndRecordContacts(
     if (bodyA.kind === "dynamic" && bodyB.kind === "dynamic" && shouldWeld(contact, context)) {
       weldAtContact(contact, bodyA, bodyB, timeSeconds, context);
     } else {
+      // Start from last substep's push, if it was touching then.
+      const saved = context.warmStarts.get(entry.key);
+      if (saved !== undefined) {
+        contact.accumulatedNormalImpulse = saved.normalImpulse;
+        contact.accumulatedTangentImpulse = saved.tangentImpulse;
+      }
       bouncing.push(contact);
     }
   }
 
   // A box only bounces if it was already approaching when the substep began; gravity's own push into a support is not an impact.
+  const impacts = bouncing.map((contact) => isImpact(contact, context));
   if (settleJoints) {
-    for (const contact of bouncing) {
-      if (!isImpact(contact, context)) {
+    bouncing.forEach((contact, index) => {
+      if (impacts[index] !== true) {
         contact.targetNormalSpeed = 0;
       }
-    }
-  }
-
-  // Start each contact from last substep's push, if it was touching then.
-  for (const contact of bouncing) {
-    const saved = context.warmStarts.get(warmStartKey(contact));
-    if (saved !== undefined) {
-      contact.accumulatedNormalImpulse = saved.normalImpulse;
-      contact.accumulatedTangentImpulse = saved.tangentImpulse;
-    }
+    });
   }
 
   // A hit inside a substep answers for the joints of the bodies it moves, so a held ball is never
@@ -245,7 +246,7 @@ export function solveAndRecordContacts(
   const joints = settleJoints ? context.joints : [];
   const hit = !settleJoints && bouncing.length > 0 ? jointsAroundHit(context.joints, context.jointBodies, bouncing.flatMap(contactBodyIds)) : undefined;
   if (bouncing.length > 0 || joints.length > 0) {
-    const hits = contactsOfHits(bouncing, context);
+    const hits = contactsOfHits(bouncing, impacts, context);
     if (hits.size > 0) {
       bouncing.forEach((contact) => contactBodyIds(contact).forEach((id) => context.hitBodyIds.add(id)));
     }
@@ -257,17 +258,17 @@ export function solveAndRecordContacts(
     }
     // A hit with no joint gets the shorter solve.
     const short = hits.size > 0 && jointRows.length === 0;
-    const losses = solveContactVelocities(bouncing, (contact) => hits.has(contact), () => solveJointVelocities(jointRows), short ? HIT_VELOCITY_ITERATIONS : undefined);
+    const losses = solveContactVelocities(bouncing, (contact) => hits.has(contact), jointRows.length === 0 ? undefined : () => solveJointVelocities(jointRows), short ? HIT_VELOCITY_ITERATIONS : undefined);
     hit?.finish();
     recordTensions(joints, context.internalTimeStepSeconds);
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing, () => solveJointPositions(joints, context.jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
+    solveContactPositions(bouncing, joints.length === 0 ? undefined : () => solveJointPositions(joints, context.jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
   }
   afterSolve?.();
 
-  for (const { contact, aBefore, bBefore } of entries) {
+  for (const { contact, key, aBefore, bBefore } of entries) {
     const reportA = contact.memberA ?? contact.bodyA;
     const reportB = contact.memberB ?? contact.bodyB;
     context.tickContacts.push({
@@ -290,7 +291,7 @@ export function solveAndRecordContacts(
       bodyAVelocityAfter: recordedVelocity(reportA),
       bodyBVelocityAfter: recordedVelocity(reportB),
     });
-    context.nextWarmStarts.set(warmStartKey(contact), {
+    context.nextWarmStarts.set(key, {
       bodyAId: contact.bodyA.id,
       bodyBId: contact.bodyB.id,
       normalImpulse: contact.accumulatedNormalImpulse,
@@ -321,6 +322,13 @@ export function findTouchingCirclePairs(
         continue;
       }
 
+      // Other pairs join only if they touch now; most are plainly too far apart.
+      const isHitPair = first === event.bodyA && second === event.bodyB;
+      const reachMeters = (first.shape.radiusMeters + second.shape.radiusMeters) * 1.000001 + CONTACT_TOLERANCE_METERS;
+      if (!isHitPair && (Math.abs(second.pose.positionMeters.x - first.pose.positionMeters.x) > reachMeters || Math.abs(second.pose.positionMeters.y - first.pose.positionMeters.y) > reachMeters)) {
+        continue;
+      }
+
       // The gap between the two balls now.
       const geometry = circleCircleContactGeometry(
         movingCircleState(first),
@@ -328,7 +336,7 @@ export function findTouchingCirclePairs(
       );
 
       // The hit pair always takes part, with the exact point and normal from the sweep.
-      if (first === event.bodyA && second === event.bodyB) {
+      if (isHitPair) {
         contacts.push(
           createSolverContact(
             first,
@@ -343,7 +351,6 @@ export function findTouchingCirclePairs(
         continue;
       }
 
-      // Other pairs join only if they touch now.
       if (geometry.clearanceMeters <= CONTACT_TOLERANCE_METERS) {
         contacts.push(
           createSolverContact(
@@ -363,19 +370,90 @@ export function findTouchingCirclePairs(
   return contacts;
 }
 
+// Whether two bodies surely do not touch, from their bounds (as boundsOf gives them) and the placed tracks.
+export function pairApart(first: MutableBodyState, firstBounds: Bounds, second: MutableBodyState, secondBounds: Bounds, placedTracks: ReadonlyMap<string, PlacedTrack>): boolean {
+  if (boundsApart(firstBounds, secondBounds)) {
+    return true;
+  }
+  const trackIsFirst = first.shape.kind === "track";
+  if (!trackIsFirst && second.shape.kind !== "track") {
+    return false;
+  }
+  const track = placedTracks.get(trackIsFirst ? first.id : second.id)!;
+  const body = trackIsFirst ? second : first;
+  return body.shape.kind === "box" ? boxClearOfTrack({ pose: body.pose, shape: body.shape }, track) : boundsApart(body === first ? firstBounds : secondBounds, track);
+}
+
+// Yes or no: would contactsBetween find a touching point? Good only while no body moves, so each body is measured once
+// and each pair of boxes (or box and track) tested once; start new ones when the poses change.
+export interface TouchTests {
+  readonly boundsFor: (body: MutableBodyState) => Bounds;
+  readonly touch: (first: MutableBodyState, second: MutableBodyState) => boolean;
+}
+
+function ballTouches(ball: MutableBodyState, radiusMeters: number, other: MutableBodyState): boolean {
+  const circle = { id: ball.id, radiusMeters, positionMeters: ball.pose.positionMeters };
+  const { pose, shape } = other;
+  const { clearanceMeters } = shape.kind === "circle" ? circleCircleContactGeometry(circle, { id: other.id, radiusMeters: shape.radiusMeters, positionMeters: pose.positionMeters }) : surfaceContactGeometry(circle, { pose, shape });
+  return !(clearanceMeters > CONTACT_TOLERANCE_METERS);
+}
+
+export function startTouchTests(placedTracks: ReadonlyMap<string, PlacedTrack>): TouchTests {
+  const bounds = new Map<MutableBodyState, Bounds>();
+  const boundsFor = (body: MutableBodyState) => {
+    let found = bounds.get(body);
+    if (found === undefined) {
+      found = boundsOf(body);
+      bounds.set(body, found);
+    }
+    return found;
+  };
+  const frames = new Map<MutableBodyState, BoxFrame>();
+  const frameFor = (body: MutableBodyState, shape: BoxShape) => {
+    let found = frames.get(body);
+    if (found === undefined) {
+      found = boxFrame({ pose: body.pose, shape });
+      frames.set(body, found);
+    }
+    return found;
+  };
+
+  const tested = new Map<MutableBodyState, Map<MutableBodyState, boolean>>();
+  const touch = (first: MutableBodyState, second: MutableBodyState) => {
+    if (pairApart(first, boundsFor(first), second, boundsFor(second), placedTracks)) {
+      return false;
+    }
+    if (first.shape.kind === "circle") {
+      return ballTouches(first, first.shape.radiusMeters, second);
+    }
+    if (second.shape.kind === "circle") {
+      return ballTouches(second, second.shape.radiusMeters, first);
+    }
+
+    let answer = tested.get(second)?.get(first) ?? tested.get(first)?.get(second);
+    if (answer === undefined) {
+      answer = first.shape.kind === "box" && second.shape.kind === "box" ? boxesTouch(frameFor(first, first.shape), frameFor(second, second.shape)) : contactsBetween(first, second, 0).length > 0;
+      const answers = tested.get(first);
+      if (answers === undefined) {
+        tested.set(first, new Map([[second, answer]]));
+      } else {
+        answers.set(second, answer);
+      }
+    }
+    return answer;
+  };
+  return { boundsFor, touch };
+}
+
 // Boxes are not swept, so at the end of a substep collect every touching point that has a moving box in it.
 export function findBoxContacts(
-  bodies: readonly MutableBodyState[],
+  sorted: readonly MutableBodyState[], // by name, so in every pair the first body is A
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
   startVelocities: ReadonlyMap<string, Velocity>,
+  placedTracks: ReadonlyMap<string, PlacedTrack>,
 ): SolverContact[] {
   const contacts: SolverContact[] = [];
-
-  // Sort by name so in every pair the first body is A.
-  const sorted = [...bodies].sort((left, right) =>
-    left.id.localeCompare(right.id),
-  );
 
   const bounds = sorted.map(boundsOf);
 
@@ -386,7 +464,7 @@ export function findBoxContacts(
       if (first === undefined || second === undefined) {
         continue;
       }
-      if (boundsApart(bounds[i]!, bounds[j]!)) {
+      if (pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
         continue;
       }
 
@@ -469,13 +547,18 @@ export function contactsBetween(
 // Touching points between welded members and anything outside their group. Each is measured on the member
 // (its material, shape and point speed), then handed to its group's body.
 export function findWeldedContacts(
-  bodies: readonly MutableBodyState[],
+  sorted: readonly MutableBodyState[], // by name, so in every pair the first body is A
   groupOf: ReadonlyMap<string, WeldCluster>,
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
+  placedTracks: ReadonlyMap<string, PlacedTrack>,
 ): SolverContact[] {
+  if (groupOf.size === 0) {
+    return [];
+  }
+
   const contacts: SolverContact[] = [];
-  const sorted = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+  const bounds = sorted.map(boundsOf);
 
   for (let i = 0; i < sorted.length; i += 1) {
     for (let j = i + 1; j < sorted.length; j += 1) {
@@ -490,6 +573,10 @@ export function findWeldedContacts(
         continue;
       }
       if (!movingBodiesCollide && first.kind === "dynamic" && second.kind === "dynamic") {
+        continue;
+      }
+
+      if (pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
         continue;
       }
 

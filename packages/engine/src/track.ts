@@ -69,6 +69,94 @@ export function arcPointsFacing(track: TrackState, leftNormal: Vector2): Vector2
   return points;
 }
 
+// One piece laid out in the world. Directions run along the line at the piece's start and end.
+interface PlacedPiece {
+  readonly start: Vector2;
+  readonly end: Vector2;
+  readonly startDirection: Vector2;
+  readonly endDirection: Vector2;
+  readonly lengthMeters: number;
+  readonly arc: { readonly centre: Vector2; readonly radiusMeters: number; readonly turnSign: number; readonly overHalfTurn: boolean } | undefined;
+}
+
+// A fixed track worked out once per tick, so a body far from it need not measure the line.
+export interface PlacedTrack {
+  readonly pieces: readonly PlacedPiece[];
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
+}
+
+export function placeTrack(track: TrackState): PlacedTrack {
+  let start = track.pose.positionMeters;
+  let heading = track.pose.angleRadians;
+  const pieces = track.shape.pieces.map((piece): PlacedPiece => {
+    const startDirection = { x: Math.cos(heading), y: Math.sin(heading) };
+    const from = start;
+    if (piece.kind === "straight") {
+      start = { x: from.x + startDirection.x * piece.lengthMeters, y: from.y + startDirection.y * piece.lengthMeters };
+      return { start: from, end: start, startDirection, endDirection: startDirection, lengthMeters: piece.lengthMeters, arc: undefined };
+    }
+    const { radiusMeters, turnRadians } = piece;
+    const turnSign = Math.sign(turnRadians);
+    const centre = { x: from.x - turnSign * radiusMeters * startDirection.y, y: from.y + turnSign * radiusMeters * startDirection.x };
+    heading += turnRadians;
+    const endDirection = { x: Math.cos(heading), y: Math.sin(heading) };
+    start = { x: centre.x + turnSign * radiusMeters * endDirection.y, y: centre.y - turnSign * radiusMeters * endDirection.x };
+    return { start: from, end: start, startDirection, endDirection, lengthMeters: radiusMeters * Math.abs(turnRadians), arc: { centre, radiusMeters, turnSign, overHalfTurn: Math.abs(turnRadians) > Math.PI } };
+  });
+
+  // The line reaches farthest along an axis at a piece's end or where an arc faces that axis.
+  const outermost = [
+    ...pieces.flatMap((piece) => [piece.start, piece.end]),
+    ...[{ x: 1, y: 0 }, { x: -1, y: 0 }, { x: 0, y: 1 }, { x: 0, y: -1 }].flatMap((normal) => arcPointsFacing(track, normal)),
+  ];
+  const xs = outermost.map((point) => point.x);
+  const ys = outermost.map((point) => point.y);
+  return { pieces, minX: Math.min(...xs), maxX: Math.max(...xs), minY: Math.min(...ys), maxY: Math.max(...ys) };
+}
+
+// Whether everything within `radiusMeters` of the centre is off the line and sees the same side of it. Distance alone
+// is not enough for a box: a corner whose nearest point shows it the other side than the box centre counts as across
+// the line, however far away it is. A piece can be nearest only to points beside it, so pieces the circle is not
+// beside are left out; the rest must all show the side the centre is pushed to.
+export function clearOfTrack(track: PlacedTrack, centre: Vector2, radiusMeters: number): boolean {
+  let side = 0;
+  for (const { start, end, startDirection, endDirection, lengthMeters, arc } of track.pieces) {
+    const fromStart = (centre.x - start.x) * startDirection.x + (centre.y - start.y) * startDirection.y;
+    let left: number;
+    if (arc === undefined) {
+      if (fromStart < -radiusMeters || fromStart > lengthMeters + radiusMeters) {
+        continue;
+      }
+      left = (centre.y - start.y) * startDirection.x - (centre.x - start.x) * startDirection.y;
+    } else {
+      const pastFinish = (centre.x - end.x) * endDirection.x + (centre.y - end.y) * endDirection.y;
+      if (!arc.overHalfTurn && (fromStart < -radiusMeters || pastFinish > radiusMeters)) {
+        continue;
+      }
+      left = arc.turnSign * (arc.radiusMeters - Math.hypot(centre.x - arc.centre.x, centre.y - arc.centre.y));
+    }
+    if (Math.abs(left) <= radiusMeters || (side !== 0 && Math.sign(left) !== side)) {
+      return false;
+    }
+    side = Math.sign(left);
+  }
+  if (side === 0) {
+    return true;
+  }
+
+  // Past an end of the track the centre's side is read off the line's direction there.
+  const first = track.pieces[0]!;
+  const last = track.pieces.at(-1)!;
+  // On the line's own extension the side is down to rounding, so that counts as the wrong one.
+  const showsSide = (point: Vector2, direction: Vector2) => side * ((centre.y - point.y) * direction.x - (centre.x - point.x) * direction.y) > 1e-6;
+  const pastStart = (centre.x - first.start.x) * first.startDirection.x + (centre.y - first.start.y) * first.startDirection.y < radiusMeters;
+  const pastFinish = (centre.x - last.end.x) * last.endDirection.x + (centre.y - last.end.y) * last.endDirection.y > -radiusMeters;
+  return (!pastStart || showsSide(first.start, first.startDirection)) && (!pastFinish || showsSide(last.end, last.endDirection));
+}
+
 export function nearestOnTrack(track: TrackState, query: Vector2): TrackPoint {
   const { pieces } = track.shape;
   let startX = track.pose.positionMeters.x;

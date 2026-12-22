@@ -1,7 +1,7 @@
 // Owns property-form errors and types the existing controller reference.
 import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
-// Supplies the scene and displayed snapshot records.
-import type { RodJoint, SceneDefinition, Snapshot, SpringJoint } from "@eureka/contracts";
+// Supplies the scene records.
+import type { RodJoint, SceneDefinition, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
@@ -14,8 +14,8 @@ import { ColorField } from "./ColorField.js";
 import { originalColor } from "./materials.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
-import { useStore } from "zustand";
-import { labStore } from "./store.js";
+import { useStore, type StoreApi } from "zustand";
+import { labStore, type LabReadouts } from "./store.js";
 import { trackPoints } from "./tracks.js";
 // Supplies learner-facing wording for rejected edits.
 import { describeProblem, LAB_NOT_READY, objectName } from "./lab-messages.js";
@@ -80,7 +80,7 @@ function newtonsText(values: readonly number[]): string {
 
 export function PropertiesPanel(props: {
   controllerRef: RefObject<LabController | null>;
-  displayedSnapshot: Snapshot;
+  readoutStore: StoreApi<LabReadouts>;
   editableScene: SceneDefinition;
   selectedEntityId: string | null;
   // The tick whose boundary will apply queued edits, or null when nothing is queued.
@@ -89,11 +89,12 @@ export function PropertiesPanel(props: {
 }) {
   const {
     controllerRef,
-    displayedSnapshot,
+    readoutStore,
     editableScene,
     selectedEntityId,
     queuedForTick,
   } = props;
+  const displayedSnapshot = useStore(readoutStore, (state) => state.snapshot);
 
   const selectedBody = displayedSnapshot.bodies.find(
     (body) => body.id === selectedEntityId,

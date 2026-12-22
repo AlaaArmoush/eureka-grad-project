@@ -1,4 +1,4 @@
-import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Vector2 } from "@eureka/contracts";
+import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 
 // Supplies a framework-independent editor store.
@@ -6,6 +6,7 @@ import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
 import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
+import type { SwingRecord } from "./oscillation-readings.js";
 
 // Share the camera scale between wheel input, zoom controls and initial editor state.
 export const CAMERA_ZOOM = {
@@ -52,6 +53,13 @@ export type InspectorTab = "properties" | "environment" | "display";
 export interface FieldGuide {
   readonly fieldName: string;
   readonly message: string;
+}
+
+// What the controller reports about ten times a second during a run, kept apart so only the panels that show it draw again.
+export interface LabReadouts {
+  readonly snapshot: Snapshot;
+  // Each oscillating body's swing.
+  readonly swings: ReadonlyMap<string, SwingRecord>;
 }
 
 export interface LabEditorState {

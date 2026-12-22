@@ -35,9 +35,11 @@ import {
   PanelLeft,
   Expand,
   Shrink,
+  Timer,
 } from "./icons.js";
 import { useStore } from "zustand";
-import { CAMERA_ZOOM, labStore } from "./lab/store";
+import { createStore } from "zustand/vanilla";
+import { CAMERA_ZOOM, labStore, type LabReadouts } from "./lab/store";
 import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
@@ -45,7 +47,7 @@ import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { Body, ChallengeDefinition, Snapshot, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, ChallengeDefinition, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -54,7 +56,7 @@ import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
-import { findOscillators, type SwingRecord } from "./lab/oscillation-readings.js";
+import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -91,6 +93,15 @@ const WORKSPACE_NAVIGATION = [
 
 const THEME_KEY = "eureka-theme";
 
+// The English letter or sign of a shortcut. On an Arabic, Greek or Russian keyboard the pressed key names another letter, so its place on the keyboard decides.
+function shortcutKey(event: ReactKeyboardEvent): string {
+  if (/^[\x20-\x7e]+$/.test(event.key)) {
+    return event.key.toLowerCase();
+  }
+
+  return event.code === "Period" ? "." : event.code.replace(/^Key/, "").toLowerCase();
+}
+
 // A saved choice wins; otherwise the app starts light.
 function initialTheme(): "light" | "dark" {
   try {
@@ -125,15 +136,16 @@ export function App() {
   }
 
   // The first readout is the engine's own tick-zero state of the starting scene.
-  const [displayedSnapshot, setDisplayedSnapshot] = useState<Snapshot>(() => {
+  const [readoutStore] = useState(() => {
     const result = copyInitialSnapshot(PROJECTILE_LAB_MOCK.scene);
 
     if (!result.ok) {
       throw new Error("The starting projectile scene must be accepted by the engine.");
     }
 
-    return result.value;
+    return createStore<LabReadouts>()(() => ({ snapshot: result.value, swings: new Map() }));
   });
+  const atStart = useStore(readoutStore, (state) => state.snapshot.tick === 0);
   // The simulation source: only loading a question or challenge replaces it, and with it the engine.
   const [labSource, setLabSource] = useState<SceneDefinition>(() => structuredClone(PROJECTILE_LAB_MOCK.scene));
   // What the editor shows: queued edits when there are any, otherwise the authoritative world.
@@ -333,7 +345,6 @@ export function App() {
   // The current run's events; changes only when an event arrives or Reset clears them.
   const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
   const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
-  const [swings, setSwings] = useState<ReadonlyMap<string, SwingRecord>>(() => new Map());
   const [exportingCsv, setExportingCsv] = useState(false);
   // Holding Step repeats it.
   const stepHold = useHoldRepeat(() => handlePlaybackAction("stepOnce"));
@@ -356,7 +367,7 @@ export function App() {
   // Any mounted controller can run its scene on the real engine.
   const playbackReady = playbackState !== null;
   // Undo and Redo change the setup, so only before a run starts and outside a challenge.
-  const historyAvailable = playbackReady && !playbackState.playing && displayedSnapshot.tick === 0 && !challengeActive;
+  const historyAvailable = playbackReady && !playbackState.playing && atStart && !challengeActive;
 
   // Keep the imperative handle and clear toolbar availability when it is released.
   const setActiveController = useCallback((controller: LabController | null) => {
@@ -427,7 +438,7 @@ export function App() {
     // Open swing windows belong to the old scene, even when the new one uses the same names.
     swingWindows.forEach((view) => view.close());
 
-    setDisplayedSnapshot(loaded.initialSnapshot);
+    readoutStore.setState({ snapshot: loaded.initialSnapshot });
     labStore.setState({
       // A loaded scene opens with nothing selected, on the Environment panel; the learner picks what to inspect.
       selectedEntityId: null,
@@ -530,7 +541,8 @@ export function App() {
     reportLabResult(context, controller[action]());
   }
 
-  const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : displayedSnapshot.tick === 0 ? "Ready" : "Paused";
+  const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : atStart ? "Ready" : "Paused";
+  const slowNotice = <div className={`slow-notice${playbackState?.playing && playbackState.unableToMaintainRealTimeSpeed ? " is-shown" : ""}`} role="status"><span><Timer size={14} />Unable to maintain real-time speed.</span></div>;
 
   function handleSeek(tick: number): void {
     const controller = controllerRef.current;
@@ -600,9 +612,10 @@ export function App() {
       return;
     }
 
+    const key = shortcutKey(event);
+
     // Ctrl on Windows and Linux, Cmd on a Mac.
     if (event.ctrlKey || event.metaKey) {
-      const key = event.key.toLowerCase();
       const redo = key === "y" || (key === "z" && event.shiftKey);
 
       if (key === "c" || key === "x" || key === "v") {
@@ -631,12 +644,12 @@ export function App() {
     }
 
     // A focused button already answers Space itself.
-    if (event.key === " " && target.closest("button") === null) {
+    if (key === " " && target.closest("button") === null) {
       event.preventDefault();
       handlePlaybackAction(playbackState.playing ? "pause" : "play");
-    } else if (event.key === "." && !playbackState.playing) {
+    } else if (key === "." && !playbackState.playing) {
       handlePlaybackAction("stepOnce");
-    } else if (event.key === "r" || event.key === "R") {
+    } else if (key === "r") {
       handlePlaybackAction("reset");
     }
   }
@@ -799,6 +812,7 @@ export function App() {
 
   // The canvas right-click menu, and the object Copy or Cut last kept (one at a time, for this page visit).
   const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
+  const menuBodySwings = useStore(readoutStore, (state) => objectMenu !== null && objectMenu.entityId !== null && state.swings.has(objectMenu.entityId));
   const [clipboard, setClipboard] = useState<readonly CopiedEntity[] | null>(null);
   const closeObjectMenu = useCallback(() => setObjectMenu(null), []);
 
@@ -883,7 +897,7 @@ export function App() {
         handleDeleteRequested(copied.map(({ entity }) => entity.id));
       } },
       ...transformLines(copied.length === 1 ? copied[0]?.entity : undefined, canEdit),
-      { label: "Open swing in a new window", groupStart: true, disabled: menu.entityId === null || !swings.has(menu.entityId), run: () => {
+      { label: "Open swing in a new window", groupStart: true, disabled: !menuBodySwings, run: () => {
         const { entityId } = menu;
 
         if (entityId === null) {
@@ -1013,7 +1027,9 @@ export function App() {
         <main id="laboratory" className="lab-shell" hidden={activePage !== "laboratory"} onKeyDown={handleLabShortcut}>
           {/* The breadcrumb already names the page; this heading is for screen readers and focus after navigation. */}
           <h1 ref={labHeadingRef} tabIndex={-1} className="visually-hidden">Physics lab</h1>
+          {!viewportExpanded && slowNotice}
           <div ref={viewportRef} className={`lab-layout${sceneOutlineOpen ? " scene-open" : ""}${inspectorOpen ? "" : " inspector-closed"}`}>
+            {viewportExpanded && slowNotice}
             {/* Scene, canvas and inspector share one row of the same height. */}
             <div className="lab-top">
               <aside id="editor-panels" className="scene-dock" aria-label="Scene and object library" hidden={!sceneOutlineOpen}>
@@ -1079,9 +1095,6 @@ export function App() {
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
                     <span className="status-dot" />
                   </span>
-                  {playbackState?.unableToMaintainRealTimeSpeed && (
-                    <span role="status">Unable to maintain real-time speed.</span>
-                  )}
                   <TimelineReadout exporting={exportingCsv} onCsv={() => { void handleCsv(); }} />
                   <div className="viewport-actions">
                     {/* Setup edits only: during a run, Reset is the way back. */}
@@ -1131,7 +1144,7 @@ export function App() {
                     <LabCanvas
                       source={labSource}
                       onSceneView={handleSceneView}
-                      setDisplayedSnapshot={setDisplayedSnapshot} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions} setSwings={setSwings}
+                      setDisplayedSnapshot={(snapshot) => readoutStore.setState({ snapshot })} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions} setSwings={(swings) => readoutStore.setState({ swings })}
                       onPlaybackChange={setPlaybackState}
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
@@ -1169,7 +1182,7 @@ export function App() {
               </div>
               <div id="inspector-dock" className="inspector-dock" hidden={!inspectorOpen}>
                 {challenge.session === null
-                  ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} displayedSnapshot={displayedSnapshot} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} selectedCount={selectedEntityIds.length} playing={playbackState?.playing ?? false} />
+                  ? <SceneInspector key={sceneGeneration} onClose={closeInspector} controllerRef={controllerRef} readoutStore={readoutStore} editableScene={editableScene} queuedForTick={queuedForTick} selectedEntityId={selectedEntityId} selectedCount={selectedEntityIds.length} playing={playbackState?.playing ?? false} />
                   : <ChallengePanel session={challenge.session} playing={playbackState?.playing ?? false} canLaunch={playbackState !== null} onSetValue={challenge.setValue} onLaunch={() => handlePlaybackAction("play")} onRetry={challenge.retry} onShowSample={challenge.showSample} onExit={challenge.end} />}
               </div>
             </div>
@@ -1177,8 +1190,8 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} record={swings.get(bodyId)} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} snapshot={displayedSnapshot} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} swings={swings} onInspectImpact={() => controllerRef.current?.pause()} />
+            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

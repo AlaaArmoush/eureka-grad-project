@@ -3,7 +3,7 @@
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
 import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
-import { arcPointsFacing, nearestOnTrack, type TrackState } from "./track.js";
+import { arcPointsFacing, clearOfTrack, nearestOnTrack, type PlacedTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
 
@@ -12,7 +12,8 @@ export const CONTACT_TOLERANCE_METERS = 1e-10;
 // stack shakes itself apart.
 export const CONTACT_MARGIN_METERS = 5e-4;
 
-// The world-axis rectangle around a body; a track has no small one, so it never rules a pair out.
+// The world-axis rectangle around a body. A track's is left endless, since a box can count as touching a track from
+// outside it (see clearOfTrack); a PlacedTrack has the real one.
 export interface Bounds {
   readonly minX: number;
   readonly maxX: number;
@@ -37,6 +38,11 @@ export function boundsOf(body: { readonly pose: Pose; readonly shape: BoxShape |
 export function boundsApart(a: Bounds, b: Bounds, extraMeters = 0): boolean {
   const slack = BOUNDS_SLACK_METERS + extraMeters;
   return a.minX - b.maxX > slack || b.minX - a.maxX > slack || a.minY - b.maxY > slack || b.minY - a.maxY > slack;
+}
+
+// Whether a box surely does not touch a track: everything within its corners' reach is off the line and on one side of it.
+export function boxClearOfTrack(box: BoxState, track: PlacedTrack): boolean {
+  return clearOfTrack(track, box.pose.positionMeters, Math.hypot(box.shape.widthMeters, box.shape.heightMeters) / 2 + BOUNDS_SLACK_METERS);
 }
 
 export interface MovingCircleState {
@@ -287,8 +293,8 @@ export function findInitialSurfaceOverlap(
       } else {
         // Just touching is fine; only a real overlap is rejected.
         const overlap = findBoxBoxOverlap(
-          { pose: body.pose, shape: body.shape },
-          { pose: surface.pose, shape: surface.shape },
+          boxFrame({ pose: body.pose, shape: body.shape }),
+          boxFrame({ pose: surface.pose, shape: surface.shape }),
         );
         overlapping =
           overlap !== undefined &&
@@ -513,19 +519,29 @@ function boxCorners(box: BoxState): Vector2[] {
   }));
 }
 
-// The four corners of a box as x, y pairs in the order boxCorners gives them; the search for touching boxes calls this often.
-function cornerCoordinates(box: BoxState): number[] {
+// A box at one pose, worked out once for the touch tests; make a new one when the box moves.
+export interface BoxFrame {
+  readonly centre: Vector2;
+  readonly halfWidth: number;
+  readonly halfHeight: number;
+  readonly cosine: number;
+  readonly sine: number;
+  readonly corners: readonly number[]; // x, y pairs in the order boxCorners gives them
+}
+
+export function boxFrame(box: BoxState): BoxFrame {
   const cosine = Math.cos(box.pose.angleRadians);
   const sine = Math.sin(box.pose.angleRadians);
   const halfWidth = box.shape.widthMeters / 2;
   const halfHeight = box.shape.heightMeters / 2;
-  const centre = box.pose.positionMeters;
-  return [
-    centre.x + cosine * -halfWidth - sine * -halfHeight, centre.y + sine * -halfWidth + cosine * -halfHeight,
-    centre.x + cosine * halfWidth - sine * -halfHeight, centre.y + sine * halfWidth + cosine * -halfHeight,
-    centre.x + cosine * halfWidth - sine * halfHeight, centre.y + sine * halfWidth + cosine * halfHeight,
-    centre.x + cosine * -halfWidth - sine * halfHeight, centre.y + sine * -halfWidth + cosine * halfHeight,
+  const { x, y } = box.pose.positionMeters;
+  const corners = [
+    x + cosine * -halfWidth - sine * -halfHeight, y + sine * -halfWidth + cosine * -halfHeight,
+    x + cosine * halfWidth - sine * -halfHeight, y + sine * halfWidth + cosine * -halfHeight,
+    x + cosine * halfWidth - sine * halfHeight, y + sine * halfWidth + cosine * halfHeight,
+    x + cosine * -halfWidth - sine * halfHeight, y + sine * -halfWidth + cosine * halfHeight,
   ];
+  return { centre: { x, y }, halfWidth, halfHeight, cosine, sine, corners };
 }
 
 // How far the shadows of two boxes overlap on one axis, from their corner coordinates.
@@ -594,20 +610,17 @@ const CLOSING_SPEED_NOISE_METERS_PER_SECOND = 1e-6;
 // the velocities of A and B before the substep's own gravity let the boxes slide past each other instead of
 // catching on the corner.
 export function findBoxBoxOverlap(
-  a: BoxState,
-  b: BoxState,
+  a: BoxFrame,
+  b: BoxFrame,
   velocityA?: Vector2,
   velocityB?: Vector2,
 ): BoxBoxOverlap | undefined {
-  const cornersA = cornerCoordinates(a);
-  const cornersB = cornerCoordinates(b);
-
   // A's two axes first, then B's, in a fixed order so ties pick the same axis every run.
-  const allAxes = [...boxAxes(a), ...boxAxes(b)];
+  const allAxes = [{ x: a.cosine, y: a.sine }, { x: -a.sine, y: a.cosine }, { x: b.cosine, y: b.sine }, { x: -b.sine, y: b.cosine }];
   const overlaps: number[] = [];
 
   for (const axis of allAxes) {
-    const overlap = projectedOverlap(cornersA, cornersB, axis);
+    const overlap = projectedOverlap(a.corners, b.corners, axis);
 
     // A gap on any axis means the boxes are apart; the margin keeps boxes resting a hair apart in contact.
     if (overlap < -CONTACT_MARGIN_METERS) {
@@ -629,8 +642,8 @@ export function findBoxBoxOverlap(
   }
 
   // Flip an axis if needed so the normal points from A's centre toward B's centre.
-  const towardBX = b.pose.positionMeters.x - a.pose.positionMeters.x;
-  const towardBY = b.pose.positionMeters.y - a.pose.positionMeters.y;
+  const towardBX = b.centre.x - a.centre.x;
+  const towardBY = b.centre.y - a.centre.y;
   const pointingAxis = (axisIndex: number): Vector2 => {
     const axis = allAxes[axisIndex]!;
     return axis.x * towardBX + axis.y * towardBY < 0 ? { x: -axis.x, y: -axis.y } : axis;
@@ -673,6 +686,33 @@ export interface BoxContactPoint {
   readonly feature: string;
 }
 
+// Whether a point is inside the box or within the contact margin of it, as surfaceContactGeometry measures it.
+function pointTouchesBox(x: number, y: number, box: BoxFrame): boolean {
+  const offsetX = x - box.centre.x;
+  const offsetY = y - box.centre.y;
+  const localX = box.cosine * offsetX + box.sine * offsetY;
+  const localY = -box.sine * offsetX + box.cosine * offsetY;
+  const separationX = localX - Math.max(-box.halfWidth, Math.min(box.halfWidth, localX));
+  const separationY = localY - Math.max(-box.halfHeight, Math.min(box.halfHeight, localY));
+  if (Math.abs(separationX) > CONTACT_MARGIN_METERS || Math.abs(separationY) > CONTACT_MARGIN_METERS) {
+    return false;
+  }
+  return !(Math.hypot(separationX, separationY) > CONTACT_MARGIN_METERS);
+}
+
+// Whether boxBoxContact would find a touching point, without building one.
+export function boxesTouch(a: BoxFrame, b: BoxFrame): boolean {
+  if (findBoxBoxOverlap(a, b) === undefined) {
+    return false;
+  }
+  for (let index = 0; index < 8; index += 2) {
+    if (pointTouchesBox(a.corners[index]!, a.corners[index + 1]!, b) || pointTouchesBox(b.corners[index]!, b.corners[index + 1]!, a)) {
+      return true;
+    }
+  }
+  return false;
+}
+
 // Find the corners of each box that touch the other box; undefined means not touching.
 export function boxBoxContact(
   a: BoxState,
@@ -680,28 +720,20 @@ export function boxBoxContact(
   velocityA?: Vector2,
   velocityB?: Vector2,
 ): BoxBoxContact | undefined {
+  const frameA = boxFrame(a);
+  const frameB = boxFrame(b);
   // even if they are touching using SAT
-  const overlap = findBoxBoxOverlap(a, b, velocityA, velocityB);
+  const overlap = findBoxBoxOverlap(frameA, frameB, velocityA, velocityB);
   if (overlap === undefined) {
     return undefined;
   }
 
   const points: BoxContactPoint[] = [];
   // Add a corner if it touches the other box and is not already in the list.
-  const addTouchingCorners = (
-    cornerBox: BoxState,
-    otherBox: BoxState,
-    side: string,
-  ) => {
-    for (const [cornerIndex, corner] of boxCorners(cornerBox).entries()) {
-      // A corner is a circle with radius 0.
-      const clearance = surfaceContactGeometry(
-        { id: "", radiusMeters: 0, positionMeters: corner },
-        otherBox,
-      ).clearanceMeters;
-
-      // Floating above the other box: not a contact point.
-      if (clearance > CONTACT_MARGIN_METERS) {
+  const addTouchingCorners = (cornerBox: BoxFrame, otherBox: BoxFrame, side: string) => {
+    for (let cornerIndex = 0; cornerIndex < 4; cornerIndex += 1) {
+      const corner = { x: cornerBox.corners[2 * cornerIndex]!, y: cornerBox.corners[2 * cornerIndex + 1]! };
+      if (!pointTouchesBox(corner.x, corner.y, otherBox)) {
         continue;
       }
       // Same spot as a point we already have, like when two equal boxes are stacked.
@@ -719,8 +751,8 @@ export function boxBoxContact(
   };
 
   // A first, so the order and names are the same every run.
-  addTouchingCorners(a, b, "a");
-  addTouchingCorners(b, a, "b");
+  addTouchingCorners(frameA, frameB, "a");
+  addTouchingCorners(frameB, frameA, "b");
 
   if (points.length === 0) {
     return undefined;

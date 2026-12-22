@@ -8,14 +8,14 @@ import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./
 import type { EnergyLosses } from "./energy.js";
 import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
-import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction } from "./mechanics.js";
+import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
-import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent } from "./hits.js";
-import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
+import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
+import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts, startTouchTests, type TouchTests } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
-import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS, type Bounds } from "./geometry.js";
-import { trackLengthMeters } from "./track.js";
+import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS } from "./geometry.js";
+import { placeTrack, trackLengthMeters } from "./track.js";
 import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
@@ -109,14 +109,8 @@ function collectBodyForces(
   };
 }
 
-// Build the free-flight path and speed limit that the contact sweeps need.
-function planBodyMotion(
-  body: MutableDynamicBody,
-  forces: BodyForces,
-  remainingTimeSeconds: number,
-  context: TickContext,
-): EngineResult<BodyMotionPlan> {
-  const { tick, settings } = context;
+// The most speed the body can reach in the time left.
+function maximumSpeed(body: MutableDynamicBody, forces: BodyForces, remainingTimeSeconds: number, settings: StepSettings): number {
   const gravity = settings.gravityMetersPerSecondSquared;
   const velocity = body.velocity.linearMetersPerSecond;
   const initialSpeed = Math.hypot(velocity.x, velocity.y);
@@ -142,7 +136,18 @@ function planBodyMotion(
       initialSpeed *
       forces.interactionDampingRate;
   }
+  return maximumSpeedMetersPerSecond;
+}
 
+// Build the free-flight path and speed limit that the contact sweeps need.
+function planBodyMotion(
+  body: MutableDynamicBody,
+  forces: BodyForces,
+  remainingTimeSeconds: number,
+  context: TickContext,
+): EngineResult<BodyMotionPlan> {
+  const { tick, settings } = context;
+  const maximumSpeedMetersPerSecond = maximumSpeed(body, forces, remainingTimeSeconds, settings);
   const fullMotion = smoothMotion(
     body,
     remainingTimeSeconds,
@@ -164,7 +169,7 @@ function planBodyMotion(
   }
 
   // Gravity alone moves the body: the sweeps can use a closed form.
-  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : gravity;
+  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : settings.gravityMetersPerSecondSquared;
 
   return {
     ok: true,
@@ -188,11 +193,35 @@ function planBodyMotion(
   };
 }
 
+// The plan for the time left after a hit. Gravity alone keeps the same path formula, so only the top speed is new; the
+// end of the path is checked here but built only if the body gets that far.
+function replanBodyMotion(mover: PlannedBody, remainingTimeSeconds: number, context: TickContext): EngineResult<BodyMotionPlan> {
+  const { body, forces, plan } = mover;
+  const acceleration = plan.constantAcceleration;
+  if (acceleration !== undefined) {
+    const maximumSpeedMetersPerSecond = maximumSpeed(body, forces, remainingTimeSeconds, context.settings);
+    const { pose, velocity } = body;
+    const halfSeconds = 0.5 * remainingTimeSeconds;
+    const middleX = velocity.linearMetersPerSecond.x + acceleration.x * halfSeconds;
+    const middleY = velocity.linearMetersPerSecond.y + acceleration.y * halfSeconds;
+    // One value that is not finite makes the whole sum so; planBodyMotion then finds and reports it.
+    const sum =
+      maximumSpeedMetersPerSecond +
+      (pose.positionMeters.x + middleX * remainingTimeSeconds) + (pose.positionMeters.y + middleY * remainingTimeSeconds) +
+      (middleX + acceleration.x * halfSeconds) + (middleY + acceleration.y * halfSeconds) +
+      (pose.angleRadians + velocity.angularRadiansPerSecond * remainingTimeSeconds) + velocity.angularRadiansPerSecond;
+    if (Number.isFinite(sum)) {
+      return { ok: true, value: { fullMotion: undefined, maximumSpeedMetersPerSecond, constantAcceleration: acceleration, positionAtTime: plan.positionAtTime } };
+    }
+  }
+  return planBodyMotion(body, forces, remainingTimeSeconds, context);
+}
+
 // Move one body forward by one segment (subset time between events) of the world loop, and apply its wall hit if it has one.
 function advanceBodySegment(
   mover: PlannedBody,
   segment: MotionSegment,
-  remainingTimeSeconds: number,
+  fullMotion: SmoothMotionStepResult | undefined, // its path to the substep end, when the segment goes that far
   staticContact: SelectedStaticContact | undefined,
   context: TickContext,
 ): EngineFailure | undefined {
@@ -203,16 +232,7 @@ function advanceBodySegment(
   //  Record targets the body enters during this segment.
   recordTargetEntries(body, segment, staticContact, context);
 
-  // End of the segment: reuse the full path if the segment is all the time left, otherwise recompute.
-  let nextMotion = mover.plan.fullMotion;
-  if (segment.segmentDurationSeconds !== remainingTimeSeconds) {
-    nextMotion = smoothMotion(
-      body,
-      segment.segmentDurationSeconds,
-      settings,
-      mover.forces,
-    );
-  }
+  const nextMotion = fullMotion ?? smoothMotion(body, segment.segmentDurationSeconds, settings, mover.forces);
 
   // Any failure discards this outer tick and all proposed events.
   const nextTimeSeconds = (tick + 1) * settings.fixedTimeStepSeconds;
@@ -278,17 +298,17 @@ function advanceBodySegment(
 }
 
 // Whether the body, or any member of the group it is welded into, touches something outside that group.
-function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[]): boolean {
+function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[], tests: TouchTests): boolean {
   const group = body.kind === "dynamic" ? body.weldGroup : undefined;
   const inGroup = (other: MutableBodyState) => group !== undefined && other.kind === "dynamic" && other.weldGroup === group;
-  return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && contactsBetween(mate, other, 0).length > 0));
+  return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && tests.touch(mate, other)));
 }
 
 // The boxes and welded groups at rest on something: touching it and moving less than gravity adds in one substep.
 // Gravity alone must not move them, or they creep before the contact can hold them. Everything in a touching group
 // changes order together, so a stack never has some boxes feel gravity before the solve and others after it: one fast
 // box, a ball, or a box on a joint keeps the whole group in the usual order. A group is named by its own id.
-function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
+function restingBoxes(bodies: readonly MutableBodyState[], tests: TouchTests, context: TickContext): Set<string> {
   const jointed = new Set(context.joints.flatMap((state) => {
     if (state.kind === "pin") {
       return [state.joint.bodyId];
@@ -320,19 +340,24 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
     }
   }
 
-  const bounds = new Map<MutableBodyState, Bounds>();
-  const boundsFor = (item: MutableBodyState) => {
-    let found = bounds.get(item);
-    if (found === undefined) {
-      found = boundsOf(item);
-      bounds.set(item, found);
-    }
-    return found;
-  };
+  if (candidates.size === 0) {
+    return new Set();
+  }
 
+  const keys = touchable.map(keyOf);
+  const bounds = touchable.map(tests.boundsFor);
   const resting = new Map<string, readonly MutableBodyState[]>();
   for (const [key, parts] of candidates) {
-    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => !boundsApart(boundsFor(part), boundsFor(other)) && contactsBetween(part, other, 0).length > 0));
+    const touching: MutableBodyState[] = [];
+    for (const part of parts) {
+      const partBounds = tests.boundsFor(part);
+      for (let index = 0; index < touchable.length; index += 1) {
+        const other = touchable[index]!;
+        if (!boundsApart(partBounds, bounds[index]!) && keys[index] !== key && tests.touch(part, other)) {
+          touching.push(other);
+        }
+      }
+    }
     if (touching.length > 0) {
       resting.set(key, touching);
     }
@@ -358,6 +383,7 @@ function applyScheduledPushes(
   fromSeconds: number,
   toSeconds: number,
   beforeDrift: boolean,
+  tests: TouchTests,
   context: TickContext,
 ): void {
   for (const force of context.settings.sinusoidalForces) {
@@ -370,7 +396,7 @@ function applyScheduledPushes(
     if (body === undefined || body.kind !== "dynamic") {
       continue;
     }
-    const touching = touchesAny(body, bodies);
+    const touching = touchesAny(body, bodies, tests);
     const share = touching ? (beforeDrift ? 0 : 1) : 0.5;
     const impulse = { x: share * fullImpulse.x, y: share * fullImpulse.y };
 
@@ -504,12 +530,13 @@ function advanceWorldSubstep(
     bodies.map((body) => [body.id, recordedVelocity(body)]),
   );
 
-  // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
+  // Pick out the moving bodies, by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
   const jointBodies = context.jointBodies;
   noteSlackPieces(context.joints, jointBodies);
-  context.supportedBoxIds = restingBoxes(bodies, context);
+  const touchTests = startTouchTests(context.placedTracks); // good until the bodies drift
+  context.supportedBoxIds = restingBoxes(bodies, touchTests, context);
   for (const cluster of context.weldClusters) {
     context.substepStartVelocities.set(cluster.id, recordedVelocity(cluster.body));
   }
@@ -521,7 +548,17 @@ function advanceWorldSubstep(
   }
   // Like scheduled pushes, a joint on a touching body acts only after the drift, so friction can hold against it.
   const touchable = settings.movingBodiesCollide ? jointBodies : staticSurfaces;
-  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => jointBodies.some((body) => body.kind === "dynamic" && (body.id === joint.bodyAId || body.id === joint.bodyBId) && touchesAny(body, touchable));
+  const touchingIds = new Map<string, boolean>();
+  const isTouching = (id: string) => {
+    let answer = touchingIds.get(id);
+    if (answer === undefined) {
+      const body = jointBodies.find((candidate) => candidate.id === id);
+      answer = body?.kind === "dynamic" && touchesAny(body, touchable, touchTests);
+      touchingIds.set(id, answer);
+    }
+    return answer;
+  };
+  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => isTouching(joint.bodyAId) || isTouching(joint.bodyBId);
   const lateSprings = springs.filter(onTouchingBody);
   const splitSprings = springs.filter((spring) => !lateSprings.includes(spring));
   const freeLengths = context.joints
@@ -529,14 +566,13 @@ function advanceWorldSubstep(
     .filter(({ joint }) => !onTouchingBody(joint));
   context.springDampingLossJoules += applySprings(splitSprings, jointBodies, internalTimeStepSeconds / 2, true, context.springStiffnessScale);
 
-  applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, context);
+  applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, touchTests, context);
   const movingBodies: MutableDynamicBody[] = [];
-  for (const body of bodies) {
+  for (const body of context.sortedBodies) {
     if (body.kind === "dynamic" && !weldedAtStart.has(body.id)) {
       movingBodies.push(body);
     }
   }
-  movingBodies.sort((left, right) => left.id.localeCompare(right.id));
 
   if (freeLengths.length > 0) {
     const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context)).positionMeters]));
@@ -571,12 +607,15 @@ function advanceWorldSubstep(
     });
   }
 
+  let nearbyBalls = startNearbyBalls(cards);
   let settleTogether = false;
   while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
     //  What happens first in the whole world?
     let event = findEarliestWorldEvent(
       cards,
+      nearbyBalls,
       staticSurfaces,
+      context.staticBounds,
       handledPairs,
       remainingTimeSeconds,
       settings.movingBodiesCollide,
@@ -605,8 +644,11 @@ function advanceWorldSubstep(
     }
     const segmentStartTimeSeconds = substepStartSeconds + substepElapsedSeconds;
 
+    // Take every path to the substep end before any body moves: a hit on a jointed ball changes other bodies too.
+    const fullMotions = segmentDurationSeconds === remainingTimeSeconds ? cards.map((card) => card.plan.fullMotion ?? smoothMotion(card.body, remainingTimeSeconds, settings, card.forces)) : undefined;
+
     //  Move EVERY body by the same segment; only the body in a wall hit gets that hit.
-    for (const card of cards) {
+    for (const [cardIndex, card] of cards.entries()) {
       let staticContact: SelectedStaticContact | undefined = undefined;
       if (
         event !== undefined &&
@@ -625,7 +667,7 @@ function advanceWorldSubstep(
       const moveFailure = advanceBodySegment(
         card,
         segment,
-        remainingTimeSeconds,
+        fullMotions?.[cardIndex],
         staticContact,
         context,
       );
@@ -656,7 +698,10 @@ function advanceWorldSubstep(
       }
       // Bodies the hit welded follow their group from here on, which moves them at the substep end.
       const welded = weldedBodyIds(context.weldClusters);
-      cards.splice(0, cards.length, ...cards.filter((card) => !welded.has(card.body.id)));
+      if (cards.some((card) => welded.has(card.body.id))) {
+        cards.splice(0, cards.length, ...cards.filter((card) => !welded.has(card.body.id)));
+        nearbyBalls = startNearbyBalls(cards);
+      }
     }
 
     //  Use up the time of this segment; stop if nothing happened.
@@ -671,12 +716,7 @@ function advanceWorldSubstep(
 
     //  Bodies moved and maybe bounced, so update every card's plan for the time that's left.
     for (const card of cards) {
-      const plan = planBodyMotion(
-        card.body,
-        card.forces,
-        remainingTimeSeconds,
-        context,
-      );
+      const plan = replanBodyMotion(card, remainingTimeSeconds, context);
       if (!plan.ok) {
         return plan;
       }
@@ -686,13 +726,13 @@ function advanceWorldSubstep(
 
   // A crowd that used up its hits: every ball touching a ball or a fixed surface at the substep end is solved together.
   if (settleTogether) {
-    const crowd = cards.map((card) => card.body).filter((body) => body.shape.kind === "circle");
-    const others = [...crowd, ...staticSurfaces].sort((left, right) => left.id.localeCompare(right.id));
+    const crowd = new Set<MutableBodyState>(cards.map((card) => card.body).filter((body) => body.shape.kind === "circle"));
+    const others = context.sortedBodies.filter((body) => body.kind === "static" || crowd.has(body));
     const touching: SolverContact[] = [];
     for (let i = 0; i < others.length; i += 1) {
       for (let j = i + 1; j < others.length; j += 1) {
         const [first, second] = [others[i]!, others[j]!];
-        if ((crowd.includes(first as MutableDynamicBody) || crowd.includes(second as MutableDynamicBody)) && (settings.movingBodiesCollide || first.kind === "static" || second.kind === "static")) {
+        if ((crowd.has(first) || crowd.has(second)) && (settings.movingBodiesCollide || first.kind === "static" || second.kind === "static")) {
           touching.push(...contactsBetween(first, second, settings.restitutionSpeedThresholdMetersPerSecond, context.substepStartVelocities));
         }
       }
@@ -708,7 +748,7 @@ function advanceWorldSubstep(
 
   // bodies inside a group never touch each other as contacts
   const weldedNow = weldedBodyIds(context.weldClusters);
-  const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
+  const freeBodies = context.sortedBodies.filter((body) => !weldedNow.has(body.id));
 
   // a box or group at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
   for (const body of freeBodies) {
@@ -726,7 +766,7 @@ function advanceWorldSubstep(
   }
 
   // scheduled pushes land just before the contact solve so friction can hold against them
-  applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, context);
+  applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, startTouchTests(context.placedTracks), context);
   context.springDampingLossJoules += applySprings(splitSprings, context.jointBodies, internalTimeStepSeconds / 2, false, context.springStiffnessScale);
   context.springDampingLossJoules += applySprings(lateSprings, context.jointBodies, internalTimeStepSeconds, false, context.springStiffnessScale);
 
@@ -741,8 +781,8 @@ function advanceWorldSubstep(
 
   solveAndRecordContacts(
     [
-      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities),
-      ...findWeldedContacts(bodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
+      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities, context.placedTracks),
+      ...findWeldedContacts(context.sortedBodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.placedTracks),
     ],
     substepEndSeconds,
     context,
@@ -815,15 +855,9 @@ export function simulateTick(
   joints: readonly JointState[],
   energyLosses: EnergyLosses,
 ): EngineResult<TickObservations> {
-  const staticSurfaces: MutableStaticBody[] = [];
-
-  for (const body of bodies) {
-    if (body.kind === "static") {
-      staticSurfaces.push(body);
-    }
-  }
-
-  staticSurfaces.sort((left, right) => left.id.localeCompare(right.id));
+  const sortedBodies = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+  const staticSurfaces = sortedBodies.filter((body): body is MutableStaticBody => body.kind === "static");
+  const placedTracks = new Map(staticSurfaces.flatMap(({ id, pose, shape }) => (shape.kind === "track" ? [[id, placeTrack({ pose, shape })] as const] : [])));
   const orderedInteractions = Array.from(interactions.values());
   orderedInteractions.sort((left, right) =>
     left.interactionId.localeCompare(right.interactionId),
@@ -835,6 +869,8 @@ export function simulateTick(
     internalTimeStepSeconds:
       settings.fixedTimeStepSeconds / settings.substepCount,
     staticSurfaces,
+    staticBounds: staticSurfaces.map((surface) => placedTracks.get(surface.id) ?? boundsOf(surface)),
+    placedTracks,
     nextInsideTargetPairs: new Set(insideTargetPairs),
     tickEvents: [],
     tickContacts: [],
@@ -856,6 +892,7 @@ export function simulateTick(
     ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
     bodies,
+    sortedBodies,
     jointBodies: withGroupViews(bodies, weldClusters),
     supportedBoxIds: new Set(),
   };
@@ -889,11 +926,16 @@ export function simulateTick(
       }
       if (context.bodies !== active) {
         context.bodies = active;
+        context.sortedBodies = awakeBodies(sortedBodies);
         context.jointBodies = withGroupViews(active, weldClusters);
       }
       const substepFailure = advanceWorldSubstep(active, startSeconds, endSeconds, pieceSeconds, context);
       if (substepFailure !== undefined) {
         return substepFailure;
+      }
+      // A sleeping group's clock keeps up, or on waking it would move through all the time it slept.
+      for (const group of sleepingGroups) {
+        group.poseTimeSeconds = endSeconds;
       }
       if (last) {
         break;

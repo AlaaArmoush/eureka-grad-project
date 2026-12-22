@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useId, useState, type ReactNode } from "react";
 import { ChevronDown, Search } from "../icons.js";
 import { useStore } from "zustand";
 import {
@@ -83,7 +83,7 @@ function matchScore(object: LibraryObject, query: readonly string[]): number | n
   return total;
 }
 
-export function ObjectLibrary() {
+export const ObjectLibrary = memo(function ObjectLibrary() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
   const listId = useId();
   const [search, setSearch] = useState("");
@@ -695,4 +695,4 @@ export function ObjectLibrary() {
       </ul>
     </>
   );
-}
+});
