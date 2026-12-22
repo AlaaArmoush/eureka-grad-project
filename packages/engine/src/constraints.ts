@@ -537,6 +537,9 @@ function stretchSpeedOf(piece: RopePiece): number {
 
 // Mark each rope piece that is slack now, before the substep moves anything.
 export function noteSlackPieces(states: readonly JointState[], bodies: readonly MutableBodyState[]): void {
+  if (states.length === 0) {
+    return;
+  }
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   for (const state of states) {
     if (state.kind === "rope") {
@@ -569,6 +572,9 @@ function pullPiece(rope: RopePiece, impulse: number): void {
 
 // Build the rows and give back last substep's impulses.
 export function startJointRows(states: readonly JointState[], bodies: readonly MutableBodyState[]): JointRow[] {
+  if (states.length === 0) {
+    return [];
+  }
   const rows = jointRowsOf(states, new Map(bodies.map((body) => [body.id, body])));
   for (const row of rows) {
     if (row.kind === "pin") {
@@ -594,6 +600,10 @@ export interface HitJoints {
 }
 
 export function jointsAroundHit(states: readonly JointState[], bodies: readonly MutableBodyState[], hitBodyIds: Iterable<string>): HitJoints {
+  if (states.length === 0) {
+    return { rows: [], finish: () => undefined };
+  }
+
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   const reached = new Set(hitBodyIds);
   const chosen: JointState[] = [];
@@ -750,6 +760,9 @@ export function springStiffnessScale(springs: readonly SpringJoint[], bodies: re
 // Push both ends for part of a substep. Before the drift damping comes first, after it last, so the two halves mirror each other.
 // Gives back the energy the damping took.
 export function applySprings(springs: readonly SpringJoint[], bodies: readonly MutableBodyState[], seconds: number, beforeDrift: boolean, stiffnessScale: number): number {
+  if (springs.length === 0) {
+    return 0;
+  }
   const lookup = new Map(bodies.map((body) => [body.id, body]));
   const lines = springs.flatMap((spring) => {
     const bodyA = lookup.get(spring.bodyAId);
