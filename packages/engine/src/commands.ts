@@ -3,8 +3,8 @@
 // environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
-import type { Command, CommandPayload } from "@eureka/contracts";
-import { createMutableBody, describeBody, releasePoints, startPath } from "./body-state.js";
+import type { Command, CommandPayload, EditBodyCommand, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
+import { cannotMove, createMutableBody, describeBody, releasePoints, startPath } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { refreshTargetMembership } from "./targets.js";
 import { forgetWarmStarts } from "./contact-solve.js";
@@ -245,6 +245,33 @@ function applyBodyCommand(
   }
 }
 
+// Let go of what this body holds, and of what those hold in turn.
+function releaseHeldBy(world: WorldState, bodyId: string): void {
+  for (const body of world.bodies) {
+    if (body.kind === "dynamic" && body.heldById === bodyId) {
+      delete body.heldById;
+      releaseHeldBy(world, body.id);
+    }
+  }
+}
+
+// A held body comes loose when it is moved or launched, and when what holds it is moved, removed or no longer sticky.
+function releaseAfter(payload: EditBodyCommand | LaunchBodyCommand | RemoveEntityCommand, bodyId: string, world: WorldState): void {
+  const body = world.bodies.find((candidate) => candidate.id === bodyId);
+  const moved = payload.kind !== "editBody" || payload.changes.pose !== undefined || payload.changes.velocity !== undefined || payload.changes.shape !== undefined;
+  if (moved && body?.kind === "dynamic") {
+    delete body.heldById;
+  }
+  if (moved || (body?.kind === "static" && body.material.sticky !== true)) {
+    releaseHeldBy(world, bodyId);
+  }
+  for (const cluster of world.weldClusters) {
+    if (!cluster.members.some((member) => world.bodies.some((candidate) => candidate.id === member.bodyId && cannotMove(candidate)))) {
+      delete cluster.body.heldById;
+    }
+  }
+}
+
 export function defaultForceUsable(defaultMaximumForceNewtons: number): boolean {
   return (
     Number.isFinite(defaultMaximumForceNewtons) &&
@@ -284,6 +311,7 @@ export function applyCommands(
       releasePoints(world.bodies, payload.bodyId);
       forgetWarmStarts(world.warmStarts, payload.bodyId);
       world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
+      releaseAfter(payload, payload.bodyId, world);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
     } else if (payload.kind === "removeEntity") {
       releasePoints(world.bodies, payload.entityId);
@@ -292,6 +320,7 @@ export function applyCommands(
         world.weldClusters,
         payload.entityId,
       );
+      releaseAfter(payload, payload.entityId, world);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.entityId);
     }
   }

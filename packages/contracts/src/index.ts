@@ -22,7 +22,8 @@ export interface Material {
   // Resistance during sliding
   readonly kineticFrictionCoefficient?: number;
 
-  // A contact welds if either body is sticky; missing means false.
+  // A contact between moving bodies welds if either is sticky; a fixed surface holds only when it is itself sticky.
+  // Missing means false.
   readonly sticky?: boolean;
 }
 export interface CircleShape {

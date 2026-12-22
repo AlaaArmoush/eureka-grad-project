@@ -51,6 +51,8 @@ export interface MutableDynamicBody extends MutableBodyBase {
   asleep: boolean;
   // Only on a welded member as joints and pushes see it: the group body that takes every push on it.
   readonly weldGroup?: MutableDynamicBody;
+  // What a sticky hit fixed this body to: a surface, or a body that is itself held. Held bodies do not move.
+  heldById?: string;
 }
 
 export interface MutableStaticBody extends MutableBodyBase {
@@ -61,6 +63,11 @@ export interface MutableStaticBody extends MutableBodyBase {
 }
 
 export type MutableBodyState = MutableDynamicBody | MutableStaticBody;
+
+// Whether pushes leave this body where it is: a fixed body, or one a sticky surface holds.
+export function cannotMove(body: MutableBodyState): boolean {
+  return body.kind === "static" || body.heldById !== undefined;
+}
 
 // Create engine-owned body data without retaining scene references.
 export function createMutableBody(

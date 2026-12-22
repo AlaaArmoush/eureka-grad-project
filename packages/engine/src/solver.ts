@@ -3,7 +3,7 @@
 // or slides, then moves overlapping bodies apart. Pins and ropes from constraints.ts join the same passes, so a
 // block that rests on a slope and is pulled by a rope gets one answer that satisfies both.
 import type { Vector2, Pose, Velocity } from "@eureka/contracts";
-import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+import { cannotMove, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
 import { momentOfInertia } from "./mechanics.js";
 
 // Apply a frictionless normal impulse against an immovable static body.
@@ -93,7 +93,7 @@ function moverOf(body: MutableBodyState): MutableBodyState {
   return body.kind === "dynamic" && body.weldGroup !== undefined ? body.weldGroup : body;
 }
 
-// Describe one side of a contact for the impulse formula; a static body can't be moved, so its inverses are 0.
+// Describe one side of a contact for the impulse formula; a fixed or held body can't be moved, so its inverses are 0.
 export function impulseBodyOf(
   member: MutableBodyState,
   pointMeters: Vector2,
@@ -103,7 +103,7 @@ export function impulseBodyOf(
     x: pointMeters.x - body.pose.positionMeters.x,
     y: pointMeters.y - body.pose.positionMeters.y,
   };
-  if (body.kind === "static") {
+  if (body.kind === "static" || cannotMove(body)) {
     return {
       inverseMassPerKilogram: 0,
       inverseInertia: 0,

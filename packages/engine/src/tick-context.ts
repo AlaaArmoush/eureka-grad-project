@@ -6,6 +6,7 @@ import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceD
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import type { FieldForce } from "./field-pushes.js";
 import type { PlacedTrack } from "./track.js";
 import { type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 
@@ -64,6 +65,11 @@ export interface TickContext {
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
   readonly points: readonly MutableDynamicBody[]; // moved by points.ts; no other list here holds them
   readonly ordinaryBodies: readonly MutableBodyState[]; // every body that is not a point, sleepers included
+  readonly fieldSources: readonly MutableBodyState[]; // the charged bodies and planets, points included
+  fieldForces: ReadonlyMap<string, FieldForce>; // on ordinary bodies when this substep began, by ID
+  fieldAccelerations: Map<string, Vector2>; // the same for each body or welded group as it moves, beside uniform gravity
+  fastestFieldRate: number; // rad/s, of the quickest pair
+  readonly pulledBodyIds: Set<string>; // bodies a charge or planet acted on in this tick, which must not sleep
   readonly pointReactions: Map<string, Vector2>; // impulse (N·s) the points gave each moving ordinary body in this substep, by ID
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
@@ -100,6 +106,38 @@ export function movingCircleState(body: MutableBodyState): MovingCircleState {
     radiusMeters: circleRadiusMeters(body),
     positionMeters: body.pose.positionMeters,
   };
+}
+
+// Uniform gravity and the pull of charges and planets on a body or welded group, as one acceleration for this substep.
+export function gravityOn(body: MutableBodyState, context: TickContext): Vector2 {
+  const uniform = context.settings.gravityMetersPerSecondSquared;
+  const pull = context.fieldAccelerations.get(body.id);
+  return pull === undefined ? uniform : { x: uniform.x + pull.x, y: uniform.y + pull.y };
+}
+
+// The most that charges and planets can bring these bodies together by (m/s²), a hair wide so that a pair they press
+// together never counts as hitting.
+export function fieldPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  let total = 0;
+  if (context.fieldAccelerations.size > 0) {
+    for (const body of bodies) {
+      const pull = context.fieldAccelerations.get(body.id);
+      total += pull === undefined ? 0 : Math.hypot(pull.x, pull.y) * (1 + 1e-6);
+    }
+  }
+  return total;
+}
+
+// The same with uniform gravity.
+export function pullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  const { x, y } = context.settings.gravityMetersPerSecondSquared;
+  return Math.hypot(x, y) + fieldPullOn(context, ...bodies);
+}
+
+// Below this speed a touch is a body settling on its support, not a hit: what the pull on it adds in this time, or what
+// the contact tolerance hides.
+export function restingSpeed(toleranceMeters: number, pullMetersPerSecondSquared: number, seconds: number): number {
+  return Math.max(toleranceMeters / seconds, pullMetersPerSecondSquared * seconds);
 }
 
 // A wall never moves, so its velocity in a contact record is always zero.
@@ -150,8 +188,9 @@ export function bodyPairKey(firstId: string, secondId: string): string {
 // The user forces that push one body during this substep, collected once.
 export interface BodyForces {
   readonly interactions: ForceInteraction[];
-  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves.
+  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves; a held body takes none.
   readonly gravityAfterDrift: boolean;
+  readonly gravityMetersPerSecondSquared: Vector2; // see gravityOn
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
 }

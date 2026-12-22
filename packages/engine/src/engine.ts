@@ -255,7 +255,7 @@ class EngineInstance implements Engine {
           }
         }
         contacts = [...contacts, ...repeatedSleepingContacts(this.#currentContacts, asleepById, this.#tick + 1, contacts.length, this.#scene.numericalProfile.fixedTimeStepSeconds)];
-        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds);
+        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds, step.value.pulledBodyIds);
         losses = { ...losses, frictionLossJoules: losses.frictionLossJoules + settledJoules };
       }
 
