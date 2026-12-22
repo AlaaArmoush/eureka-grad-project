@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { memo, useState } from "react";
 import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "../icons.js";
 import { useStore } from "zustand";
 import { CAMERA_ZOOM, labStore } from "./store.js";
@@ -9,7 +9,7 @@ function RulerIcon({ size }: { readonly size: number }) {
 }
 
 // Camera and tool intent live in the editor store; these controls never edit physics.
-export function CanvasTools() {
+export const CanvasTools = memo(function CanvasTools() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
   const scale = useStore(labStore, (state) => state.pixelsPerMeter);
   const [zoomDraft, setZoomDraft] = useState<string | null>(null);
@@ -74,4 +74,4 @@ export function CanvasTools() {
       {zoomError !== null && <p id="zoom-error" role="alert" className="zoom-error">{zoomError}</p>}
     </div>
   );
-}
+});

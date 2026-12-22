@@ -1,22 +1,20 @@
 import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "../icons.js";
-import { useStore } from "zustand";
-import type { Body, Joint, Snapshot, SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
+import { useStore, type StoreApi } from "zustand";
+import type { Body, Joint, SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
 import { EnergyPanel } from "./EnergyPanel.js";
 import { createEnergyRecorder, readEnergy } from "./energy-readings.js";
-import { labStore } from "./store.js";
+import { labStore, type LabReadouts } from "./store.js";
 import { swatchColor } from "./materials.js";
 import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
-import type { SwingRecord } from "./oscillation-readings.js";
 import { SwingGraph } from "./SwingGraph.js";
 import { objectName } from "./lab-messages.js";
 
 const NO_BODIES: readonly Body[] = [];
 const NO_JOINTS: readonly Joint[] = [];
 const NO_GRAVITY: Vector2 = { x: 0, y: 0 };
-const NO_SWINGS: ReadonlyMap<string, SwingRecord> = new Map();
 
 // Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
 type InstrumentId = "readouts" | "events" | "collisions" | "swing" | "energy" | "notes";
@@ -85,8 +83,8 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ snapshot, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, selectedEntityId, runEvents, collisions = [], swings = NO_SWINGS, onInspectImpact }: {
-  snapshot: Snapshot;
+export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, selectedEntityId, runEvents, collisions = [], onInspectImpact }: {
+  readoutStore: StoreApi<LabReadouts>;
   // The scene's bodies, for the readouts that need a mass.
   readonly bodies?: readonly Body[] | undefined;
   // With gravity, what the Energy tab needs to read one body or spring.
@@ -97,11 +95,11 @@ export function MeasurementDrawer({ snapshot, bodies = NO_BODIES, joints = NO_JO
   runEvents: readonly SnapshotEvent[];
   // The run's recorded impacts.
   collisions?: readonly RecordedCollision[] | undefined;
-  // Each oscillating body's swing.
-  swings?: ReadonlyMap<string, SwingRecord> | undefined;
   // Choosing an impact or an event pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
 }) {
+  const snapshot = useStore(readoutStore, (state) => state.snapshot);
+  const swings = useStore(readoutStore, (state) => state.swings);
   const [preferences, setPreferences] = useState(loadPreferences);
   // The impact an Events row opened, chosen when the Collisions tab shows.
   const [openedImpactId, setOpenedImpactId] = useState<string | null>(null);

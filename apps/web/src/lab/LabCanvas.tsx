@@ -167,7 +167,7 @@ export function LabCanvas(props: LabCanvasProps) {
     const controllerResult = createLabController({
       engine,
       initialScene: source,
-      // Draw every tick directly while sending React only copied, bounded readouts.
+      // Draw every tick directly while sending React only bounded readouts.
       consumeSnapshot: renderer.updateSnapshot,
       consumeReadout: (snapshot) => latest.current.setDisplayedSnapshot(snapshot),
       consumeTick: (snapshot) => latest.current.onTick?.(snapshot),

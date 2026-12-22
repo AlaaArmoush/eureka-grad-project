@@ -462,8 +462,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
         continue;
       }
 
-      // Copied with the bodies at this tick, so later edits never change a recorded impact.
-      runCollisions.push(structuredClone({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds }));
+      // Shared, not copied: snapshots never change and an edit replaces the world, so a recorded impact stays as it was.
+      runCollisions.push({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds });
       recorded = true;
     }
 
@@ -854,7 +854,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     lastReadoutTimeMilliseconds = now;
-    consumeReadout(structuredClone(result.value));
+    consumeReadout(result.value);
     consumeSwings?.(swingRecorder.read());
     publishTimeline();
   }
