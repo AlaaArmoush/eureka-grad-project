@@ -933,6 +933,10 @@ export function simulateTick(
       if (substepFailure !== undefined) {
         return substepFailure;
       }
+      // A sleeping group's clock keeps up, or on waking it would move through all the time it slept.
+      for (const group of sleepingGroups) {
+        group.poseTimeSeconds = endSeconds;
+      }
       if (last) {
         break;
       }
