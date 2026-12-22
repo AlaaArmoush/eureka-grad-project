@@ -2,6 +2,7 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import type { SinusoidalForceDefinition } from "@eureka/contracts";
 import { DEFAULT_DRIVE, type DriveProperties as DriveValues } from "./authoring.js";
 import type { LabController } from "./controller.js";
+import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
 import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
@@ -44,8 +45,7 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
         }
 
         const form = event.currentTarget;
-        const data = new FormData(form);
-        const read = (name: string) => Number(data.get(name));
+        const read = (name: string) => Number(fieldText(form, name));
         const nextSize = read("edit-drive-force");
         const nextDirection = read("edit-drive-direction");
         const radians = nextDirection * Math.PI / 180;

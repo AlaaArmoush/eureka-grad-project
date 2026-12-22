@@ -1,5 +1,6 @@
 import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
+import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
 // Supplies a framework-independent editor store.
 import { createStore } from "zustand/vanilla";
@@ -8,13 +9,14 @@ import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 
-// Share the camera scale between wheel input, zoom controls and initial editor state.
-export const CAMERA_ZOOM = {
-  basePixelsPerMeter: 48,
-  minimumPercent: 5,
-  maximumPercent: 3200,
-  stops: [5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200],
-} as const;
+// The scale of an ordinary scene, and the closest one a fit of it chooses.
+export const CAMERA_ZOOM = { basePixelsPerMeter: 48 } as const;
+
+// A camera move for the renderer to make: back to the whole scene, to one object, or to a view whose grid squares have this size (`near`: one step from here, so without a jump).
+export type CameraRequest =
+  | { readonly kind: "fit" }
+  | { readonly kind: "object"; readonly entityId: string }
+  | { readonly kind: "square"; readonly stepMeters: number; readonly near?: true };
 
 export type OverlayVisibility = OverlaySwitches;
 
@@ -66,11 +68,14 @@ export interface LabEditorState {
   readonly cameraCenterWorldMeters: Vector2;
   readonly pixelsPerMeter: number;
   readonly cameraInitialized: boolean;
-  readonly cameraFitRequest: number;
+  // A new object for every request, so asking twice moves twice.
+  readonly cameraRequest: CameraRequest | null;
+  requestCamera(request: CameraRequest): void;
+  // Set by the renderer as the view and scene change.
+  readonly grid: GridFrame;
   readonly pendingCameraView: CameraView | null;
   // The closest zoom a fit may choose; a question about small things sets its own.
   readonly maximumFitPixelsPerMeter: number;
-  fitCamera(): void;
   // The primary (last picked) object, which the single-object panels and overlays follow.
   readonly selectedEntityId: string | null;
   // Every selected object, the primary last.
@@ -124,10 +129,11 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // Startup framing may reduce this scale; later resizing preserves zoom.
   pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
   cameraInitialized: false,
-  cameraFitRequest: 0,
+  cameraRequest: null,
+  requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
+  grid: SCENE_GRID,
   pendingCameraView: null,
   maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
-  fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectedEntityIds: [],
   selectionNotice: null,

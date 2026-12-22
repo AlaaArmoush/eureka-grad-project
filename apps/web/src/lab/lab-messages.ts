@@ -1,6 +1,7 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
+import { lengthText, positionText, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -61,9 +62,8 @@ export const PULL_FAILED = "Couldn't pull the ball";
 export const PULL_NEEDS_RUN = "Press Run first, then drag a ball to pull it.";
 
 // A hit's point to two decimals, so -0.00 never appears.
-export function pointText({ x, y }: Vector2): string {
-  const text = (value: number) => (value.toFixed(2) === "-0.00" ? "0.00" : value.toFixed(2));
-  return `${text(x)}, ${text(y)} m`;
+export function pointText({ x, y }: Vector2, grid: GridFrame): string {
+  return `${positionText(x, "x", grid, 2)}, ${positionText(y, "y", grid, 2)} ${grid.unit.symbol}`;
 }
 
 // The engine's signed work total for the pointer pull since the run started or was reset.
@@ -79,6 +79,11 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+// Metres, or a length's own unit when metres would hide or flood it.
+function shortLength(meters: number): string {
+  return (meters > 0 && meters < 0.01) || meters >= 1e5 ? lengthText(Number(meters.toPrecision(3))) : `${shortNumber(meters)} m`;
+}
+
 // A measured or calculated value can have many digits; a form shows six.
 export function shortened(value: number): number {
   return Number(value.toPrecision(6));
@@ -91,7 +96,7 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
   }
 
   if (entity.kind === "rod") {
-    return `Rod · ${shortNumber(entity.lengthMeters)} m`;
+    return `Rod · ${shortLength(entity.lengthMeters)}`;
   }
 
   if (entity.kind === "dynamic") {
@@ -102,7 +107,7 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
   }
 
   if (entity.kind === "target") {
-    return `Target · ${shortNumber(entity.shape.radiusMeters)} m radius`;
+    return `Target · ${shortLength(entity.shape.radiusMeters)} radius`;
   }
 
   if (entity.shape.kind === "track") {
@@ -111,7 +116,7 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
   }
 
   if (entity.shape.kind === "circle") {
-    return `Fixed ball · ${shortNumber(entity.shape.radiusMeters)} m radius`;
+    return `Fixed ball · ${shortLength(entity.shape.radiusMeters)} radius`;
   }
 
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;

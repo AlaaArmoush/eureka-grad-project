@@ -28,10 +28,18 @@ export interface Trail {
   readonly color: number;
 }
 
+// The coordinates a trail is built in, whose size suits the view: the line builder and the GPU's numbers have fixed tolerances.
+export interface TrailPen {
+  readonly unitMeters: number;
+  readonly zeroMeters: Vector2;
+  // The line's width in that unit.
+  readonly width: number;
+}
+
 export interface TrailLayer {
   readonly graphic: Container;
   // Draws exactly these trails, the first at the bottom.
-  draw(trails: readonly Trail[], widthMeters: number): void;
+  draw(trails: readonly Trail[], pen: TrailPen): void;
   // Frees the GPU buffers; call before the graphic is destroyed.
   destroy(): void;
 }
@@ -63,7 +71,7 @@ interface TrailChunk {
 
 interface TrailLine {
   readonly root: Container;
-  draw(trail: Trail, widthMeters: number): void;
+  draw(trail: Trail, pen: TrailPen): void;
   destroy(): void;
 }
 
@@ -86,29 +94,30 @@ export function firstPointAfter(points: readonly TrailPoint[], tick: number): nu
 }
 
 // Pixi's strip of triangles along a line, as x, y, x, y: a pair of vertices at each end, with any round caps outside them.
-function lineVertices(line: number[], widthMeters: number, cap: "round" | "butt"): number[] {
+function lineVertices(line: number[], width: number, cap: "round" | "butt"): number[] {
   const vertices: number[] = [];
-  buildLine(line, { width: widthMeters, alignment: 0.5, cap, join: "round", miterLimit: 10 }, false, false, vertices, []);
+  buildLine(line, { width, alignment: 0.5, cap, join: "round", miterLimit: 10 }, false, false, vertices, []);
   return vertices;
 }
 
 // The join at one point, between the plain pairs of its two neighbours.
-function joinVertices(points: readonly TrailPoint[], index: number, widthMeters: number): number[] {
-  const before = pointAt(points, index - 1);
-  const middle = pointAt(points, index);
-  const after = pointAt(points, index + 1);
-  return lineVertices([before.x, before.y, middle.x, middle.y, after.x, after.y], widthMeters, "butt");
+function joinVertices(points: readonly TrailPoint[], index: number, pen: TrailPen): number[] {
+  const before = pointAt(points, index - 1, pen);
+  const middle = pointAt(points, index, pen);
+  const after = pointAt(points, index + 1, pen);
+  return lineVertices([before.x, before.y, middle.x, middle.y, after.x, after.y], pen.width, "butt");
 }
 
 // The segment that starts at one point, with both ends round.
-function segmentVertices(points: readonly TrailPoint[], index: number, widthMeters: number): number[] {
-  const start = pointAt(points, index);
-  const end = pointAt(points, index + 1);
-  return lineVertices([start.x, start.y, end.x, end.y], widthMeters, "round");
+function segmentVertices(points: readonly TrailPoint[], index: number, pen: TrailPen): number[] {
+  const start = pointAt(points, index, pen);
+  const end = pointAt(points, index + 1, pen);
+  return lineVertices([start.x, start.y, end.x, end.y], pen.width, "round");
 }
 
-function pointAt(points: readonly TrailPoint[], index: number): Vector2 {
-  return (points[index] as TrailPoint).positionMeters;
+function pointAt(points: readonly TrailPoint[], index: number, { unitMeters, zeroMeters }: TrailPen): Vector2 {
+  const { x, y } = (points[index] as TrailPoint).positionMeters;
+  return { x: (x - zeroMeters.x) / unitMeters, y: (y - zeroMeters.y) / unitMeters };
 }
 
 // Where the start pair of a segment begins: its cap goes once round from the pair's first vertex, which is the cap's second.
@@ -214,7 +223,7 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
   const chunks: TrailChunk[] = [];
   const spareChunks: TrailChunk[] = [];
   let drawnColor = 0;
-  let drawnWidthMeters = 0;
+  let drawnPen: TrailPen = { unitMeters: 1, zeroMeters: { x: 0, y: 0 }, width: 0 };
   let drawnStart: TrailPoint | undefined;
   let drawnEnd: TrailPoint | undefined;
   // The newest join's last two vertices, not yet rounded to the GPU's precision.
@@ -253,7 +262,7 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
   }
 
   function addJoin(points: readonly TrailPoint[], index: number): void {
-    const vertices = joinVertices(points, index, drawnWidthMeters);
+    const vertices = joinVertices(points, index, drawnPen);
     const joinEnd = vertices.length - PAIR;
     const newest = chunks.at(-1);
     const chunk = newest === undefined || newest.vertexCount + vertices.length / 2 > CHUNK_JOIN_VERTICES ? startChunk() : newest;
@@ -266,24 +275,24 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
 
   // Both ends change every tick, so they are written over the last ones, behind the newest join.
   function addEnds(chunk: TrailChunk, points: readonly TrailPoint[], from: number, to: number): void {
-    const start = segmentVertices(points, from, drawnWidthMeters);
+    const start = segmentVertices(points, from, drawnPen);
 
     if (to - from === 2) {
       addStrip(chunk, start, 0, start.length);
       return;
     }
 
-    const end = segmentVertices(points, to - 2, drawnWidthMeters);
+    const end = segmentVertices(points, to - 2, drawnPen);
     const endOffset = startPairOffset(end);
     replacePair(end, endOffset, endPair, 0);
     addStrip(chunk, end, endOffset + PAIR, end.length);
     // The first segment runs into the first join, so it ends with that join's first pair.
     const secondPair = startPairOffset(start) + PAIR;
-    replacePair(start, secondPair, joinVertices(points, from + 1, drawnWidthMeters), PAIR);
+    replacePair(start, secondPair, joinVertices(points, from + 1, drawnPen), PAIR);
     addStrip(chunk, start, 0, secondPair + PAIR);
   }
 
-  function draw({ points, from, to, color }: Trail, widthMeters: number): void {
+  function draw({ points, from, to, color }: Trail, pen: TrailPen): void {
     const start = points[from];
     const end = points[to - 1];
 
@@ -299,7 +308,7 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
 
     // The line drawn last can go on only if its end is still a point of this one and nothing older has to come back.
     const endIndex = drawnEnd === undefined ? -1 : firstPointAfter(points, drawnEnd.tick) - 1;
-    const goesOn = drawnEnd !== undefined && points[endIndex] === drawnEnd && endIndex > from && endIndex < to && start.tick >= (drawnStart?.tick ?? Infinity) && widthMeters === drawnWidthMeters;
+    const goesOn = drawnEnd !== undefined && points[endIndex] === drawnEnd && endIndex > from && endIndex < to && start.tick >= (drawnStart?.tick ?? Infinity) && pen.width === drawnPen.width && pen.unitMeters === drawnPen.unitMeters && pen.zeroMeters.x === drawnPen.zeroMeters.x && pen.zeroMeters.y === drawnPen.zeroMeters.y;
 
     if (goesOn && start === drawnStart && end === drawnEnd) {
       return;
@@ -307,8 +316,8 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
 
     if (!goesOn) {
       clear();
-      drawnWidthMeters = widthMeters;
-      const first = segmentVertices(points, from, widthMeters);
+      drawnPen = pen;
+      const first = segmentVertices(points, from, pen);
       replacePair(endPair, 0, first, startPairOffset(first));
     }
 
@@ -354,7 +363,7 @@ export function createTrailLayer(): TrailLayer {
   // Trails are plain colour, so every vertex reads the same corner of a white texture.
   const uvBuffer = new Buffer({ data: new Float32Array(2 * CHUNK_VERTICES), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
 
-  function draw(trails: readonly Trail[], widthMeters: number): void {
+  function draw(trails: readonly Trail[], pen: TrailPen): void {
     const shownIds = new Set(trails.map((trail) => trail.bodyId));
 
     for (const [id, line] of lines) {
@@ -372,7 +381,7 @@ export function createTrailLayer(): TrailLayer {
         graphic.addChildAt(line.root, index);
       }
 
-      line.draw(trail, widthMeters);
+      line.draw(trail, pen);
     });
   }
 

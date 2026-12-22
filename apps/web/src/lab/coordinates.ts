@@ -62,3 +62,58 @@ export function screenToWorld(
       viewport.pixelsPerMeter
   };
 }
+
+// Lines longer than this are cut to the canvas, because the GPU loses precision and dashes would never end.
+export const LONG_LINE_PIXELS = 5000;
+const CLIP_MARGIN_PIXELS = 40;
+
+// The parts of a screen line on the canvas or just outside it; a line of ordinary length is returned whole.
+export function clipLine(points: readonly Vector2[], { widthPixels, heightPixels }: Pick<ViewportTransform, "widthPixels" | "heightPixels">): Vector2[][] {
+  const xs = points.map(({ x }) => x);
+  const ys = points.map(({ y }) => y);
+
+  if (Math.max(...xs) - Math.min(...xs) <= LONG_LINE_PIXELS && Math.max(...ys) - Math.min(...ys) <= LONG_LINE_PIXELS) {
+    return [[...points]];
+  }
+
+  const lines: Vector2[][] = [];
+
+  for (const [index, to] of points.entries()) {
+    const from = points[index - 1];
+
+    if (from === undefined) {
+      continue;
+    }
+
+    const dx = to.x - from.x;
+    const dy = to.y - from.y;
+    let enter = 0;
+    let leave = 1;
+
+    // Liang-Barsky: how far along the segment it crosses each edge.
+    for (const [change, room] of [[-dx, from.x + CLIP_MARGIN_PIXELS], [dx, widthPixels + CLIP_MARGIN_PIXELS - from.x], [-dy, from.y + CLIP_MARGIN_PIXELS], [dy, heightPixels + CLIP_MARGIN_PIXELS - from.y]] as const) {
+      if (change < 0) {
+        enter = Math.max(enter, room / change);
+      } else if (change > 0) {
+        leave = Math.min(leave, room / change);
+      } else if (room < 0) {
+        leave = -1;
+      }
+    }
+
+    if (enter > leave) {
+      continue;
+    }
+
+    const end = leave === 1 ? to : { x: from.x + dx * leave, y: from.y + dy * leave };
+    const line = lines.at(-1);
+
+    if (enter === 0 && line?.at(-1) === from) {
+      line.push(end);
+    } else {
+      lines.push([enter === 0 ? from : { x: from.x + dx * enter, y: from.y + dy * enter }, end]);
+    }
+  }
+
+  return lines;
+}

@@ -6,6 +6,7 @@ import type { RodJoint, SceneDefinition, SpringJoint } from "@eureka/contracts";
 import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
 import { JointProperties } from "./JointProperties.js";
+import { fieldText, positionText, powerText, readoutText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
@@ -74,8 +75,14 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
 }
 
 // One value per rope side, rod, spring or push.
-function newtonsText(values: readonly number[]): string {
-  return `${values.length === 0 ? "0.00" : values.map((value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2).replace("-", "−")).join(" / ")} N`;
+function newtonsText(values: readonly number[], hasFields: boolean): string {
+  return `${values.length === 0 ? "0.00" : values.map((value) => readoutText(!hasFields && Math.abs(value) < 0.005 ? 0 : value, 2, hasFields).replace("-", "−")).join(" / ")} N`;
+}
+
+// Four digits, as a power of ten where the plain number would be written 1.2e-7.
+function inertiaText(value: number): string {
+  const text = String(Number(value.toPrecision(4)));
+  return text.includes("e") ? powerText(value, 4) : text;
 }
 
 export function PropertiesPanel(props: {
@@ -95,6 +102,7 @@ export function PropertiesPanel(props: {
     queuedForTick,
   } = props;
   const displayedSnapshot = useStore(readoutStore, (state) => state.snapshot);
+  const grid = useStore(labStore, (state) => state.grid);
 
   const selectedBody = displayedSnapshot.bodies.find(
     (body) => body.id === selectedEntityId,
@@ -209,7 +217,7 @@ export function PropertiesPanel(props: {
       return;
     }
 
-    const value = Number(input.value);
+    const value = Number(fieldText(form, input.name));
     const controller = controllerRef.current;
 
     if (input.value.trim() === "" || !Number.isFinite(value)) {
@@ -291,10 +299,10 @@ export function PropertiesPanel(props: {
                   // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
                   <div className="coordinate-editor">
                     <label className="number-field-inline">
-                      <span className="visually-hidden">{axis.toUpperCase()} position (m)</span>
-                      <span className="number-field-box"><input type="text" disabled value={selectedPose.positionMeters[axis].toFixed(3)} /></span>
+                      <span className="visually-hidden">{axis.toUpperCase()} position ({grid.unit.symbol})</span>
+                      <span className="number-field-box"><input type="text" disabled value={positionText(selectedPose.positionMeters[axis], axis, grid)} /></span>
                     </label>
-                    <span className="coordinate-unit">m</span>
+                    <span className="coordinate-unit">{grid.unit.symbol}</span>
                   </div>
                 ) : (
                   <form
@@ -313,8 +321,7 @@ export function PropertiesPanel(props: {
                     }}
                   >
                     {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
-                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
-                    <span className="coordinate-unit">m</span>
+                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis]} quantity={axis} compact />
                   </form>
                 )}
               </dd>
@@ -342,7 +349,7 @@ export function PropertiesPanel(props: {
             const formElement = event.currentTarget;
             const form = new FormData(formElement);
 
-            const read = (name: string) => String(form.get(name) ?? "").trim();
+            const read = (name: string) => fieldText(formElement, name);
 
             const rejectEdit = (message: string) => {
               setMovingEditError(message);
@@ -458,12 +465,12 @@ export function PropertiesPanel(props: {
             <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
             {selectedMoving.shape.kind === "box" ? (
               <>
-                <NumberField label="Width" unit="m" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
-                <NumberField label="Height" unit="m" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
+                <NumberField label="Width" quantity="size" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
+                <NumberField label="Height" quantity="size" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
               </>
             ) : (
               <>
-                <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+                <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
                 <label>
                   <span>Shape</span>
                   <Select
@@ -477,7 +484,7 @@ export function PropertiesPanel(props: {
             )}
             <div className="property-readout">
               <span>Inertia I</span>
-              <output>{Number(momentOfInertia(selectedMoving).toPrecision(4))} kg·m²</output>
+              <output>{inertiaText(momentOfInertia(selectedMoving))} kg·m²</output>
             </div>
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
@@ -494,19 +501,19 @@ export function PropertiesPanel(props: {
             <legend>Forces</legend>
             <div className="property-readout">
               <span>Tension T</span>
-              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons)}</output>
+              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons, grid.hasFields)}</output>
             </div>
             {freeBody.springsNewtons.length > 0 && <div className="property-readout">
               <span>Spring force Fs</span>
-              <output>{newtonsText(freeBody.springsNewtons)}</output>
+              <output>{newtonsText(freeBody.springsNewtons, grid.hasFields)}</output>
             </div>}
             {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
               <span>Drive F</span>
-              <output>{newtonsText(freeBody.drivesNewtons)}</output>
+              <output>{newtonsText(freeBody.drivesNewtons, grid.hasFields)}</output>
             </div>}
             <div className="property-readout">
               <span>Friction f</span>
-              <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>
+              <output>{freeBody.frictionNewtons === undefined ? "—" : `${readoutText(freeBody.frictionNewtons, 2, grid.hasFields)} N`}</output>
             </div>
             <div className="property-readout">
               <span>Angular accel. α</span>
@@ -569,9 +576,8 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
 
-              const read = (name: string) => String(form.get(name) ?? "").trim();
+              const read = (name: string) => fieldText(formElement, name);
 
               const rejectEdit = (message: string) => {
                 setStaticBodyEditError(message);
@@ -655,8 +661,8 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Shape</legend>
-              <NumberField label="Width" unit="m" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
-              <NumberField label="Height" unit="m" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
+              <NumberField label="Width" quantity="size" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
+              <NumberField label="Height" quantity="size" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
               <NumberField label="Angle" unit="°" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
             </fieldset>
             <fieldset className="property-group" disabled={props.playing === true}>
@@ -683,7 +689,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const radius = Number(String(new FormData(formElement).get("edit-corner-radius") ?? "").trim());
+              const radius = Number(fieldText(formElement, "edit-corner-radius"));
               const controller = controllerRef.current;
 
               if (!Number.isFinite(radius) || controller === null) {
@@ -705,7 +711,7 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Corner</legend>
-              <NumberField label="Curve radius" unit="m" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
+              <NumberField label="Curve radius" quantity="size" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
             </fieldset>
           </form>
         )
@@ -720,8 +726,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
-              const read = (name: string) => String(form.get(name) ?? "").trim();
+              const read = (name: string) => fieldText(formElement, name);
               const rejectEdit = (message: string) => {
                 setStaticBodyEditError(message);
                 formElement.reset();
@@ -792,11 +797,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
-
-              const radiusText = String(
-                form.get("edit-target-radius") ?? "",
-              ).trim();
+              const radiusText = fieldText(formElement, "edit-target-radius");
 
               const rejectEdit = (message: string) => {
                 setTargetEditError(message);
@@ -847,7 +848,7 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Size</legend>
-              <NumberField label="Radius" unit="m" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
+              <NumberField label="Radius" quantity="size" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
             </fieldset>
 
             {targetEditError !== null && <p role="alert">{targetEditError}</p>}

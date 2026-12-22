@@ -14,6 +14,7 @@ import {
 } from "./authoring.js";
 import { labStore, type LabTool } from "./store.js";
 import { Select } from "./Select.js";
+import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
@@ -170,9 +171,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const massText = read("mass");
           const radiusText = read("radius");
@@ -251,7 +251,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         }}
       >
         <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
-        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
+        <NumberField label="Radius (m)" quantity="meters" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
         <label>
           <span>Shape</span>
           <Select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape} options={BALL_SHAPE_OPTIONS} onChange={(shape) => isBallShape(shape) && setBallShape(shape)} />
@@ -285,8 +285,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+          const form = event.currentTarget;
+          const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => fieldText(form, name));
 
           if (texts.some((text) => text === "")) {
             setBoxFormError("Every field is required.");
@@ -332,8 +332,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         }}
       >
         <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
         <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
         <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
@@ -362,9 +362,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const widthText = read("width");
           const heightText = read("height");
@@ -418,8 +417,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
 
         {platformFormError !== null && (
@@ -447,9 +446,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const widthText = read("width");
           const heightText = read("height");
@@ -509,8 +507,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Surface angle (°)" name="angle" defaultValue={DEFAULT_RAMP_PROPERTIES.angleDegrees} />
         <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
 
@@ -537,8 +535,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const radiusText = String(form.get("radius") ?? "").trim();
+          const form = event.currentTarget;
+          const radiusText = fieldText(form, "radius");
 
           if (radiusText === "") {
             setTargetFormError("Radius is required.");
@@ -569,7 +567,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
+        <NumberField label="Radius (m)" quantity="meters" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
 
         {targetFormError !== null && (
           <p role="alert">{targetFormError}</p>

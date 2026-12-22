@@ -91,6 +91,10 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 type="button"
                 data-tip={entity.id}
                 aria-pressed={props.selectedEntityIds.includes(entity.id)}
+                onDoubleClick={() => {
+                  labStore.getState().selectEntity(entity.id);
+                  labStore.getState().requestCamera({ kind: "object", entityId: entity.id });
+                }}
                 onClick={() => {
                   // Clicking the selected object again clears the selection.
                   labStore.getState().selectEntity(props.selectedEntityIds.length === 1 && props.selectedEntityIds[0] === entity.id ? null : entity.id);

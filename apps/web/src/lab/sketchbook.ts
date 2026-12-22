@@ -1,6 +1,7 @@
 // Camera-calibrated paper markings; never reads or advances engine state.
 import { Container, Graphics, Text } from "pixi.js";
 import { worldToScreen, type ViewportTransform } from "./coordinates.js";
+import { gridStepMeters, type GridFrame } from "./length-units.js";
 import { paintPaper, pencilLine, sceneColors } from "./materials.js";
 
 export function notebookLabel(text: string, color: number = sceneColors.ink, size = 17): Text {
@@ -17,28 +18,25 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
 }
 
 // Reuse text objects and redraw the page only when camera, size or visibility changes.
-// The spacing of the grid's main lines at this zoom; the fine lines are half of it.
-export function gridStepMeters(pixelsPerMeter: number): number {
-  const desired = 60 / pixelsPerMeter;
-  const magnitude = 10 ** Math.floor(Math.log10(desired));
-  const ratio = desired / magnitude;
-  return (ratio <= 1 ? 1 : ratio <= 2 ? 2 : ratio <= 5 ? 5 : 10) * magnitude;
-}
-
 export function createNotebookGrid() {
+  // The page itself stays put; only `root` moves with the scene.
+  const page = new Graphics({ eventMode: "none" });
   const root = new Container({ eventMode: "none" });
   const lines = new Graphics();
   const labels: Text[] = [];
   root.addChild(lines);
   let previousKey = "";
 
-  function update(viewport: ViewportTransform, visible: boolean): void {
-    const { widthPixels: width, heightPixels: height, pixelsPerMeter: scale, centerWorldMeters: center } = viewport;
+  function update(worldViewport: ViewportTransform, visible: boolean, { unit, zeroMeters }: GridFrame): void {
+    // Everything is measured from the grid's own zero, so lines and numbers stay exact far from the scene's.
+    const center = { x: worldViewport.centerWorldMeters.x - zeroMeters.x, y: worldViewport.centerWorldMeters.y - zeroMeters.y };
+    const viewport = { ...worldViewport, centerWorldMeters: center };
+    const { widthPixels: width, heightPixels: height, pixelsPerMeter: scale } = viewport;
     const key = [width, height, scale, center.x, center.y, visible].join(":");
     if (key === previousKey) return;
     previousKey = key;
     lines.clear();
-    paintPaper(lines, width, height);
+    paintPaper(page.clear(), width, height);
     let used = 0;
     const label = (text: string, x: number, y: number, color: number = sceneColors.ink, size = 13) => {
       let item = labels[used];
@@ -63,7 +61,7 @@ export function createNotebookGrid() {
     const origin = worldToScreen({ x: 0, y: 0 }, viewport);
     const xAxisVisible = origin.y > 80 && origin.y < height - 50;
     const yAxisVisible = origin.x > 36 && origin.x < width - 60;
-    const format = (value: number) => String(Number(value.toPrecision(6)));
+    const format = (value: number) => String(Number((value / unit.meters).toPrecision(6)));
 
     if (visible) {
       // Integer indices avoid accumulating floating-point error along the grid.
@@ -110,8 +108,8 @@ export function createNotebookGrid() {
         line(origin.x - 4, 88, origin.x, 80, sceneColors.axisY);
         line(origin.x + 4, 88, origin.x, 80, sceneColors.axisY);
       }
-      label("x (m)", width - 58, xAxisVisible ? origin.y - 25 : height - 54, sceneColors.axisX, 15);
-      label("y (m)", yAxisVisible ? origin.x + 9 : 10, 76, sceneColors.axisY, 15);
+      label(`x (${unit.symbol})`, width - 58, xAxisVisible ? origin.y - 25 : height - 54, sceneColors.axisX, 15);
+      label(`y (${unit.symbol})`, yAxisVisible ? origin.x + 9 : 10, 76, sceneColors.axisY, 15);
     }
     const rulerLength = step * scale;
     const rulerX = width - rulerLength - 24;
@@ -122,12 +120,12 @@ export function createNotebookGrid() {
       const tick = index === 0 || index === 4 ? 4 : 2;
       line(x, rulerY - tick, x, rulerY + tick, sceneColors.muted, .8);
     }
-    label(`${format(step)} m`, rulerX + rulerLength / 2 - 10, rulerY - 20, sceneColors.muted, 12);
+    label(`${format(step)} ${unit.symbol}`, rulerX + rulerLength / 2 - 10, rulerY - 20, sceneColors.muted, 12);
     for (let index = used; index < labels.length; index++) {
       const item = labels[index];
       if (item !== undefined) item.visible = false;
     }
   }
 
-  return { root, update };
+  return { page, root, update };
 }

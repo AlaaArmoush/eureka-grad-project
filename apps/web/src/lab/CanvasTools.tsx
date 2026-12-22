@@ -1,7 +1,23 @@
-import { memo, useState } from "react";
+import { memo, useCallback, useRef, useState } from "react";
+import { createPortal } from "react-dom";
 import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "../icons.js";
 import { useStore } from "zustand";
-import { CAMERA_ZOOM, labStore } from "./store.js";
+import { gridStepMeters, lengthText, neighbourStepMeters } from "./length-units.js";
+import { ObjectMenu } from "./ObjectMenu.js";
+import { labStore } from "./store.js";
+
+// Each size as the grid square that shows it.
+const FAMILIAR_SIZES = [
+  { label: "Planet", stepMeters: 5e6 },
+  { label: "City", stepMeters: 1000 },
+  { label: "Room", stepMeters: 1 },
+  { label: "Coin", stepMeters: 5e-3 },
+  { label: "Cell", stepMeters: 5e-6 },
+  { label: "Atom", stepMeters: 2e-11 },
+  { label: "Nucleus", stepMeters: 2e-15 },
+] as const;
+const LARGEST_SQUARE_METERS = 1e11;
+const SMALLEST_SQUARE_METERS = 1e-16;
 
 // The ruler's drawing, in the object icons' line weight and pale tint.
 function RulerIcon({ size }: { readonly size: number }) {
@@ -11,18 +27,11 @@ function RulerIcon({ size }: { readonly size: number }) {
 // Camera and tool intent live in the editor store; these controls never edit physics.
 export const CanvasTools = memo(function CanvasTools() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
-  const scale = useStore(labStore, (state) => state.pixelsPerMeter);
-  const [zoomDraft, setZoomDraft] = useState<string | null>(null);
-  const [zoomError, setZoomError] = useState<string | null>(null);
-  const percent = scale / CAMERA_ZOOM.basePixelsPerMeter * 100;
-  const smallerZoom = CAMERA_ZOOM.stops.filter((stop) => stop < percent - .000001).at(-1) ?? CAMERA_ZOOM.minimumPercent;
-  const largerZoom = CAMERA_ZOOM.stops.find((stop) => stop > percent + .000001) ?? CAMERA_ZOOM.maximumPercent;
-  const zoomTo = (value: number) => {
-    const state = labStore.getState();
-    state.setCamera(state.cameraCenterWorldMeters, value / 100 * CAMERA_ZOOM.basePixelsPerMeter);
-    setZoomError(null);
-    setZoomDraft(null);
-  };
+  const step = useStore(labStore, (state) => gridStepMeters(state.pixelsPerMeter));
+  const sizeRef = useRef<HTMLButtonElement>(null);
+  const [menuPlace, setMenuPlace] = useState<{ readonly x: number; readonly y: number } | null>(null);
+  const closeMenu = useCallback(() => setMenuPlace(null), []);
+  const requestCamera = labStore.getState().requestCamera;
   const tools = [
     { kind: "select", label: "Select objects", Icon: MousePointer2 },
     { kind: "move", label: "Move objects", Icon: Move },
@@ -41,37 +50,29 @@ export const CanvasTools = memo(function CanvasTools() {
         </div>
         <span className="toolbar-divider" />
         <div className="canvas-tool-group">
-          <button type="button" className="tool-btn" aria-label="Zoom out" data-tip="Zoom out" disabled={percent <= CAMERA_ZOOM.minimumPercent} onClick={() => zoomTo(smallerZoom)}><Minus size={14} /></button>
-          <form className="zoom-form" onSubmit={(event) => {
-            event.preventDefault();
-            const text = (zoomDraft ?? String(percent)).trim().replace(/%$/, "");
-            const value = Number(text);
-            if (text === "" || !Number.isFinite(value) || value < CAMERA_ZOOM.minimumPercent || value > CAMERA_ZOOM.maximumPercent) {
-              setZoomError(`Enter a zoom from ${CAMERA_ZOOM.minimumPercent}% to ${CAMERA_ZOOM.maximumPercent}%.`);
-              setZoomDraft(null);
-              event.currentTarget.querySelector<HTMLInputElement>("input")?.focus();
-              return;
-            }
-            zoomTo(value);
-          }}>
-            <input aria-label="Zoom percentage" aria-invalid={zoomError !== null} aria-describedby={zoomError === null ? undefined : "zoom-error"} inputMode="decimal" value={zoomDraft ?? String(Math.round(percent))} onChange={(event) => setZoomDraft(event.currentTarget.value)} onBlur={() => { setZoomDraft(null); setZoomError(null); }} onKeyDown={(event) => {
-              if (event.key === "ArrowUp" || event.key === "ArrowDown") {
-                event.preventDefault();
-                zoomTo(event.key === "ArrowUp" ? largerZoom : smallerZoom);
-              }
-
-              if (event.key === "Escape") {
-                event.stopPropagation();
-                setZoomDraft(null);
-                setZoomError(null);
-              }
-            }} /><span>%</span>
-          </form>
-          <button type="button" className="tool-btn" aria-label="Zoom in" data-tip="Zoom in" disabled={percent >= CAMERA_ZOOM.maximumPercent} onClick={() => zoomTo(largerZoom)}><Plus size={14} /></button>
-          <button type="button" className="tool-btn" aria-label="Fit scene" data-tip="Fit scene" onClick={() => { labStore.getState().fitCamera(); setZoomDraft(null); setZoomError(null); }}><Scan size={14} /></button>
+          <button type="button" className="tool-btn" aria-label="Zoom out" data-tip="Zoom out" disabled={step >= LARGEST_SQUARE_METERS} onClick={() => requestCamera({ kind: "square", stepMeters: neighbourStepMeters(step, 1), near: true })}><Minus size={14} /></button>
+          <button
+            ref={sizeRef}
+            type="button"
+            className="tool-btn grid-size"
+            aria-label={`One grid square is ${lengthText(step)}. Choose a size`}
+            data-tip="One grid square"
+            aria-haspopup="menu"
+            aria-expanded={menuPlace !== null}
+            onClick={(event) => {
+              const { left, bottom } = event.currentTarget.getBoundingClientRect();
+              setMenuPlace(menuPlace === null ? { x: left, y: bottom + 6 } : null);
+            }}
+          >{lengthText(step)}</button>
+          <button type="button" className="tool-btn" aria-label="Zoom in" data-tip="Zoom in" disabled={step <= SMALLEST_SQUARE_METERS} onClick={() => requestCamera({ kind: "square", stepMeters: neighbourStepMeters(step, -1), near: true })}><Plus size={14} /></button>
+          <button type="button" className="tool-btn" aria-label="Fit scene" data-tip="Fit scene" onClick={() => requestCamera({ kind: "fit" })}><Scan size={14} /></button>
         </div>
       </div>
-      {zoomError !== null && <p id="zoom-error" role="alert" className="zoom-error">{zoomError}</p>}
+      {menuPlace !== null && createPortal(
+        <ObjectMenu label="Sizes" x={menuPlace.x} y={menuPlace.y} openerRef={sizeRef} onClose={closeMenu} actions={FAMILIAR_SIZES.map(({ label, stepMeters }) => ({ label, shortcut: lengthText(stepMeters), disabled: false, run: () => requestCamera({ kind: "square", stepMeters }) }))} />,
+        // A full-screen lab shows only what is inside it.
+        document.fullscreenElement ?? document.body,
+      )}
     </div>
   );
 });

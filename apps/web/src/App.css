@@ -320,10 +320,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .canvas-toolbar .tool-btn { width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-2); }
 .canvas-toolbar .tool-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .toolbar-divider { height: 16px; margin: 0 4px; border-left: 1px solid var(--line); }
-.zoom-form { display: flex; align-items: center; color: var(--text-2); font-size: 12px; font-weight: 500; }
-.zoom-form input { width: 36px; height: var(--h-sm); min-width: 0; padding: 0 2px; border: 0; border-radius: 4px; background: transparent; color: inherit; font: inherit; text-align: right; }
-.zoom-form input:hover { background: var(--bg-3); }
-.zoom-error { max-width: 240px; margin: 6px 0 0; padding: 8px 10px; border: 1px solid #d4aa9f; border-radius: var(--r-sm); color: #8e362b; background: #fbefea; font-size: 12px; box-shadow: var(--shadow-pop); }
+.canvas-toolbar .grid-size { width: 68px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 /* Pixi fills the page box exactly; its resize observer redraws at every new size. */
 [data-pixi-host] { position: absolute; inset: 0; overflow: hidden; }
 [data-pixi-host] canvas { display: block; touch-action: none; }
@@ -1034,7 +1031,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] [data-pixi-host] canvas { filter: brightness(.86); }
 [data-theme="dark"] .prediction-step, [data-theme="dark"] .rail-number:has(svg) { color: var(--on-accent); }
 [data-theme="dark"] .run-both .prediction-step { background: rgb(42 52 48 / 0.14); color: inherit; }
-[data-theme="dark"] .zoom-error, [data-theme="dark"] .canvas-notice.is-error { border-color: var(--wrong-line); color: var(--text); background: var(--wrong); }
+[data-theme="dark"] .canvas-notice.is-error { border-color: var(--wrong-line); color: var(--text); background: var(--wrong); }
 [data-theme="dark"] .feedback.is-correct, [data-theme="dark"] .challenge-result[data-status="success"] { background: var(--accent-wash); }
 [data-theme="dark"] .feedback.is-incorrect { border-color: var(--wrong-line); }
 [data-theme="dark"] .feedback.is-incorrect, [data-theme="dark"] .challenge-result[data-status="miss"], [data-theme="dark"] .challenge-result[data-status="invalid"] { background: var(--wrong); }

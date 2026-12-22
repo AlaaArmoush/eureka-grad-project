@@ -33,6 +33,7 @@ import {
   Undo2,
   Redo2,
   PanelLeft,
+  NewPage,
   Expand,
   Shrink,
   Timer,
@@ -56,6 +57,7 @@ import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
+import { NO_MEASURE } from "./lab/measure-readings.js";
 import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
@@ -411,6 +413,32 @@ export function App() {
     }
 
     setPendingLoad({ title: result.value.title, apply: () => applyDemonstration(result.value) });
+  }
+
+  // An empty scene in the same lab, so Undo brings the old one back.
+  function handleNewScene(): void {
+    const controller = controllerRef.current;
+
+    if (controller === null || challengeActive) {
+      return;
+    }
+
+    controller.pause();
+    const { id, seed, numericalProfile, schemaVersion, revision } = editableScene;
+    const result = controller.setStartingScene({ schemaVersion, id, seed, numericalProfile, revision: revision + 1, environment: PROJECTILE_LAB_MOCK.scene.environment, bodies: [], triggers: [] });
+    reportLabResult("Couldn't make a new scene", result);
+
+    if (result.ok) {
+      setActiveDemonstration(null);
+      const editor = labStore.getState();
+      editor.selectEntity(null);
+      editor.setActiveTool({ kind: "select" });
+      editor.setFieldGuide(null);
+      editor.setMeasure(NO_MEASURE);
+      editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
+      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter });
+      editor.requestCamera({ kind: "fit" });
+    }
   }
 
   function handleChallengeOpen(definition: ChallengeDefinition): void {
@@ -999,6 +1027,7 @@ export function App() {
           {/* The lab's page actions live in the top bar, so the canvas gets the vertical space. */}
           {activePage === "laboratory" && (
             <div className="topbar-actions">
+              <button className="tool-btn" type="button" disabled={!playbackReady || challengeActive} onClick={handleNewScene}><NewPage size={14} />New scene</button>
               {activeDemonstration !== null && !challengeActive && (
                 <button className="tool-btn" type="button" onClick={() => navigateTo(openQuestionTopic)}><ArrowLeft size={14} />Back to question</button>
               )}

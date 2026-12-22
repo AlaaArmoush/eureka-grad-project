@@ -3,6 +3,7 @@ import { ChevronRight } from "../icons.js";
 import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { impactForHit, impactSpeeds, momentOfInertia, type RecordedCollision } from "./collision-readings.js";
+import { positionText, readoutText, sizeUnit } from "./length-units.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
 import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
@@ -12,7 +13,7 @@ import { trackLengthMeters } from "./tracks.js";
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
 
-function formatMeasurement(value: number | undefined, decimals = 4): string {
+function formatMeasurement(value: number | undefined, decimals = 4, hasFields = false): string {
   // A body without readouts (a target, or nothing selected) shows a short dash, so every cell keeps its height.
   if (value === undefined) {
     return "—";
@@ -22,7 +23,7 @@ function formatMeasurement(value: number | undefined, decimals = 4): string {
     return "Unavailable";
   }
 
-  const text = value.toFixed(decimals);
+  const text = readoutText(value, decimals, hasFields);
   return Number(text) === 0 ? (0).toFixed(decimals) : text;
 }
 
@@ -32,21 +33,28 @@ interface Reading {
   readonly unit: string;
   readonly value: number | undefined;
   readonly decimals?: number;
+  // A place or a size, given in metres and shown as the grid counts.
+  readonly length?: "x" | "y" | "size";
 }
 
 function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
+  const grid = useStore(labStore, (state) => state.grid);
+
   return (
     <dl className="readout-rows">
       {readings.map((reading) => {
         const available = reading.value !== undefined && Number.isFinite(reading.value);
+        const unit = reading.length === undefined || !available ? undefined : reading.length === "size" ? sizeUnit(reading.value ?? 0, grid) : grid.unit;
+        const text = unit === undefined ? formatMeasurement(reading.value, reading.decimals, grid.hasFields)
+          : reading.length === "x" || reading.length === "y" ? positionText(reading.value ?? 0, reading.length, grid, 4) : formatMeasurement((reading.value ?? 0) / unit.meters);
 
         return (
           <div key={reading.label}>
             <dt>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
             <dd data-tip={available ? `${reading.value} ${reading.unit}` : undefined}>
-              {formatMeasurement(reading.value, reading.decimals)}
-              <small>{available ? reading.unit : ""}</small>
+              {text}
+              <small>{available ? unit?.symbol ?? reading.unit : ""}</small>
             </dd>
           </div>
         );
@@ -117,17 +125,17 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
             <section className="readout-card is-position" aria-label="Position">
               <h4>Position</h4>
               <ReadingRows readings={[
-                { label: "X", symbol: "", unit: "m", value: body?.pose.positionMeters.x },
-                { label: "Y", symbol: "", unit: "m", value: body?.pose.positionMeters.y },
+                { label: "X", symbol: "", unit: "m", length: "x", value: body?.pose.positionMeters.x },
+                { label: "Y", symbol: "", unit: "m", length: "y", value: body?.pose.positionMeters.y },
                 { label: "Angle", symbol: "φ", unit: "°", value: body === undefined ? undefined : body.pose.angleRadians * 180 / Math.PI },
               ]} />
             </section>
             <section className="readout-card is-size" aria-label="Size">
               <h4>Size</h4>
               <ReadingRows readings={target !== undefined
-                ? [{ label: "Radius", symbol: "r", unit: "m", value: target.shape.radiusMeters }]
-                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }]
-                  : fixed?.shape.kind === "track" ? [{ label: "Length", symbol: "", unit: "m", value: trackLengthMeters(fixed.shape) }] : []} />
+                ? [{ label: "Radius", symbol: "r", unit: "m", length: "size", value: target.shape.radiusMeters }]
+                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", length: "size", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", length: "size", value: fixed.shape.heightMeters }]
+                  : fixed?.shape.kind === "track" ? [{ label: "Length", symbol: "", unit: "m", length: "size", value: trackLengthMeters(fixed.shape) }] : []} />
             </section>
           </>
         ) : (
@@ -135,8 +143,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
         <section className="readout-card is-position" aria-label="Position">
           <h4>Position</h4>
           <ReadingRows readings={[
-            { label: "X", symbol: "", unit: "m", value: body?.pose.positionMeters.x },
-            { label: "Y", symbol: "", unit: "m", value: body?.pose.positionMeters.y },
+            { label: "X", symbol: "", unit: "m", length: "x", value: body?.pose.positionMeters.x },
+            { label: "Y", symbol: "", unit: "m", length: "y", value: body?.pose.positionMeters.y },
             { label: "Angle", symbol: "φ", unit: "°", value: body === undefined ? undefined : body.pose.angleRadians * 180 / Math.PI },
           ]} />
         </section>
@@ -177,6 +185,7 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
   onChoose?: (() => void) | undefined;
 }) {
   const logRef = useRef<HTMLDivElement>(null);
+  const grid = useStore(labStore, (state) => state.grid);
   const following = useRef(true);
 
   useLayoutEffect(() => {
@@ -230,7 +239,7 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
                   <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
                   {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
                 </td>
-                <td>{event.kind === "groundContact" ? pointText(event.pointMeters) : "–"}</td>
+                <td>{event.kind === "groundContact" ? pointText(event.pointMeters, grid) : "–"}</td>
                 <td>{speeds === undefined ? "–" : `${speeds.before.toFixed(2)} m/s`}</td>
                 <td>{speeds === undefined ? "–" : `${speeds.after.toFixed(2)} m/s`}</td>
                 <td>{speeds?.bounce === undefined ? "–" : speeds.bounce.toFixed(2)}</td>
