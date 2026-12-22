@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "heavy-pulley",
-  "revision": 1,
+  "revision": 2,
   "topic": "rotationFriction",
   "order": 6,
   "title": "Heavy pulley",

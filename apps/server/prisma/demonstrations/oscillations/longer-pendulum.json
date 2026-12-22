@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "longer-pendulum",
-  "revision": 3,
+  "revision": 4,
   "topic": "oscillations",
   "order": 3,
   "title": "Longer pendulum",

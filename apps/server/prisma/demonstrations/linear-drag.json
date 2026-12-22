@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "linear-drag",
-  "revision": 5,
+  "revision": 6,
   "topic": "projectiles",
   "order": 2,
   "title": "Air resistance",

@@ -1,7 +1,7 @@
 {
   "schemaVersion": 1,
   "id": "rolling-race",
-  "revision": 1,
+  "revision": 2,
   "topic": "rotationFriction",
   "order": 5,
   "scene": {
