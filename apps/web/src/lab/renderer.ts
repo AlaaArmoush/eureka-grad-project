@@ -28,6 +28,7 @@ import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
+import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -159,10 +160,6 @@ interface Overlay {
   draw(viewport: ViewportTransform, state: LabEditorState): void;
 }
 
-interface TrailPoint {
-  readonly tick: number;
-  readonly positionMeters: Vector2;
-}
 function visualKey(entity: Body | TargetTrigger, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
     ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley]
@@ -324,7 +321,8 @@ export function mountLabRenderer(
     return Math.max(trailStartTick, (shownTrailTick ?? 0) - MAXIMUM_TRAIL_SAMPLES + 1);
   }
 
-  const trailGraphic = new Graphics({ label: "projectile-trails", eventMode: "none" });
+  const trailLayer = createTrailLayer();
+  const trailGraphic = trailLayer.graphic;
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
   const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
   referenceLabel.anchor.set(0.5, 1);
@@ -595,7 +593,6 @@ export function mountLabRenderer(
     trailGraphic.scale.set(scale, -scale);
 
     if (!trailGraphic.visible) {
-      trailGraphic.clear();
       trailsDirty = true;
       return;
     }
@@ -606,7 +603,6 @@ export function mountLabRenderer(
 
     trailsDirty = false;
     trailScale = scale;
-    trailGraphic.clear();
     const waitTicks = Math.round(TRAIL_AFTER_CONTACT_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
     const pulleyTailTicks = Math.round(PULLEY_TRAIL_SECONDS / currentScene.numericalProfile.fixedTimeStepSeconds);
     const firstTick = firstKeptTick();
@@ -623,37 +619,22 @@ export function mountLabRenderer(
       return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
     }));
 
-    for (const ball of currentScene.bodies) {
-      const recorded = trails.get(ball.id);
+    trailLayer.draw(currentScene.bodies.flatMap((ball): Trail[] => {
+      const points = trails.get(ball.id);
 
-      if (ball.kind !== "dynamic" || recorded === undefined) {
-        continue;
+      if (ball.kind !== "dynamic" || points === undefined) {
+        return [];
       }
-
-      const points = recorded.filter((point) => point.tick <= currentSnapshot.tick);
 
       // Erasing starts a few seconds after the first touch and moves forward one tick per tick.
       const contactTick = firstContactTicks.get(ball.id);
       const erasedTick = contactTick === undefined ? firstTick : firstTick + Math.max(0, currentSnapshot.tick - contactTick - waitTicks);
       const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - pulleyTailTicks) : erasedTick;
       // Start at the ball's position at oldestTick: its last point at or before that tick.
-      const after = points.findIndex((point) => point.tick > oldestTick);
-      const [first, ...rest] = points.slice(after === -1 ? points.length - 1 : Math.max(0, after - 1));
-
-      if (first === undefined || rest.length === 0) {
-        continue;
-      }
-
-      trailGraphic.moveTo(first.positionMeters.x, first.positionMeters.y);
-
-      for (const point of rest) {
-        trailGraphic.lineTo(point.positionMeters.x, point.positionMeters.y);
-      }
-
-      trailGraphic.stroke({ color: bodyPigment(ball, colourIndex(ball.id)).edge, width: 1.7 / scale, alpha: 0.86, cap: "round", join: "round" });
-    }
+      const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, currentSnapshot.tick)) - 1);
+      return [{ bodyId: ball.id, points, from, to: firstPointAfter(points, currentSnapshot.tick), color: bodyPigment(ball, colourIndex(ball.id)).edge }];
+    }), 1.7 / scale);
   }
-
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
@@ -2509,6 +2490,7 @@ export function mountLabRenderer(
     marquee = null;
     pullState = null;
     unsubscribeFromStore?.();
+    trailLayer.destroy();
     if (initialized) {
       application.destroy({ removeView: true }, { children: true });
     } else {
