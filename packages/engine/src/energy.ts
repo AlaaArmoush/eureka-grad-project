@@ -8,11 +8,12 @@ import { centralEnergy, electricStrength, gravityStrength } from "./fields.js";
 import { kineticEnergy } from "./solver.js";
 import type { WorldState } from "./world.js";
 
-// Losses the ticks add up, beside the collision losses.
+// Losses the ticks add up, beside the collision losses, and the work electric regions put in.
 export interface EnergyLosses {
   readonly dragLossJoules: number;
   readonly springDampingLossJoules: number;
   readonly ropeLossJoules: number;
+  readonly fieldWorkJoules: number;
 }
 
 // Totals since the run began or was reset, carried by the engine and committed only with a successful tick.
@@ -24,7 +25,7 @@ export interface EnergyTotals extends EnergyLosses {
 }
 
 export function startingTotals(world: WorldState, finestSubstepSeconds: number): EnergyTotals {
-  return { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, editedEnergyJoules: 0, startingJoules: storedEnergyJoules(world, finestSubstepSeconds) };
+  return { dragLossJoules: 0, springDampingLossJoules: 0, ropeLossJoules: 0, fieldWorkJoules: 0, editedEnergyJoules: 0, startingJoules: storedEnergyJoules(world, finestSubstepSeconds) };
 }
 
 // Σ −m g·r over moving bodies, r from the origin to each centre, and Σ −GMm/r over planets.
@@ -107,6 +108,6 @@ export function makeEnergyLedger(
     springDampingLossJoules: totals.springDampingLossJoules,
     ropeLossJoules: totals.ropeLossJoules,
     editedEnergyJoules: totals.editedEnergyJoules,
-    residualJoules: kineticJoules + gravitationalPotentialJoules + springPotentialJoules + electricPotentialJoules + lostJoules - totals.startingJoules - workJoules - totals.editedEnergyJoules,
+    residualJoules: kineticJoules + gravitationalPotentialJoules + springPotentialJoules + electricPotentialJoules + lostJoules - totals.startingJoules - workJoules - totals.fieldWorkJoules - totals.editedEnergyJoules,
   };
 }

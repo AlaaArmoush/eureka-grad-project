@@ -2,13 +2,13 @@
 // it builds up (events, contacts, losses, welds, joints), and small helpers for reading a body the same way
 // everywhere. It exists so stepping, targets, hits and contact-solve can share one context without importing
 // each other.
-import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
+import type { ContactObservation, FieldRegion, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
 import type { FieldForce } from "./field-pushes.js";
 import type { PlacedTrack } from "./track.js";
-import { type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
+import { type ForceInteraction, type RegionPush, type SmoothMotionStepResult } from "./mechanics.js";
 
 export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
 
@@ -22,6 +22,7 @@ export interface StepSettings {
   readonly targets: readonly TargetTrigger[];
   readonly restitutionSpeedThresholdMetersPerSecond: number;
   readonly sinusoidalForces: readonly SinusoidalForceDefinition[]; // scheduled pushes
+  readonly regions: readonly FieldRegion[];
 }
 
 // The pushes one contact gave in the last substep.
@@ -69,7 +70,11 @@ export interface TickContext {
   fieldForces: ReadonlyMap<string, FieldForce>; // on ordinary bodies when this substep began, by ID
   fieldAccelerations: Map<string, Vector2>; // the same for each body or welded group as it moves, beside uniform gravity
   fastestFieldRate: number; // rad/s, of the quickest pair
-  readonly pulledBodyIds: Set<string>; // bodies a charge or planet acted on in this tick, which must not sleep
+  electricPulls: Map<string, number>; // m/s², how hard electric regions push each body or welded group in this substep
+  fastestTurnRate: number; // rad/s, of the quickest turn in a magnetic region
+  readonly regionForces: Map<string, { readonly force: Vector2; readonly fromMeters: Vector2 }>; // electric, by ID, and where the body was when it began
+  fieldWorkJoules: number; // running work total of electric regions
+  readonly pulledBodyIds: Set<string>; // bodies a charge, planet or region acted on in this tick, which must not sleep
   readonly pointReactions: Map<string, Vector2>; // impulse (N·s) the points gave each moving ordinary body in this substep, by ID
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
@@ -128,10 +133,15 @@ export function fieldPullOn(context: TickContext, ...bodies: readonly MutableBod
   return total;
 }
 
-// The same with uniform gravity.
+// The most that electric regions can do the same. A magnetic force only turns, so it counts in none of these.
+export function electricPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  return context.electricPulls.size === 0 ? 0 : bodies.reduce((total, body) => total + (context.electricPulls.get(body.id) ?? 0) * (1 + 1e-6), 0);
+}
+
+// All of it, with uniform gravity.
 export function pullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
   const { x, y } = context.settings.gravityMetersPerSecondSquared;
-  return Math.hypot(x, y) + fieldPullOn(context, ...bodies);
+  return Math.hypot(x, y) + fieldPullOn(context, ...bodies) + electricPullOn(context, ...bodies);
 }
 
 // Below this speed a touch is a body settling on its support, not a hit: what the pull on it adds in this time, or what
@@ -191,6 +201,7 @@ export interface BodyForces {
   // A box at rest on something takes its gravity after the drift, so the contact answers before it moves; a held body takes none.
   readonly gravityAfterDrift: boolean;
   readonly gravityMetersPerSecondSquared: Vector2; // see gravityOn
+  readonly region: RegionPush | undefined; // read halfway through the time left
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
 }

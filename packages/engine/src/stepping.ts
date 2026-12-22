@@ -9,7 +9,7 @@ import type { EnergyLosses } from "./energy.js";
 import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
-import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, fieldPullOn, gravityOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
+import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, electricPullOn, fieldPullOn, gravityOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts, startTouchTests, type TouchTests } from "./contact-solve.js";
@@ -20,6 +20,7 @@ import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups,
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 import { finishFieldPushes, MAXIMUM_FIELD_PHASE_PER_SUBSTEP, startFieldPushes, turnGroups } from "./field-pushes.js";
 import { advancePoints } from "./points.js";
+import { MAXIMUM_TURN_PER_STEP, noteRegionForces, pushSupported, regionPushOn, regionPushOnGroup, startRegionPushes } from "./region-pushes.js";
 
 // A crowd or a body at rest that has taken this many hits in a substep has the rest of it settled together.
 const MAXIMUM_EVENT_ADVANCES_PER_SUBSTEP = 8;
@@ -43,7 +44,7 @@ interface TickObservations {
   readonly welds: WeldObservation[];
   readonly sinusoidalForceWorkJoules: number; // running total after this tick
   readonly energyLosses: EnergyLosses; // running totals after this tick
-  readonly pulledBodyIds: ReadonlySet<string>; // bodies a charge or planet acted on
+  readonly pulledBodyIds: ReadonlySet<string>; // bodies a charge, planet or region acted on
 }
 
 // Translate a draft body's fields into the existing smooth-motion solver input.
@@ -64,6 +65,7 @@ function smoothMotion(
     angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
     momentOfInertiaKilogramMetersSquared: momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared),
     interactions: forces.interactions,
+    region: forces.gravityAfterDrift ? undefined : forces.region,
   });
 }
 
@@ -87,10 +89,11 @@ function isFiniteMotion(
 // Pick out the force interactions acting on this body and the largest acceleration they can cause.
 function collectBodyForces(
   body: MutableDynamicBody,
+  seconds: number,
   context: TickContext,
 ): BodyForces {
   if (cannotMove(body)) {
-    return { interactions: [], gravityAfterDrift: true, gravityMetersPerSecondSquared: { x: 0, y: 0 }, maximumInteractionAcceleration: 0, interactionDampingRate: 0 };
+    return { interactions: [], gravityAfterDrift: true, gravityMetersPerSecondSquared: { x: 0, y: 0 }, region: undefined, maximumInteractionAcceleration: 0, interactionDampingRate: 0 };
   }
 
   const interactions: ForceInteraction[] = [];
@@ -112,6 +115,7 @@ function collectBodyForces(
     interactions,
     gravityAfterDrift: context.supportedBoxIds.has(body.id),
     gravityMetersPerSecondSquared: gravityOn(body, context),
+    region: regionPushOn(body, seconds, context),
     maximumInteractionAcceleration,
     interactionDampingRate,
   };
@@ -143,6 +147,11 @@ function maximumSpeed(body: MutableDynamicBody, forces: BodyForces, remainingTim
       dragRate *
       initialSpeed *
       forces.interactionDampingRate;
+  }
+  if (forces.region !== undefined) {
+    // The end of a turning path swings by up to half its speed more, as the time it is given grows.
+    const { acceleration, turn } = forces.region;
+    maximumSpeedMetersPerSecond = (maximumSpeedMetersPerSecond + Math.hypot(acceleration.x, acceleration.y) * remainingTimeSeconds) * (1 + Math.min(0.5, 0.5 * Math.abs(turn.z) * remainingTimeSeconds));
   }
   return maximumSpeedMetersPerSecond;
 }
@@ -177,7 +186,7 @@ function planBodyMotion(
   }
 
   // Gravity alone moves the body: the sweeps can use a closed form.
-  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : forces.gravityMetersPerSecondSquared;
+  const constantAcceleration = forces.interactions.length > 0 || settings.linearDragKilogramsPerSecond > 0 || (forces.region !== undefined && !forces.gravityAfterDrift) ? undefined : forces.gravityAfterDrift ? { x: 0, y: 0 } : forces.gravityMetersPerSecondSquared;
 
   return {
     ok: true,
@@ -450,6 +459,7 @@ function stepGroup(cluster: WeldCluster, endTimeSeconds: number, context: TickCo
 
   const start = body.velocity;
   const first = decayed(body.pose.angleRadians, start.linearMetersPerSecond, start.angularRadiansPerSecond);
+  const region = regionPushOnGroup(cluster, seconds, context);
   const moved = integrateSmoothMotion({
     positionMeters: body.pose.positionMeters,
     velocityMetersPerSecond: first.velocityMetersPerSecond,
@@ -461,9 +471,11 @@ function stepGroup(cluster: WeldCluster, endTimeSeconds: number, context: TickCo
     angularRadiansPerSecond: first.angularRadiansPerSecond,
     momentOfInertiaKilogramMetersSquared: inertia,
     interactions: cannotMove(body) ? [] : groupInteractions(cluster, context.interactions),
+    region: context.supportedBoxIds.has(cluster.id) ? undefined : region,
   });
   const last = decayed(moved.angleRadians, moved.velocityMetersPerSecond, moved.angularRadiansPerSecond);
   return {
+    region,
     moved,
     last,
     dragLossJoules:
@@ -480,7 +492,8 @@ function advanceWeldGroups(endTimeSeconds: number, context: TickContext): Engine
       continue;
     }
     const { body } = cluster;
-    const { moved, last, dragLossJoules } = stepGroup(cluster, endTimeSeconds, context);
+    const { region, moved, last, dragLossJoules } = stepGroup(cluster, endTimeSeconds, context);
+    noteRegionForces(context, cluster.members.map((member) => member.bodyId), region);
     if (!isFiniteMotion(moved) || !Number.isFinite(dragLossJoules) || !Number.isFinite(last.angularRadiansPerSecond)) {
       return failure("NONFINITE_STATE", "", `Advancing tick ${context.tick + 1} produced a nonfinite value for the welded group "${cluster.id}".`, cluster.id);
     }
@@ -501,10 +514,11 @@ function advanceWeldGroups(endTimeSeconds: number, context: TickContext): Engine
   return undefined;
 }
 
-// The hardest that gravity, charges and planets pull on any of these bodies (m/s²).
+// The hardest that gravity, charges, planets and regions pull on any of these bodies (m/s²).
 function largestPull(bodies: readonly MutableBodyState[], context: TickContext): number {
   const { x, y } = context.settings.gravityMetersPerSecondSquared;
-  const fields = context.fieldAccelerations.size === 0 ? 0 : Math.max(0, ...bodies.map((body) => fieldPullOn(context, body)), ...context.weldClusters.map((cluster) => fieldPullOn(context, cluster.body)));
+  const pull = (body: MutableBodyState) => fieldPullOn(context, body) + electricPullOn(context, body);
+  const fields = context.fieldAccelerations.size === 0 && context.electricPulls.size === 0 ? 0 : Math.max(0, ...bodies.map(pull), ...context.weldClusters.map((cluster) => pull(cluster.body)));
   return Math.hypot(x, y) + fields;
 }
 
@@ -516,7 +530,7 @@ function flightStep(bodies: readonly MutableBodyState[], remainingSeconds: numbe
   const boxes: FlyingBox[] = [];
   for (const body of bodies) {
     if (body.kind === "dynamic" && body.shape.kind === "box" && !welded.has(body.id)) {
-      const forces = collectBodyForces(body, context);
+      const forces = collectBodyForces(body, remainingSeconds, context);
       const speed = Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y);
       boxes.push({ body, maximumSpeedMetersPerSecond: speed + (gravity + forces.maximumInteractionAcceleration) * remainingSeconds });
     }
@@ -549,6 +563,7 @@ function advanceWorldSubstep(
   const jointBodies = context.jointBodies;
   noteSlackPieces(context.joints, jointBodies);
   const touchTests = startTouchTests(context.placedTracks); // good until the bodies drift
+  startRegionPushes(context, internalTimeStepSeconds);
   context.supportedBoxIds = restingBoxes(bodies, touchTests, context);
   for (const cluster of context.weldClusters) {
     context.substepStartVelocities.set(cluster.id, recordedVelocity(cluster.body));
@@ -562,6 +577,9 @@ function advanceWorldSubstep(
   // Two charges too close for this substep ask for more of them, like a spring too stiff for it.
   if (!settings.atSubstepLimit && context.fastestFieldRate * (settings.fixedTimeStepSeconds / settings.substepCount) > MAXIMUM_FIELD_PHASE_PER_SUBSTEP) {
     return failure("UNSUPPORTED_SCENE_FEATURE", "numericalProfile.substeps", `Advancing tick ${tick + 1}: two bodies push each other too hard to follow accurately.`);
+  }
+  if (!settings.atSubstepLimit && context.fastestTurnRate * (settings.fixedTimeStepSeconds / settings.substepCount) > MAXIMUM_TURN_PER_STEP) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "numericalProfile.substeps", `Advancing tick ${tick + 1}: a magnetic field turns a body too fast to follow accurately.`);
   }
   // Like scheduled pushes, a joint on a touching body acts only after the drift, so friction can hold against it.
   const touchable = settings.movingBodiesCollide ? jointBodies : staticSurfaces;
@@ -593,7 +611,7 @@ function advanceWorldSubstep(
   }
 
   if (freeLengths.length > 0) {
-    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context)).positionMeters]));
+    const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, internalTimeStepSeconds, context)).positionMeters]));
     for (const cluster of context.weldClusters) {
       const { moved } = stepGroup(cluster, substepEndSeconds, context);
       for (const member of cluster.members) {
@@ -606,9 +624,10 @@ function advanceWorldSubstep(
   //  Make one card per moving body, with its first plan.
   const cards: PlannedBody[] = [];
   for (const body of movingBodies) {
-    const forces = collectBodyForces(body, context);
+    const forces = collectBodyForces(body, remainingTimeSeconds, context);
+    noteRegionForces(context, [body.id], forces.region);
     const endAfterKick = (change: Vector2, spinChange: number) => smoothMotion({ ...body, velocity: { linearMetersPerSecond: { x: body.velocity.linearMetersPerSecond.x + change.x, y: body.velocity.linearMetersPerSecond.y + change.y }, angularRadiansPerSecond: body.velocity.angularRadiansPerSecond + spinChange } }, remainingTimeSeconds, settings, forces);
-    const aimedImpulses = aimAtArcs(body, staticSurfaces, endAfterKick, remainingTimeSeconds, context);
+    const aimedImpulses = aimAtArcs(body, staticSurfaces, endAfterKick, remainingTimeSeconds, (forces.region?.turn.z ?? 0) !== 0, context);
     const plan = planBodyMotion(body, forces, remainingTimeSeconds, context);
     if (!plan.ok) {
       return plan;
@@ -734,10 +753,12 @@ function advanceWorldSubstep(
     for (const card of cards) {
       // A hit that held the body took it out of its old plan.
       const justHeld = cannotMove(card.body) && !card.forces.gravityAfterDrift;
-      if (justHeld) {
-        card.forces = collectBodyForces(card.body, context);
+      const mayCrossRegion = settings.regions.length > 0 && (card.body.chargeCoulombs ?? 0) !== 0;
+      if (justHeld || mayCrossRegion) {
+        card.forces = collectBodyForces(card.body, remainingTimeSeconds, context);
+        noteRegionForces(context, [card.body.id], card.forces.region);
       }
-      const plan = justHeld ? planBodyMotion(card.body, card.forces, remainingTimeSeconds, context) : replanBodyMotion(card, remainingTimeSeconds, context);
+      const plan = justHeld || mayCrossRegion ? planBodyMotion(card.body, card.forces, remainingTimeSeconds, context) : replanBodyMotion(card, remainingTimeSeconds, context);
       if (!plan.ok) {
         return plan;
       }
@@ -795,6 +816,8 @@ function advanceWorldSubstep(
     }
   }
 
+  pushSupported(context, internalTimeStepSeconds);
+
   // scheduled pushes land just before the contact solve so friction can hold against them
   applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, startTouchTests(context.placedTracks), context);
   finishFieldPushes(context, internalTimeStepSeconds, turnedGroups);
@@ -825,6 +848,8 @@ function advanceWorldSubstep(
     },
     true,
   );
+
+  noteRegionForces(context, [...context.regionForces.keys()], undefined);
 
   // Keep only this substep's pushes; pairs that came apart are forgotten.
   context.warmStarts = context.nextWarmStarts;
@@ -934,6 +959,10 @@ export function simulateTick(
     fieldForces: new Map(),
     fieldAccelerations: new Map(),
     fastestFieldRate: 0,
+    electricPulls: new Map(),
+    fastestTurnRate: 0,
+    regionForces: new Map(),
+    fieldWorkJoules: energyLosses.fieldWorkJoules,
     pulledBodyIds: new Set(),
     supportedBoxIds: new Set(),
   };
@@ -956,6 +985,7 @@ export function simulateTick(
     for (let piece = 0; ; piece += 1) {
       const remainingSeconds = nominalSeconds - doneSeconds;
       startFieldPushes(context);
+      startRegionPushes(context, remainingSeconds);
       const stepSeconds = piece < MAXIMUM_PIECES_PER_SUBSTEP ? flightStep(active, remainingSeconds, context) : remainingSeconds;
       const last = stepSeconds >= remainingSeconds;
       const startSeconds = tickStartSeconds + substepIndex * nominalSeconds + doneSeconds;
@@ -1010,6 +1040,7 @@ export function simulateTick(
         dragLossJoules: context.dragLossJoules,
         springDampingLossJoules: context.springDampingLossJoules,
         ropeLossJoules: context.ropeLossJoules,
+        fieldWorkJoules: context.fieldWorkJoules,
       },
     },
   };

@@ -284,13 +284,14 @@ function applyCircleSurfaceFriction(
 
 // A ball riding a track's arc or a fixed circle is pushed before it drifts, just hard enough that the drift ends on
 // the arc (as aimLengths does for rods). Taking the inward velocity out only afterwards would cut the corner each
-// substep and lose energy.
+// substep and lose energy. A ball that a magnetic field turns into a flat surface is pushed the same way.
 // Returns each surface's push, which the end-of-substep support adds to the push it records.
 export function aimAtArcs(
   body: MutableDynamicBody,
   staticSurfaces: readonly MutableStaticBody[],
   endAfterKick: (velocityChange: Vector2, spinChange: number) => { positionMeters: Vector2; angleRadians: number },
   remainingTimeSeconds: number,
+  turns: boolean,
   context: TickContext,
 ): Map<string, number> {
   const aimedImpulses = new Map<string, number>();
@@ -305,7 +306,7 @@ export function aimAtArcs(
   const centre: Bounds = { minX: x, maxX: x, minY: y, maxY: y };
   for (const [surfaceIndex, surface] of staticSurfaces.entries()) {
     const circle = movingCircleState(body);
-    if (surface.shape.kind === "box" || boundsApart(centre, context.staticBounds[surfaceIndex]!, circle.radiusMeters) || (surface.shape.kind === "track" && !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc)) {
+    if ((surface.shape.kind === "box" && !turns) || boundsApart(centre, context.staticBounds[surfaceIndex]!, circle.radiusMeters) || (surface.shape.kind === "track" && !turns && !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc)) {
       continue;
     }
     const { clearanceMeters, normal } = surfaceContactGeometry(circle, surface);

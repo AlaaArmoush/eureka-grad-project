@@ -275,6 +275,7 @@ class EngineInstance implements Engine {
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
         makeEnergyLedger(draft, totals, losses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
+        totals.fieldWorkJoules,
       );
 
       if (!nextSnapshot.ok) {
@@ -332,6 +333,7 @@ class EngineInstance implements Engine {
         this.#sinusoidalForceWorkJoules,
         this.#world.joints,
         makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
+        this.#energyTotals.fieldWorkJoules,
       );
 
       if (!snapshot.ok) {
@@ -625,6 +627,7 @@ class EngineInstance implements Engine {
       restitutionSpeedThresholdMetersPerSecond:
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
       sinusoidalForces: world.sinusoidalForces,
+      regions: world.regions,
     };
   }
 

@@ -1,7 +1,7 @@
 // Moves points: particles and satellites, which feel fields, gravity, drag, pulls and scheduled pushes but never spin,
 // rub or weld, and whose scenes can be far smaller or larger than the contact solver's fixed tolerances. Ordinary
 // bodies have already moved when this runs, so points cross the same substep in as many shorter steps as they need
-// (half push, drift, half push), and each step ends exactly where a point first meets a surface or an opposite charge.
+// (half push, drift, half push, with regions acting halfway through the drift), and each step ends exactly where a point first meets a surface or an opposite charge.
 import type { Vector2 } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, PointPath } from "./body-state.js";
 import { placeWeldMembers } from "./constraints.js";
@@ -9,7 +9,8 @@ import { failure, type EngineFailure } from "./diagnostics.js";
 import { centralForce, electricStrength, gravityStrength } from "./fields.js";
 import { surfaceContactGeometry } from "./geometry.js";
 import { recordSurfacePush } from "./hits.js";
-import { interactionForce, sinusoidalImpulse } from "./mechanics.js";
+import { crossRegions, interactionForce, sinusoidalImpulse, type RegionPush } from "./mechanics.js";
+import { MAXIMUM_TURN_PER_STEP, readRegions } from "./region-pushes.js";
 import { applyImpulseToBody, contactPointVelocity, denominatorAlong, impulseBodyOf } from "./solver.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { copyVelocity, type TickContext } from "./tick-context.js";
@@ -58,6 +59,8 @@ interface Mover {
   userForce: { x: number; y: number }; // the pulls' share of it
   scheduledForce: { x: number; y: number };
   acceleration: { x: number; y: number };
+  region: RegionPush | undefined; // over the coming step
+  crossing: RegionPush | undefined; // what a surface it rests on leaves of that
   pressing: number; // acceleration into the surface it rests on
   stalledHits: number;
   wedged: boolean;
@@ -112,7 +115,7 @@ function linkTo(body: MutableDynamicBody, solid: Solid, finestSeconds: number, m
 
 function makeMover(body: MutableDynamicBody, path: PointPath, links: readonly Link[]): Mover {
   const mover: Omit<Mover, "leader" | "members"> = {
-    body, path, links, massKilograms: body.massKilograms, anchor: undefined, pressing: 0, stalledHits: 0, wedged: false,
+    body, path, links, massKilograms: body.massKilograms, anchor: undefined, region: undefined, crossing: undefined, pressing: 0, stalledHits: 0, wedged: false,
     force: { x: 0, y: 0 }, userForce: { x: 0, y: 0 }, scheduledForce: { x: 0, y: 0 }, acceleration: { x: 0, y: 0 },
   };
   const whole = mover as Mover;
@@ -267,26 +270,81 @@ function restOf(leader: Mover): { readonly member: Mover; readonly link: Link } 
   return undefined;
 }
 
-// What the forces do to each free group. The surface a group rests on takes the part that presses into it.
+function alongSurface(vector: Vector2, normal: Vector2): Vector2 {
+  const outward = vector.x * normal.x + vector.y * normal.y;
+  return { x: vector.x - outward * normal.x, y: vector.y - outward * normal.y };
+}
+
+// How hard everything, regions included, drives a group away from a surface.
+function outwardAcceleration({ acceleration, region, body }: Mover, normal: Vector2): number {
+  const { x, y } = body.velocity.linearMetersPerSecond;
+  const [electric, turnRate] = [region?.acceleration ?? NO_MOVE, region?.turn.z ?? 0];
+  return (acceleration.x + electric.x + turnRate * y) * normal.x + (acceleration.y + electric.y - turnRate * x) * normal.y;
+}
+
+// What the regions do to a group whose step of this length would drift with the velocity it has after its first push.
+function regionOver(step: PointStep, leader: Mover, seconds: number): RegionPush | undefined {
+  const { context } = step;
+  const { path } = leader;
+  const parts = leader.members.flatMap(({ body, path: { startMeters, shiftMeters } }) =>
+    (body.chargeCoulombs ?? 0) === 0 ? [] : [{ id: body.id, chargeCoulombs: body.chargeCoulombs ?? 0, armMeters: { x: startMeters.x - path.startMeters.x + (shiftMeters.x - path.shiftMeters.x), y: startMeters.y - path.startMeters.y + (shiftMeters.y - path.shiftMeters.y) } }]);
+  if (context.settings.regions.length === 0 || parts.length === 0) {
+    return undefined;
+  }
+  const { x, y } = driftVelocity(step, leader, seconds);
+  return readRegions(context, parts, { x: path.startMeters.x + (path.shiftMeters.x + (x * seconds) / 2), y: path.startMeters.y + (path.shiftMeters.y + (y * seconds) / 2) }, leader.massKilograms, 0);
+}
+
+// Read the regions for the coming step, shortened while one of them would turn a point too far in it.
+function readStepRegions(step: PointStep, seconds: number, finestSeconds: number): number {
+  let length = seconds;
+  for (let look = 0; look < 2; look += 1) {
+    let fastest = 0;
+    for (const leader of step.movers) {
+      leader.region = leader.leader === leader && !isFixedTo(leader) ? regionOver(step, leader, length) : undefined;
+      fastest = Math.max(fastest, isFree(leader) ? Math.abs(leader.region?.turn.z ?? 0) : 0);
+    }
+    const parts = Math.ceil((length * fastest) / MAXIMUM_TURN_PER_STEP);
+    if (parts <= 1 || length <= finestSeconds) {
+      break;
+    }
+    length = Math.max(finestSeconds, length / parts);
+  }
+  return length;
+}
+
+// What the forces do to each free group.
 function setAccelerations(step: PointStep): void {
   for (const leader of step.movers) {
     if (leader.leader !== leader || leader.anchor !== undefined || leader.wedged) {
       leader.acceleration = { x: 0, y: 0 };
+      leader.crossing = undefined;
       continue;
     }
     const { force, userForce, scheduledForce, massKilograms } = leader;
     leader.acceleration = { x: (force.x + userForce.x + scheduledForce.x) / massKilograms, y: (force.y + userForce.y + scheduledForce.y) / massKilograms };
+  }
+}
+
+// Let the surface a group rests on take the part of every push that presses into it, and let go of one it is lifted off.
+function setPressing(step: PointStep): void {
+  for (const leader of step.movers) {
+    if (leader.leader !== leader || leader.anchor !== undefined || leader.wedged) {
+      continue;
+    }
+    leader.crossing = leader.region;
     leader.pressing = 0;
     const rest = restOf(leader);
     if (rest !== undefined) {
       const { normal } = solidGap(rest.member, rest.link, solidOffset(step, rest.member, rest.link.solid, NO_MOVE, 0));
-      const outward = leader.acceleration.x * normal.x + leader.acceleration.y * normal.y;
+      const outward = outwardAcceleration(leader, normal);
       if (outward > 0) {
         delete rest.member.path.restingOnId;
       } else {
         leader.pressing = -outward;
-        leader.acceleration.x -= outward * normal.x;
-        leader.acceleration.y -= outward * normal.y;
+        leader.acceleration = alongSurface(leader.acceleration, normal);
+        // On a surface a magnetic force only presses or lifts.
+        leader.crossing = leader.region === undefined ? undefined : { ...leader.region, acceleration: alongSurface(leader.region.acceleration, normal), turn: { x: 0, y: 0, z: 0 } };
       }
     }
   }
@@ -306,14 +364,43 @@ function moveAfter(step: PointStep, { leader }: Mover, seconds: number): Vector2
   if (leader.wedged) {
     return NO_MOVE;
   }
+  return drift(leader, driftVelocity(step, leader, seconds), seconds).move;
+}
+
+// The velocity a group drifts with after the first half push of a step.
+function driftVelocity(step: PointStep, leader: Mover, seconds: number): Vector2 {
   const kept = dragKept(step, leader, seconds);
   const { x, y } = leader.body.velocity.linearMetersPerSecond;
-  return { x: (x * kept + 0.5 * leader.acceleration.x * seconds) * seconds, y: (y * kept + 0.5 * leader.acceleration.y * seconds) * seconds };
+  return { x: x * kept + 0.5 * leader.acceleration.x * seconds, y: y * kept + 0.5 * leader.acceleration.y * seconds };
+}
+
+// The drift of one step, with what a region changes halfway.
+function drift(leader: Mover, velocity: Vector2, seconds: number): { readonly move: Vector2; readonly velocity: Vector2 } {
+  if (leader.crossing === undefined) {
+    return { move: { x: velocity.x * seconds, y: velocity.y * seconds }, velocity };
+  }
+  const after = crossRegions(velocity, 0, leader.crossing, seconds).velocity;
+  return { move: { x: 0.5 * (velocity.x + after.x) * seconds, y: 0.5 * (velocity.y + after.y) * seconds }, velocity: after };
+}
+
+// A group's velocity after a step of any length from here.
+function velocityAfter(step: PointStep, { leader }: Mover, seconds: number): Vector2 {
+  if (leader.crossing === undefined) {
+    const { x, y } = leader.body.velocity.linearMetersPerSecond;
+    return { x: x + leader.acceleration.x * seconds, y: y + leader.acceleration.y * seconds };
+  }
+  const { velocity } = drift(leader, driftVelocity(step, leader, seconds), seconds);
+  return { x: velocity.x + 0.5 * leader.acceleration.x * seconds, y: velocity.y + 0.5 * leader.acceleration.y * seconds };
 }
 
 function speedBound({ leader }: Mover, seconds: number): number {
   const { x, y } = leader.body.velocity.linearMetersPerSecond;
-  return Math.hypot(x, y) + Math.hypot(leader.acceleration.x, leader.acceleration.y) * seconds;
+  const speed = Math.hypot(x, y) + Math.hypot(leader.acceleration.x, leader.acceleration.y) * seconds;
+  if (leader.crossing === undefined) {
+    return speed;
+  }
+  const { acceleration, turn } = leader.crossing;
+  return (speed + Math.hypot(acceleration.x, acceleration.y) * seconds) * (1 + Math.min(0.5, 0.5 * Math.abs(turn.z) * seconds));
 }
 
 interface MovingGap {
@@ -367,7 +454,6 @@ function findMeeting(step: PointStep, seconds: number): Meeting | undefined {
     if (!isFree(mover) || mover.leader.wedged) {
       continue;
     }
-    const { leader } = mover;
     const bound = speedBound(mover, seconds);
     for (const link of mover.links) {
       const { solid } = link;
@@ -382,9 +468,9 @@ function findMeeting(step: PointStep, seconds: number): Meeting | undefined {
       }
       const touch = firstTouch((after) => {
         const { clearanceMeters, normal, offsetMeters } = solidGap(mover, link, solidOffset(step, mover, solid, moveAfter(step, mover, after), after), start.side);
-        const { x, y } = leader.body.velocity.linearMetersPerSecond;
-        const rateX = x + leader.acceleration.x * after - solidVelocity.x + spin * offsetMeters.y;
-        const rateY = y + leader.acceleration.y * after - solidVelocity.y - spin * offsetMeters.x;
+        const { x, y } = velocityAfter(step, mover, after);
+        const rateX = x - solidVelocity.x + spin * offsetMeters.y;
+        const rateY = y - solidVelocity.y - spin * offsetMeters.x;
         return { clearanceMeters, rate: rateX * normal.x + rateY * normal.y };
       }, seconds);
       if (touch !== undefined && (first === undefined || touch < first.seconds)) {
@@ -404,9 +490,8 @@ function findMeeting(step: PointStep, seconds: number): Meeting | undefined {
     const touch = firstTouch((after) => {
       const [moveA, moveB] = [moveAfter(step, a, after), moveAfter(step, b, after)];
       const { clearanceMeters, normal } = roundGap({ x: offset.x + (moveA.x - moveB.x), y: offset.y + (moveA.y - moveB.y) }, reachMeters);
-      const [velocityA, velocityB] = [a.leader.body.velocity.linearMetersPerSecond, b.leader.body.velocity.linearMetersPerSecond];
-      const rateX = velocityA.x - velocityB.x + (a.leader.acceleration.x - b.leader.acceleration.x) * after;
-      const rateY = velocityA.y - velocityB.y + (a.leader.acceleration.y - b.leader.acceleration.y) * after;
+      const [velocityA, velocityB] = [velocityAfter(step, a, after), velocityAfter(step, b, after)];
+      const [rateX, rateY] = [velocityA.x - velocityB.x, velocityA.y - velocityB.y];
       return { clearanceMeters, rate: rateX * normal.x + rateY * normal.y };
     }, seconds);
     if (touch !== undefined && (first === undefined || touch < first.seconds)) {
@@ -431,6 +516,12 @@ function rotated(vector: Vector2, angleRadians: number): Vector2 {
   return { x: cosine * vector.x - sine * vector.y, y: sine * vector.x + cosine * vector.y };
 }
 
+function noteFieldWork(step: PointStep, { region, massKilograms }: Mover, move: Vector2): void {
+  if (region !== undefined) {
+    step.context.fieldWorkJoules += massKilograms * (region.acceleration.x * move.x + region.acceleration.y * move.y);
+  }
+}
+
 // A group held by a moving body goes where that body carries it.
 function followAnchor(step: PointStep, leader: Mover, anchor: Solid): void {
   const hold = leader.path.hold;
@@ -439,7 +530,9 @@ function followAnchor(step: PointStep, leader: Mover, anchor: Solid): void {
   }
   const arm = rotated(hold.offsetMeters, anchor.body.pose.angleRadians);
   const now = solidOffset(step, leader, anchor, NO_MOVE, 0);
-  shiftGroup(leader, { x: arm.x - now.x, y: arm.y - now.y });
+  const move = { x: arm.x - now.x, y: arm.y - now.y };
+  shiftGroup(leader, move);
+  noteFieldWork(step, leader, move);
   const { linearMetersPerSecond: velocity, angularRadiansPerSecond: spin } = anchor.body.velocity;
   leader.body.velocity.linearMetersPerSecond = { x: velocity.x - spin * arm.y, y: velocity.y + spin * arm.x };
 }
@@ -482,7 +575,9 @@ function noteReactions(step: PointStep, seconds: number): void {
       }
     }
     if (mover.anchor !== undefined) {
-      add(mover.anchor, mover.force.x, mover.force.y);
+      const { x, y } = mover.body.velocity.linearMetersPerSecond;
+      const [electric, turnRate] = [mover.region?.acceleration ?? NO_MOVE, mover.region?.turn.z ?? 0];
+      add(mover.anchor, mover.force.x + mover.massKilograms * (electric.x + turnRate * y), mover.force.y + mover.massKilograms * (electric.y - turnRate * x));
     }
   }
 }
@@ -525,9 +620,10 @@ function takeStep(step: PointStep, seconds: number): void {
   noteReactions(step, seconds / 2);
   const moves = free.map((leader) => {
     kick(step, leader, seconds, true);
-    const { x, y } = leader.body.velocity.linearMetersPerSecond;
-    const move = { x: x * seconds, y: y * seconds };
+    const { move, velocity } = drift(leader, { ...leader.body.velocity.linearMetersPerSecond }, seconds);
+    leader.body.velocity.linearMetersPerSecond = velocity;
     shiftGroup(leader, move);
+    noteFieldWork(step, leader, move);
     return { leader, move, pullBefore: leader.userForce };
   });
   step.elapsedSeconds += seconds;
@@ -542,6 +638,7 @@ function takeStep(step: PointStep, seconds: number): void {
 
   measureForces(step, seconds / 2);
   setAccelerations(step);
+  setPressing(step);
   noteReactions(step, seconds / 2);
   for (const { leader, move, pullBefore } of moves) {
     kick(step, leader, seconds, false);
@@ -606,7 +703,8 @@ function holdTogether({ a, b }: PointPair, context: TickContext): void {
   lighter.path.hold = { byId: heavier.body.id, offsetMeters: { x: 0, y: 0 } };
 }
 
-// Answer a point's touch with a surface: it stays on a sticky or oppositely charged one and bounces off any other.
+// Answer a point's touch with a surface: it stays on a sticky or oppositely charged one and bounces off any other. A
+// fixed surface holds only when it is sticky itself, as it does balls.
 function meetSolid(step: PointStep, mover: Mover, link: Link, side: 1 | -1, stepSeconds: number): void {
   const { context } = step;
   const { solid } = link;
@@ -634,7 +732,7 @@ function meetSolid(step: PointStep, mover: Mover, link: Link, side: 1 | -1, step
     });
   }
 
-  if (link.attracted || body.material.sticky === true || other.material.sticky === true) {
+  if (link.attracted || other.material.sticky === true || (other.kind === "dynamic" && body.material.sticky === true)) {
     holdBySolid(mover, solid, offsetMeters, context);
   } else {
     const kept = keptGap(link, gap);
@@ -647,7 +745,7 @@ function meetSolid(step: PointStep, mover: Mover, link: Link, side: 1 | -1, step
     if (approach < 0) {
       let rebound = -approach < context.settings.restitutionSpeedThresholdMetersPerSecond ? 0 : -Math.min(body.material.restitution, other.material.restitution) * approach;
       // A bounce that would be over within half a step is not a flight: the point rests there.
-      const weight = -(leader.acceleration.x * normal.x + leader.acceleration.y * normal.y);
+      const weight = -outwardAcceleration(leader, normal);
       if (other.kind === "static" && (rebound === 0 || rebound < 0.25 * weight * stepSeconds)) {
         rebound = 0;
         for (const member of leader.members) {
@@ -724,6 +822,10 @@ export function advancePoints(context: TickContext, startPositions: ReadonlyMap<
     }
     setScheduledForces(step, seconds);
     setAccelerations(step);
+    if (settings.regions.length > 0) {
+      seconds = readStepRegions(step, seconds, finestSeconds);
+    }
+    setPressing(step);
 
     const meeting = findMeeting(step, seconds);
     takeStep(step, meeting?.seconds ?? seconds);
