@@ -2,10 +2,11 @@
 // (balls that just met, and at each substep end every box contact), welds a pair when a sticky hit calls for it,
 // runs solver.ts with the joints included, and keeps each contact's push to start the next substep. Welded groups
 // take part as single rigid bodies, and a sticky hit on one joins the body that hit it to the group.
-import type { Velocity } from "@eureka/contracts";
+import type { BoxShape, Velocity } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
 import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, ropeSnapLossJoules, solveJointPositions, solveJointVelocities, startJointRows, type WeldCluster } from "./constraints.js";
-import { boundsApart, boundsOf, boxBoxContact, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import { type Bounds, boundsApart, boundsOf, boxClearOfTrack, boxBoxContact, boxesTouch, boxFrame, boxTrackContacts, CONTACT_TOLERANCE_METERS, type BoxFrame, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
+import type { PlacedTrack } from "./track.js";
 import { createSolverContact, kineticEnergy, normalSpeedWith, HIT_POSITION_ITERATIONS, HIT_VELOCITY_ITERATIONS, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
 import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, recordedVelocity, contactId } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
@@ -369,19 +370,90 @@ export function findTouchingCirclePairs(
   return contacts;
 }
 
+// Whether two bodies surely do not touch, from their bounds (as boundsOf gives them) and the placed tracks.
+export function pairApart(first: MutableBodyState, firstBounds: Bounds, second: MutableBodyState, secondBounds: Bounds, placedTracks: ReadonlyMap<string, PlacedTrack>): boolean {
+  if (boundsApart(firstBounds, secondBounds)) {
+    return true;
+  }
+  const trackIsFirst = first.shape.kind === "track";
+  if (!trackIsFirst && second.shape.kind !== "track") {
+    return false;
+  }
+  const track = placedTracks.get(trackIsFirst ? first.id : second.id)!;
+  const body = trackIsFirst ? second : first;
+  return body.shape.kind === "box" ? boxClearOfTrack({ pose: body.pose, shape: body.shape }, track) : boundsApart(body === first ? firstBounds : secondBounds, track);
+}
+
+// Yes or no: would contactsBetween find a touching point? Good only while no body moves, so each body is measured once
+// and each pair of boxes (or box and track) tested once; start new ones when the poses change.
+export interface TouchTests {
+  readonly boundsFor: (body: MutableBodyState) => Bounds;
+  readonly touch: (first: MutableBodyState, second: MutableBodyState) => boolean;
+}
+
+function ballTouches(ball: MutableBodyState, radiusMeters: number, other: MutableBodyState): boolean {
+  const circle = { id: ball.id, radiusMeters, positionMeters: ball.pose.positionMeters };
+  const { pose, shape } = other;
+  const { clearanceMeters } = shape.kind === "circle" ? circleCircleContactGeometry(circle, { id: other.id, radiusMeters: shape.radiusMeters, positionMeters: pose.positionMeters }) : surfaceContactGeometry(circle, { pose, shape });
+  return !(clearanceMeters > CONTACT_TOLERANCE_METERS);
+}
+
+export function startTouchTests(placedTracks: ReadonlyMap<string, PlacedTrack>): TouchTests {
+  const bounds = new Map<MutableBodyState, Bounds>();
+  const boundsFor = (body: MutableBodyState) => {
+    let found = bounds.get(body);
+    if (found === undefined) {
+      found = boundsOf(body);
+      bounds.set(body, found);
+    }
+    return found;
+  };
+  const frames = new Map<MutableBodyState, BoxFrame>();
+  const frameFor = (body: MutableBodyState, shape: BoxShape) => {
+    let found = frames.get(body);
+    if (found === undefined) {
+      found = boxFrame({ pose: body.pose, shape });
+      frames.set(body, found);
+    }
+    return found;
+  };
+
+  const tested = new Map<MutableBodyState, Map<MutableBodyState, boolean>>();
+  const touch = (first: MutableBodyState, second: MutableBodyState) => {
+    if (pairApart(first, boundsFor(first), second, boundsFor(second), placedTracks)) {
+      return false;
+    }
+    if (first.shape.kind === "circle") {
+      return ballTouches(first, first.shape.radiusMeters, second);
+    }
+    if (second.shape.kind === "circle") {
+      return ballTouches(second, second.shape.radiusMeters, first);
+    }
+
+    let answer = tested.get(second)?.get(first) ?? tested.get(first)?.get(second);
+    if (answer === undefined) {
+      answer = first.shape.kind === "box" && second.shape.kind === "box" ? boxesTouch(frameFor(first, first.shape), frameFor(second, second.shape)) : contactsBetween(first, second, 0).length > 0;
+      const answers = tested.get(first);
+      if (answers === undefined) {
+        tested.set(first, new Map([[second, answer]]));
+      } else {
+        answers.set(second, answer);
+      }
+    }
+    return answer;
+  };
+  return { boundsFor, touch };
+}
+
 // Boxes are not swept, so at the end of a substep collect every touching point that has a moving box in it.
 export function findBoxContacts(
-  bodies: readonly MutableBodyState[],
+  sorted: readonly MutableBodyState[], // by name, so in every pair the first body is A
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
   startVelocities: ReadonlyMap<string, Velocity>,
+  placedTracks: ReadonlyMap<string, PlacedTrack>,
 ): SolverContact[] {
   const contacts: SolverContact[] = [];
-
-  // Sort by name so in every pair the first body is A.
-  const sorted = [...bodies].sort((left, right) =>
-    left.id.localeCompare(right.id),
-  );
 
   const bounds = sorted.map(boundsOf);
 
@@ -392,7 +464,7 @@ export function findBoxContacts(
       if (first === undefined || second === undefined) {
         continue;
       }
-      if (boundsApart(bounds[i]!, bounds[j]!)) {
+      if (pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
         continue;
       }
 
@@ -475,17 +547,18 @@ export function contactsBetween(
 // Touching points between welded members and anything outside their group. Each is measured on the member
 // (its material, shape and point speed), then handed to its group's body.
 export function findWeldedContacts(
-  bodies: readonly MutableBodyState[],
+  sorted: readonly MutableBodyState[], // by name, so in every pair the first body is A
   groupOf: ReadonlyMap<string, WeldCluster>,
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
+  placedTracks: ReadonlyMap<string, PlacedTrack>,
 ): SolverContact[] {
   if (groupOf.size === 0) {
     return [];
   }
 
   const contacts: SolverContact[] = [];
-  const sorted = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+  const bounds = sorted.map(boundsOf);
 
   for (let i = 0; i < sorted.length; i += 1) {
     for (let j = i + 1; j < sorted.length; j += 1) {
@@ -500,6 +573,10 @@ export function findWeldedContacts(
         continue;
       }
       if (!movingBodiesCollide && first.kind === "dynamic" && second.kind === "dynamic") {
+        continue;
+      }
+
+      if (pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
         continue;
       }
 

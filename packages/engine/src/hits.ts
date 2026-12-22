@@ -4,7 +4,7 @@
 // contact-solve.
 import type { BoxShape, Vector2, Velocity } from "@eureka/contracts";
 import type { MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { type Bounds, boundsApart, boxTrackContacts, CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { type Bounds, boundsApart, boxClearOfTrack, boxTrackContacts, CONTACT_TOLERANCE_METERS, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
 import { nearestOnTrack } from "./track.js";
 import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
 import { cross, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
@@ -293,9 +293,11 @@ export function aimAtArcs(
   const gravity = context.settings.gravityMetersPerSecondSquared;
   const restingSpeed = Math.max(CONTACT_TOLERANCE_METERS / remainingTimeSeconds, Math.hypot(gravity.x, gravity.y) * remainingTimeSeconds);
 
-  for (const surface of staticSurfaces) {
+  const { x, y } = body.pose.positionMeters;
+  const centre: Bounds = { minX: x, maxX: x, minY: y, maxY: y };
+  for (const [surfaceIndex, surface] of staticSurfaces.entries()) {
     const circle = movingCircleState(body);
-    if (surface.shape.kind !== "track" || !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc) {
+    if (surface.shape.kind !== "track" || boundsApart(centre, context.staticBounds[surfaceIndex]!, circle.radiusMeters) || !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc) {
       continue;
     }
     const { clearanceMeters, normal } = surfaceContactGeometry(circle, surface);
@@ -338,7 +340,7 @@ function aimBoxAtArcs(
   const spin = body.velocity.angularRadiansPerSecond;
 
   for (const surface of staticSurfaces) {
-    if (surface.shape.kind !== "track") {
+    if (surface.shape.kind !== "track" || boxClearOfTrack({ pose: body.pose, shape }, context.placedTracks.get(surface.id)!)) {
       continue;
     }
     const track = { pose: surface.pose, shape: surface.shape };

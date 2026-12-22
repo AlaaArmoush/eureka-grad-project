@@ -3,7 +3,7 @@
 // handled, and the rest of the substep is replanned, so fast balls never pass through anything. Scheduled pushes
 // and springs land here, and at the substep end contact-solve.ts settles contacts, welds and joints. It never commits:
 // engine.ts decides whether the draft becomes the real state.
-import type { BoxShape, CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
+import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
 import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
@@ -12,10 +12,10 @@ import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceIn
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
 import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
-import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts } from "./contact-solve.js";
+import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts, startTouchTests, type TouchTests } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
-import { boundsApart, boundsOf, boxesTouch, boxFrame, CONTACT_TOLERANCE_METERS, type Bounds, type BoxFrame } from "./geometry.js";
-import { trackLengthMeters } from "./track.js";
+import { boundsApart, boundsOf, CONTACT_TOLERANCE_METERS } from "./geometry.js";
+import { placeTrack, trackLengthMeters } from "./track.js";
 import { awakeBodies, awakeJoints, returnGroups, sleepLinks, takeSleepingGroups, wakeSleepersNear } from "./sleeping.js";
 import { boxFlightSeconds, type FlyingBox } from "./box-sweep.js";
 
@@ -298,17 +298,17 @@ function advanceBodySegment(
 }
 
 // Whether the body, or any member of the group it is welded into, touches something outside that group.
-function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[]): boolean {
+function touchesAny(body: MutableBodyState, others: readonly MutableBodyState[], tests: TouchTests): boolean {
   const group = body.kind === "dynamic" ? body.weldGroup : undefined;
   const inGroup = (other: MutableBodyState) => group !== undefined && other.kind === "dynamic" && other.weldGroup === group;
-  return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && contactsBetween(mate, other, 0).length > 0));
+  return others.some((mate) => (mate === body || inGroup(mate)) && others.some((other) => other !== mate && !inGroup(other) && tests.touch(mate, other)));
 }
 
 // The boxes and welded groups at rest on something: touching it and moving less than gravity adds in one substep.
 // Gravity alone must not move them, or they creep before the contact can hold them. Everything in a touching group
 // changes order together, so a stack never has some boxes feel gravity before the solve and others after it: one fast
 // box, a ball, or a box on a joint keeps the whole group in the usual order. A group is named by its own id.
-function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext): Set<string> {
+function restingBoxes(bodies: readonly MutableBodyState[], tests: TouchTests, context: TickContext): Set<string> {
   const jointed = new Set(context.joints.flatMap((state) => {
     if (state.kind === "pin") {
       return [state.joint.bodyId];
@@ -340,46 +340,24 @@ function restingBoxes(bodies: readonly MutableBodyState[], context: TickContext)
     }
   }
 
-  // Nothing moves while this runs, so each body is measured once and each pair tested once.
-  const bounds = new Map<MutableBodyState, Bounds>();
-  const boundsFor = (item: MutableBodyState) => {
-    let found = bounds.get(item);
-    if (found === undefined) {
-      found = boundsOf(item);
-      bounds.set(item, found);
-    }
-    return found;
-  };
-  const frames = new Map<MutableBodyState, BoxFrame>();
-  const frameFor = (item: MutableBodyState, shape: BoxShape) => {
-    let found = frames.get(item);
-    if (found === undefined) {
-      found = boxFrame({ pose: item.pose, shape });
-      frames.set(item, found);
-    }
-    return found;
-  };
-  const tested = new Map<MutableBodyState, Map<MutableBodyState, boolean>>();
-  const touch = (part: MutableBodyState, other: MutableBodyState) => {
-    if (boundsApart(boundsFor(part), boundsFor(other))) {
-      return false;
-    }
-    let answer = tested.get(other)?.get(part);
-    if (answer === undefined) {
-      answer = part.shape.kind === "box" && other.shape.kind === "box" ? boxesTouch(frameFor(part, part.shape), frameFor(other, other.shape)) : contactsBetween(part, other, 0).length > 0;
-      const answers = tested.get(part);
-      if (answers === undefined) {
-        tested.set(part, new Map([[other, answer]]));
-      } else {
-        answers.set(other, answer);
-      }
-    }
-    return answer;
-  };
+  if (candidates.size === 0) {
+    return new Set();
+  }
 
+  const keys = touchable.map(keyOf);
+  const bounds = touchable.map(tests.boundsFor);
   const resting = new Map<string, readonly MutableBodyState[]>();
   for (const [key, parts] of candidates) {
-    const touching = touchable.filter((other) => keyOf(other) !== key && parts.some((part) => touch(part, other)));
+    const touching: MutableBodyState[] = [];
+    for (const part of parts) {
+      const partBounds = tests.boundsFor(part);
+      for (let index = 0; index < touchable.length; index += 1) {
+        const other = touchable[index]!;
+        if (!boundsApart(partBounds, bounds[index]!) && keys[index] !== key && tests.touch(part, other)) {
+          touching.push(other);
+        }
+      }
+    }
     if (touching.length > 0) {
       resting.set(key, touching);
     }
@@ -405,6 +383,7 @@ function applyScheduledPushes(
   fromSeconds: number,
   toSeconds: number,
   beforeDrift: boolean,
+  tests: TouchTests,
   context: TickContext,
 ): void {
   for (const force of context.settings.sinusoidalForces) {
@@ -417,7 +396,7 @@ function applyScheduledPushes(
     if (body === undefined || body.kind !== "dynamic") {
       continue;
     }
-    const touching = touchesAny(body, bodies);
+    const touching = touchesAny(body, bodies, tests);
     const share = touching ? (beforeDrift ? 0 : 1) : 0.5;
     const impulse = { x: share * fullImpulse.x, y: share * fullImpulse.y };
 
@@ -551,12 +530,13 @@ function advanceWorldSubstep(
     bodies.map((body) => [body.id, recordedVelocity(body)]),
   );
 
-  // Pick out the moving bodies and sort them by name (so in every pair, A is the name that sorts first).
+  // Pick out the moving bodies, by name (so in every pair, A is the name that sorts first).
   // welded bodies move with their group at the substep end
   const weldedAtStart = weldedBodyIds(context.weldClusters);
   const jointBodies = context.jointBodies;
   noteSlackPieces(context.joints, jointBodies);
-  context.supportedBoxIds = restingBoxes(bodies, context);
+  const touchTests = startTouchTests(context.placedTracks); // good until the bodies drift
+  context.supportedBoxIds = restingBoxes(bodies, touchTests, context);
   for (const cluster of context.weldClusters) {
     context.substepStartVelocities.set(cluster.id, recordedVelocity(cluster.body));
   }
@@ -568,7 +548,17 @@ function advanceWorldSubstep(
   }
   // Like scheduled pushes, a joint on a touching body acts only after the drift, so friction can hold against it.
   const touchable = settings.movingBodiesCollide ? jointBodies : staticSurfaces;
-  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => jointBodies.some((body) => body.kind === "dynamic" && (body.id === joint.bodyAId || body.id === joint.bodyBId) && touchesAny(body, touchable));
+  const touchingIds = new Map<string, boolean>();
+  const isTouching = (id: string) => {
+    let answer = touchingIds.get(id);
+    if (answer === undefined) {
+      const body = jointBodies.find((candidate) => candidate.id === id);
+      answer = body?.kind === "dynamic" && touchesAny(body, touchable, touchTests);
+      touchingIds.set(id, answer);
+    }
+    return answer;
+  };
+  const onTouchingBody = (joint: SpringJoint | RodJoint | RopeJoint) => isTouching(joint.bodyAId) || isTouching(joint.bodyBId);
   const lateSprings = springs.filter(onTouchingBody);
   const splitSprings = springs.filter((spring) => !lateSprings.includes(spring));
   const freeLengths = context.joints
@@ -576,14 +566,13 @@ function advanceWorldSubstep(
     .filter(({ joint }) => !onTouchingBody(joint));
   context.springDampingLossJoules += applySprings(splitSprings, jointBodies, internalTimeStepSeconds / 2, true, context.springStiffnessScale);
 
-  applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, context);
+  applyScheduledPushes(jointBodies, substepStartSeconds, substepEndSeconds, true, touchTests, context);
   const movingBodies: MutableDynamicBody[] = [];
-  for (const body of bodies) {
+  for (const body of context.sortedBodies) {
     if (body.kind === "dynamic" && !weldedAtStart.has(body.id)) {
       movingBodies.push(body);
     }
   }
-  movingBodies.sort((left, right) => left.id.localeCompare(right.id));
 
   if (freeLengths.length > 0) {
     const endPositions = new Map(movingBodies.map((body) => [body.id, smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, context)).positionMeters]));
@@ -737,13 +726,13 @@ function advanceWorldSubstep(
 
   // A crowd that used up its hits: every ball touching a ball or a fixed surface at the substep end is solved together.
   if (settleTogether) {
-    const crowd = cards.map((card) => card.body).filter((body) => body.shape.kind === "circle");
-    const others = [...crowd, ...staticSurfaces].sort((left, right) => left.id.localeCompare(right.id));
+    const crowd = new Set<MutableBodyState>(cards.map((card) => card.body).filter((body) => body.shape.kind === "circle"));
+    const others = context.sortedBodies.filter((body) => body.kind === "static" || crowd.has(body));
     const touching: SolverContact[] = [];
     for (let i = 0; i < others.length; i += 1) {
       for (let j = i + 1; j < others.length; j += 1) {
         const [first, second] = [others[i]!, others[j]!];
-        if ((crowd.includes(first as MutableDynamicBody) || crowd.includes(second as MutableDynamicBody)) && (settings.movingBodiesCollide || first.kind === "static" || second.kind === "static")) {
+        if ((crowd.has(first) || crowd.has(second)) && (settings.movingBodiesCollide || first.kind === "static" || second.kind === "static")) {
           touching.push(...contactsBetween(first, second, settings.restitutionSpeedThresholdMetersPerSecond, context.substepStartVelocities));
         }
       }
@@ -759,7 +748,7 @@ function advanceWorldSubstep(
 
   // bodies inside a group never touch each other as contacts
   const weldedNow = weldedBodyIds(context.weldClusters);
-  const freeBodies = bodies.filter((body) => !weldedNow.has(body.id));
+  const freeBodies = context.sortedBodies.filter((body) => !weldedNow.has(body.id));
 
   // a box or group at rest on something takes its gravity here, with the other pushes, so friction and the normal push answer before it moves
   for (const body of freeBodies) {
@@ -777,7 +766,7 @@ function advanceWorldSubstep(
   }
 
   // scheduled pushes land just before the contact solve so friction can hold against them
-  applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, context);
+  applyScheduledPushes(context.jointBodies, substepStartSeconds, substepEndSeconds, false, startTouchTests(context.placedTracks), context);
   context.springDampingLossJoules += applySprings(splitSprings, context.jointBodies, internalTimeStepSeconds / 2, false, context.springStiffnessScale);
   context.springDampingLossJoules += applySprings(lateSprings, context.jointBodies, internalTimeStepSeconds, false, context.springStiffnessScale);
 
@@ -792,8 +781,8 @@ function advanceWorldSubstep(
 
   solveAndRecordContacts(
     [
-      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities),
-      ...findWeldedContacts(bodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide),
+      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities, context.placedTracks),
+      ...findWeldedContacts(context.sortedBodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.placedTracks),
     ],
     substepEndSeconds,
     context,
@@ -866,15 +855,9 @@ export function simulateTick(
   joints: readonly JointState[],
   energyLosses: EnergyLosses,
 ): EngineResult<TickObservations> {
-  const staticSurfaces: MutableStaticBody[] = [];
-
-  for (const body of bodies) {
-    if (body.kind === "static") {
-      staticSurfaces.push(body);
-    }
-  }
-
-  staticSurfaces.sort((left, right) => left.id.localeCompare(right.id));
+  const sortedBodies = [...bodies].sort((left, right) => left.id.localeCompare(right.id));
+  const staticSurfaces = sortedBodies.filter((body): body is MutableStaticBody => body.kind === "static");
+  const placedTracks = new Map(staticSurfaces.flatMap(({ id, pose, shape }) => (shape.kind === "track" ? [[id, placeTrack({ pose, shape })] as const] : [])));
   const orderedInteractions = Array.from(interactions.values());
   orderedInteractions.sort((left, right) =>
     left.interactionId.localeCompare(right.interactionId),
@@ -886,7 +869,8 @@ export function simulateTick(
     internalTimeStepSeconds:
       settings.fixedTimeStepSeconds / settings.substepCount,
     staticSurfaces,
-    staticBounds: staticSurfaces.map(boundsOf),
+    staticBounds: staticSurfaces.map((surface) => placedTracks.get(surface.id) ?? boundsOf(surface)),
+    placedTracks,
     nextInsideTargetPairs: new Set(insideTargetPairs),
     tickEvents: [],
     tickContacts: [],
@@ -908,6 +892,7 @@ export function simulateTick(
     ropeLossJoules: energyLosses.ropeLossJoules,
     joints,
     bodies,
+    sortedBodies,
     jointBodies: withGroupViews(bodies, weldClusters),
     supportedBoxIds: new Set(),
   };
@@ -941,6 +926,7 @@ export function simulateTick(
       }
       if (context.bodies !== active) {
         context.bodies = active;
+        context.sortedBodies = awakeBodies(sortedBodies);
         context.jointBodies = withGroupViews(active, weldClusters);
       }
       const substepFailure = advanceWorldSubstep(active, startSeconds, endSeconds, pieceSeconds, context);

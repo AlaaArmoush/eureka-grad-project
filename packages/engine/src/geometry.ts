@@ -3,7 +3,7 @@
 // or a target, and to find where boxes overlap at the end of a substep; validation uses it to reject scenes
 // that start with a body inside a wall. The solver then turns these touching points into pushes.
 import type { Body, StaticBody, Vector2, TargetTrigger, BoxShape, CircleShape, Pose, TrackShape } from "@eureka/contracts";
-import { arcPointsFacing, nearestOnTrack, type TrackState } from "./track.js";
+import { arcPointsFacing, clearOfTrack, nearestOnTrack, type PlacedTrack, type TrackState } from "./track.js";
 
 export const CONTACT_TOLERANCE_METERS = 1e-10;
 
@@ -12,7 +12,8 @@ export const CONTACT_TOLERANCE_METERS = 1e-10;
 // stack shakes itself apart.
 export const CONTACT_MARGIN_METERS = 5e-4;
 
-// The world-axis rectangle around a body; a track has no small one, so it never rules a pair out.
+// The world-axis rectangle around a body. A track's is left endless, since a box can count as touching a track from
+// outside it (see clearOfTrack); a PlacedTrack has the real one.
 export interface Bounds {
   readonly minX: number;
   readonly maxX: number;
@@ -37,6 +38,11 @@ export function boundsOf(body: { readonly pose: Pose; readonly shape: BoxShape |
 export function boundsApart(a: Bounds, b: Bounds, extraMeters = 0): boolean {
   const slack = BOUNDS_SLACK_METERS + extraMeters;
   return a.minX - b.maxX > slack || b.minX - a.maxX > slack || a.minY - b.maxY > slack || b.minY - a.maxY > slack;
+}
+
+// Whether a box surely does not touch a track: everything within its corners' reach is off the line and on one side of it.
+export function boxClearOfTrack(box: BoxState, track: PlacedTrack): boolean {
+  return clearOfTrack(track, box.pose.positionMeters, Math.hypot(box.shape.widthMeters, box.shape.heightMeters) / 2 + BOUNDS_SLACK_METERS);
 }
 
 export interface MovingCircleState {

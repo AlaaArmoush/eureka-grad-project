@@ -6,6 +6,7 @@ import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceD
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import type { PlacedTrack } from "./track.js";
 import { type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 
 export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
@@ -35,7 +36,9 @@ export interface TickContext {
   readonly settings: StepSettings;
   internalTimeStepSeconds: number; // the length of the step being run, shorter than the substep while a fast box is followed
   readonly staticSurfaces: readonly MutableStaticBody[];
-  readonly staticBounds: readonly Bounds[]; // one per static surface, which never move during a tick
+  // Static surfaces never move during a tick, so these are worked out once.
+  readonly staticBounds: readonly Bounds[]; // one per static surface
+  readonly placedTracks: ReadonlyMap<string, PlacedTrack>; // by body ID
   readonly nextInsideTargetPairs: Set<string>;
   readonly tickEvents: SnapshotEvent[];
   readonly tickContacts: ContactObservation[];
@@ -57,6 +60,7 @@ export interface TickContext {
   ropeLossJoules: number;
   joints: readonly JointState[]; // the joints with awake bodies
   bodies: readonly MutableBodyState[]; // the bodies awake now; sleepers are left out
+  sortedBodies: readonly MutableBodyState[]; // the same bodies, sorted by name
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
