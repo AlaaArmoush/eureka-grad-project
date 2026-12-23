@@ -63,8 +63,7 @@ const MOMENTUM_SHIFT_PIXELS = 11;
 const SMALL_BODY_PIXELS = 40;
 // Beside a body drawn smaller than this its arrows shrink with it, as if they were part of the scene.
 const FULL_ARROWS_BODY_PIXELS = 20;
-// Around a body drawn smaller than this only its velocity and forces are drawn, and in a run without numbers, which nobody can
-// read on something that small and moving.
+// Around a body drawn smaller than this only its velocity and forces are drawn, with their numbers in a list beside it.
 const CROWDED_BODY_PIXELS = 15;
 // Beside one this small a number would cover the scene around it.
 const NUMBERS_BODY_PIXELS = 6;
@@ -1370,7 +1369,7 @@ export function mountLabRenderer(
   }
 
   function labelArrow(label: Text, text: string, start: Vector2, tip: Vector2, reach: number): void {
-    if (isDrawnBelow(labStore.getState().selectedEntityId, pullHandlers.isPlaying() ? CROWDED_BODY_PIXELS : NUMBERS_BODY_PIXELS, getViewport())) {
+    if (isDrawnBelow(labStore.getState().selectedEntityId, NUMBERS_BODY_PIXELS, getViewport())) {
       return;
     }
 
@@ -1390,8 +1389,10 @@ export function mountLabRenderer(
     return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * viewport.pixelsPerMeter : 0;
   }
 
-  function placeArrowLabels(viewport: ViewportTransform): void {
-    arrowLabels.draw({ width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: notebook.labelBoxes(), readings: protractorLayer.visible ? [protractorReading] : [] });
+  function placeArrowLabels(viewport: ViewportTransform, { selectedEntityId, inspectedContact }: LabEditorState): void {
+    const item = selectedEntityId !== null && inspectedContact === null && isDrawnBelow(selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? renderItems.get(selectedEntityId) : undefined;
+    const listBeside = item && { ...worldToScreen(item.positionMeters, viewport), reach: bodyReachPixels(selectedEntityId, viewport) };
+    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: notebook.labelBoxes(), readings: protractorLayer.visible ? [protractorReading] : [] });
   }
 
   // The dots and small bodies a label would hide; a large body may carry one.

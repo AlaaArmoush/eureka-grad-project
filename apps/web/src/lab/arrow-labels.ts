@@ -37,6 +37,9 @@ const HIDES_ARROW = 4;
 const HIDES_LABEL = 100;
 const LEFT_OUT = 90;
 const CLEARLY_WORSE = 3;
+// From the edge of a small body to its list, past the arrows it has.
+const LIST_GAP_PIXELS = 18;
+const LIST_LINE_PIXELS = 14;
 
 interface Tag {
   readonly start: Vector2;
@@ -79,6 +82,8 @@ export interface Obstacles {
   // Numbers of the page, and readings that are not an arrow's; the latter must stay free.
   readonly numbers: readonly LabelBox[];
   readonly readings: readonly Text[];
+  // Set beside a small body: its numbers then stand in a list next to it, which moves with it and keeps its order.
+  readonly listBeside: { readonly x: number; readonly y: number; readonly reach: number } | undefined;
 }
 
 // Whether the line from a to b comes within a box around a point.
@@ -248,8 +253,31 @@ export function createArrowLabels(labels: readonly Text[]) {
     return place;
   }
 
+  // The first line, the velocity, and the second, the weight, stand level with the body; what comes and goes is added below.
+  function drawList({ x, y, reach }: NonNullable<Obstacles["listBeside"]>, canvasWidth: number): void {
+    const shown = labels.filter((label) => {
+      label.visible = tags.has(label);
+      label.style.fontSize = SMALLEST_TEXT_PIXELS;
+      return label.visible;
+    });
+    const widest = Math.max(0, ...shown.map((label) => label.width));
+    const isRight = x + reach + LIST_GAP_PIXELS + widest < canvasWidth;
+
+    for (const [line, label] of shown.entries()) {
+      label.position.set(x + (isRight ? 1 : -1) * (reach + LIST_GAP_PIXELS + label.width / 2), y + (line - 0.5) * LIST_LINE_PIXELS);
+      patches.roundRect(label.x - label.width / 2 - 3, label.y - LIST_LINE_PIXELS / 2, label.width + 6, LIST_LINE_PIXELS, 3).fill({ color: sceneColors.paper, alpha: 0.75 });
+    }
+  }
+
   function draw(obstacles: Obstacles): void {
     clearDrawing(patches);
+
+    if (obstacles.listBeside !== undefined) {
+      places.clear();
+      drawList(obstacles.listBeside, obstacles.width);
+      return;
+    }
+
     const placed: LabelBox[] = obstacles.readings.map(({ x, y, width, height }) => ({ x, y, width, height }));
     const textPixels = Math.max(SMALLEST_TEXT_PIXELS, Math.round(FULL_TEXT_PIXELS * frame.size));
 
