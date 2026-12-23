@@ -1,0 +1,90 @@
+{
+  "schemaVersion": 1,
+  "id": "twice-as-far",
+  "revision": 1,
+  "topic": "fields",
+  "order": 2,
+  "title": "Twice as far",
+  "question": "How much weaker is the push between two charges twice as far apart?",
+  "summary": "A smooth table seen from above. One ball is held in place at 0 m; a 10 g ball is let go beside it. Each carries 0.5 µC. Only the distance between their centres changes.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 0.5 m apart, B: 1 m apart), how large is the push on B when it is let go, compared with A?",
+    "choices": [
+      "A quarter as large",
+      "Half as large",
+      "The same, because the charges are the same"
+    ],
+    "answerIndex": 0,
+    "reason": "Coulomb's law is F = kq₁q₂ / r². The distance is squared, so twice as far gives 2² = 4 times less: 8.99 mN on A and 2.25 mN on B. After 0.5 s A moves at 0.40 m/s and B at 0.11 m/s. That is a little less than four times as fast, because A's push weakens more as it moves away. At three times the distance the push would be a ninth."
+  },
+  "scenarioReference": "T06-I 2 (Coulomb's law)",
+  "primary": {
+    "key": "distance",
+    "label": "Distance",
+    "options": [
+      { "value": "0.5", "label": "0.5 m" },
+      { "value": "1", "label": "1 m" },
+      { "value": "1.5", "label": "1.5 m" }
+    ]
+  },
+  "reference": "0.5",
+  "comparison": "1",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "forces": true,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "twice-as-far-r{distance}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": 0 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.04 },
+        "massKilograms": 0.01,
+        "chargeCoulombs": 5e-7,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.5, "y": 0 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "fixed-ball",
+        "kind": "static",
+        "shape": { "kind": "circle", "radiusMeters": 0.04 },
+        "chargeCoulombs": 5e-7,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    { "setting": "distance", "path": "bodies.0.pose.positionMeters.x", "scale": 1, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 1.5, "heightMeters": 0 },
+    "marginsMeters": { "left": 0.2, "right": 0.2, "bottom": 0.3, "top": 0.3 },
+    "pixelsPerMeter": 400,
+    "runSeconds": 0.5,
+    "timescaleSeconds": 0.2
+  }
+}

@@ -137,7 +137,7 @@ export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): st
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);
     const noun = (entity.chargeCoulombs ?? 0) !== 0 ? chargeText(entity.chargeCoulombs ?? 0, false) : entity.shape.kind === "box" ? "Box" : "Ball";
-    return speed === 0 ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
+    return shortNumber(speed) === "0" ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
   }
 
   if (entity.kind === "target") {

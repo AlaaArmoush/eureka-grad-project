@@ -24,12 +24,13 @@ function formatValue(value: number | undefined): string {
   return Number(text) === 0 ? "0" : text;
 }
 
-function formatVector(vector: Vector2 | undefined): string {
+// `scale` is the largest such vector in the impact: beside it, rounding reads 0.
+function formatVector(vector: Vector2 | undefined, scale: number): string {
   if (vector === undefined) {
     return "Unavailable";
   }
 
-  const text = (part: number) => formatValue(componentOf(part, Math.hypot(vector.x, vector.y), labStore.getState().grid.hasFields));
+  const text = (part: number) => formatValue(componentOf(part, scale, labStore.getState().grid.hasFields));
   return `(${text(vector.x)}, ${text(vector.y)})`;
 }
 
@@ -231,12 +232,20 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   // Rounding in a perfect bounce of particles is not a loss, though a power of ten would show it.
   const lost = difference !== undefined && Math.abs(difference) < 1e-9 * (before.energy ?? 0) ? 0 : difference;
   const inKilometers = bodies.some(({ bodyId }) => isSatellite(collision.bodies.find((body) => body.id === bodyId)));
-  const velocityText = ({ x, y }: Vector2) => formatVector(inKilometers ? { x: x / 1000, y: y / 1000 } : { x, y });
+  const motions = bodies.filter((body) => !body.isStatic).flatMap((body) => [body.before, body.after]);
+  const largest = (vectors: readonly (Vector2 | undefined)[]) => Math.max(0, ...vectors.map((vector) => vector === undefined ? 0 : Math.hypot(vector.x, vector.y)));
+  const topSpeed = largest(motions.map((motion) => motion.velocity.linearMetersPerSecond));
+  const topMomentum = largest(motions.map(momentum));
+  // Energy goes with the square of the speed, so its rounding is far smaller.
+  const topEnergy = Math.max(0, ...motions.map((motion) => kineticEnergy(motion) ?? 0));
+  const energyText = (energy: number | undefined) => formatValue(energy === undefined ? undefined : componentOf(energy, 1e-9 * topEnergy, labStore.getState().grid.hasFields));
+  const speedUnit = inKilometers ? 1000 : 1;
+  const velocityText = ({ x, y }: Vector2) => formatVector({ x: x / speedUnit, y: y / speedUnit }, topSpeed / speedUnit);
   const cells = (motion: MotionReading) => (
     <>
       <td>{velocityText(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
-      <td>{formatVector(momentum(motion))}</td>
-      <td>{formatValue(kineticEnergy(motion))}</td>
+      <td>{formatVector(momentum(motion), topMomentum)}</td>
+      <td>{energyText(kineticEnergy(motion))}</td>
     </>
   );
 
@@ -273,8 +282,8 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
                   total
                   name="Both"
                   mass={formatValue((reading.bodyA.massKilograms ?? NaN) + (reading.bodyB.massKilograms ?? NaN))}
-                  before={<><td /><td>{formatVector(before.momentum)}</td><td>{formatValue(before.energy)}</td></>}
-                  after={<><td /><td>{formatVector(after.momentum)}</td><td>{formatValue(after.energy)}</td></>}
+                  before={<><td /><td>{formatVector(before.momentum, topMomentum)}</td><td>{energyText(before.energy)}</td></>}
+                  after={<><td /><td>{formatVector(after.momentum, topMomentum)}</td><td>{energyText(after.energy)}</td></>}
                 />
               )}
             </table>

@@ -9,11 +9,12 @@ const PARTICLE_RADIUS_METERS = 1e-12;
 // The electron's stored radius: it has no known size.
 export const SIZELESS_RADIUS_METERS = 1e-19;
 
-export type ParticleKind = "electron" | "proton" | "alpha-particle" | "ion";
+export type ParticleKind = "electron" | "positron" | "proton" | "alpha-particle" | "ion";
 
-// The first three are real and never change; the ion starts as sodium with the size of its nucleus.
+// All but the ion are real and never change; it starts as sodium with the size of its nucleus.
 export const PARTICLES: Readonly<Record<ParticleKind, { readonly charges: number; readonly massKilograms: number; readonly radiusMeters: number; readonly color: number; readonly dotRadiusPixels: number }>> = {
   electron: { charges: -1, massKilograms: 9.1093837139e-31, radiusMeters: SIZELESS_RADIUS_METERS, color: 0x3d6fb4, dotRadiusPixels: 10 },
+  positron: { charges: 1, massKilograms: 9.1093837139e-31, radiusMeters: SIZELESS_RADIUS_METERS, color: 0xc8523a, dotRadiusPixels: 10 },
   proton: { charges: 1, massKilograms: 1.67262192595e-27, radiusMeters: 0.841e-15, color: 0xc8523a, dotRadiusPixels: 11.5 },
   "alpha-particle": { charges: 2, massKilograms: 6.644657345e-27, radiusMeters: 1.678e-15, color: 0x97690f, dotRadiusPixels: 13 },
   ion: { charges: 1, massKilograms: 3.81754e-26, radiusMeters: 2.994e-15, color: 0x6b5ca5, dotRadiusPixels: 12 },
@@ -56,7 +57,8 @@ function isClose(value: number, exact: number): boolean {
   return Math.abs(value - exact) <= 1e-9 * Math.abs(exact);
 }
 
-const REAL_PARTICLES = ["electron", "proton", "alpha-particle"] as const;
+// The proton comes before the positron: a held charge of +1 e is a proton.
+const REAL_PARTICLES = ["electron", "proton", "positron", "alpha-particle"] as const;
 
 // Which particle a body is, by its charge and mass, or its charge alone when it is held in place; undefined for everything larger.
 export function particleOf(object: EditorObject): ParticleKind | undefined {
@@ -108,7 +110,6 @@ const PARTICLE_SPEED = 1e5;
 // In a view narrower than this particles are placed as parts of an atom.
 const ATOM_VIEW_METERS = 1e-9;
 const REGION_ELECTRIC_FIELD = 1000;
-const REGION_MAGNETIC_FIELD = 1e-3;
 // A circle of this share of a region's smaller side fits in it from its centre.
 const CIRCLE_SHARE = 0.2;
 
@@ -135,6 +136,14 @@ function freeBall(id: string, pose: Body["pose"], radiusMeters: number, massKilo
 
 function newPoint(id: string, positionMeters: Vector2, radiusMeters: number, massKilograms: number, velocity: Vector2): DynamicCircleBody {
   return { ...freeBall(id, { positionMeters: { ...positionMeters }, angleRadians: 0 }, radiusMeters, massKilograms), point: true, material: { restitution: 1 }, velocity: { linearMetersPerSecond: velocity, angularRadiansPerSecond: 0 } };
+}
+
+// Whether a fixed charge or planet holds a moving body, which then circles it instead of leaving.
+export function isHeldBy(body: DynamicBody, centre: Body): boolean {
+  const { x, y } = body.velocity.linearMetersPerSecond;
+  const distance = Math.hypot(body.pose.positionMeters.x - centre.pose.positionMeters.x, body.pose.positionMeters.y - centre.pose.positionMeters.y);
+  const strength = electricStrength(body, centre) + gravityStrength(body, centre);
+  return centre.kind === "static" && (x !== 0 || y !== 0) && 0.5 * body.massKilograms * (x * x + y * y) < -strength / distance;
 }
 
 // The velocity of an anticlockwise circle around the nearest thing that attracts the body, or undefined when nothing does.
@@ -187,7 +196,9 @@ function newRegion(kind: "electric-region" | "magnetic-region", id: string, cent
   const distance = ({ pose }: Body) => holds(region, pose.positionMeters) ? 0 : Math.hypot(pose.positionMeters.x - centerMeters.x, pose.positionMeters.y - centerMeters.y);
   const speed = ({ velocity }: DynamicBody) => Math.hypot(velocity.linearMetersPerSecond.x, velocity.linearMetersPerSecond.y);
   const charge = scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic" && (body.chargeCoulombs ?? 0) !== 0 && speed(body) > 0).sort((a, b) => distance(a) - distance(b))[0];
-  const magneticFieldTeslas = charge === undefined ? REGION_MAGNETIC_FIELD : Number((charge.massKilograms * speed(charge) / (Math.abs(charge.chargeCoulombs ?? 0) * circleRadius(region))).toPrecision(2));
+  // Before there is one, the strength for an electron at its usual speed, so that one added next also circles in plain sight.
+  const momentumPerCharge = charge === undefined ? PARTICLES.electron.massKilograms * ELECTRON_SPEED / ELEMENTARY_CHARGE_COULOMBS : charge.massKilograms * speed(charge) / Math.abs(charge.chargeCoulombs ?? 0);
+  const magneticFieldTeslas = Number((momentumPerCharge / circleRadius(region)).toPrecision(2));
   return { ...region, magneticFieldTeslas };
 }
 

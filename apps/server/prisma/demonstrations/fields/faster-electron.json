@@ -1,0 +1,95 @@
+{
+  "schemaVersion": 1,
+  "id": "faster-electron",
+  "revision": 1,
+  "topic": "fields",
+  "order": 6,
+  "title": "Faster, but not sooner",
+  "question": "Does a faster electron finish its circle sooner?",
+  "summary": "A particle starts at 0 m, moving right, in a magnetic field of 1 mT (0.001 T) that points out of the page. Only its speed changes. A positron has the mass of an electron and the opposite charge.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 5 × 10⁶ m/s, B: 1 × 10⁷ m/s), which electron finishes its circle first?",
+    "choices": [
+      "A, because its circle is smaller",
+      "B, because it is faster",
+      "Both at the same time"
+    ],
+    "answerIndex": 2,
+    "reason": "The magnetic force |q|vB turns the electron: |q|vB = mv² / r, so r = mv / (|q|B), which is 2.84 cm for A and 5.69 cm for B. Twice the speed makes the circle twice as long, so the time is the same: T = 2πm / (|q|B) = 35.7 ns, with no v in it. When the run stops after 26.8 ns, both have done three quarters of a circle. The sign of the charge sets the direction: choose the positron and both circles turn the other way."
+  },
+  "scenarioReference": "T06-F 1 (electron)",
+  "primary": {
+    "key": "speed",
+    "label": "Speed",
+    "options": [
+      { "value": "5000", "label": "5 × 10⁶ m/s" },
+      { "value": "10000", "label": "1 × 10⁷ m/s" }
+    ]
+  },
+  "reference": "5000",
+  "comparison": "10000",
+  "shared": [
+    {
+      "key": "sign",
+      "label": "Particle",
+      "options": [
+        { "value": "-1", "label": "Electron (−)" },
+        { "value": "1", "label": "Positron (+)" }
+      ]
+    }
+  ],
+  "sharedDefaults": { "sign": "-1" },
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "faster-electron-v{speed}-s{sign}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 2.666666666666667e-10,
+      "substeps": 1,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": 0 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "particle",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 1e-19 },
+        "point": true,
+        "massKilograms": 9.1093837139e-31,
+        "chargeCoulombs": -1.602176634e-19,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 5000000, "y": 0 }, "angularRadiansPerSecond": 0 }
+      }
+    ],
+    "triggers": [],
+    "regions": [
+      { "id": "magnetic-region", "centerMeters": { "x": 0, "y": 0 }, "widthMeters": 0.24, "heightMeters": 0.24, "magneticFieldTeslas": 0.001 }
+    ]
+  },
+  "bindings": [
+    { "setting": "speed", "path": "bodies.0.velocity.linearMetersPerSecond.x", "scale": 1000, "offset": 0 },
+    { "setting": "sign", "path": "bodies.0.chargeCoulombs", "scale": 1.602176634e-19, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 0 },
+    "marginsMeters": { "left": 0.13, "right": 0.13, "bottom": 0.13, "top": 0.13 },
+    "pixelsPerMeter": 2500,
+    "runSeconds": 2.679290068305797e-8,
+    "timescaleSeconds": 1e-8,
+    "layout": "sideBySide"
+  }
+}

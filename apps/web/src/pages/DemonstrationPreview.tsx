@@ -2,9 +2,9 @@ import { useId } from "react";
 import type { Body, FieldRegion, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import { ionLabel, WASHES, type ArtPiece } from "../lab/field-art.js";
-import { isPlanet, isSatellite, particleOf } from "../lab/field-objects.js";
-import { gridStepMeters, gridUnit, lengthText, readoutText } from "../lab/length-units.js";
-import { ballMarks, bodyPigment, circlePaint, HUGE_PIXELS, ownArt, sceneColors } from "../lab/materials.js";
+import { isPlanet, isPoint, isSatellite, particleOf } from "../lab/field-objects.js";
+import { gridStepMeters, gridUnit, lengthText, readoutText, speedMeasure } from "../lab/length-units.js";
+import { ballMarks, bodyPigment, circlePaint, circleReachPixels, HUGE_PIXELS, ownArt, sceneColors } from "../lab/materials.js";
 import { cssColor } from "../lab/object-style.js";
 import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
@@ -27,12 +27,14 @@ const ANNOTATE_SIZE = 14;
 // Arrow length per metre per second, and the longest arrow.
 const ARROW_PIXELS_PER_SPEED = 15;
 const ARROW_MAXIMUM_PIXELS = 120;
+// Satellites get that length per kilometre per second, so the faster one has the longer arrow.
+const arrowPixels = (body: Body | undefined): number => isSatellite(body) ? ARROW_PIXELS_PER_SPEED / 1000 : ARROW_PIXELS_PER_SPEED;
 
 // Pick a grid spacing that gives roughly eight lines across a full-width picture, in its own row for an atom or a planet.
 function gridStep(widthMeters: number, width: number): number {
   const wanted = widthMeters * CANVAS_WIDTH / (9 * width);
 
-  if (wanted < 0.05 || wanted > 100) {
+  if (wanted < 0.6 || wanted > 100) {
     return gridStepMeters(60 / wanted);
   }
 
@@ -66,9 +68,9 @@ function labelAnchor(x: number, width: number): { readonly x: number; readonly t
   return { x, textAnchor: "middle" };
 }
 
-// The distance from a body's centre to its top, for placing a label above it.
-function halfHeight(body: Body | undefined): number {
-  return body === undefined ? 0 : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.heightMeters / 2 : 0;
+// The distance from a body's centre to its top, for placing a label above it. A point is drawn larger than it is.
+function halfHeight(body: Body | undefined, scale: number): number {
+  return body === undefined ? 0 : body.shape.kind === "circle" && isPoint(body) ? circleReachPixels(body, body.shape.radiusMeters, scale) / scale : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.heightMeters / 2 : 0;
 }
 
 // Half the smaller side of a body in picture pixels: how much room it has for a label.
@@ -80,14 +82,26 @@ function drawnSize(body: Body, scale: number): number {
   return (body.shape.kind === "box" ? Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2 : 0) * scale;
 }
 
-const speedText = (speed: number): string => speed < 0.005 ? "at rest" : `${readoutText(speed, 2, true)} m/s`;
+function speedText(speed: number, body: Body | undefined): string {
+  if (speed < 0.005) {
+    return "at rest";
+  }
+
+  return isSatellite(body) ? `${speedMeasure(speed, true, 2, true).text} km/s` : `${readoutText(speed, 2, true)} m/s`;
+}
+
+// Where a body's speed is written: above it, or below and to the right of a rising satellite, clear of its arrow and the planet.
+function speedLabel(x: number, y: number, reach: number, width: number, body: Body | undefined, velocityY: number) {
+  return isSatellite(body) && velocityY > 0 ? { x, y: y + reach + 16, textAnchor: x > width - 120 ? "end" as const : "start" as const } : { ...labelAnchor(x, width), y: labelY(y - reach, 8, 0, 0) };
+}
+
 // Metres to one decimal, or the length's own unit when that would hide or flood it.
 const distanceText = (meters: number): string => meters !== 0 && (Math.abs(meters) < 0.05 || Math.abs(meters) >= 1e4) ? `${meters < 0 ? "−" : ""}${lengthText(Number(Math.abs(meters).toPrecision(3)))}` : `${meters.toFixed(1)} m`;
 // Screen y points down, so an anticlockwise angle turns the drawing the other way.
 const screenDegrees = (radians: number): string => (-radians * 180 / Math.PI).toFixed(1);
 
 // A velocity arrow that starts at a body's edge, `gap` pixels from (x, y), with its length set by the speed.
-function VelocityArrow({ x, y, gap, velocity, className }: { readonly x: number; readonly y: number; readonly gap: number; readonly velocity: { readonly x: number; readonly y: number }; readonly className: string }) {
+function VelocityArrow({ x, y, gap, velocity, className, perSpeed = ARROW_PIXELS_PER_SPEED }: { readonly perSpeed?: number | undefined; readonly x: number; readonly y: number; readonly gap: number; readonly velocity: { readonly x: number; readonly y: number }; readonly className: string }) {
   const speed = Math.hypot(velocity.x, velocity.y);
 
   if (speed < 0.005) {
@@ -96,7 +110,7 @@ function VelocityArrow({ x, y, gap, velocity, className }: { readonly x: number;
 
   const ux = velocity.x / speed;
   const uy = -velocity.y / speed;
-  const length = Math.min(speed * ARROW_PIXELS_PER_SPEED, ARROW_MAXIMUM_PIXELS);
+  const length = Math.min(speed * perSpeed, ARROW_MAXIMUM_PIXELS);
   const from = { x: x + ux * gap, y: y + uy * gap };
   const tip = { x: from.x + ux * length, y: from.y + uy * length };
   const head = (side: number) => `${(tip.x - 9 * ux + side * 5 * uy).toFixed(1)},${(tip.y - 9 * uy - side * 5 * ux).toFixed(1)}`;
@@ -354,9 +368,11 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
         <PreviewObject key={body.id} body={body} setupKey="A" scale={scale} toX={toX} toY={toY} />
       ))}
       {/* Distance labels sit above the ground band, so a view that ends at the ground still shows them. */}
-      {verticalLines.map((x) => (
-        <text key={`t${x}`} className="preview-tick" x={toX(x) + 4} y={height - 6}>{Number((x / unit.meters).toPrecision(6))} {unit.symbol}</text>
-      ))}
+      {verticalLines.map((x) => {
+        const text = `${Number((x / unit.meters).toPrecision(6))} ${unit.symbol}`;
+        // One that the picture's edge would cut is left out.
+        return toX(x) + 4 + 8 * text.length > width ? null : <text key={`t${x}`} className="preview-tick" x={toX(x) + 4} y={height - 6}>{text}</text>;
+      })}
       {/* B is drawn first and wider, A on top and narrower, so identical paths show both colours. */}
       {[...setups].reverse().map((setup) => setup.balls?.map((ball, ballIndex) => {
         const run = motions.get(`${setup.key}-${ball.id}`);
@@ -407,8 +423,8 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
 
         return speed < 0.005 ? null : (
           <g key={`${runId}-${setup.key}-start-${body.id}`} className={`preview-start ${setup.key === "A" ? "series-a" : "series-b"}`}>
-            <VelocityArrow x={x} y={y} gap={drawnSize(body, scale) + 4} velocity={body.velocity.linearMetersPerSecond} className="preview-arrow" />
-            <text {...labelAnchor(x, width)} y={labelY(toY(body.pose.positionMeters.y + halfHeight(body)), 8, 0, 0)}>{prefix(setup.key)}{speedText(speed)}</text>
+            <VelocityArrow x={x} y={y} gap={drawnSize(body, scale) + 4} velocity={body.velocity.linearMetersPerSecond} perSpeed={arrowPixels(body)} className="preview-arrow" />
+            <text {...speedLabel(x, y, halfHeight(body, scale) * scale, width, body, body.velocity.linearMetersPerSecond.y)}>{prefix(setup.key)}{speedText(speed, body)}</text>
           </g>
         );
       }))}
@@ -423,7 +439,7 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
         const groups = new Map<string, PreviewBall[]>();
         const body = (ball: PreviewBall) => setup.scene.bodies.find((item) => item.id === ball.id);
         const end = (ball: PreviewBall) => ball.trail.at(-1) ?? { x: 0, y: 0 };
-        const size = (ball: PreviewBall) => halfHeight(body(ball));
+        const size = (ball: PreviewBall) => halfHeight(body(ball), scale);
         // Balls that end touching at the same velocity travel together, so they share a label too.
         const together = (first: PreviewBall, second: PreviewBall) => Math.hypot(first.velocityAfter.x - second.velocityAfter.x, first.velocityAfter.y - second.velocityAfter.y) < 1e-3
           && Math.hypot(end(first).x - end(second).x, end(first).y - end(second).y) <= size(first) + size(second) + 0.01;
@@ -440,6 +456,7 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
         return (
           <g key={`${runId}-${setup.key}-end`} className={`preview-landing ${series}`} style={reveal}>
             {[...groups.values()].map((members, index) => {
+              const first = members[0] === undefined ? undefined : body(members[0]);
               const mass = members.reduce((sum, ball) => sum + ball.massKilograms, 0);
               const average = (pick: (ball: PreviewBall) => number): number => members.reduce((sum, ball) => sum + ball.massKilograms * pick(ball), 0) / mass;
               const centre = { x: average((ball) => end(ball).x), y: average((ball) => end(ball).y) };
@@ -449,8 +466,8 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
 
               return (
                 <g key={index}>
-                  {annotate && <VelocityArrow x={toX(centre.x)} y={toY(centre.y)} gap={reach + 4} velocity={velocity} className="preview-arrow" />}
-                  <text {...labelAnchor(toX(centre.x), width)} y={labelY(toY(top), 8, 0, 0)}>{prefix(setup.key)}{speedText(Math.hypot(velocity.x, velocity.y))}</text>
+                  {annotate && <VelocityArrow x={toX(centre.x)} y={toY(centre.y)} gap={reach + 4} velocity={velocity} perSpeed={arrowPixels(first)} className="preview-arrow" />}
+                  <text {...speedLabel(toX(centre.x), toY(centre.y), (top - centre.y) * scale, width, first, velocity.y)}>{prefix(setup.key)}{speedText(Math.hypot(velocity.x, velocity.y), first)}</text>
                 </g>
               );
             })}

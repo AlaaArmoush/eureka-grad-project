@@ -5,6 +5,7 @@ import type { CameraView } from "./coordinates.js";
 import { applyValues, checkValue, findLockViolations, initialValues, valueKey, type ChallengeValues } from "./challenge-player.js";
 import { resolveParameters, unionFrames, type DemonstrationDefinition, type DemonstrationParameters } from "./demonstrations.js";
 import { runPreview } from "./demonstration-preview.js";
+import { isSatellite } from "./field-objects.js";
 import { findOscillators } from "./oscillation-readings.js";
 
 // What every load into the lab supplies, whatever it was loaded from.
@@ -44,16 +45,17 @@ function combineSetups(sceneA: SceneDefinition, sceneB: SceneDefinition): SceneD
 
   const taken = new Set(sceneA.bodies.map((body) => body.id));
   let next = sceneA.bodies.filter((body) => body.kind === "dynamic").length + 1;
+  const name = sceneA.bodies.some(isSatellite) ? "satellite" : "projectile";
   const added: Body[] = sceneB.bodies.flatMap((body) => {
     if (body.kind !== "dynamic") {
       return [];
     }
 
-    while (taken.has(`projectile-${next}`)) {
+    while (taken.has(`${name}-${next}`)) {
       next += 1;
     }
 
-    const id = `projectile-${next}`;
+    const id = `${name}-${next}`;
     taken.add(id);
     return [{ ...body, id }];
   });
@@ -155,10 +157,12 @@ export function prepareDemonstrationLoad(selection: DemonstrationSelection, demo
 
   const sceneA = group.buildScene(parameters);
   const sceneB = comparison === undefined || JSON.stringify(comparison) === JSON.stringify(parameters) ? undefined : group.buildScene(comparison);
-  const combined = sceneB === undefined ? sceneA : combineSetups(sceneA, sceneB) ?? hangSideBySide(sceneA, sceneB);
+  // Charges push each other across any distance, so setups with a moving charge never share a world.
+  const charged = sceneA.bodies.some((body) => body.kind === "dynamic" && (body.chargeCoulombs ?? 0) !== 0);
+  const combined = sceneB === undefined ? sceneA : charged ? undefined : combineSetups(sceneA, sceneB) ?? hangSideBySide(sceneA, sceneB);
   // Setups that need different worlds (such as drag on and off) open as setup B, with setup A's flight drawn for reference.
   const scene = combined ?? sceneB ?? sceneA;
-  const referencePaths = combined === undefined ? (runPreview(sceneA) ?? []).map((ball) => ball.trail) : [];
+  const referencePaths = combined === undefined ? (runPreview(sceneA, charged ? group.framing.runSeconds : undefined) ?? []).map((ball) => ball.trail) : [];
   const camera = comparison === undefined ? group.frame(parameters) : unionFrames([group.frame(parameters), group.frame(comparison)]);
   const title = sceneB === undefined ? group.title : `${group.title}: setups A and B`;
   const loaded = prepareSceneLoad(title, scene, scene.bodies.find((body) => body.kind === "dynamic")?.id ?? null, camera, { ...group.overlays }, group.framing.timescaleSeconds);

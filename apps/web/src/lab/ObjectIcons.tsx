@@ -4,13 +4,13 @@ import { isRocky } from "./field-art.js";
 import type { FieldObjectKind } from "./field-objects.js";
 import { cssColor, objectFills } from "./object-style.js";
 
-export type ObjectIconKind = BallShape | "box" | "platform" | "ramp" | "trackSlope" | "trackValley" | "trackHill" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel" | FieldObjectKind | "negative-ball";
+export type ObjectIconKind = BallShape | "box" | "platform" | "ramp" | "trackSlope" | "trackValley" | "trackHill" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel" | FieldObjectKind | "positron" | "negative-ball";
 
 const DEFAULT_FILL: Record<ObjectIconKind, number> = {
   solidDisk: objectFills.ball, solidSphere: objectFills.ball, hollow: objectFills.ball, box: objectFills.box, platform: objectFills.platform, ramp: objectFills.ramp,
   trackSlope: objectFills.track, trackValley: objectFills.track, trackHill: objectFills.track,
   target: objectFills.target, pin: objectFills.pin, rope: objectFills.rope, spring: objectFills.spring, rod: objectFills.rod, pulley: objectFills.pulley, wheel: objectFills.pulley,
-  "charged-ball": objectFills.positive, "negative-ball": objectFills.negative, electron: objectFills.negative, proton: objectFills.positive, "alpha-particle": objectFills.alpha, ion: objectFills.ion,
+  "charged-ball": objectFills.positive, "negative-ball": objectFills.negative, electron: objectFills.negative, positron: objectFills.positive, proton: objectFills.positive, "alpha-particle": objectFills.alpha, ion: objectFills.ion,
   "electric-region": objectFills.electricRegion, "magnetic-region": objectFills.magneticRegion, planet: objectFills.planet, satellite: objectFills.satellite,
 };
 
@@ -45,7 +45,8 @@ export function ObjectIcon({ kind, size = 22, color }: { readonly kind: ObjectIc
     case "pulley": drawing = <><circle cx="12" cy="10" r="5.5" {...tint} /><circle cx="12" cy="10" r="1.4" {...solid} /><path d="M4 21.5V10A8 8 0 0 1 20 10V21.5" /></>; break;
     case "charged-ball": drawing = <>{charged((x, y) => `M${x - 2.2},${y}h4.4M${x},${y - 2.2}v4.4`)}<path d="M12 9V15M9 12H15" /></>; break;
     case "negative-ball": drawing = <>{charged((x, y) => `M${x - 2.2},${y}h4.4`)}<path d="M9 12H15" /></>; break;
-    case "electron": drawing = <><path d="M16.3 3.5A9.5 9.5 0 0 1 14.9 21M7.7 20.5A9.5 9.5 0 0 1 9.1 3" /><circle cx="12" cy="12" r="5" {...tint} /><path d="M9.8 12H14.2" /></>; break;
+    case "electron":
+    case "positron": drawing = <><path d="M16.3 3.5A9.5 9.5 0 0 1 14.9 21M7.7 20.5A9.5 9.5 0 0 1 9.1 3" /><circle cx="12" cy="12" r="5" {...tint} /><path d={kind === "electron" ? "M9.8 12H14.2" : "M9.8 12H14.2M12 9.8V14.2"} /></>; break;
     case "proton": drawing = <><circle cx="12" cy="12" r="10" /><circle cx="12" cy="12" r="6.6" {...tint} /><path d="M12 9V15M9 12H15" /></>; break;
     // Two neutrons behind two protons.
     case "alpha-particle": drawing = <><g {...of(objectFills.neutron)}><circle cx="15.1" cy="6.8" r="4.7" {...tint} /><circle cx="8.9" cy="17.2" r="4.7" {...tint} /></g>{[[6.9, 8.9], [17.1, 15.1]].map(([x = 0, y = 0]) => <g key={x}><circle cx={x} cy={y} r="5.1" {...tint} /><path d={`M${x - 2.2},${y}h4.4M${x},${y - 2.2}v4.4`} /></g>)}</>; break;

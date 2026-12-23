@@ -23,7 +23,7 @@ import {
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
 import { entitiesInRect, findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
-import { isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
+import { isHeldBy, isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
 import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
 import { bodyPigment, circleReachPixels, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
@@ -2474,6 +2474,15 @@ export function mountLabRenderer(
     }
     for (const { centerMeters, widthMeters, heightMeters } of currentScene.regions ?? []) {
       include(centerMeters.x, centerMeters.y, widthMeters / 2, heightMeters / 2);
+    }
+    // A body held by a charge or planet goes round it, so the whole circle is framed.
+    if (hasFields && currentScene.environment.gravityMetersPerSecondSquared.x === 0 && currentScene.environment.gravityMetersPerSecondSquared.y === 0) {
+      for (const body of currentScene.bodies.filter((entity) => entity.kind === "dynamic")) {
+        for (const { pose } of currentScene.bodies.filter((centre) => isHeldBy(body, centre))) {
+          const reach = Math.hypot(body.pose.positionMeters.x - pose.positionMeters.x, body.pose.positionMeters.y - pose.positionMeters.y);
+          include(pose.positionMeters.x, pose.positionMeters.y, reach, reach);
+        }
+      }
     }
     const standingSize = Math.max(bounds.width, bounds.height);
     // Frame where each ball is going, up to the first surface its ideal flight reaches, so empty sky past a wall is not framed.

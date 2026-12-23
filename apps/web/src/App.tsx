@@ -1037,6 +1037,7 @@ export function App() {
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onOpenOscillations={() => navigateTo("oscillations")}
           onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
+          onOpenFields={() => navigateTo("fields")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}

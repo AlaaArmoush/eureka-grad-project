@@ -263,14 +263,15 @@ export function particleArt(kind: ParticleKind, radius: number, ringRadius: numb
   const orbit = (style: Style) => ringRadius === undefined ? [] : [circle(0, 0, ringRadius, style)];
 
   switch (kind) {
-    case "electron": {
+    case "electron":
+    case "positron": {
       // A light core in its cloud, with two quick strokes for a ring.
       const core = ringRadius === undefined ? radius : radius * .8;
       return [
         ...orbit({ fill: pigment.fill, wash: "cloud", alpha: .5 }),
         ...(ringRadius === undefined ? [] : [arc(ringRadius, -62, 72, { stroke: pigment.fill, width: 1.5 }), arc(ringRadius, 118, 252, { stroke: pigment.fill, width: 1.5 })]),
         circle(0, 0, core, { fill: pigment.fill }),
-        ...sign(0, 0, core * .56, false, 0xffffff, Math.max(1.2, core * .3)),
+        ...sign(0, 0, core * .56, kind === "positron", 0xffffff, Math.max(1.2, core * .3)),
       ];
     }
     case "proton":

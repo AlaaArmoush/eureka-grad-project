@@ -261,6 +261,13 @@ function same(left: unknown, right: unknown): boolean {
 function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot {
   const mix = (a: number, b: number): number => a + share * (b - a);
   const mixPoint = (a: Vector2, b: Vector2): Vector2 => ({ x: mix(a.x, b.x), y: mix(a.y, b.y) });
+  // The straight mix of two directions is shorter than both, and would show a charge in a magnetic field losing speed.
+  const mixVelocity = (a: Vector2, b: Vector2): Vector2 => {
+    const mixed = mixPoint(a, b);
+    const size = Math.hypot(mixed.x, mixed.y);
+    const longer = size === 0 ? 1 : mix(Math.hypot(a.x, a.y), Math.hypot(b.x, b.y)) / size;
+    return { x: mixed.x * longer, y: mixed.y * longer };
+  };
   const mixAll = <T extends object>(a: T | undefined, b: T): T => Object.fromEntries(Object.entries(b).map(([key, value]: [string, number]) => [key, mix((a as Record<string, number> | undefined)?.[key] ?? 0, value)])) as T;
   const work = ({ userInteractionWorkJoules, sinusoidalForceWorkJoules, fieldWorkJoules }: Snapshot) => ({
     ...(userInteractionWorkJoules === undefined ? {} : { userInteractionWorkJoules }),
@@ -281,7 +288,7 @@ function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot 
       return {
         id: body.id,
         pose: { positionMeters: mixPoint(before.pose.positionMeters, body.pose.positionMeters), angleRadians: mix(before.pose.angleRadians, body.pose.angleRadians) },
-        velocity: { linearMetersPerSecond: mixPoint(before.velocity.linearMetersPerSecond, body.velocity.linearMetersPerSecond), angularRadiansPerSecond: mix(before.velocity.angularRadiansPerSecond, body.velocity.angularRadiansPerSecond) },
+        velocity: { linearMetersPerSecond: mixVelocity(before.velocity.linearMetersPerSecond, body.velocity.linearMetersPerSecond), angularRadiansPerSecond: mix(before.velocity.angularRadiansPerSecond, body.velocity.angularRadiansPerSecond) },
       };
     }),
   };

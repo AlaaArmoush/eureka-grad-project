@@ -246,6 +246,7 @@ const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonl
   rotationFriction: { kicker: "Topic 3 · Mechanics", blurb: "Why things slide, grip, roll and turn: friction on slopes, pushes off-centre, rolling and pulleys.", previewId: "heavy-or-light-slope" },
   oscillations: { kicker: "Topic 4 · Mechanics", blurb: "What sets the beat of a swing: springs, pendulums, damping and pushing in time.", previewId: "pull-it-further" },
   energyMeasurement: { kicker: "Topic 5 · Mechanics", blurb: "Where energy is and where it goes: falling and rolling, friction heat, springs, the work of a force and long runs.", previewId: "spring-squash" },
+  fields: { kicker: "Topic 6 · Fields", blurb: "Pushes and pulls across empty space: charged balls, satellites, atoms, and particles in electric and magnetic fields.", previewId: "circle-without-work" },
 };
 
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
@@ -308,7 +309,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
 }
 
 // While another page is showing it is left alone, so a running lab does not redraw it; becoming visible redraws it with fresh props.
-export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onShowTopics }: {
+export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onOpenFields, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -325,6 +326,7 @@ export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen,
   onOpenRotationFriction?: (() => void) | undefined;
   onOpenOscillations?: (() => void) | undefined;
   onOpenEnergyMeasurement?: (() => void) | undefined;
+  onOpenFields?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -333,12 +335,14 @@ export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen,
   const rotationFriction = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "rotationFriction") : [], [catalogue]);
   const oscillations = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "oscillations") : [], [catalogue]);
   const energyMeasurement = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "energyMeasurement") : [], [catalogue]);
+  const fields = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "fields") : [], [catalogue]);
   const topics = [
     { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
     { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
     { topic: "rotationFriction", demonstrations: rotationFriction, onOpenTopic: onOpenRotationFriction },
     { topic: "oscillations", demonstrations: oscillations, onOpenTopic: onOpenOscillations },
     { topic: "energyMeasurement", demonstrations: energyMeasurement, onOpenTopic: onOpenEnergyMeasurement },
+    { topic: "fields", demonstrations: fields, onOpenTopic: onOpenFields },
   ] as const;
 
   useEffect(() => {

@@ -40,7 +40,7 @@ function hitAreaOf(paint: EntityPaint, angle: number): { contains(x: number, y: 
   return { contains: (x, y) => bands.some((band) => band.contains(x, y)) };
 }
 
-const PARTICLE_NAMES = { electron: "Electron", proton: "Proton", "alpha-particle": "Alpha particle", ion: "Ion" } as const;
+const PARTICLE_NAMES = { electron: "Electron", positron: "Positron", proton: "Proton", "alpha-particle": "Alpha particle", ion: "Ion" } as const;
 
 function fieldObjectName(entity: EditorObject): string | undefined {
   const particle = particleOf(entity);
