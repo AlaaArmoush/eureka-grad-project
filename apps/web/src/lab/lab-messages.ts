@@ -1,8 +1,8 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
-import { ELEMENTARY_CHARGE_COULOMBS, isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
-import { lengthText, positionText, powerText, readoutText, type GridFrame } from "./length-units.js";
+import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
+import { chargeMeasure, lengthText, measureText, positionText, positionUnit, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -64,12 +64,14 @@ export const PULL_NEEDS_RUN = "Press Run first, then drag a ball to pull it.";
 
 // A hit's point to two decimals, so -0.00 never appears.
 export function pointText({ x, y }: Vector2, grid: GridFrame): string {
-  return `${positionText(x, "x", grid, 2)}, ${positionText(y, "y", grid, 2)} ${grid.unit.symbol}`;
+  const units = [positionUnit(x, "x", grid), positionUnit(y, "y", grid)] as const;
+  const unit = units[0].meters > units[1].meters ? units[0] : units[1];
+  return `${positionText(x, "x", { ...grid, unit }, 2)}, ${positionText(y, "y", { ...grid, unit }, 2)} ${unit.symbol}`;
 }
 
 // The engine's signed work total for the pointer pull since the run started or was reset.
 export function pullWorkText(joules: number, hasFields: boolean): string {
-  return `Your pull did ${readoutText(joules, 2, hasFields)} J of work`;
+  return `Your pull did ${measureText(joules, 2, hasFields)} J of work`;
 }
 
 // Shown over an empty canvas.
@@ -80,9 +82,11 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
-// Two decimals, or a power of ten when those would hide or flood the number.
-function shortPower(value: number): string {
-  return value !== 0 && (Math.abs(value) < 0.01 || Math.abs(value) >= 1e5) ? powerText(value) : shortNumber(value);
+const shortMeasure = (value: number): string => measureText(value, 2, true);
+
+function chargeText(coulombs: number, isParticle: boolean): string {
+  const { text, unit } = chargeMeasure(coulombs, isParticle);
+  return `${text} ${unit}`;
 }
 
 // Metres, or a length's own unit when metres would hide or flood it.
@@ -107,11 +111,11 @@ export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): st
 
   if (entity.kind === "region") {
     const { electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic } = entity.region;
-    return [...(electric === undefined ? [] : [`E ${shortPower(Math.hypot(electric.x, electric.y))} N/C`]), ...(magnetic === undefined ? [] : [`B ${shortPower(Math.abs(magnetic))} T ${magnetic > 0 ? "out" : "in"}`])].join(" · ");
+    return [...(electric === undefined ? [] : [`E ${shortMeasure(Math.hypot(electric.x, electric.y))} N/C`]), ...(magnetic === undefined ? [] : [`B ${shortMeasure(Math.abs(magnetic))} T ${magnetic > 0 ? "out" : "into"}`])].join(" · ");
   }
 
   if (isPlanet(entity)) {
-    return `Planet · ${shortPower(entity.attractingMassKilograms ?? 0)} kg`;
+    return `Planet · ${shortMeasure(entity.attractingMassKilograms ?? 0)} kg`;
   }
 
   if (isPoint(entity)) {
@@ -122,17 +126,17 @@ export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): st
       return `Satellite · ${speed === 0 ? "at rest" : `${shortNumber(speed / 1000)} km/s`}`;
     }
 
-    return `${shortNumber((entity.chargeCoulombs ?? 0) / ELEMENTARY_CHARGE_COULOMBS).replace("-", "−")} e · ${speed === 0 ? "at rest" : `${shortPower(speed)} m/s`}`;
+    return `${chargeText(entity.chargeCoulombs ?? 0, true)} · ${speed === 0 ? "at rest" : `${shortMeasure(speed)} m/s`}`;
   }
 
   if (isFixedBall(entity)) {
-    return `Held · ${shortPower((entity.chargeCoulombs ?? 0) * 1e6).replace("-", "−")} µC`;
+    return `Held · ${chargeText(entity.chargeCoulombs ?? 0, particleOf(entity) !== undefined)}`;
   }
 
   if (entity.kind === "dynamic") {
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);
-    const noun = entity.shape.kind === "box" ? "Box" : "Ball";
+    const noun = (entity.chargeCoulombs ?? 0) !== 0 ? chargeText(entity.chargeCoulombs ?? 0, false) : entity.shape.kind === "box" ? "Box" : "Ball";
     return speed === 0 ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
   }
 

@@ -33,7 +33,7 @@ export interface RegionObject {
 
 export type EditorObject = Body | TargetTrigger | RegionObject;
 
-function regionObject(region: FieldRegion): RegionObject {
+export function regionObject(region: FieldRegion): RegionObject {
   return { kind: "region", id: region.id, shape: { kind: "box", widthMeters: region.widthMeters, heightMeters: region.heightMeters }, pose: { positionMeters: region.centerMeters, angleRadians: 0 }, region };
 }
 
@@ -71,12 +71,21 @@ export function particleOf(object: EditorObject): ParticleKind | undefined {
   return REAL_PARTICLES.find((kind) => isClose(object.massKilograms, PARTICLES[kind].massKilograms) && isClose(object.chargeCoulombs ?? 0, PARTICLES[kind].charges * ELEMENTARY_CHARGE_COULOMBS)) ?? "ion";
 }
 
+export function isSatellite(object: EditorObject | undefined): boolean {
+  return object !== undefined && isPoint(object) && particleOf(object) === undefined;
+}
+
 export function isPlanet(object: EditorObject): object is StaticCircleBody {
   return object.kind === "static" && object.shape.kind === "circle" && "attractingMassKilograms" in object;
 }
 
 export function isFixedBall(object: EditorObject): object is StaticCircleBody {
   return object.kind === "static" && object.shape.kind === "circle" && !isPlanet(object);
+}
+
+// g on a planet's surface, G·M/R².
+export function surfaceGravity(planet: StaticCircleBody): number {
+  return -gravityStrength(planet, { kind: "dynamic", massKilograms: 1 }) / planet.shape.radiusMeters ** 2;
 }
 
 // What makes fields and does not move by itself: it can be changed during a run.

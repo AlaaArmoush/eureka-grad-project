@@ -1,11 +1,11 @@
 // The Inspector's forms for charges, particles, satellites, planets, held balls and field regions. Each saves when a field is left,
 // like the other property forms. What makes a field can be changed while the run plays; a point's launch waits for a pause.
 import { useState, type FocusEvent, type ReactNode, type RefObject } from "react";
-import type { DynamicCircleBody, FieldRegion, StaticCircleBody } from "@eureka/contracts";
+import type { DynamicCircleBody, FieldRegion, StaticCircleBody, Vector2 } from "@eureka/contracts";
 import { useStore } from "zustand";
 import type { LabController } from "./controller.js";
-import { particleOf, PARTICLES, SIZELESS_RADIUS_METERS, type FieldEdit } from "./field-objects.js";
-import { fieldText, powerText, sizeText } from "./length-units.js";
+import { particleOf, SIZELESS_RADIUS_METERS, surfaceGravity, type FieldEdit } from "./field-objects.js";
+import { chargeMeasure, fieldText, measureText, powerText, sizeText, withoutNoise } from "./length-units.js";
 import { describeProblem, LAB_NOT_READY } from "./lab-messages.js";
 import { NumberField } from "./NumberField.js";
 import { Select } from "./Select.js";
@@ -15,6 +15,18 @@ interface FormProps {
   readonly objectId: string;
   readonly controllerRef: RefObject<LabController | null>;
   commitOnBlur(event: FocusEvent<HTMLFormElement>): void;
+}
+
+function toPolar({ x, y }: Vector2): { readonly size: number; readonly degrees: number } {
+  const size = withoutNoise(Math.hypot(x, y));
+  return { size, degrees: size === 0 ? 0 : withoutNoise(Math.atan2(y, x) * 180 / Math.PI) };
+}
+
+// Straight up is exactly up, without a trace sideways.
+function fromPolar(size: number, degrees: number): Vector2 {
+  const radians = degrees * Math.PI / 180;
+  const along = (share: number) => Math.abs(share) < 1e-15 ? 0 : size * share;
+  return { x: along(Math.cos(radians)), y: along(Math.sin(radians)) };
 }
 
 // The caller keys each form by object and scene revision, so an accepted edit starts it fresh.
@@ -106,6 +118,7 @@ export function PlanetProperties({ planet, ...props }: FormProps & { readonly pl
         <legend>Size and mass</legend>
         <NumberField label="Mass M" unit="kg" name="edit-mass" defaultValue={planet.attractingMassKilograms ?? 0} rule="nonnegative" />
         <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={planet.shape.radiusMeters} rule="positive" />
+        <div className="property-readout"><span>Surface gravity g</span><output>{measureText(Number(surfaceGravity(planet).toPrecision(3)), 2, true)} m/s²</output></div>
       </fieldset>
       <fieldset className="property-group">
         <legend>Surface</legend>
@@ -123,9 +136,8 @@ export function PointProperties({ point, playing, ...props }: FormProps & { read
   const grid = useStore(labStore, (state) => state.grid);
   const particle = particleOf(point);
   const real = particle !== undefined && particle !== "ion";
-  const { x, y } = point.velocity.linearMetersPerSecond;
-  const speed = Math.hypot(x, y);
-  const direction = speed === 0 ? 0 : Number((Math.atan2(y, x) * 180 / Math.PI).toPrecision(12));
+  const velocity = point.velocity.linearMetersPerSecond;
+  const { size: speed, degrees: direction } = toPolar(velocity);
 
   return (
     <>
@@ -143,21 +155,20 @@ export function PointProperties({ point, playing, ...props }: FormProps & { read
           const nextSpeed = read("edit-speed");
           const nextDirection = read("edit-angle");
           const relaunch = nextSpeed !== speed || nextDirection !== direction;
-          const radians = nextDirection * Math.PI / 180;
 
           if (nextSpeed < 0) {
             return "Speed can't be negative.";
           }
 
           return {
-            edit: { kind: "point", massKilograms: real ? point.massKilograms : read("edit-mass"), velocityMetersPerSecond: relaunch ? { x: nextSpeed * Math.cos(radians), y: nextSpeed * Math.sin(radians) } : { x, y }, restitution: read("edit-restitution") },
+            edit: { kind: "point", massKilograms: real ? point.massKilograms : read("edit-mass"), velocityMetersPerSecond: relaunch ? fromPolar(nextSpeed, nextDirection) : velocity, restitution: read("edit-restitution") },
             relaunch,
           };
         }}
       >
         <fieldset className="property-group" disabled={playing}>
-          <legend>{particle === undefined ? "Size and mass" : "Particle"}</legend>
-          {real && <div className="property-readout"><span>Charge q</span><output>{PARTICLES[particle].charges > 0 ? "+" : "−"}{Math.abs(PARTICLES[particle].charges)} e</output></div>}
+          <legend>{real ? "Particle" : "Size and mass"}</legend>
+          {real && <div className="property-readout"><span>Charge q</span><output>{chargeMeasure(point.chargeCoulombs ?? 0, true).text} e</output></div>}
           {real ? <div className="property-readout"><span>Mass</span><output>{powerText(point.massKilograms)} kg</output></div>
             : <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={point.massKilograms} rule="positive" />}
           <div className="property-readout"><span>Radius</span><output>{point.shape.radiusMeters <= SIZELESS_RADIUS_METERS ? "Point" : sizeText(point.shape.radiusMeters, { ...grid, hasFields: true })}</output></div>
@@ -179,9 +190,8 @@ export function PointProperties({ point, playing, ...props }: FormProps & { read
 const PAGE_DIRECTIONS = [{ value: "out", label: "Out of page" }, { value: "into", label: "Into page" }];
 
 export function RegionProperties({ region, ...props }: FormProps & { readonly region: FieldRegion }) {
-  const { x, y } = region.electricFieldNewtonsPerCoulomb ?? { x: 0, y: 0 };
-  const strength = Number(Math.hypot(x, y).toPrecision(12));
-  const direction = strength === 0 ? 0 : Number((Math.atan2(y, x) * 180 / Math.PI).toPrecision(12));
+  const electric = region.electricFieldNewtonsPerCoulomb ?? { x: 0, y: 0 };
+  const { size: strength, degrees: direction } = toPolar(electric);
   const magnetic = region.magneticFieldTeslas ?? 0;
 
   return (
@@ -190,20 +200,17 @@ export function RegionProperties({ region, ...props }: FormProps & { readonly re
       readEdit={(read, form) => {
         const nextStrength = read("edit-electric");
         const nextDirection = read("edit-electric-angle");
-        const radians = nextDirection * Math.PI / 180;
 
         if (nextStrength < 0 || read("edit-magnetic") < 0) {
           return "A strength can't be negative. Change its direction instead.";
         }
 
-        // Straight up is exactly up, without a trace sideways.
-        const along = (share: number) => Math.abs(share) < 1e-15 ? 0 : nextStrength * share;
         return {
           edit: {
             kind: "region",
             widthMeters: read("edit-width"),
             heightMeters: read("edit-height"),
-            electricFieldNewtonsPerCoulomb: nextStrength === strength && nextDirection === direction ? { x, y } : { x: along(Math.cos(radians)), y: along(Math.sin(radians)) },
+            electricFieldNewtonsPerCoulomb: nextStrength === strength && nextDirection === direction ? electric : fromPolar(nextStrength, nextDirection),
             magneticFieldTeslas: read("edit-magnetic") * (fieldText(form, "edit-magnetic-side") === "into" ? -1 : 1),
           },
         };

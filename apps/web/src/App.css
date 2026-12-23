@@ -372,10 +372,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-position dt { color: var(--text-2); }
 .property-position dd { margin: 0; min-height: var(--h-sm); display: flex; align-items: center; justify-content: flex-end; color: var(--text); font-weight: 500; text-align: right; overflow-wrap: anywhere; }
 .coordinate-editor { position: relative; margin: 0; }
-.coordinate-editor .number-field-inline input { padding-right: 28px; }
 .coordinate-editor input:disabled { opacity: .55; cursor: not-allowed; }
 .number-field-inline { display: block; min-width: 0; }
-.coordinate-unit { position: absolute; right: 8px; translate: 0 -50%; color: var(--text-3); font-size: 12px; pointer-events: none; top: 17px; }
 .number-field-inline [role="alert"], .coordinate-error { display: block; margin: 4px 0; color: var(--red); font-size: 12px; line-height: 1.4; text-align: left; }
 .placement-submenu label, .property-editor-inline label { display: grid; gap: 6px; color: var(--text-2); font-size: 13px; font-weight: 400; }
 /* Value fields: a filled well that shows its edge on hover and focus. */
@@ -387,20 +385,22 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .placement-submenu [role="alert"], .property-editor-inline [role="alert"] { margin: 0; color: var(--red); font-size: 12px; line-height: 1.5; }
 /* Inspector forms: one row per value, name left and a fixed-width field right, so every field lines up. */
 .property-editor-inline { display: block; margin: 0; }
-.property-editor-inline label:not(.property-check) { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 4px 10px; padding: 2px 0; }
+.property-editor-inline label:not(.property-check) { display: grid; grid-template-columns: minmax(0, 1fr) var(--field-width, 112px); align-items: center; gap: 4px 10px; padding: 2px 0; }
+/* Room for a power of ten and its unit. */
+.has-fields { --field-width: 124px; }
 .property-editor-inline label:not(.property-check) input { text-align: right; }
-.property-editor-inline .property-readout { display: grid; grid-template-columns: minmax(0, 1fr) 112px; align-items: center; gap: 10px; padding: 2px 0; color: var(--text-2); font-size: 13px; }
-.property-readout output { color: var(--text); text-align: right; padding: 0 12px; font-weight: 600; font-size: 13.5px; }.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
+.property-editor-inline .property-readout { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 10px; padding: 2px 0; color: var(--text-2); font-size: 13px; }
+.property-readout output { color: var(--text); text-align: right; white-space: nowrap; padding: 0 12px; font-weight: 600; font-size: 13.5px; }.property-editor-inline label [role="alert"] { grid-column: 1 / -1; }
 .property-editor-inline > [role="alert"] { margin-top: 10px; }
 /* The unit sits inside the right end of the field; the padding leaves room for its characters. */
 .number-field-box { position: relative; display: block; min-width: 0; }
-.property-editor-inline label .number-field-box.has-unit input { padding-right: calc(var(--unit-chars, 1) * 7px + 20px); }
+:is(.property-editor-inline label, .coordinate-editor) .number-field-box.has-unit input { padding-right: calc(var(--unit-chars, 1) * 7px + 20px); padding-left: 6px; }
 .number-field-unit { position: absolute; top: 50%; right: 8px; translate: 0 -50%; color: var(--text-3); font-size: 12px; pointer-events: none; }
 .number-field-inline .number-field-box { width: 112px; }
 /* Step arrows show over the right end of an enabled field on hover or focus, in place of its unit. */
 .number-field-steps { position: absolute; display: none; width: 16px; flex-direction: column; top: 4px; right: 7px; bottom: 4px; }
 .number-field-box:has(input:enabled):is(:hover, :focus-within) .number-field-steps { display: flex; }
-.number-field-box:has(input:enabled):is(:hover, :focus-within) .number-field-unit, .coordinate-editor:is(:hover, :focus-within) .coordinate-unit { visibility: hidden; }
+.number-field-box:has(input:enabled):is(:hover, :focus-within) .number-field-unit { visibility: hidden; }
 .property-editor-inline label .number-field-box:not(.has-unit):is(:hover, :focus-within) input { padding-right: 22px; }
 .number-field-steps > span { display: grid; flex: 1; place-items: center; border-radius: 3px; color: var(--text-3); cursor: pointer; }
 .number-field-steps > span:hover { background: var(--line); color: var(--text); }
@@ -482,6 +482,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readout-cards { display: grid; min-height: 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1.45fr) minmax(0, 1.05fr); align-items: stretch; gap: 10px; padding: 2px 14px 14px; }
 /* A fixed object or a target: position and size, side by side. */
 .readout-cards:has(> .is-size) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
+.readout-cards:has(> .is-field) { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1.45fr); }
 /* Each module: a heading in the colour the canvas uses for the same idea, then its diagram beside an aligned table. */
 .readout-card { --card: var(--text-2); display: grid; grid-template-columns: 88px minmax(0, 1fr); align-content: start; column-gap: 16px; min-width: 0; overflow: auto; padding: 14px 18px; border-left: 0; border-radius: 16px; background: var(--block); }
 .readout-card:not(:has(> svg)) { grid-template-columns: minmax(0, 1fr); }
@@ -490,6 +491,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readout-card.is-velocity { --card: #2466da; }
 .readout-card.is-momentum { --card: #c26a12; }
 .readout-card.is-size { --card: #965d06; }
+.readout-card.is-field { --card: #2466da; }
 .readout-card h4 { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
 .readout-card h4::before { content: ""; background: var(--card); width: 9px; height: 9px; border-radius: 50%; }
 /* The table: name left; the number right-aligned before a fixed unit column, so decimals line up. */
@@ -1057,7 +1059,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .collision-facts dd.is-loss { color: var(--red); }
 [data-theme="dark"] .event-log { --hit: var(--amber); }
 [data-theme="dark"] .readout-card.is-position { --card: var(--violet); }
-[data-theme="dark"] .readout-card.is-velocity { --card: var(--blue); }
+[data-theme="dark"] .readout-card:is(.is-velocity, .is-field) { --card: var(--blue); }
 [data-theme="dark"] .readout-card:is(.is-momentum, .is-size) { --card: var(--amber); }
 [data-theme="dark"] :is(.overlay-key-velocity, .overlay-key-components) { color: var(--blue); }
 [data-theme="dark"] .overlay-key-momentum { color: var(--amber); }
@@ -1077,7 +1079,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .setup-key:not(.is-ring), [data-theme="dark"] .preview-mass.is-on-fill { color: var(--on-accent); fill: var(--on-accent); }
 [data-theme="dark"] input[type="checkbox"]:checked { background-image: radial-gradient(circle, var(--on-accent) 0 7.2px, transparent 7.9px); }
 /* Colour: swatches, then a saturation/brightness square with a hue bar and a code for any other colour. */
-.color-swatches { display: flex; flex-wrap: wrap; padding-bottom: 6px; gap: 8px; }
+.color-swatches { display: flex; padding-bottom: 6px; gap: 6px; }
 .color-swatch { width: 20px; height: 20px; padding: 0; border: 1px solid rgb(24 40 36 / 0.22); border-radius: 50%; }
 .color-swatch:hover { border-color: var(--line-3); }
 .color-swatch[aria-pressed="true"] { box-shadow: 0 0 0 2px var(--bg-2), 0 0 0 3.5px var(--accent); }
@@ -1168,11 +1170,11 @@ body, .eureka-app { background: var(--bg-1); }
 .drawer-tabs > button[aria-selected="true"] .count-badge { background: var(--bg-2); color: var(--text-2); }
 .panel-heading .tool-btn, .scene-dock-tabs .dock-close, .drawer-toggle { width: 32px; min-width: 32px; height: 32px; border-radius: 50%; }
 .number-field-inline input, .placement-submenu input, .property-editor-inline input:not([type="checkbox"]), .challenge-values input { height: 34px; padding: 0 12px; border-radius: 10px; font-weight: 600; font-size: 13.5px; }
-.number-field-unit, .coordinate-unit { right: 11px; }
+.number-field-unit { right: 11px; }
 .property-editor-inline label:not(.property-check), .property-editor-inline .property-readout { padding: 3px 0; }
 .property-position .number-field-inline input, .property-position .number-field-inline .number-field-box { width: 100%; }
 .property-editor-inline button.select { height: 34px; }
-.color-swatches .color-swatch { width: 22px; height: 22px; }
+.color-swatches .color-swatch { flex: none; width: 22px; height: 22px; }
 input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21px; border: 0; border-radius: 99px; background-image: radial-gradient(circle, #fff 0 7.2px, transparent 7.9px); background-size: 21px 21px; background-repeat: no-repeat; transition: background-position 160ms var(--ease-out), background-color 160ms; }
 .display-options label, .property-editor-inline label.property-check { flex-direction: row-reverse; align-items: center; justify-content: space-between; min-height: 38px; }
 .bodies button .object-icon, .object-tool-button .object-icon { box-sizing: content-box; margin: 0; padding: 6px; border-radius: 10px; background: var(--bg-3); }
@@ -1213,7 +1215,6 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 @container inspector (max-width: 276px) {
   .inspector-heading { padding: 0 6px; }
   .inspector-tabs > button:not(.dock-close) { padding: 0 6px; font-size: 12.5px; }
-  .color-swatches { gap: 6px; }
   .color-swatches .color-swatch { width: 20px; height: 20px; }
 }
 @container (max-width: 420px) {

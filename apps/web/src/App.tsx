@@ -1205,7 +1205,7 @@ export function App() {
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={editableScene.regions?.some((region) => region.id === selectedEntityId) === true ? null : selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

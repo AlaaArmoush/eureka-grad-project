@@ -5,8 +5,8 @@ import { notebookLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
 import { ionLabel, satelliteOutline } from "./field-art.js";
-import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
-import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, isSatellite, objectColor, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
+import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, type EditorObject } from "./field-objects.js";
+import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 

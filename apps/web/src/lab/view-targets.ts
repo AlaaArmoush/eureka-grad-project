@@ -5,9 +5,8 @@ import { findBodyAt } from "./authoring.js";
 import type { CameraPose } from "./camera-motion.js";
 import { SATELLITE_SPAN } from "./field-art.js";
 import type { ViewportTransform } from "./coordinates.js";
-import { isPlanet, particleOf, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
+import { isPlanet, isSatellite, particleOf, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
 import { SCENE_ZERO } from "./length-units.js";
-import { isSatellite } from "./materials.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 

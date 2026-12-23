@@ -3,7 +3,8 @@ import { useStore } from "zustand";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
-import { readoutText } from "./length-units.js";
+import { isSatellite } from "./field-objects.js";
+import { componentOf, measureText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
@@ -19,11 +20,18 @@ function formatValue(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
     return "Unavailable";
   }
-  const text = readoutText(value, 2, labStore.getState().grid.hasFields);
+  const text = measureText(value, 2, labStore.getState().grid.hasFields);
   return Number(text) === 0 ? "0" : text;
 }
 
-const formatVector = (vector: Vector2 | undefined): string => vector === undefined ? "Unavailable" : `(${formatValue(vector.x)}, ${formatValue(vector.y)})`;
+function formatVector(vector: Vector2 | undefined): string {
+  if (vector === undefined) {
+    return "Unavailable";
+  }
+
+  const text = (part: number) => formatValue(componentOf(part, Math.hypot(vector.x, vector.y), labStore.getState().grid.hasFields));
+  return `(${text(vector.x)}, ${text(vector.y)})`;
+}
 
 function kineticEnergy(motion: MotionReading): number | undefined {
   return motion.quantities === undefined ? undefined : motion.quantities.translationalEnergyJoules + motion.quantities.rotationalEnergyJoules;
@@ -162,14 +170,14 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
 }
 
 // The table's header: one row of quantities, with a blank column for the before/after marks.
-function CollisionTableHead() {
+function CollisionTableHead({ speedUnit = "m/s" }: { speedUnit?: string }) {
   return (
     <thead>
       <tr>
         <th scope="col">Object</th>
         <th scope="col">Mass <small>kg</small></th>
         <th scope="col"><span className="visually-hidden">Moment</span></th>
-        <th scope="col">Velocity <small>m/s</small></th>
+        <th scope="col">Velocity <small>{speedUnit}</small></th>
         <th scope="col">Momentum <small>kg·m/s</small></th>
         <th scope="col">Kinetic energy <small>J</small></th>
       </tr>
@@ -222,9 +230,11 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const difference = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
   // Rounding in a perfect bounce of particles is not a loss, though a power of ten would show it.
   const lost = difference !== undefined && Math.abs(difference) < 1e-9 * (before.energy ?? 0) ? 0 : difference;
+  const inKilometers = bodies.some(({ bodyId }) => isSatellite(collision.bodies.find((body) => body.id === bodyId)));
+  const velocityText = ({ x, y }: Vector2) => formatVector(inKilometers ? { x: x / 1000, y: y / 1000 } : { x, y });
   const cells = (motion: MotionReading) => (
     <>
-      <td>{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
+      <td>{velocityText(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
       <td>{formatVector(momentum(motion))}</td>
       <td>{formatValue(kineticEnergy(motion))}</td>
     </>
@@ -244,7 +254,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
         <div className="collision-numbers">
           <div className="collision-scroll">
             <table className="collision-table">
-              <CollisionTableHead />
+              <CollisionTableHead speedUnit={inKilometers ? "km/s" : "m/s"} />
               {bodies.map((body) => {
                 const name = <><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</>;
 

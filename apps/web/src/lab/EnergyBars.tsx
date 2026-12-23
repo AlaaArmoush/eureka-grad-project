@@ -1,11 +1,11 @@
 import { useStore } from "zustand";
-import { readoutText } from "./length-units.js";
+import { measureText } from "./length-units.js";
 import { labStore } from "./store.js";
 import { timeText } from "./timescale.js";
 import type { SwingSample } from "./oscillation-readings.js";
 
 function joules(value: number, hasFields: boolean): string {
-  return `${readoutText(value, Math.abs(value) < 100 ? 3 : 1, hasFields)} J`;
+  return `${measureText(value, Math.abs(value) < 100 ? 3 : 1, hasFields)} J`;
 }
 
 // A swing's kinetic and potential energy at one moment, and both end to end as their total. A full track is the most

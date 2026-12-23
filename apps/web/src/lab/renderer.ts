@@ -23,8 +23,8 @@ import {
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
 import { entitiesInRect, findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
-import { isPoint, sceneObjects, type EditorObject } from "./field-objects.js";
-import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields } from "./length-units.js";
+import { isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
+import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
 import { bodyPigment, circleReachPixels, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
@@ -852,7 +852,7 @@ export function mountLabRenderer(
   }
 
   // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
-  function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; speed: number } | undefined {
+  function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; label: string } | undefined {
     const selectedBody = shownScene().bodies.find((body): body is DynamicBody => body.id === state.selectedEntityId && body.kind === "dynamic");
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
@@ -874,7 +874,8 @@ export function mountLabRenderer(
     // Screen y points down, so the velocity's y is flipped.
     const start = arrowStart(selectedBody, snapshotBody.pose.positionMeters, velocity, viewport);
     const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
-    return { start, tip, speed };
+    const { text, unit } = speedMeasure(speed, isSatellite(selectedBody), 2, state.grid.hasFields);
+    return { start, tip, label: `v ${text} ${unit}` };
   }
 
   // Arrows start at the body's centre, but outside a charge's sign and a satellite's wings, so they never cover them.
@@ -897,7 +898,7 @@ export function mountLabRenderer(
 
     if (arrow !== undefined) {
       drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
-      showLabelPastTip(velocityLabel, `v ${readoutText(arrow.speed, 2, state.grid.hasFields)} m/s`, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport), velocityPatch);
+      showLabelPastTip(velocityLabel, arrow.label, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport), velocityPatch);
     }
   }
 

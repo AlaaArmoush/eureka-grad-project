@@ -2,7 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore } from "zustand";
-import { fieldValue, parseQuantity, siUnitOf, type FieldQuantity, type FieldValue } from "./length-units.js";
+import { exactText, fieldValue, parseQuantity, siUnitOf, type FieldQuantity, type FieldValue } from "./length-units.js";
 import { steppedText, type NumberRule } from "./number-steps.js";
 import { labStore } from "./store.js";
 
@@ -199,7 +199,7 @@ export function NumberField(props: {
       data-si={props.defaultValue}
       data-unit={shown.unit}
       data-zero={shown.zeroMeters}
-      data-tip={shown.text === String(props.defaultValue) || shown.unit === "m" ? undefined : `${props.defaultValue} ${shown.unit === undefined ? props.unit ?? "" : siUnitOf(shown.unit)}`.trim()}
+      data-tip={shown.text.replace("−", "-") === String(props.defaultValue) || (shown.unit === "m" && !grid.hasFields) ? undefined : `${exactText(props.defaultValue)} ${shown.unit === undefined ? props.unit ?? "" : siUnitOf(shown.unit)}`.trim()}
       autoFocus={props.autoFocus ?? false}
       required
       aria-invalid={error !== null}

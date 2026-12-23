@@ -4,7 +4,7 @@
 import type { Body, Joint, Snapshot, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
 import { momentOfInertia } from "./collision-readings.js";
-import { readoutText } from "./length-units.js";
+import { measureText } from "./length-units.js";
 
 export interface EnergyChannels {
   readonly kinetic: number;
@@ -232,6 +232,6 @@ export function formatJoules(joules: number | undefined, hasFields = false, deci
     return "—";
   }
 
-  const text = readoutText(joules, decimals, hasFields);
-  return Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
+  const text = measureText(joules, decimals, hasFields);
+  return !hasFields && Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
 }

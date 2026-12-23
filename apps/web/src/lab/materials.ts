@@ -2,7 +2,7 @@ import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
 import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
 import type { BallShape } from "./authoring.js";
 import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, WASHES, type ArtPiece, type WashKind } from "./field-art.js";
-import { isFixedBall, isPlanet, isPoint, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
+import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { offsetLine } from "./tracks.js";
 
@@ -50,10 +50,6 @@ const PARTICLE_RING_PIXELS = 6;
 const SATELLITE_LEAST_PIXELS = 25;
 // A satellite keeps its parts much closer than a ball does its shading; past this one part fills the canvas.
 export const SATELLITE_HUGE_PIXELS = 1e6;
-
-export function isSatellite(object: EditorObject): boolean {
-  return isPoint(object) && particleOf(object) === undefined;
-}
 
 // A particle keeps the size of its dot, and a satellite that of a small picture, until its true size is larger.
 export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): { readonly kind: "circle"; readonly radius: number; readonly ring?: number } {

@@ -110,7 +110,7 @@ export function lengthText(meters: number): string {
 
 export function sizeText(meters: number, grid: GridFrame, decimals = 3): string {
   const unit = sizeUnit(meters, grid);
-  return `${inUnit(meters, unit).toFixed(decimals)} ${unit.symbol}`;
+  return `${measureText(inUnit(meters, unit), decimals, grid.hasFields)} ${unit.symbol}`;
 }
 
 const SUPERSCRIPTS = "⁰¹²³⁴⁵⁶⁷⁸⁹";
@@ -131,11 +131,74 @@ export function readoutText(value: number, decimals: number, hasFields: boolean)
   return hasFields && needsPower(value) ? powerText(value) : value.toFixed(decimals);
 }
 
+// This many digits, but no more decimals than asked. A round value leaves out the zeros behind it; a changing one keeps its width.
+function digitsText(value: number, digits: number, mostDecimals: number): string {
+  const decimals = value === 0 ? 0 : Math.min(mostDecimals, Math.max(0, digits - 1 - Math.floor(Math.log10(Math.abs(value)))));
+  const text = value.toFixed(decimals);
+  const isRound = Math.abs(Number(text) - value) <= 1e-9 * Math.abs(value);
+  return (Number(text) === 0 ? "0" : isRound ? String(Number(text)) : text).replace("-", "−");
+}
+
+// A measured value in the panels: this many decimals, or in a scene with fields four digits, as a power of ten when it is tiny or huge.
+export function measureText(value: number, decimals: number, hasFields: boolean): string {
+  return !hasFields ? value.toFixed(decimals) : needsPower(value) ? powerText(value) : digitsText(value, 4, 6);
+}
+
+export interface Measure {
+  readonly text: string;
+  readonly unit: string;
+}
+
+// Satellites are timed in km/s, everything else in m/s.
+export function speedMeasure(metersPerSecond: number, isSatellite: boolean, decimals: number, hasFields: boolean): Measure {
+  return isSatellite ? { text: measureText(metersPerSecond / 1000, decimals, hasFields), unit: "km/s" } : { text: measureText(metersPerSecond, decimals, hasFields), unit: "m/s" };
+}
+
+// A particle's charge in e, any other in µC, always with its sign.
+export function chargeMeasure(coulombs: number, isParticle: boolean): Measure {
+  const { symbol, si } = OWN_UNITS[isParticle ? "particleCharge" : "charge"];
+  return { text: `${coulombs > 0 ? "+" : ""}${measureText(coulombs / si, 2, true)}`, unit: symbol };
+}
+
+// A value worked out from stored ones, such as a speed from its components, without the last digit's rounding: 1000 m/s, not 999.9999999999999.
+export function withoutNoise(value: number): number {
+  return Number(value.toPrecision(15));
+}
+
+// One component of a motion. Beside a power of ten, rounding across the motion would look like a part of it.
+export function componentOf(part: number, whole: number, hasFields: boolean): number {
+  return hasFields && Math.abs(part) < 1e-9 * whole ? 0 : part;
+}
+
+function digitCount(value: number): number {
+  return value.toExponential().split("e")[0]?.replace(/[-.]/g, "").length ?? 1;
+}
+
+// Every digit of a stored value, for a tooltip: 9.1093837139 × 10⁻³¹.
+export function exactText(value: number | string): string {
+  const text = String(value);
+  return text.includes("e") ? powerText(Number(value), digitCount(Number(value))) : text.replace("-", "−");
+}
+
+// Six digits are enough to read; the field keeps the exact value it was given.
+function shortFieldText(value: number): string {
+  return String(Number(value.toPrecision(6))).replace("-", "−");
+}
+
 // A number as a field shows it. Scenes without fields keep the plain number unless JavaScript itself would write 9.1e-31.
 function fieldNumberText(value: number | string, hasFields: boolean): string {
   const number = Number(value);
-  const text = String(value);
-  return Number.isFinite(number) && (hasFields ? needsPower(number) : /\de/i.test(String(number))) ? powerText(number) : text;
+
+  if (!Number.isFinite(number)) {
+    return String(value);
+  }
+
+  if (hasFields ? needsPower(number) : /\de/i.test(String(number))) {
+    // A typed 5.972e24 reads back whole; more digits than that do not fit a field.
+    return powerText(number, digitCount(number) === 4 ? 4 : 3);
+  }
+
+  return hasFields ? shortFieldText(number) : String(value);
 }
 
 const NUMBER_TEXT = /^([+\-−]?(?:\d+\.?\d*|\.\d+))(e[+\-−]?\d+|\s*[×x*]\s*10\s*\^?\s*[+\-−⁻]?[\d⁰¹²³⁴⁵⁶⁷⁸⁹]+)?\s*(.*)$/i;
@@ -218,15 +281,27 @@ export function fieldValue(value: number | string, quantity: FieldQuantity | und
 
   if (quantity === "x" || quantity === "y") {
     const zeroMeters = grid.zeroMeters[quantity];
-    return { text: positionText(meters, quantity, grid), unit: grid.unit.symbol, zeroMeters };
+    return { text: positionText(meters, quantity, grid), unit: positionUnit(meters, quantity, grid).symbol, zeroMeters };
   }
 
   const unit = quantity === "meters" ? METERS : sizeUnit(meters, grid);
-  return { text: String(inUnit(meters, unit)), unit: unit.symbol, zeroMeters: 0 };
+  return { text: grid.hasFields ? shortFieldText(inUnit(meters, unit)) : String(inUnit(meters, unit)), unit: unit.symbol, zeroMeters: 0 };
+}
+
+// The grid's unit, or for something far outside a zoomed-in view, such as a ball seen from an atom, the distance's own.
+export function positionUnit(meters: number, axis: "x" | "y", grid: GridFrame): LengthUnit {
+  const distance = Math.abs(meters - grid.zeroMeters[axis]);
+  return grid.hasFields && distance / grid.unit.meters >= 1e5 ? unitUpTo(distance) : grid.unit;
 }
 
 export function positionText(meters: number, axis: "x" | "y", grid: GridFrame, decimals = 3): string {
-  const text = ((meters - grid.zeroMeters[axis]) / grid.unit.meters).toFixed(decimals);
+  const value = (meters - grid.zeroMeters[axis]) / positionUnit(meters, axis, grid).meters;
+
+  if (grid.hasFields) {
+    return digitsText(value, 5, decimals);
+  }
+
+  const text = value.toFixed(decimals);
   return Number(text) === 0 ? (0).toFixed(decimals) : text;
 }
 
