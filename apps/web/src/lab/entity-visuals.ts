@@ -4,8 +4,9 @@ import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
+import { ionLabel, satelliteOutline } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
-import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, pencilEllipse, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
+import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, isSatellite, objectColor, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
@@ -61,12 +62,26 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
   graphic.addChild(selection, geometry, spin, caption);
+  // An ion's symbol and charge, as Na with a raised +.
+  const ion = entity.kind === "dynamic" && particleOf(entity) === "ion" ? ionLabel(entity.massKilograms, entity.chargeCoulombs ?? 0) : undefined;
+  const ionText = ion === undefined ? undefined : new Container({ eventMode: "none" });
+  if (ion !== undefined && ionText !== undefined) {
+    const symbol = notebookLabel(ion.symbol, color, 17);
+    const charge = notebookLabel(ion.charge, color, 16);
+    charge.position.set(ion.symbol === "" ? 0 : symbol.width - 4, ion.symbol === "" ? 0 : -7);
+    ionText.addChild(symbol, charge);
+    graphic.addChild(ionText);
+  }
   let paintKey = "";
   let lastCaptionColor: number = color;
   let hitKey = "";
 
   function paintSelection(paint: EntityPaint, washColor: number, color: number, edgeColor: number): void {
-    if (paint.kind === "circle") {
+    if (paint.kind === "circle" && isSatellite(entity)) {
+      const outline = () => selection.poly(satelliteOutline(paint.radius, 7));
+      outline().stroke({ color: washColor, width: 6, alpha: .2, join: "round" });
+      outline().stroke({ color, width: 1, join: "round" });
+    } else if (paint.kind === "circle") {
       const radius = paint.radius + (paint.ring ?? 0) + 8;
       selection.circle(0, 0, radius).stroke({ color: washColor, width: 6, alpha: .2 });
       pencilEllipse(selection, 0, 0, radius, radius - 1, color, 1);
@@ -100,7 +115,7 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
     const middle = { x: viewportWidth / 2, y: viewportHeight / 2 };
     if (shape.kind === "circle") {
       const radius = drawnRadiusPixels(shape.radiusMeters, scale);
-      if (2 * radius > HUGE_PIXELS) {
+      if (2 * radius > (isSatellite(entity) ? SATELLITE_HUGE_PIXELS : HUGE_PIXELS)) {
         const part = hugeCirclePart({ x: position.x - middle.x, y: position.y - middle.y }, radius, Math.hypot(middle.x, middle.y) + 24);
         paint = part === undefined ? undefined : { kind: "hugeCircle", part };
         origin = middle;
@@ -164,7 +179,12 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
     const areaKey = [scale, angle, paint === undefined, paint?.kind === "box" && paint.box.drawn === paint.box.edges ? "" : placeKey].join(":");
     if (areaKey !== hitKey) {
       hitKey = areaKey;
-      graphic.hitArea = paint === undefined ? NOTHING : hitAreaOf(paint, turn);
+      graphic.hitArea = paint === undefined ? NOTHING : paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn);
+    }
+    if (ionText !== undefined) {
+      const beside = paint?.kind === "circle" && paint.ring !== undefined ? paint.radius + paint.ring : undefined;
+      ionText.visible = beside !== undefined;
+      ionText.position.set((beside ?? 0) + 3, -(beside ?? 0) - 15);
     }
     caption.text = zone !== undefined ? zone.zone.label + (entered ? " ✓" : "") : name;
     const captionColor = entity.kind === "target" ? targetPaint.ink : color;

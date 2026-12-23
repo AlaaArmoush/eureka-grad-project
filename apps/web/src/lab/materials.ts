@@ -1,7 +1,8 @@
 import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
 import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
 import type { BallShape } from "./authoring.js";
-import { isPlanet, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
+import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, WASHES, type ArtPiece, type WashKind } from "./field-art.js";
+import { isFixedBall, isPlanet, isPoint, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { offsetLine } from "./tracks.js";
 
@@ -27,11 +28,13 @@ export interface BoxPaint {
 export interface HugeCirclePaint {
   readonly area: readonly Vector2[];
   readonly edge: readonly Vector2[];
+  readonly center: Vector2;
+  readonly radius: number;
 }
 
 // How an entity is painted at this zoom.
 export type EntityPaint =
-  // `ring` is a particle's: its dot is larger than the particle, and a ring this far outside says so.
+  // `ring` is how far the drawing goes on outside the radius: a particle drawn larger than it is has a ring there, a charged ball its marks.
   | { readonly kind: "circle"; readonly radius: number; readonly ring?: number }
   | { readonly kind: "hugeCircle"; readonly part: HugeCirclePaint }
   | { readonly kind: "box"; readonly box: BoxPaint }
@@ -44,13 +47,30 @@ export function drawnRadiusPixels(radiusMeters: number, pixelsPerMeter: number):
 }
 
 const PARTICLE_RING_PIXELS = 6;
+const SATELLITE_LEAST_PIXELS = 25;
+// A satellite keeps its parts much closer than a ball does its shading; past this one part fills the canvas.
+export const SATELLITE_HUGE_PIXELS = 1e6;
 
-// A particle keeps the size of its dot until its true size is larger.
+export function isSatellite(object: EditorObject): boolean {
+  return isPoint(object) && particleOf(object) === undefined;
+}
+
+// A particle keeps the size of its dot, and a satellite that of a small picture, until its true size is larger.
 export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): { readonly kind: "circle"; readonly radius: number; readonly ring?: number } {
+  if (isSatellite(object)) {
+    return { kind: "circle", radius: Math.max(SATELLITE_LEAST_PIXELS, SATELLITE_SPAN * radiusMeters * pixelsPerMeter) };
+  }
+
   const particle = particleOf(object);
   const dot = particle === undefined ? 0 : PARTICLES[particle].dotRadiusPixels;
   const radius = radiusMeters * pixelsPerMeter;
-  return radius < dot ? { kind: "circle", radius: dot, ring: PARTICLE_RING_PIXELS } : { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter) };
+
+  if (radius < dot) {
+    return { kind: "circle", radius: dot, ring: PARTICLE_RING_PIXELS };
+  }
+
+  const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && (object.chargeCoulombs ?? 0) !== 0 && radius >= 5;
+  return { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter), ...(hasMarks ? { ring: CHARGE_MARK_REACH } : {}) };
 }
 
 // How far a round object's drawing reaches from its centre.
@@ -70,7 +90,7 @@ export function hugeCirclePart(center: Vector2, radius: number, reach: number): 
   }
 
   if (gap < -reach) {
-    return { area: [{ x: -reach, y: -reach }, { x: reach, y: -reach }, { x: reach, y: reach }, { x: -reach, y: reach }], edge: [] };
+    return { area: [{ x: -reach, y: -reach }, { x: reach, y: -reach }, { x: reach, y: reach }, { x: -reach, y: reach }], edge: [], center, radius };
   }
 
   const inward = { x: center.x / distance, y: center.y / distance };
@@ -80,7 +100,7 @@ export function hugeCirclePart(center: Vector2, radius: number, reach: number): 
     // The sagitta written without a difference of two huge numbers.
     return at(across, gap + across * across / (radius + Math.sqrt(radius * radius - across * across)));
   });
-  return { area: [...edge, at(reach, 3 * reach), at(-reach, 3 * reach)], edge };
+  return { area: [...edge, at(reach, 3 * reach), at(-reach, 3 * reach)], edge, center, radius };
 }
 
 // Pencil and pigment belong to the renderer; collision geometry stays exact.
@@ -115,7 +135,9 @@ export const sceneColors = {
   magneticRegion: 0x4a6a94,
   positive: PARTICLES.proton.color,
   negative: PARTICLES.electron.color,
-  planetBody: 0x66bd7d,
+  planetBody: 0x4d9fd0,
+  planetGround: 0x66bd7d,
+  satelliteBody: 0xe0a63c,
 } as const;
 
 // One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.
@@ -309,6 +331,10 @@ function fieldColor(entity: Body): number | undefined {
     return sceneColors.planetBody;
   }
 
+  if (isSatellite(entity)) {
+    return sceneColors.satelliteBody;
+  }
+
   const charge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
   return charge === 0 ? undefined : charge > 0 ? sceneColors.positive : sceneColors.negative;
 }
@@ -382,21 +408,28 @@ function staticColor(entity: StaticBody): number {
 // colour serves every size and zoom.
 const washes = new Map<string, FillGradient>();
 
-function wash(color: number, alpha: number, kind: "spot" | "lowerRight" | "down"): FillGradient {
+function wash(color: number, alpha: number, kind: WashKind): FillGradient {
   const key = `${kind}:${color}:${alpha}`;
   let gradient = washes.get(key);
 
   if (gradient === undefined) {
-    const full = `${cssColor(color)}${Math.round(alpha * 255).toString(16).padStart(2, "0")}`;
-    const clear = `${cssColor(color)}00`;
-    gradient = kind === "spot"
-      ? new FillGradient({ type: "radial", center: { x: .5, y: .5 }, innerRadius: 0, outerCenter: { x: .5, y: .5 }, outerRadius: .5, colorStops: [{ offset: 0, color: full }, { offset: .5, color: full }, { offset: 1, color: clear }], textureSpace: "local" })
-      : kind === "down"
-        ? new FillGradient({ type: "linear", start: { x: 0, y: 0 }, end: { x: 0, y: 1 }, colorStops: [{ offset: 0, color: full }, { offset: 1, color: clear }], textureSpace: "local" })
-        : new FillGradient({ type: "linear", start: { x: .15, y: .15 }, end: { x: .85, y: .85 }, colorStops: [{ offset: 0, color: clear }, { offset: .4, color: clear }, { offset: 1, color: full }], textureSpace: "local" });
+    const { line, stops } = WASHES[kind];
+    const colorStops = stops.map(([offset, opacity]) => ({ offset, color: `${cssColor(color)}${Math.round(alpha * opacity * 255).toString(16).padStart(2, "0")}` }));
+    gradient = line === undefined
+      ? new FillGradient({ type: "radial", center: { x: .5, y: .5 }, innerRadius: 0, outerCenter: { x: .5, y: .5 }, outerRadius: .5, colorStops, textureSpace: "local" })
+      : new FillGradient({ type: "linear", start: { x: line[0], y: line[1] }, end: { x: line[2], y: line[3] }, colorStops, textureSpace: "local" });
     washes.set(key, gradient);
   }
   return gradient;
+}
+
+function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
+  for (const { shape, fill, wash: washKind, alpha = 1, stroke, width = 1 } of pieces) {
+    if (shape.kind === "circle") g.circle(x + shape.x, y + shape.y, shape.radius);
+    else g.poly(x === 0 && y === 0 ? [...shape.points] : shape.points.map((point) => ({ x: x + point.x, y: y + point.y })), shape.closed);
+    if (fill !== undefined) g.fill(washKind === undefined ? { color: fill, alpha } : { fill: wash(fill, 1, washKind), alpha });
+    if (stroke !== undefined) g.stroke({ color: stroke, width, alpha, cap: "round", join: "round" });
+  }
 }
 
 // A true circle: the sphere has a soft light on its upper left, the disk a flat face, the hollow ball an open ring. Only the disk's
@@ -527,9 +560,115 @@ function paintSign(g: Graphics, charge: number, radius: number): void {
   g.stroke({ color: 0xffffff, width: Math.max(1.2, radius * .26), cap: "round" });
 }
 
-function paintParticle(g: Graphics, { radius, ring }: { readonly radius: number; readonly ring?: number }, pigment: BallPigment): void {
-  g.circle(0, 0, radius).fill(pigment.fill);
-  if (ring !== undefined) g.circle(0, 0, radius + ring).stroke({ color: pigment.fill, width: 1.4 });
+// The whole drawing of a particle, satellite or planet; undefined for what is drawn as a ball.
+export function ownArt(entity: Body, { radius, ring }: { readonly radius: number; readonly ring?: number }, pigment: BallPigment): ArtPiece[] | undefined {
+  const particle = particleOf(entity);
+  return particle !== undefined ? particleArt(particle, radius, ring === undefined ? undefined : radius + ring, pigment)
+    : isSatellite(entity) ? satelliteArt(radius, pigment)
+    : isPlanet(entity) && radius >= 5 ? planetArt(radius, pigment, entity.color === undefined)
+    : undefined;
+}
+
+// What goes around a ball: its spread charge, and the pin of one held in place.
+export function ballMarks(entity: Body, radius: number, pigment: BallPigment): ArtPiece[] {
+  const charge = entity.chargeCoulombs ?? 0;
+  const held = isFixedBall(entity);
+  return radius < 5 || isPoint(entity) || isPlanet(entity) || particleOf(entity) !== undefined ? [] : [...(charge === 0 ? [] : chargeMarks(radius, charge, pigment.edge, held)), ...(held ? pinArt(radius) : [])];
+}
+
+// Between these radii in pixels a planet seen from space turns into the ground one stands on.
+const GROUND_FROM_PIXELS = HUGE_PIXELS / 2;
+const GROUND_WHOLE_PIXELS = 60_000;
+// Beyond this the place along the ground is lost to rounding, so nothing is drawn at a place.
+const GROUND_MARKS_PIXELS = 1e12;
+
+const GROUND = {
+  earth: { top: sceneColors.planetGround, light: 0xc4ed86, edge: sceneColors.ground, soil: 0xd8ae74, deep: 0xb98a55, ink: 0x7d5a33 },
+  // Another world's ground is its own colour, darker below.
+  other: ({ fill, light, shade, edge }: BallPigment) => ({ top: fill, light, edge, soil: mixColors(fill, 0xf2dfb8, .42), deep: mixColors(fill, shade, .3), ink: edge }),
+} as const;
+
+// A number from 0 to 1 that is always the same for the same place.
+function placeNoise(x: number, y: number): number {
+  const value = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
+  return value - Math.floor(value);
+}
+
+// The ground where the canvas shows it: grass over soil with stones and pencil strokes that stay at their places.
+function paintPlanetGround(g: Graphics, { area, edge, center, radius }: HugeCirclePaint, pigment: BallPigment, isEarth: boolean, alpha: number): void {
+  const colors = isEarth ? GROUND.earth : GROUND.other(pigment);
+  g.poly([...area]).fill({ color: colors.soil, alpha });
+
+  const distance = Math.hypot(center.x, center.y);
+  const inward = { x: center.x / distance, y: center.y / distance };
+  const gap = distance - radius;
+  const reach = Math.abs((edge[0]?.x ?? 0) * inward.y - (edge[0]?.y ?? 0) * inward.x);
+  if (edge.length === 0 || radius > GROUND_MARKS_PIXELS) {
+    if (edge.length > 0) g.poly([...edge], false).stroke({ color: colors.edge, width: 1.6, alpha });
+    return;
+  }
+
+  // `across` counts along the ground from under the canvas centre, `along` from the planet's top.
+  const start = Math.atan2(inward.x, inward.y) * radius;
+  const at = (across: number, depth: number): Vector2 => {
+    const deep = gap + depth + across * across / (radius + Math.sqrt(radius * radius - across * across));
+    return { x: inward.x * deep - inward.y * across, y: inward.y * deep + inward.x * across };
+  };
+  const places = (spacing: number) => {
+    const first = Math.ceil((start - reach) / spacing);
+    return Array.from({ length: Math.max(0, Math.floor((start + reach) / spacing) - first + 1) }, (_, index) => ({ place: first + index, across: (first + index) * spacing - start }));
+  };
+  const strip = (from: number, waveFrom: number, to: number, waveTo: number) => {
+    const steps = [{ place: 0, across: -reach }, ...places(11), { place: 0, across: reach }];
+    const side = (depth: number, wave: number) => steps.map(({ place, across }) => at(across, depth + wave * (placeNoise(place, depth) - .5 + Math.sin(place / 5 + depth))));
+    return [...side(from, waveFrom), ...side(to, waveTo).reverse()];
+  };
+
+  g.poly(strip(104, 9, 3 * reach, 0)).fill({ color: colors.deep, alpha: alpha * .55 });
+  g.poly(strip(0, 0, 25, 4)).fill({ color: colors.top, alpha });
+  for (const depth of [4, 8, 12]) g.poly(strip(0, 0, depth, 0)).fill({ color: colors.light, alpha: alpha * .28 });
+
+  // Stones and short strokes in the soil, one place in three.
+  const cell = 38;
+  for (const { place, across } of places(cell)) {
+    for (let row = 1; row * cell < 2 * reach; row += 1) {
+      const chance = placeNoise(place, row);
+      const spot = at(across + 24 * (placeNoise(row, place) - .5), row * cell + 14 * chance);
+      if (chance < .2) g.ellipse(spot.x, spot.y, 2.5 + 14 * chance, 2 + 8 * chance).fill({ color: colors.light, alpha: alpha * .3 }).stroke({ color: colors.ink, width: .9, alpha: alpha * .55 });
+      else if (chance < .55) g.moveTo(spot.x - 5, spot.y + 5).lineTo(spot.x + 5, spot.y - 5).moveTo(spot.x + 1, spot.y + 6).lineTo(spot.x + 9, spot.y - 2).stroke({ color: colors.ink, width: .8, alpha: alpha * .32, cap: "round" });
+    }
+  }
+
+  // Pencil strokes down through the grass, and its lower edge.
+  for (const { place, across } of places(9)) {
+    const from = at(across + 4, 3 + 3 * placeNoise(place, 1));
+    const to = at(across - 3, 13 + 9 * placeNoise(place, 2));
+    g.moveTo(from.x, from.y).lineTo(to.x, to.y);
+  }
+  g.stroke({ color: colors.edge, width: .8, alpha: alpha * .34, cap: "round" });
+  g.poly(strip(25, 4, 25, 4).slice(0, places(11).length + 2), false).stroke({ color: colors.ink, width: 1, alpha: alpha * .6 });
+
+  if (isEarth) {
+    // Tufts, low enough not to hide what stands there.
+    for (const { place, across } of places(31)) {
+      if (placeNoise(place, 3) > .55) continue;
+      const root = across + 16 * placeNoise(place, 4);
+      for (const lean of [-3, 0, 3.4]) {
+        const from = at(root + lean * .3, 0);
+        const to = at(root + lean, lean === 0 ? -5.5 : -4);
+        g.moveTo(from.x, from.y).lineTo(to.x, to.y);
+      }
+    }
+    g.stroke({ color: colors.edge, width: 1.1, alpha: alpha * .85, cap: "round" });
+  }
+  g.poly([...edge], false).stroke({ color: colors.edge, width: 1.6, alpha });
+}
+
+function paintHugePlanet(g: Graphics, part: HugeCirclePaint, pigment: BallPigment, isEarth: boolean): void {
+  const along = Math.max(0, Math.min(1, Math.log(part.radius / GROUND_FROM_PIXELS) / Math.log(GROUND_WHOLE_PIXELS / GROUND_FROM_PIXELS)));
+  const share = along * along * (3 - 2 * along);
+  if (share < 1) paintArt(g, planetArt(part.radius, pigment, isEarth, 1 - share), part.center.x, part.center.y);
+  if (share > 0) paintPlanetGround(g, part, pigment, isEarth, share);
 }
 
 const REGION_MARK_SPACING_PIXELS = 44;
@@ -584,18 +723,24 @@ export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPain
     return;
   }
   const charge = entity.kind === "target" ? 0 : entity.chargeCoulombs ?? 0;
+  const particle = particleOf(entity);
+  const own = paint.kind === "circle" && entity.kind !== "target" && !pulley ? ownArt(entity, paint, pigment) : undefined;
   const custom = entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined;
   switch (paint.kind) {
     case "circle":
       if (entity.kind === "target") paintTarget(g, paint.radius, targetPaint);
       else if (pulley) paintPulley(g, spin, paint.radius);
-      else if (particleOf(entity) !== undefined) paintParticle(g, paint, pigment);
+      else if (own !== undefined) paintArt(g, own);
       else paintBall(g, spin, paint.radius, pigment, ballShape);
-      if (paint.radius >= 5) paintSign(g, charge, paint.radius);
+      if (particle === undefined && charge !== 0 && paint.radius >= 5) {
+        paintSign(g, charge, paint.radius);
+      }
+      if (entity.kind !== "target" && !pulley) paintArt(g, ballMarks(entity, paint.radius, pigment));
       break;
     case "hugeCircle":
       if (entity.kind === "target") paintHugeCircle(g, paint.part, targetPaint.wash, .28, targetPaint.ink);
       else if (pulley) paintHugeCircle(g, paint.part, 0xd6d0c2, 1, sceneColors.ink);
+      else if (isPlanet(entity)) paintHugePlanet(g, paint.part, pigment, entity.color === undefined);
       else paintHugeCircle(g, paint.part, pigment.fill, 1, pigment.edge);
       break;
     case "track":

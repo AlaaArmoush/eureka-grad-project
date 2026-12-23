@@ -1,8 +1,10 @@
+import { useId } from "react";
 import type { Body, FieldRegion, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
-import { isPlanet, particleOf, PARTICLES } from "../lab/field-objects.js";
+import { ionLabel, WASHES, type ArtPiece } from "../lab/field-art.js";
+import { isPlanet, particleOf } from "../lab/field-objects.js";
 import { gridStepMeters, gridUnit, lengthText, readoutText } from "../lab/length-units.js";
-import { circlePaint, sceneColors } from "../lab/materials.js";
+import { ballMarks, bodyPigment, circlePaint, HUGE_PIXELS, isSatellite, ownArt, sceneColors } from "../lab/materials.js";
 import { cssColor } from "../lab/object-style.js";
 import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
@@ -142,6 +144,27 @@ function ChargeSign({ charge, radius }: { readonly charge: number; readonly radi
   return <path d={`M${-reach},0H${reach}${charge > 0 ? `M0,${-reach}V${reach}` : ""}`} fill="none" stroke="#fff" strokeWidth={Math.max(1.2, radius * 0.26)} strokeLinecap="round" />;
 }
 
+// The lab's drawing of an object, as SVG.
+function Art({ pieces }: { readonly pieces: readonly ArtPiece[] }) {
+  const id = useId().replace(/\W/g, "");
+  const washes = [...new Map(pieces.flatMap(({ wash, fill }) => wash === undefined || fill === undefined ? [] : [[`${id}-${wash}-${fill}`, { ...WASHES[wash], color: cssColor(fill) }] as const]))];
+
+  return (
+    <g strokeLinecap="round" strokeLinejoin="round">
+      <defs>
+        {washes.map(([key, { line, stops, color }]) => {
+          const colors = stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />);
+          return line === undefined ? <radialGradient key={key} id={key}>{colors}</radialGradient> : <linearGradient key={key} id={key} x1={line[0]} y1={line[1]} x2={line[2]} y2={line[3]}>{colors}</linearGradient>;
+        })}
+      </defs>
+      {pieces.map(({ shape, fill, wash, alpha = 1, stroke, width }, index) => {
+        const style = { fill: fill === undefined ? "none" : wash === undefined ? cssColor(fill) : `url(#${id}-${wash}-${fill})`, fillOpacity: alpha, stroke: stroke === undefined ? "none" : cssColor(stroke), strokeWidth: width, strokeOpacity: alpha };
+        return shape.kind === "circle" ? <circle key={index} cx={shape.x} cy={shape.y} r={shape.radius} style={style} /> : <path key={index} d={`M${shape.points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}${shape.closed ? "Z" : ""}`} style={style} />;
+      })}
+    </g>
+  );
+}
+
 // Where a body travels during a run, in picture pixels, and its angle there: one value per engine tick, played over `duration` seconds.
 interface PreviewMotion {
   readonly points: readonly { readonly x: number; readonly y: number }[];
@@ -167,9 +190,13 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   const particle = particleOf(body);
   const charge = body.chargeCoulombs ?? 0;
   const round = body.shape.kind === "circle" ? circlePaint(body, body.shape.radiusMeters, scale) : undefined;
-  // A fixed charge shows its sign's colour and a planet its ground's; a particle its own, with the ring in the setup's colour.
-  const ownColor = particle !== undefined ? PARTICLES[particle].color : isPlanet(body) ? sceneColors.planetBody : body.kind === "static" && round !== undefined && charge !== 0 ? charge > 0 ? sceneColors.positive : sceneColors.negative : undefined;
-  const showMass = body.kind === "dynamic" && charge === 0 && drawnSize(body, scale) >= ANNOTATE_SIZE;
+  const pigment = bodyPigment(body, 0);
+  const art = round === undefined || round.radius > HUGE_PIXELS / 2 ? undefined : ownArt(body, round, pigment);
+  const marks = round === undefined || (setupKey === "B" && body.kind === "dynamic") ? [] : ballMarks(body, round.radius, body.kind === "static" ? pigment : { ...pigment, edge: charge > 0 ? sceneColors.positive : sceneColors.negative });
+  const ion = particle === "ion" && body.kind === "dynamic" && round?.ring !== undefined ? ionLabel(body.massKilograms, charge) : undefined;
+  // A fixed charge shows its sign's colour and a planet close by its ground's.
+  const ownColor = isPlanet(body) ? sceneColors.planetGround : body.kind === "static" && round !== undefined && charge !== 0 ? charge > 0 ? sceneColors.positive : sceneColors.negative : undefined;
+  const showMass = body.kind === "dynamic" && charge === 0 && !isSatellite(body) && drawnSize(body, scale) >= ANNOTATE_SIZE;
   const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : "preview-solid";
   const timing = { dur: `${motion?.duration ?? 0}s`, fill: "freeze" } as const;
 
@@ -180,13 +207,16 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
       <g transform={`rotate(${screenDegrees(angle)})`}>
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
         {round !== undefined
-          ? particle !== undefined
-            ? <><circle r={round.radius} fill={cssColor(PARTICLES[particle].color)} />{round.ring !== undefined && <circle className={`preview-particle-ring series-${setupKey.toLowerCase()}`} r={round.radius + round.ring} />}</>
+          ? art !== undefined
+            // The ring of a particle has the setup's colour; a satellite has one only where it must be told from setup A's.
+            ? <><Art pieces={art} />{(particle !== undefined ? round.ring !== undefined : isSatellite(body) && setupKey === "B") && <circle className={`preview-particle-ring series-${setupKey.toLowerCase()}`} r={round.radius + (round.ring ?? 4)} />}</>
             : <circle className={className} r={round.radius + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} style={ownColor === undefined ? undefined : { fill: cssColor(ownColor) }} />
           : body.shape.kind === "box" ? <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />
           : body.shape.kind === "track" && <polyline className="preview-track" points={trackLinePixels(body.shape, 0, scale).map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ")} />}
       </g>
-      {charge !== 0 && drawnSize(body, scale) >= 5 && !(setupKey === "B" && body.kind === "dynamic" && particle === undefined) && <ChargeSign charge={charge} radius={drawnSize(body, scale)} />}
+      {marks.length > 0 && <Art pieces={marks} />}
+      {ion !== undefined && round !== undefined && <text className="preview-ion" x={round.radius + (round.ring ?? 0) + 3} y={-round.radius}>{ion.symbol}<tspan dy={ion.symbol === "" ? 0 : -6}>{ion.charge}</tspan></text>}
+      {charge !== 0 && particle === undefined && drawnSize(body, scale) >= 5 && !(setupKey === "B" && body.kind === "dynamic") && <ChargeSign charge={charge} radius={drawnSize(body, scale)} />}
       {showMass && body.kind === "dynamic" && (
         <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
       )}

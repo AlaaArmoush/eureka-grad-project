@@ -340,6 +340,7 @@ export function App() {
   );
   const selectedEntityIds = useStore(labStore, (state) => state.selectedEntityIds);
   const selectionNotice = useStore(labStore, (state) => state.selectionNotice);
+  const placing = useStore(labStore, (state) => state.activeTool.kind === "place");
 
   // Hold the last reported playback metadata for HTML rendering.
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
@@ -1160,8 +1161,8 @@ export function App() {
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                     />
-                    {/* An empty scene says what to do next instead of showing blank paper. */}
-                    {sceneObjects(editableScene).length === 0 && (
+                    {/* An empty scene says what to do next instead of showing blank paper, until an object is picked and waits for its place. */}
+                    {!placing && sceneObjects(editableScene).length === 0 && (
                       <div className="canvas-empty">
                         <p>{EMPTY_SCENE_HINT}</p>
                         <button type="button" className="tool-btn" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>

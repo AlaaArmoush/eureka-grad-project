@@ -23,7 +23,7 @@ import {
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
 import { entitiesInRect, findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
-import { isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
+import { isPoint, sceneObjects, type EditorObject } from "./field-objects.js";
 import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields } from "./length-units.js";
 import { bodyPigment, circleReachPixels, createPaperTexture, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
@@ -869,10 +869,10 @@ export function mountLabRenderer(
     return { start, tip, speed };
   }
 
-  // An arrow starts at its body's centre, but outside a particle's ring, so it never covers the sign.
+  // An arrow starts at its body's centre, but outside a charge's sign and a satellite's wings, so it never covers them.
   function arrowStart(body: DynamicBody, positionMeters: Vector2, velocity: Vector2, viewport: ViewportTransform): Vector2 {
     const centre = worldToScreen(positionMeters, viewport);
-    const gap = particleOf(body) === undefined ? 0 : bodyReachPixels(body.id, viewport) + 2;
+    const gap = !isPoint(body) && (body.chargeCoulombs ?? 0) === 0 ? 0 : bodyReachPixels(body.id, viewport) + 2;
     const speed = Math.hypot(velocity.x, velocity.y);
     return gap === 0 || speed === 0 ? centre : { x: centre.x + velocity.x / speed * gap, y: centre.y - velocity.y / speed * gap };
   }

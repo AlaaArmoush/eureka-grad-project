@@ -56,13 +56,19 @@ function isClose(value: number, exact: number): boolean {
   return Math.abs(value - exact) <= 1e-9 * Math.abs(exact);
 }
 
-// Which particle a body is, by its charge and mass; undefined for everything larger.
+const REAL_PARTICLES = ["electron", "proton", "alpha-particle"] as const;
+
+// Which particle a body is, by its charge and mass, or its charge alone when it is held in place; undefined for everything larger.
 export function particleOf(object: EditorObject): ParticleKind | undefined {
+  if (isFixedBall(object)) {
+    return object.shape.radiusMeters >= PARTICLE_RADIUS_METERS ? undefined : REAL_PARTICLES.find((kind) => isClose(object.chargeCoulombs ?? 0, PARTICLES[kind].charges * ELEMENTARY_CHARGE_COULOMBS));
+  }
+
   if (!isPoint(object) || object.shape.radiusMeters >= PARTICLE_RADIUS_METERS) {
     return undefined;
   }
 
-  return (["electron", "proton", "alpha-particle"] as const).find((kind) => isClose(object.massKilograms, PARTICLES[kind].massKilograms) && isClose(object.chargeCoulombs ?? 0, PARTICLES[kind].charges * ELEMENTARY_CHARGE_COULOMBS)) ?? "ion";
+  return REAL_PARTICLES.find((kind) => isClose(object.massKilograms, PARTICLES[kind].massKilograms) && isClose(object.chargeCoulombs ?? 0, PARTICLES[kind].charges * ELEMENTARY_CHARGE_COULOMBS)) ?? "ion";
 }
 
 export function isPlanet(object: EditorObject): object is StaticCircleBody {

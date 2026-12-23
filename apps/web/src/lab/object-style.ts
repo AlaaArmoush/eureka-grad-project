@@ -20,5 +20,8 @@ export const objectFills = {
   ion: 0x6b5ca5,
   electricRegion: 0xa9701a,
   magneticRegion: 0x4a6a94,
-  satellite: 0x8199b3,
+  satellite: 0xe0a63c,
+  wing: 0x3f74bd,
+  neutron: 0x7d868a,
+  planet: 0x4d9fd0,
 } as const;

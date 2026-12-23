@@ -850,6 +850,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-arrow { fill: none; stroke: var(--series); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
 .preview-start text { fill: var(--series); font: 600 14px var(--font-sans); opacity: .85; paint-order: stroke; stroke: #fff; stroke-width: 4px; }
 .preview-start .preview-arrow { opacity: .85; }
+.preview-ion { fill: #6b5ca5; font-weight: 600; font-size: 15px; }
 /* A ring that carries a label hides the path behind it. */
 .preview-particle-ring { fill: none; stroke: var(--series); stroke-width: 1.6; }
 .preview-ball.is-ring { fill: none; stroke: var(--series); stroke-width: 3; }

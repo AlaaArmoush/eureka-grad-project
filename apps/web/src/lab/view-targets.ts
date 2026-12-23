@@ -3,9 +3,11 @@
 import type { SceneDefinition, StaticCircleBody, Vector2 } from "@eureka/contracts";
 import { findBodyAt } from "./authoring.js";
 import type { CameraPose } from "./camera-motion.js";
+import { SATELLITE_SPAN } from "./field-art.js";
 import type { ViewportTransform } from "./coordinates.js";
 import { isPlanet, particleOf, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
 import { SCENE_ZERO } from "./length-units.js";
+import { isSatellite } from "./materials.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -16,7 +18,7 @@ const PARTICLE_SQUARE_METERS = 5e-12;
 const VIEW_PER_SIZE = 3.6;
 const BESIDE_PARTICLE_METERS = 3 * PARTICLE_SQUARE_METERS;
 
-export type ArrivalKind = "particle" | "region" | "body" | "planet";
+export type ArrivalKind = "particle" | "region" | "body" | "planet" | "satellite";
 
 // Adding an object keeps the view while it is between the first two widths, and otherwise goes to the third.
 const ARRIVAL_WIDTHS: Readonly<Record<ArrivalKind, { readonly from: number; readonly to: number; readonly goesTo: number }>> = {
@@ -24,6 +26,8 @@ const ARRIVAL_WIDTHS: Readonly<Record<ArrivalKind, { readonly from: number; read
   region: { from: 1e-3, to: 60, goesTo: 0.3 },
   body: { from: 1.2, to: 3000, goesTo: 20 },
   planet: { from: 1.6e7, to: Infinity, goesTo: 4.6e7 },
+  // Without a planet to circle, the satellite itself is what there is to see.
+  satellite: { from: 6, to: 100, goesTo: 20 },
 };
 
 export function squareScale(stepMeters: number): number {
@@ -57,8 +61,8 @@ export function arrivalOf(tool: LabTool): { readonly kind: ArrivalKind; readonly
     case "proton":
     case "alpha-particle":
     case "ion": return { kind: "particle", sizeMeters: 1 };
-    case "planet":
-    case "satellite": return { kind: "planet", sizeMeters: 1 };
+    case "planet": return { kind: "planet", sizeMeters: 1 };
+    case "satellite": return { kind: "satellite", sizeMeters: 1 };
     default: return null;
   }
 }
@@ -103,7 +107,8 @@ function topOf(planet: StaticCircleBody | undefined): Vector2 | undefined {
 
 // The view to add an object in, or null when the present one suits it. The scene's bodies must stand where they are now;
 // `sceneCenter` is the middle of the fitted scene.
-export function arrivalView({ kind, sizeMeters }: { readonly kind: ArrivalKind; readonly sizeMeters: number }, scene: SceneDefinition, viewport: ViewportTransform, sceneCenter: Vector2): CameraPose | null {
+export function arrivalView({ kind: added, sizeMeters }: { readonly kind: ArrivalKind; readonly sizeMeters: number }, scene: SceneDefinition, viewport: ViewportTransform, sceneCenter: Vector2): CameraPose | null {
+  const kind = added === "satellite" && scene.bodies.some(isPlanet) ? "planet" : added;
   const { from, to, goesTo } = ARRIVAL_WIDTHS[kind];
   // A ball of a few millimetres, or of a kilometre, moves the table's widths with it.
   const stretch = kind === "body" && (sizeMeters < 0.05 || sizeMeters > 50) ? sizeMeters : 1;
@@ -175,7 +180,7 @@ export function objectView(entity: EditorObject, position: Vector2, viewport: Vi
     return { center: position, pixelsPerMeter: Math.max(particleScale, viewport.pixelsPerMeter) };
   }
 
-  return spanView(position, size, viewport);
+  return spanView(position, isSatellite(entity) ? 0.55 * SATELLITE_SPAN * size : size, viewport);
 }
 
 // Centres something of this size. A closer view stays as close, unless the thing is larger than the canvas.
