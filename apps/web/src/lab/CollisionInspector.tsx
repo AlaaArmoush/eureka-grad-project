@@ -1,10 +1,14 @@
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { useStore } from "zustand";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
+import { isSatellite } from "./field-objects.js";
+import { componentOf, measureText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
+import { timeText } from "./timescale.js";
 
 // A body in its lab colour, as in the scene list, for the drawing, the table and the impact list.
 function bodyColor(bodyId: string, bodies: readonly Body[]): CSSProperties | undefined {
@@ -16,11 +20,19 @@ function formatValue(value: number | undefined): string {
   if (value === undefined || !Number.isFinite(value)) {
     return "Unavailable";
   }
-  const text = value.toFixed(2);
+  const text = measureText(value, 2, labStore.getState().grid.hasFields);
   return Number(text) === 0 ? "0" : text;
 }
 
-const formatVector = (vector: Vector2 | undefined): string => vector === undefined ? "Unavailable" : `(${formatValue(vector.x)}, ${formatValue(vector.y)})`;
+// `scale` is the largest such vector in the impact: beside it, rounding reads 0.
+function formatVector(vector: Vector2 | undefined, scale: number): string {
+  if (vector === undefined) {
+    return "Unavailable";
+  }
+
+  const text = (part: number) => formatValue(componentOf(part, scale, labStore.getState().grid.hasFields));
+  return `(${text(vector.x)}, ${text(vector.y)})`;
+}
 
 function kineticEnergy(motion: MotionReading): number | undefined {
   return motion.quantities === undefined ? undefined : motion.quantities.translationalEnergyJoules + motion.quantities.rotationalEnergyJoules;
@@ -126,7 +138,8 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
   const fastest = Math.max(...layout.filter(({ body }) => !body.isStatic).flatMap(({ before, after }) => [Math.hypot(before.x, before.y), Math.hypot(after.x, after.y)]), 1e-9);
   const scale = Math.min(LONGEST_ARROW / fastest, ...limits);
   const impulse = { x: pushed.sign * (contact.normal.x * contact.normalImpulseNewtonSeconds - contact.normal.y * contact.tangentImpulseNewtonSeconds), y: pushed.sign * (contact.normal.y * contact.normalImpulseNewtonSeconds + contact.normal.x * contact.tangentImpulseNewtonSeconds) };
-  const impulseScale = 32 / Math.max(Math.hypot(impulse.x, impulse.y), 1e-9);
+  const impulseSize = Math.hypot(impulse.x, impulse.y);
+  const impulseScale = impulseSize > 0 && labStore.getState().grid.hasFields ? 32 / impulseSize : 32 / Math.max(impulseSize, 1e-9);
 
   return (
     <svg className="collision-diagram" viewBox={`0 0 ${DIAGRAM_WIDTH} ${DIAGRAM_HEIGHT}`} role="img" aria-label={`Velocities before and after the hit, and the push on ${objectName(pushed.bodyId)}`}>
@@ -158,14 +171,14 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
 }
 
 // The table's header: one row of quantities, with a blank column for the before/after marks.
-function CollisionTableHead() {
+function CollisionTableHead({ speedUnit = "m/s" }: { speedUnit?: string }) {
   return (
     <thead>
       <tr>
         <th scope="col">Object</th>
         <th scope="col">Mass <small>kg</small></th>
         <th scope="col"><span className="visually-hidden">Moment</span></th>
-        <th scope="col">Velocity <small>m/s</small></th>
+        <th scope="col">Velocity <small>{speedUnit}</small></th>
         <th scope="col">Momentum <small>kg·m/s</small></th>
         <th scope="col">Kinetic energy <small>J</small></th>
       </tr>
@@ -201,6 +214,7 @@ function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, React
 
 // One impact: the drawing, every body's motion before and after with the pair's totals, then the push.
 export function CollisionInspector({ collision }: { collision: RecordedCollision }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const { contact } = collision;
   const reading = readCollision(contact, collision.bodies);
   const bodies = [reading.bodyA, reading.bodyB];
@@ -214,12 +228,24 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const after = total((body) => body.after);
   const force = contact.normalImpulseNewtonSeconds / collision.stepSeconds;
   // Red only when the hit really lost energy; a loss that displays as 0 is not one.
-  const lost = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
+  const difference = before.energy === undefined || after.energy === undefined ? undefined : before.energy - after.energy;
+  // Rounding in a perfect bounce of particles is not a loss, though a power of ten would show it.
+  const lost = difference !== undefined && Math.abs(difference) < 1e-9 * (before.energy ?? 0) ? 0 : difference;
+  const inKilometers = bodies.some(({ bodyId }) => isSatellite(collision.bodies.find((body) => body.id === bodyId)));
+  const motions = bodies.filter((body) => !body.isStatic).flatMap((body) => [body.before, body.after]);
+  const largest = (vectors: readonly (Vector2 | undefined)[]) => Math.max(0, ...vectors.map((vector) => vector === undefined ? 0 : Math.hypot(vector.x, vector.y)));
+  const topSpeed = largest(motions.map((motion) => motion.velocity.linearMetersPerSecond));
+  const topMomentum = largest(motions.map(momentum));
+  // Energy goes with the square of the speed, so its rounding is far smaller.
+  const topEnergy = Math.max(0, ...motions.map((motion) => kineticEnergy(motion) ?? 0));
+  const energyText = (energy: number | undefined) => formatValue(energy === undefined ? undefined : componentOf(energy, 1e-9 * topEnergy, labStore.getState().grid.hasFields));
+  const speedUnit = inKilometers ? 1000 : 1;
+  const velocityText = ({ x, y }: Vector2) => formatVector({ x: x / speedUnit, y: y / speedUnit }, topSpeed / speedUnit);
   const cells = (motion: MotionReading) => (
     <>
-      <td>{formatVector(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
-      <td>{formatVector(momentum(motion))}</td>
-      <td>{formatValue(kineticEnergy(motion))}</td>
+      <td>{velocityText(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
+      <td>{formatVector(momentum(motion), topMomentum)}</td>
+      <td>{energyText(kineticEnergy(motion))}</td>
     </>
   );
 
@@ -227,7 +253,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
     <section className="collision-inspector" aria-labelledby="collision-title">
       <header className="collision-heading">
         <h3 id="collision-title">{objectName(contact.bodyAId)} and {objectName(contact.bodyBId)}</h3>
-        <span>{contact.timeSeconds.toFixed(3)} s</span>
+        <span>{timeText(contact.timeSeconds, timescale)}</span>
         <span>Tick {contact.tick}</span>
       </header>
       <div className="collision-detail">
@@ -237,7 +263,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
         <div className="collision-numbers">
           <div className="collision-scroll">
             <table className="collision-table">
-              <CollisionTableHead />
+              <CollisionTableHead speedUnit={inKilometers ? "km/s" : "m/s"} />
               {bodies.map((body) => {
                 const name = <><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</>;
 
@@ -256,15 +282,15 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
                   total
                   name="Both"
                   mass={formatValue((reading.bodyA.massKilograms ?? NaN) + (reading.bodyB.massKilograms ?? NaN))}
-                  before={<><td /><td>{formatVector(before.momentum)}</td><td>{formatValue(before.energy)}</td></>}
-                  after={<><td /><td>{formatVector(after.momentum)}</td><td>{formatValue(after.energy)}</td></>}
+                  before={<><td /><td>{formatVector(before.momentum, topMomentum)}</td><td>{energyText(before.energy)}</td></>}
+                  after={<><td /><td>{formatVector(after.momentum, topMomentum)}</td><td>{energyText(after.energy)}</td></>}
                 />
               )}
             </table>
           </div>
           <CollisionFacts facts={[
             [<><span className="key-line is-push" aria-hidden="true" />Push</>, `${formatValue(contact.normalImpulseNewtonSeconds)} N·s`],
-            ["Contact time", `${collision.stepSeconds.toFixed(3)} s`],
+            ["Contact time", timeText(collision.stepSeconds, timescale)],
             ["Average force", `${formatValue(force)} N`],
             ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0],
           ]} />
@@ -322,6 +348,7 @@ export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCoun
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const [chosenId, setChosenId] = useState<string | null>(initialChosenId);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.
   const chosen = impacts.find(({ contact }) => contact.id === chosenId) ?? impacts[0];
@@ -342,7 +369,7 @@ export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCoun
           <li key={contact.id}>
             <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
               <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
-              <span>{contact.timeSeconds.toFixed(3)} s</span>
+              <span>{timeText(contact.timeSeconds, timescale)}</span>
             </button>
           </li>
         ))}

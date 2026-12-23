@@ -1,0 +1,87 @@
+{
+  "schemaVersion": 1,
+  "id": "velocity-selector",
+  "revision": 1,
+  "topic": "fields",
+  "order": 8,
+  "title": "Velocity selector",
+  "question": "Which protons fly straight through two fields at once?",
+  "summary": "A proton enters a region 30 cm long. An electric field of 100,000 N/C points up, and a magnetic field of 0.1 T points out of the page. Only the proton's speed changes.",
+  "prediction": {
+    "prompt": "The proton in A, at 1 × 10⁶ m/s, flies straight through. B enters at 1.2 × 10⁶ m/s. Which way does it bend?",
+    "choices": [
+      "Up, the way the electric field points",
+      "Down",
+      "It flies straight through too"
+    ],
+    "answerIndex": 1,
+    "reason": "The electric force qE pushes the proton up and the magnetic force qvB pushes it down. They cancel when qE = qvB, so when v = E / B = 100,000 / 0.1 = 1 × 10⁶ m/s. A faster proton feels a larger magnetic force and the same electric force, so B leaves the region 4.1 cm lower. A slower one bends up. The charge cancels, so the same speed goes straight for every particle: that is how a beam of one speed is picked out."
+  },
+  "scenarioReference": "T06-F 4",
+  "primary": {
+    "key": "speed",
+    "label": "Speed",
+    "options": [
+      { "value": "800", "label": "0.8 × 10⁶ m/s" },
+      { "value": "1000", "label": "1 × 10⁶ m/s" },
+      { "value": "1200", "label": "1.2 × 10⁶ m/s" }
+    ]
+  },
+  "reference": "1000",
+  "comparison": "1200",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "forces": true,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "velocity-selector-v{speed}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 2.7777777777777776e-9,
+      "substeps": 1,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": 0 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "proton",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 8.41e-16 },
+        "point": true,
+        "massKilograms": 1.67262192595e-27,
+        "chargeCoulombs": 1.602176634e-19,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 1000000, "y": 0 }, "angularRadiansPerSecond": 0 }
+      }
+    ],
+    "triggers": [],
+    "regions": [
+      { "id": "crossed-fields", "centerMeters": { "x": 0.15, "y": 0 }, "widthMeters": 0.3, "heightMeters": 0.2, "electricFieldNewtonsPerCoulomb": { "x": 0, "y": 100000 }, "magneticFieldTeslas": 0.1 }
+    ]
+  },
+  "bindings": [
+    { "setting": "speed", "path": "bodies.0.velocity.linearMetersPerSecond.x", "scale": 1000, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0.3, "heightMeters": 0 },
+    "marginsMeters": { "left": 0.03, "right": 0.06, "bottom": 0.12, "top": 0.12 },
+    "pixelsPerMeter": 1800,
+    "runSeconds": 3e-7,
+    "timescaleSeconds": 1e-7,
+    "layout": "sideBySide"
+  }
+}

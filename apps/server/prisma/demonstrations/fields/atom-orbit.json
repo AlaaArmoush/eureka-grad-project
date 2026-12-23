@@ -1,0 +1,91 @@
+{
+  "schemaVersion": 1,
+  "id": "atom-orbit",
+  "revision": 1,
+  "topic": "fields",
+  "order": 5,
+  "title": "The same law inside an atom",
+  "question": "Does an electron circle a proton as a satellite circles the Earth?",
+  "summary": "An electron circles a proton at the speed that keeps it on its circle. In A the distance is that of a hydrogen atom, 52.9 pm. 1 pm is a millionth of a millionth of a metre.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 52.9 pm, B: 105.8 pm, twice as far), how much longer does one turn take in B?",
+    "choices": [
+      "Twice as long",
+      "About 2.8 times as long",
+      "Four times as long"
+    ],
+    "answerIndex": 1,
+    "reason": "The electric pull falls with the square of the distance, as gravity does, so the orbits follow the same rule: v = √(ke² / mr). B moves at 1.55 × 10⁶ m/s, A at 2.19 × 10⁶ m/s, and B's circle is twice as long. One turn takes 0.152 fs in A and 0.430 fs in B, 2√2 ≈ 2.8 times as long, just as for a satellite twice as far out. But a real atom is not a tiny solar system: its electron has no path, only places where it is more or less likely to be found."
+  },
+  "scenarioReference": "T06-F 2 (atom)",
+  "primary": {
+    "key": "radius",
+    "label": "Distance",
+    "options": [
+      { "value": "1", "label": "52.9 pm" },
+      { "value": "2", "label": "105.8 pm" }
+    ]
+  },
+  "reference": "1",
+  "comparison": "2",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": true,
+    "components": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "atom-orbit-r{radius}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 5.375295295511894e-19,
+      "substeps": 1,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": 0 },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [
+      {
+        "id": "electron",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 1e-19 },
+        "point": true,
+        "massKilograms": 9.1093837139e-31,
+        "chargeCoulombs": -1.602176634e-19,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 5.29177e-11, "y": 0 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 2187691.697367302 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "proton",
+        "kind": "static",
+        "shape": { "kind": "circle", "radiusMeters": 8.41e-16 },
+        "chargeCoulombs": 1.602176634e-19,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": []
+  },
+  "bindings": [
+    { "setting": "radius", "path": "bodies.0.pose.positionMeters.x", "scale": 5.29177e-11, "offset": 0 },
+    { "setting": "radius", "path": "bodies.0.velocity.linearMetersPerSecond.y", "scale": -640760.0630133743, "offset": 2828451.7603806765 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 0 },
+    "marginsMeters": { "left": 1.3e-10, "right": 1.3e-10, "bottom": 1.3e-10, "top": 1.3e-10 },
+    "pixelsPerMeter": 2.5e12,
+    "runSeconds": 1.5198289390130348e-16,
+    "timescaleSeconds": 5e-17,
+    "layout": "sideBySide"
+  }
+}

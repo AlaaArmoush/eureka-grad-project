@@ -1,0 +1,103 @@
+{
+  "schemaVersion": 1,
+  "id": "charged-balls-on-strings",
+  "revision": 1,
+  "topic": "fields",
+  "order": 1,
+  "title": "Charged balls on strings",
+  "question": "How far apart do two charged balls hang?",
+  "summary": "Two 10 g balls hang from one point on 1 m strings, with the same charge on each. They are let go 0.25 m apart and push each other away. Air resistance slows them until they hang still. A still ball feels no air resistance, so it does not change where they stop.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 0.5 µC on each ball, B: 1 µC on each), A's strings settle about 10° from vertical. Where do B's settle?",
+    "choices": [
+      "About 20°, twice the angle",
+      "About 16°",
+      "About 40°, because the push is four times as large"
+    ],
+    "answerIndex": 1,
+    "reason": "A ball hangs still when the push F, its weight and the string balance: tan θ = F / mg, with mg = 0.0981 N. A's balls stop 0.356 m apart, where F = kq² / r² = 0.0177 N, so θ = 10.25°. Twice the charge on both balls would give four times the push at the same distance, but the push weakens as they move apart. B's balls stop 0.560 m apart, where F = 0.0286 N and θ = 16.3°."
+  },
+  "scenarioReference": "T06-I 2 (Coulomb force and ropes)",
+  "primary": {
+    "key": "charge",
+    "label": "Charge on each ball",
+    "options": [
+      { "value": "0.5", "label": "0.5 µC" },
+      { "value": "1", "label": "1 µC" }
+    ]
+  },
+  "reference": "0.5",
+  "comparison": "1",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": true,
+    "velocity": false,
+    "components": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "charged-balls-on-strings-q{charge}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": { "lengthMeters": 1, "massKilograms": 1, "timeSeconds": 1 },
+      "restitutionSpeedThresholdMetersPerSecond": 0
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": { "x": 0, "y": -9.81 },
+      "linearDragKilogramsPerSecond": 0.03
+    },
+    "bodies": [
+      {
+        "id": "left-ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.04 },
+        "massKilograms": 0.01,
+        "chargeCoulombs": 5e-7,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": -0.125, "y": -0.9921567416492215 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "right-ball",
+        "kind": "dynamic",
+        "shape": { "kind": "circle", "radiusMeters": 0.04 },
+        "massKilograms": 0.01,
+        "chargeCoulombs": 5e-7,
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0.125, "y": -0.9921567416492215 }, "angleRadians": 0 },
+        "velocity": { "linearMetersPerSecond": { "x": 0, "y": 0 }, "angularRadiansPerSecond": 0 }
+      },
+      {
+        "id": "support",
+        "kind": "static",
+        "shape": { "kind": "box", "widthMeters": 0.4, "heightMeters": 0.06 },
+        "material": { "restitution": 0 },
+        "pose": { "positionMeters": { "x": 0, "y": 0 }, "angleRadians": 0 }
+      }
+    ],
+    "triggers": [],
+    "joints": [
+      { "kind": "rope", "id": "left-string", "bodyAId": "support", "bodyBId": "left-ball", "lengthMeters": 1 },
+      { "kind": "rope", "id": "right-string", "bodyAId": "support", "bodyBId": "right-ball", "lengthMeters": 1 }
+    ]
+  },
+  "bindings": [
+    { "setting": "charge", "path": "bodies.0.chargeCoulombs", "scale": 1e-6, "offset": 0 },
+    { "setting": "charge", "path": "bodies.1.chargeCoulombs", "scale": 1e-6, "offset": 0 }
+  ],
+  "framing": {
+    "flight": { "kind": "fixed", "widthMeters": 0, "heightMeters": 0 },
+    "marginsMeters": { "left": 0.7, "right": 0.7, "bottom": 1.2, "top": 0.15 },
+    "pixelsPerMeter": 300,
+    "runSeconds": 6,
+    "timescaleSeconds": 1,
+    "layout": "sideBySide"
+  }
+}

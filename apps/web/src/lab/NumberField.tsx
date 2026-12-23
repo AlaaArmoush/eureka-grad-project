@@ -2,6 +2,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from "react";
 import { createPortal } from "react-dom";
 import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore } from "zustand";
+import { exactText, fieldValue, parseQuantity, siUnitOf, type FieldQuantity, type FieldValue } from "./length-units.js";
 import { steppedText, type NumberRule } from "./number-steps.js";
 import { labStore } from "./store.js";
 
@@ -24,12 +25,19 @@ export function NumberField(props: {
   compact?: boolean;
   // Shown inside the box; screen readers hear it as part of the label.
   unit?: string;
+  // `defaultValue` is in SI and the field shows it in the unit this names. Read the form with fieldText.
+  quantity?: FieldQuantity;
 }) {
   const inputRef = useRef<HTMLInputElement>(null);
   const errorId = useId();
   const guideId = useId();
   const [error, setError] = useState<string | null>(null);
   const saveTimerRef = useRef<number | null>(null);
+  const grid = useStore(labStore, (state) => state.grid);
+  // Half-typed text keeps the unit it was typed in when a zoom changes the grid's.
+  const [heldValue, setHeldValue] = useState<FieldValue | null>(null);
+  const shown = heldValue ?? fieldValue(props.defaultValue, props.quantity, grid);
+  const unit = props.quantity === undefined ? props.unit : props.quantity === "meters" ? undefined : shown.unit;
   // An opened Curriculum question can point the learner at this field, once.
   const guide = useStore(labStore, (state) => {
     const fieldGuide = state.fieldGuide;
@@ -97,6 +105,7 @@ export function NumberField(props: {
     input.value = text;
     input.setCustomValidity(describeError(text) ?? "");
     setError(null);
+    setHeldValue(text === input.defaultValue ? null : shown);
 
     // The learner has found the setting, so the guide is done.
     if (guide !== null) {
@@ -139,7 +148,7 @@ export function NumberField(props: {
       return `${props.label} is required.`;
     }
 
-    const value = Number(text);
+    const value = parseQuantity(text, shown.unit);
 
     if (!Number.isFinite(value)) {
       return `${props.label} must be a number.`;
@@ -171,6 +180,7 @@ export function NumberField(props: {
     const clearError = () => {
       input.setCustomValidity("");
       setError(null);
+      setHeldValue(null);
     };
 
     form.addEventListener("reset", clearError);
@@ -179,11 +189,17 @@ export function NumberField(props: {
 
   const input = (
     <input
+      // The input reads its default only when created.
+      key={`${shown.unit}:${shown.zeroMeters}:${shown.text}`}
       ref={inputRef}
       type="text"
       inputMode="decimal"
       name={props.name}
-      defaultValue={props.defaultValue}
+      defaultValue={shown.text}
+      data-si={props.defaultValue}
+      data-unit={shown.unit}
+      data-zero={shown.zeroMeters}
+      data-tip={shown.text.replace("−", "-") === String(props.defaultValue) || (shown.unit === "m" && !grid.hasFields) ? undefined : `${exactText(props.defaultValue)} ${shown.unit === undefined ? props.unit ?? "" : siUnitOf(shown.unit)}`.trim()}
       autoFocus={props.autoFocus ?? false}
       required
       aria-invalid={error !== null}
@@ -226,6 +242,7 @@ export function NumberField(props: {
           event.currentTarget.value = event.currentTarget.defaultValue;
           event.currentTarget.setCustomValidity("");
           setError(null);
+          setHeldValue(null);
         }
       }}
       onChange={(event) => showText(event.currentTarget, event.currentTarget.value)}
@@ -255,10 +272,10 @@ export function NumberField(props: {
 
   return (
     <label className={props.compact ? "number-field-inline" : undefined}>
-      <span className={props.compact ? "visually-hidden" : undefined}>{props.label}{props.unit !== undefined && <span className="visually-hidden"> ({props.unit})</span>}</span>
-      <span className={props.unit === undefined ? "number-field-box" : "number-field-box has-unit"} style={props.unit === undefined ? undefined : { "--unit-chars": props.unit.length } as CSSProperties}>
+      <span className={props.compact ? "visually-hidden" : undefined}>{props.label}{unit !== undefined && <span className="visually-hidden"> ({unit})</span>}</span>
+      <span className={unit === undefined ? "number-field-box" : "number-field-box has-unit"} style={unit === undefined ? undefined : { "--unit-chars": unit.length } as CSSProperties}>
         {input}
-        {props.unit !== undefined && <span className="number-field-unit" aria-hidden="true">{props.unit}</span>}
+        {unit !== undefined && <span className="number-field-unit" aria-hidden="true">{unit}</span>}
         {/* The keyboard has the arrow keys; these are for the mouse, so they stay out of the tab order and the accessibility tree. */}
         <span className="number-field-steps" aria-hidden="true">
           {([1, -1] as const).map((direction) => (

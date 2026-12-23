@@ -1,8 +1,15 @@
-import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
+import { useId } from "react";
+import type { Body, FieldRegion, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
+import { ionLabel, WASHES, type ArtPiece } from "../lab/field-art.js";
+import { isPlanet, isPoint, isSatellite, particleOf } from "../lab/field-objects.js";
+import { gridStepMeters, gridUnit, lengthText, readoutText, speedMeasure } from "../lab/length-units.js";
+import { ballMarks, bodyPigment, circlePaint, circleReachPixels, HUGE_PIXELS, ownArt, sceneColors } from "../lab/materials.js";
+import { cssColor } from "../lab/object-style.js";
 import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
+import { timeText } from "../lab/timescale.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
@@ -20,9 +27,17 @@ const ANNOTATE_SIZE = 14;
 // Arrow length per metre per second, and the longest arrow.
 const ARROW_PIXELS_PER_SPEED = 15;
 const ARROW_MAXIMUM_PIXELS = 120;
+// Satellites get that length per kilometre per second, so the faster one has the longer arrow.
+const arrowPixels = (body: Body | undefined): number => isSatellite(body) ? ARROW_PIXELS_PER_SPEED / 1000 : ARROW_PIXELS_PER_SPEED;
 
-// Pick a grid spacing that gives roughly eight lines across a full-width picture.
+// Pick a grid spacing that gives roughly eight lines across a full-width picture, in its own row for an atom or a planet.
 function gridStep(widthMeters: number, width: number): number {
+  const wanted = widthMeters * CANVAS_WIDTH / (9 * width);
+
+  if (wanted < 0.6 || wanted > 100) {
+    return gridStepMeters(60 / wanted);
+  }
+
   return GRID_STEPS.find((step) => widthMeters / step <= 9 * width / CANVAS_WIDTH) ?? 100;
 }
 
@@ -53,22 +68,40 @@ function labelAnchor(x: number, width: number): { readonly x: number; readonly t
   return { x, textAnchor: "middle" };
 }
 
-// The distance from a body's centre to its top, for placing a label above it.
-function halfHeight(body: Body | undefined): number {
-  return body === undefined ? 0 : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.heightMeters / 2 : 0;
+// The distance from a body's centre to its top, for placing a label above it. A point is drawn larger than it is.
+function halfHeight(body: Body | undefined, scale: number): number {
+  return body === undefined ? 0 : body.shape.kind === "circle" && isPoint(body) ? circleReachPixels(body, body.shape.radiusMeters, scale) / scale : body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? body.shape.heightMeters / 2 : 0;
 }
 
 // Half the smaller side of a body in picture pixels: how much room it has for a label.
 function drawnSize(body: Body, scale: number): number {
-  return (body.shape.kind === "circle" ? body.shape.radiusMeters : body.shape.kind === "box" ? Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2 : 0) * scale;
+  if (body.shape.kind === "circle") {
+    return circlePaint(body, body.shape.radiusMeters, scale).radius;
+  }
+
+  return (body.shape.kind === "box" ? Math.min(body.shape.widthMeters, body.shape.heightMeters) / 2 : 0) * scale;
 }
 
-const speedText = (speed: number): string => speed < 0.005 ? "at rest" : `${speed.toFixed(2)} m/s`;
+function speedText(speed: number, body: Body | undefined): string {
+  if (speed < 0.005) {
+    return "at rest";
+  }
+
+  return isSatellite(body) ? `${speedMeasure(speed, true, 2, true).text} km/s` : `${readoutText(speed, 2, true)} m/s`;
+}
+
+// Where a body's speed is written: above it, or below and to the right of a rising satellite, clear of its arrow and the planet.
+function speedLabel(x: number, y: number, reach: number, width: number, body: Body | undefined, velocityY: number) {
+  return isSatellite(body) && velocityY > 0 ? { x, y: y + reach + 16, textAnchor: x > width - 120 ? "end" as const : "start" as const } : { ...labelAnchor(x, width), y: labelY(y - reach, 8, 0, 0) };
+}
+
+// Metres to one decimal, or the length's own unit when that would hide or flood it.
+const distanceText = (meters: number): string => meters !== 0 && (Math.abs(meters) < 0.05 || Math.abs(meters) >= 1e4) ? `${meters < 0 ? "−" : ""}${lengthText(Number(Math.abs(meters).toPrecision(3)))}` : `${meters.toFixed(1)} m`;
 // Screen y points down, so an anticlockwise angle turns the drawing the other way.
 const screenDegrees = (radians: number): string => (-radians * 180 / Math.PI).toFixed(1);
 
 // A velocity arrow that starts at a body's edge, `gap` pixels from (x, y), with its length set by the speed.
-function VelocityArrow({ x, y, gap, velocity, className }: { readonly x: number; readonly y: number; readonly gap: number; readonly velocity: { readonly x: number; readonly y: number }; readonly className: string }) {
+function VelocityArrow({ x, y, gap, velocity, className, perSpeed = ARROW_PIXELS_PER_SPEED }: { readonly perSpeed?: number | undefined; readonly x: number; readonly y: number; readonly gap: number; readonly velocity: { readonly x: number; readonly y: number }; readonly className: string }) {
   const speed = Math.hypot(velocity.x, velocity.y);
 
   if (speed < 0.005) {
@@ -77,12 +110,73 @@ function VelocityArrow({ x, y, gap, velocity, className }: { readonly x: number;
 
   const ux = velocity.x / speed;
   const uy = -velocity.y / speed;
-  const length = Math.min(speed * ARROW_PIXELS_PER_SPEED, ARROW_MAXIMUM_PIXELS);
+  const length = Math.min(speed * perSpeed, ARROW_MAXIMUM_PIXELS);
   const from = { x: x + ux * gap, y: y + uy * gap };
   const tip = { x: from.x + ux * length, y: from.y + uy * length };
   const head = (side: number) => `${(tip.x - 9 * ux + side * 5 * uy).toFixed(1)},${(tip.y - 9 * uy - side * 5 * ux).toFixed(1)}`;
 
   return <path className={className} d={`M${from.x.toFixed(1)},${from.y.toFixed(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}M${head(1)}L${tip.x.toFixed(1)},${tip.y.toFixed(1)}L${head(-1)}`} />;
+}
+
+const REGION_MARK_SPACING = 40;
+
+// A field region as in the lab: dots for B out of the page, crosses for B into it, thin arrows along E.
+function PreviewRegion({ region, scale, toX, toY }: { readonly region: FieldRegion; readonly scale: number; toX(x: number): number; toY(y: number): number }) {
+  const { x: ex, y: ey } = region.electricFieldNewtonsPerCoulomb ?? { x: 0, y: 0 };
+  const strength = Math.hypot(ex, ey);
+  const magnetic = region.magneticFieldTeslas ?? 0;
+  const width = region.widthMeters * scale;
+  const height = region.heightMeters * scale;
+  // Only the part of the picture's size is marked.
+  const places = (size: number, shift: number, limit: number) => {
+    const reach = Math.min(size / 2, limit) - 6;
+    const count = Math.floor(reach / REGION_MARK_SPACING) + 1;
+    return Array.from({ length: 2 * count + 1 }, (_, index) => (index - count) * REGION_MARK_SPACING + shift).filter((place) => Math.abs(place) <= reach);
+  };
+  const marks = (shift: number) => places(width, shift, CANVAS_WIDTH).flatMap((x) => places(height, shift, CANVAS_HEIGHT).map((y) => ({ x, y })));
+  const arrow = ({ x, y }: { readonly x: number; readonly y: number }) => {
+    const ux = ex / strength;
+    const uy = -ey / strength;
+    const tip = { x: x + 11 * ux, y: y + 11 * uy };
+    return `M${x - 11 * ux},${y - 11 * uy}L${tip.x},${tip.y}` + [-1, 1].map((side) => `M${tip.x - 5 * ux + side * 3 * uy},${tip.y - 5 * uy - side * 3 * ux}L${tip.x},${tip.y}`).join("");
+  };
+  const color = cssColor(strength === 0 ? sceneColors.magneticRegion : sceneColors.electricRegion);
+
+  return (
+    <g transform={`translate(${toX(region.centerMeters.x)} ${toY(region.centerMeters.y)})`} fill="none" strokeLinecap="round">
+      <rect x={-width / 2} y={-height / 2} width={width} height={height} fill={color} fillOpacity={0.08} stroke={color} strokeWidth={1.3} />
+      {magnetic > 0 && marks(0).map(({ x, y }) => <circle key={`${x}:${y}`} cx={x} cy={y} r={2.2} fill={cssColor(sceneColors.magneticRegion)} />)}
+      {magnetic < 0 && <path d={marks(0).map(({ x, y }) => `M${x - 4},${y - 4}L${x + 4},${y + 4}M${x + 4},${y - 4}L${x - 4},${y + 4}`).join("")} stroke={cssColor(sceneColors.magneticRegion)} strokeWidth={1.5} />}
+      {strength > 0 && <path d={marks(magnetic === 0 ? 0 : REGION_MARK_SPACING / 2).map(arrow).join("")} stroke={cssColor(sceneColors.electricRegion)} strokeWidth={1.2} />}
+    </g>
+  );
+}
+
+// A white + or −, over about half of a round body.
+function ChargeSign({ charge, radius }: { readonly charge: number; readonly radius: number }) {
+  const reach = radius / 2;
+  return <path d={`M${-reach},0H${reach}${charge > 0 ? `M0,${-reach}V${reach}` : ""}`} fill="none" stroke="#fff" strokeWidth={Math.max(1.2, radius * 0.26)} strokeLinecap="round" />;
+}
+
+// The lab's drawing of an object, as SVG.
+function Art({ pieces }: { readonly pieces: readonly ArtPiece[] }) {
+  const id = useId().replace(/\W/g, "");
+  const washes = [...new Map(pieces.flatMap(({ wash, fill }) => wash === undefined || fill === undefined ? [] : [[`${id}-${wash}-${fill}`, { ...WASHES[wash], color: cssColor(fill) }] as const]))];
+
+  return (
+    <g strokeLinecap="round" strokeLinejoin="round">
+      <defs>
+        {washes.map(([key, { line, stops, color }]) => {
+          const colors = stops.map(([offset, opacity]) => <stop key={offset} offset={offset} stopColor={color} stopOpacity={opacity} />);
+          return line === undefined ? <radialGradient key={key} id={key}>{colors}</radialGradient> : <linearGradient key={key} id={key} x1={line[0]} y1={line[1]} x2={line[2]} y2={line[3]}>{colors}</linearGradient>;
+        })}
+      </defs>
+      {pieces.map(({ shape, fill, wash, alpha = 1, stroke, width }, index) => {
+        const style = { fill: fill === undefined ? "none" : wash === undefined ? cssColor(fill) : `url(#${id}-${wash}-${fill})`, fillOpacity: alpha, stroke: stroke === undefined ? "none" : cssColor(stroke), strokeWidth: width, strokeOpacity: alpha };
+        return shape.kind === "circle" ? <circle key={index} cx={shape.x} cy={shape.y} r={shape.radius} style={style} /> : <path key={index} d={`M${shape.points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}${shape.closed ? "Z" : ""}`} style={style} />;
+      })}
+    </g>
+  );
 }
 
 // Where a body travels during a run, in picture pixels, and its angle there: one value per engine tick, played over `duration` seconds.
@@ -107,7 +201,16 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
   const end = motion?.points.at(-1);
   const at = motion?.animate === false && end !== undefined ? end : { x: toX(body.pose.positionMeters.x), y: toY(body.pose.positionMeters.y) };
   const angle = motion?.animate === false ? motion.angles.at(-1) ?? body.pose.angleRadians : body.pose.angleRadians;
-  const showMass = body.kind === "dynamic" && drawnSize(body, scale) >= ANNOTATE_SIZE;
+  const particle = particleOf(body);
+  const charge = body.chargeCoulombs ?? 0;
+  const round = body.shape.kind === "circle" ? circlePaint(body, body.shape.radiusMeters, scale) : undefined;
+  const pigment = bodyPigment(body, 0);
+  const art = round === undefined || round.radius > HUGE_PIXELS / 2 ? undefined : ownArt(body, round, pigment);
+  const marks = round === undefined || (setupKey === "B" && body.kind === "dynamic") ? [] : ballMarks(body, round.radius, body.kind === "static" ? pigment : { ...pigment, edge: charge > 0 ? sceneColors.positive : sceneColors.negative });
+  const ion = particle === "ion" && body.kind === "dynamic" && round?.ring !== undefined ? ionLabel(body.massKilograms, charge) : undefined;
+  // A fixed charge shows its sign's colour and a planet close by its ground's.
+  const ownColor = isPlanet(body) ? sceneColors.planetGround : body.kind === "static" && round !== undefined && charge !== 0 ? charge > 0 ? sceneColors.positive : sceneColors.negative : undefined;
+  const showMass = body.kind === "dynamic" && charge === 0 && !isSatellite(body) && drawnSize(body, scale) >= ANNOTATE_SIZE;
   const className = body.kind === "dynamic" ? `${ballClass(setupKey)}${showMass ? " is-solid" : ""}` : body.id === "default-ground" ? "preview-ground" : "preview-solid";
   const timing = { dur: `${motion?.duration ?? 0}s`, fill: "freeze" } as const;
 
@@ -117,11 +220,17 @@ function PreviewObject({ body, setupKey, scale, toX, toY, motion }: {
       {motion?.animate === true && <animateTransform attributeName="transform" type="translate" values={motion.points.map((point) => `${point.x.toFixed(1)} ${point.y.toFixed(1)}`).join(";")} {...timing} />}
       <g transform={`rotate(${screenDegrees(angle)})`}>
         {motion?.animate === true && body.shape.kind === "box" && <animateTransform attributeName="transform" type="rotate" values={motion.angles.map(screenDegrees).join(";")} {...timing} />}
-        {body.shape.kind === "circle"
-          ? <circle className={className} r={body.shape.radiusMeters * scale + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} />
+        {round !== undefined
+          ? art !== undefined
+            // The ring of a particle has the setup's colour; a satellite has one only where it must be told from setup A's.
+            ? <><Art pieces={art} />{(particle !== undefined ? round.ring !== undefined : isSatellite(body) && setupKey === "B") && <circle className={`preview-particle-ring series-${setupKey.toLowerCase()}`} r={round.radius + (round.ring ?? 4)} />}</>
+            : <circle className={className} r={round.radius + (setupKey === "B" && body.kind === "dynamic" ? RING_GAP : 0)} style={ownColor === undefined ? undefined : { fill: cssColor(ownColor) }} />
           : body.shape.kind === "box" ? <rect className={className} x={-body.shape.widthMeters * scale / 2} y={-body.shape.heightMeters * scale / 2} width={body.shape.widthMeters * scale} height={body.shape.heightMeters * scale} />
-          : <polyline className="preview-track" points={trackLinePixels(body.shape, 0, scale).map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ")} />}
+          : body.shape.kind === "track" && <polyline className="preview-track" points={trackLinePixels(body.shape, 0, scale).map((point) => `${point.x.toFixed(1)},${point.y.toFixed(1)}`).join(" ")} />}
       </g>
+      {marks.length > 0 && <Art pieces={marks} />}
+      {ion !== undefined && round !== undefined && <text className="preview-ion" x={round.radius + (round.ring ?? 0) + 3} y={-round.radius}>{ion.symbol}<tspan dy={ion.symbol === "" ? 0 : -6}>{ion.charge}</tspan></text>}
+      {charge !== 0 && particle === undefined && drawnSize(body, scale) >= 5 && !(setupKey === "B" && body.kind === "dynamic") && <ChargeSign charge={charge} radius={drawnSize(body, scale)} />}
       {showMass && body.kind === "dynamic" && (
         <text className={`preview-mass series-${setupKey.toLowerCase()}${setupKey === "A" ? " is-on-fill" : ""}`} textAnchor="middle" dominantBaseline="central">{body.massKilograms} kg</text>
       )}
@@ -200,9 +309,13 @@ function prefersReducedMotion(): boolean {
   return typeof window !== "undefined" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
+// How long a run plays in the picture: at its own timescale, within limits that keep it watchable.
+const watchedSeconds = (seconds: number, timescaleSeconds: number): number => Math.min(Math.max(seconds / timescaleSeconds, 0.6), 8);
+
 // One picture: the starting scene and, once run, each ball travelling its engine-computed path. A ball that lands is marked
 // with its peak, landing distance and time; one still moving when the run ends (a joined group counts as one) with its speed.
-function PreviewPicture({ setups, view, label, runId, width, still = false, requested = false }: {
+function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, still = false, requested = false }: {
+  readonly timescaleSeconds: number;
   readonly still?: boolean;
   readonly requested?: boolean;
   readonly setups: readonly PreviewSetup[];
@@ -220,13 +333,14 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
   const toX = (x: number): number => (x - xMin) * scale;
   const toY = (y: number): number => (yMax - y) * scale;
   const step = gridStep(shown.widthMeters, width);
+  const unit = gridUnit(step);
   const firstScene = setups[0]?.scene;
   const reducedMotion = !requested && prefersReducedMotion();
   // Each run ball's path in picture pixels. The engine records one position per tick, so evenly spaced animation values keep real time.
   const motions = new Map(setups.flatMap((setup) => (setup.balls ?? []).filter((ball) => ball.trail.length > 1).map((ball) => [`${setup.key}-${ball.id}`, {
     points: ball.trail.map((point) => ({ x: toX(point.x), y: toY(point.y) })),
     angles: ball.angles,
-    duration: Math.min(Math.max(ball.flightTimeSeconds, 0.6), 8),
+    duration: watchedSeconds(ball.flightTimeSeconds, timescaleSeconds),
     animate: !reducedMotion && !still,
   }] as const)));
   const verticalLines = Array.from({ length: Math.floor(shown.widthMeters / step) + 1 }, (_, index) => Math.ceil(xMin / step) * step + index * step)
@@ -247,14 +361,18 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
       {horizontalLines.map((y) => (
         <line key={`y${y}`} className="preview-grid" x1={0} x2={width} y1={toY(y)} y2={toY(y)} />
       ))}
+      {/* So are field regions, under everything. */}
+      {firstScene?.regions?.map((region) => <PreviewRegion key={region.id} region={region} scale={scale} toX={toX} toY={toY} />)}
       {/* Fixed objects are shared by both setups, so they are drawn once from setup A's scene. */}
       {firstScene?.bodies.filter((body) => body.kind === "static").map((body) => (
         <PreviewObject key={body.id} body={body} setupKey="A" scale={scale} toX={toX} toY={toY} />
       ))}
       {/* Distance labels sit above the ground band, so a view that ends at the ground still shows them. */}
-      {verticalLines.map((x) => (
-        <text key={`t${x}`} className="preview-tick" x={toX(x) + 4} y={height - 6}>{x} m</text>
-      ))}
+      {verticalLines.map((x) => {
+        const text = `${Number((x / unit.meters).toPrecision(6))} ${unit.symbol}`;
+        // One that the picture's edge would cut is left out.
+        return toX(x) + 4 + 8 * text.length > width ? null : <text key={`t${x}`} className="preview-tick" x={toX(x) + 4} y={height - 6}>{text}</text>;
+      })}
       {/* B is drawn first and wider, A on top and narrower, so identical paths show both colours. */}
       {[...setups].reverse().map((setup) => setup.balls?.map((ball, ballIndex) => {
         const run = motions.get(`${setup.key}-${ball.id}`);
@@ -283,9 +401,9 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
             </path>
             {ball.landed && <g className="preview-landing" style={reveal}>
               <circle className="preview-apex" cx={apex.x} cy={apex.y} r={3.5} />
-              {ball.peakHeightMeters > 0.05 && <text className="preview-apex-label" {...labelAnchor(apex.x, width)} y={labelY(apex.y, 10, labelRow, 15)}>{setup.key}: peak {ball.peakHeightMeters.toFixed(1)} m</text>}
+              {ball.peakHeightMeters > 0.05 && <text className="preview-apex-label" {...labelAnchor(apex.x, width)} y={labelY(apex.y, 10, labelRow, 15)}>{setup.key}: peak {distanceText(ball.peakHeightMeters)}</text>}
               <circle cx={toX(last.x)} cy={toY(last.y)} r={5} />
-              <text {...labelAnchor(toX(last.x), width)} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {ball.rangeMeters.toFixed(1)} m in {ball.flightTimeSeconds.toFixed(2)} s</text>
+              <text {...labelAnchor(toX(last.x), width)} y={labelY(toY(last.y), 14, labelRow, 17)}>{setup.key}: {distanceText(ball.rangeMeters)} in {timeText(ball.flightTimeSeconds, timescaleSeconds, 2)}</text>
             </g>}
           </g>
         );
@@ -305,8 +423,8 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
 
         return speed < 0.005 ? null : (
           <g key={`${runId}-${setup.key}-start-${body.id}`} className={`preview-start ${setup.key === "A" ? "series-a" : "series-b"}`}>
-            <VelocityArrow x={x} y={y} gap={drawnSize(body, scale) + 4} velocity={body.velocity.linearMetersPerSecond} className="preview-arrow" />
-            <text {...labelAnchor(x, width)} y={labelY(toY(body.pose.positionMeters.y + halfHeight(body)), 8, 0, 0)}>{prefix(setup.key)}{speedText(speed)}</text>
+            <VelocityArrow x={x} y={y} gap={drawnSize(body, scale) + 4} velocity={body.velocity.linearMetersPerSecond} perSpeed={arrowPixels(body)} className="preview-arrow" />
+            <text {...speedLabel(x, y, halfHeight(body, scale) * scale, width, body, body.velocity.linearMetersPerSecond.y)}>{prefix(setup.key)}{speedText(speed, body)}</text>
           </g>
         );
       }))}
@@ -321,7 +439,7 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
         const groups = new Map<string, PreviewBall[]>();
         const body = (ball: PreviewBall) => setup.scene.bodies.find((item) => item.id === ball.id);
         const end = (ball: PreviewBall) => ball.trail.at(-1) ?? { x: 0, y: 0 };
-        const size = (ball: PreviewBall) => halfHeight(body(ball));
+        const size = (ball: PreviewBall) => halfHeight(body(ball), scale);
         // Balls that end touching at the same velocity travel together, so they share a label too.
         const together = (first: PreviewBall, second: PreviewBall) => Math.hypot(first.velocityAfter.x - second.velocityAfter.x, first.velocityAfter.y - second.velocityAfter.y) < 1e-3
           && Math.hypot(end(first).x - end(second).x, end(first).y - end(second).y) <= size(first) + size(second) + 0.01;
@@ -331,13 +449,14 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
           groups.set(key, [...(groups.get(key) ?? []), ball]);
         }
 
-        const duration = Math.min(Math.max(moving[0]?.flightTimeSeconds ?? 0, 0.6), 8);
+        const duration = watchedSeconds(moving[0]?.flightTimeSeconds ?? 0, timescaleSeconds);
         const reveal = { animationDelay: reducedMotion ? "0s" : `${duration}s` };
         const series = setup.key === "A" ? "series-a" : "series-b";
 
         return (
           <g key={`${runId}-${setup.key}-end`} className={`preview-landing ${series}`} style={reveal}>
             {[...groups.values()].map((members, index) => {
+              const first = members[0] === undefined ? undefined : body(members[0]);
               const mass = members.reduce((sum, ball) => sum + ball.massKilograms, 0);
               const average = (pick: (ball: PreviewBall) => number): number => members.reduce((sum, ball) => sum + ball.massKilograms * pick(ball), 0) / mass;
               const centre = { x: average((ball) => end(ball).x), y: average((ball) => end(ball).y) };
@@ -347,8 +466,8 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
 
               return (
                 <g key={index}>
-                  {annotate && <VelocityArrow x={toX(centre.x)} y={toY(centre.y)} gap={reach + 4} velocity={velocity} className="preview-arrow" />}
-                  <text {...labelAnchor(toX(centre.x), width)} y={labelY(toY(top), 8, 0, 0)}>{prefix(setup.key)}{speedText(Math.hypot(velocity.x, velocity.y))}</text>
+                  {annotate && <VelocityArrow x={toX(centre.x)} y={toY(centre.y)} gap={reach + 4} velocity={velocity} perSpeed={arrowPixels(first)} className="preview-arrow" />}
+                  <text {...speedLabel(toX(centre.x), toY(centre.y), (top - centre.y) * scale, width, first, velocity.y)}>{prefix(setup.key)}{speedText(Math.hypot(velocity.x, velocity.y), first)}</text>
                 </g>
               );
             })}
@@ -361,7 +480,9 @@ function PreviewPicture({ setups, view, label, runId, width, still = false, requ
 
 
 // The Curriculum's picture of a question's setups: drawn over each other in one picture, or side by side in two panels of half width.
-export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", still = false, requested = false }: {
+export function DemonstrationPreview({ setups, view, label, runId, layout = "overlay", timescaleSeconds = 1, still = false, requested = false }: {
+  // The simulated time that passes in one second of watching.
+  readonly timescaleSeconds?: number | undefined;
   // Draws the finished run without playing it.
   readonly still?: boolean | undefined;
   // The viewer pressed Run, so the run plays even when the system asks for reduced motion: here the motion is the lesson.
@@ -374,7 +495,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
   readonly layout?: "overlay" | "sideBySide" | undefined;
 }) {
   if (layout === "overlay") {
-    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} still={still} requested={requested} />;
+    return <PreviewPicture setups={setups} view={view} label={label} runId={runId} width={CANVAS_WIDTH} timescaleSeconds={timescaleSeconds} still={still} requested={requested} />;
   }
 
   return (
@@ -382,7 +503,7 @@ export function DemonstrationPreview({ setups, view, label, runId, layout = "ove
       {setups.map((setup) => (
         <div key={setup.key} className={`preview-panel ${setup.key === "A" ? "series-a" : "series-b"}`}>
           <span className={`setup-key${setup.key === "B" ? " is-ring" : ""}`}>{setup.key}</span>
-          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} still={still} requested={requested} />
+          <PreviewPicture setups={[setup]} view={view} label={undefined} runId={runId} width={CANVAS_WIDTH / 2} timescaleSeconds={timescaleSeconds} still={still} requested={requested} />
         </div>
       ))}
     </div>

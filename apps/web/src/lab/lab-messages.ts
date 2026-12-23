@@ -1,6 +1,8 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
 import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
+import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
+import { chargeMeasure, lengthText, measureText, positionText, positionUnit, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
@@ -61,14 +63,15 @@ export const PULL_FAILED = "Couldn't pull the ball";
 export const PULL_NEEDS_RUN = "Press Run first, then drag a ball to pull it.";
 
 // A hit's point to two decimals, so -0.00 never appears.
-export function pointText({ x, y }: Vector2): string {
-  const text = (value: number) => (value.toFixed(2) === "-0.00" ? "0.00" : value.toFixed(2));
-  return `${text(x)}, ${text(y)} m`;
+export function pointText({ x, y }: Vector2, grid: GridFrame): string {
+  const units = [positionUnit(x, "x", grid), positionUnit(y, "y", grid)] as const;
+  const unit = units[0].meters > units[1].meters ? units[0] : units[1];
+  return `${positionText(x, "x", { ...grid, unit }, 2)}, ${positionText(y, "y", { ...grid, unit }, 2)} ${unit.symbol}`;
 }
 
 // The engine's signed work total for the pointer pull since the run started or was reset.
-export function pullWorkText(joules: number): string {
-  return `Your pull did ${joules.toFixed(2)} J of work`;
+export function pullWorkText(joules: number, hasFields: boolean): string {
+  return `Your pull did ${measureText(joules, 2, hasFields)} J of work`;
 }
 
 // Shown over an empty canvas.
@@ -79,39 +82,71 @@ function shortNumber(value: number): string {
   return String(Number(value.toFixed(2)));
 }
 
+const shortMeasure = (value: number): string => measureText(value, 2, true);
+
+function chargeText(coulombs: number, isParticle: boolean): string {
+  const { text, unit } = chargeMeasure(coulombs, isParticle);
+  return `${text} ${unit}`;
+}
+
+// Metres, or a length's own unit when metres would hide or flood it.
+function shortLength(meters: number): string {
+  return (meters > 0 && meters < 0.01) || meters >= 1e5 ? lengthText(Number(meters.toPrecision(3))) : `${shortNumber(meters)} m`;
+}
+
 // A measured or calculated value can have many digits; a form shows six.
 export function shortened(value: number): number {
   return Number(value.toPrecision(6));
 }
 
 // One line for the scene list: what an object is and the numbers that matter most for it.
-export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): string {
+export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): string {
   if (entity.kind === "spring") {
     return `Spring · ${shortNumber(entity.stiffnessNewtonsPerMeter)} N/m`;
   }
 
   if (entity.kind === "rod") {
-    return `Rod · ${shortNumber(entity.lengthMeters)} m`;
+    return `Rod · ${shortLength(entity.lengthMeters)}`;
+  }
+
+  if (entity.kind === "region") {
+    const { electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic } = entity.region;
+    return [...(electric === undefined ? [] : [`E ${shortMeasure(Math.hypot(electric.x, electric.y))} N/C`]), ...(magnetic === undefined ? [] : [`B ${shortMeasure(Math.abs(magnetic))} T ${magnetic > 0 ? "out" : "into"}`])].join(" · ");
+  }
+
+  if (isPlanet(entity)) {
+    return `Planet · ${shortMeasure(entity.attractingMassKilograms ?? 0)} kg`;
+  }
+
+  if (isPoint(entity)) {
+    const { x, y } = entity.velocity.linearMetersPerSecond;
+    const speed = Math.hypot(x, y);
+
+    if (particleOf(entity) === undefined) {
+      return `Satellite · ${speed === 0 ? "at rest" : `${shortNumber(speed / 1000)} km/s`}`;
+    }
+
+    return `${chargeText(entity.chargeCoulombs ?? 0, true)} · ${speed === 0 ? "at rest" : `${shortMeasure(speed)} m/s`}`;
+  }
+
+  if (isFixedBall(entity)) {
+    return `Held · ${chargeText(entity.chargeCoulombs ?? 0, particleOf(entity) !== undefined)}`;
   }
 
   if (entity.kind === "dynamic") {
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);
-    const noun = entity.shape.kind === "box" ? "Box" : "Ball";
-    return speed === 0 ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
+    const noun = (entity.chargeCoulombs ?? 0) !== 0 ? chargeText(entity.chargeCoulombs ?? 0, false) : entity.shape.kind === "box" ? "Box" : "Ball";
+    return shortNumber(speed) === "0" ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
   }
 
   if (entity.kind === "target") {
-    return `Target · ${shortNumber(entity.shape.radiusMeters)} m radius`;
+    return `Target · ${shortLength(entity.shape.radiusMeters)} radius`;
   }
 
   if (entity.shape.kind === "track") {
     const angle = entity.pose.angleRadians * 180 / Math.PI;
     return angle === 0 ? `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long` : `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long at ${shortNumber(angle)}°`;
-  }
-
-  if (entity.shape.kind === "circle") {
-    return `Fixed ball · ${shortNumber(entity.shape.radiusMeters)} m radius`;
   }
 
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;
@@ -129,6 +164,8 @@ export function eventLimitNote(limit: number): string {
 
 // Plain names for the scene fields a diagnostic path can point at.
 const FIELD_NAMES: readonly (readonly [string, string])[] = [
+  ["attractingMassKilograms", "Mass"],
+  ["chargeCoulombs", "Charge"],
   ["massKilograms", "Mass"],
   ["radiusMeters", "Radius"],
   ["widthMeters", "Width"],

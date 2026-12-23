@@ -1,11 +1,14 @@
 // Owns property-form errors and types the existing controller reference.
-import { Fragment, useRef, useState, type FocusEvent, type RefObject } from "react";
+import { Fragment, useRef, useState, type CSSProperties, type FocusEvent, type RefObject } from "react";
 // Supplies the scene records.
-import type { RodJoint, SceneDefinition, SpringJoint } from "@eureka/contracts";
+import type { DynamicBody, RodJoint, SceneDefinition, SpringJoint } from "@eureka/contracts";
 // Supplies the accepted property-edit operations.
 import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
+import { ChargeProperties, HeldBallProperties, PlanetProperties, PointProperties, RegionProperties } from "./FieldProperties.js";
+import { isFixedBall, isFixedSource, isPlanet, isPoint, sceneObjects } from "./field-objects.js";
 import { JointProperties } from "./JointProperties.js";
+import { fieldText, measureText, positionText, positionUnit, powerText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
@@ -74,8 +77,61 @@ function readFrictionFields(read: (name: string) => string): FrictionReading {
 }
 
 // One value per rope side, rod, spring or push.
-function newtonsText(values: readonly number[]): string {
-  return `${values.length === 0 ? "0.00" : values.map((value) => (Math.abs(value) < 0.005 ? 0 : value).toFixed(2).replace("-", "−")).join(" / ")} N`;
+function newtonsText(values: readonly number[], hasFields: boolean): string {
+  return `${values.length === 0 ? measureText(0, 2, hasFields) : values.map((value) => measureText(!hasFields && Math.abs(value) < 0.005 ? 0 : value, 2, hasFields).replace("-", "−")).join(" / ")} N`;
+}
+
+// Four digits, as a power of ten where the plain number would be written 1.2e-7.
+function inertiaText(value: number): string {
+  const text = String(Number(value.toPrecision(4)));
+  return text.includes("e") ? powerText(value, 4) : text;
+}
+
+// The selected body's forces, for a ball or box and for a particle or satellite. What acts on it in this scene has a row from the start, also while it is zero.
+function Forces({ scene, body, freeBody, hasFields }: { readonly scene: SceneDefinition; readonly body: DynamicBody; readonly freeBody: ReturnType<typeof freeBodyFor>; readonly hasFields: boolean }) {
+  const regions = scene.regions ?? [];
+  const charged = (body.chargeCoulombs ?? 0) !== 0;
+  const fields = [
+    { kind: "electric", label: "Electric force Fe", acts: charged && (regions.some((region) => region.electricFieldNewtonsPerCoulomb !== undefined) || scene.bodies.some((other) => other.id !== body.id && (other.chargeCoulombs ?? 0) !== 0)) },
+    { kind: "magnetic", label: "Magnetic force Fb", acts: charged && regions.some((region) => region.magneticFieldTeslas !== undefined) },
+    { kind: "planet", label: "Gravity Fg", acts: scene.bodies.some(isPlanet) },
+  ].filter(({ acts }) => acts);
+  // A point is not tied, rubbed or turned.
+  const point = isPoint(body);
+
+  if (point && fields.length === 0) {
+    return null;
+  }
+
+  return (
+    <fieldset className="property-group">
+      <legend>Forces</legend>
+      {fields.map(({ kind, label }) => {
+        const force = freeBody.forces.find((candidate) => candidate.kind === kind)?.forceNewtons;
+        return <div key={kind} className="property-readout"><span>{label}</span><output>{force === undefined ? "—" : newtonsText([Math.hypot(force.x, force.y)], hasFields)}</output></div>;
+      })}
+      {!point && <div className="property-readout">
+        <span>Tension T</span>
+        <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons, hasFields)}</output>
+      </div>}
+      {freeBody.springsNewtons.length > 0 && <div className="property-readout">
+        <span>Spring force Fs</span>
+        <output>{newtonsText(freeBody.springsNewtons, hasFields)}</output>
+      </div>}
+      {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
+        <span>Drive F</span>
+        <output>{newtonsText(freeBody.drivesNewtons, hasFields)}</output>
+      </div>}
+      {!point && <div className="property-readout">
+        <span>Friction f</span>
+        <output>{freeBody.frictionNewtons === undefined ? "—" : `${measureText(freeBody.frictionNewtons, 2, hasFields)} N`}</output>
+      </div>}
+      {!point && <div className="property-readout">
+        <span>Angular accel. α</span>
+        <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${measureText(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared, 2, hasFields)} rad/s²`}</output>
+      </div>}
+    </fieldset>
+  );
 }
 
 export function PropertiesPanel(props: {
@@ -95,26 +151,25 @@ export function PropertiesPanel(props: {
     queuedForTick,
   } = props;
   const displayedSnapshot = useStore(readoutStore, (state) => state.snapshot);
+  const grid = useStore(labStore, (state) => state.grid);
 
   const selectedBody = displayedSnapshot.bodies.find(
     (body) => body.id === selectedEntityId,
   );
-  const selectedTrigger = editableScene.triggers.find(
-    (trigger) => trigger.id === selectedEntityId,
-  );
-  const selectedDefinition =
-    editableScene.bodies.find((body) => body.id === selectedEntityId) ??
-    selectedTrigger;
+  const selectedDefinition = sceneObjects(editableScene).find((object) => object.id === selectedEntityId);
   // A paused edit shows where the object was put, not where the last tick left it.
   const selectedPose = selectedDefinition === undefined
     ? undefined
-    : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedTrigger?.pose;
+    : queuedForTick !== null ? selectedDefinition.pose : selectedBody?.pose ?? selectedDefinition.pose;
 
   const selectedJoint = editableScene.joints?.find((joint): joint is SpringJoint | RodJoint => joint.id === selectedEntityId && (joint.kind === "spring" || joint.kind === "rod"));
   const shownBodies = queuedForTick !== null ? editableScene.bodies : displayedSnapshot.bodies;
   const jointEnds = selectedJoint === undefined ? [] : [selectedJoint.bodyAId, selectedJoint.bodyBId].map((id) => shownBodies.find((body) => body.id === id)?.pose.positionMeters);
 
   const selectedMoving = selectedDefinition?.kind === "dynamic" ? selectedDefinition : undefined;
+  const selectedPoint = selectedDefinition !== undefined && isPoint(selectedDefinition) ? selectedDefinition : undefined;
+  // Fields change with these, so they can be moved while the run plays.
+  const movesLive = selectedDefinition !== undefined && isFixedSource(selectedDefinition);
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
   const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
@@ -209,7 +264,7 @@ export function PropertiesPanel(props: {
       return;
     }
 
-    const value = Number(input.value);
+    const value = Number(fieldText(form, input.name));
     const controller = controllerRef.current;
 
     if (input.value.trim() === "" || !Number.isFinite(value)) {
@@ -238,10 +293,22 @@ export function PropertiesPanel(props: {
     setPositionEditError(null);
   }
 
+  const chargeForm = selectedDefinition !== undefined && selectedPoint === undefined && (selectedMoving !== undefined || isFixedBall(selectedDefinition)) && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && (
+    <ChargeProperties
+      key={`charge-${selectedDefinition.id}-${editableScene.revision}`}
+      objectId={selectedDefinition.id}
+      chargeCoulombs={selectedDefinition.chargeCoulombs ?? 0}
+      held={selectedDefinition.shape.kind === "circle" ? selectedDefinition.kind === "static" : undefined}
+      playing={props.playing === true}
+      controllerRef={controllerRef}
+      commitOnBlur={commitOnBlur}
+    />
+  );
+
   return (
     <section
       ref={panelRef}
-      className="properties"
+      className={grid.hasFields ? "properties has-fields" : "properties"}
       onSubmit={(event) => {
         const form = event.target;
 
@@ -287,14 +354,16 @@ export function PropertiesPanel(props: {
             <Fragment key={`${selectedDefinition.id}-${axis}`}>
               <dt>{axis.toUpperCase()}</dt>
               <dd>
-                {props.playing ? (
+                {props.playing && !movesLive ? (
                   // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
                   <div className="coordinate-editor">
                     <label className="number-field-inline">
-                      <span className="visually-hidden">{axis.toUpperCase()} position (m)</span>
-                      <span className="number-field-box"><input type="text" disabled value={selectedPose.positionMeters[axis].toFixed(3)} /></span>
+                      <span className="visually-hidden">{axis.toUpperCase()} position ({positionUnit(selectedPose.positionMeters[axis], axis, grid).symbol})</span>
+                      <span className="number-field-box has-unit" style={{ "--unit-chars": positionUnit(selectedPose.positionMeters[axis], axis, grid).symbol.length } as CSSProperties}>
+                        <input type="text" disabled value={positionText(selectedPose.positionMeters[axis], axis, grid)} />
+                        <span className="number-field-unit" aria-hidden="true">{positionUnit(selectedPose.positionMeters[axis], axis, grid).symbol}</span>
+                      </span>
                     </label>
-                    <span className="coordinate-unit">m</span>
                   </div>
                 ) : (
                   <form
@@ -313,8 +382,7 @@ export function PropertiesPanel(props: {
                     }}
                   >
                     {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
-                    <NumberField key={`${displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position (m)`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis].toFixed(3)} compact />
-                    <span className="coordinate-unit">m</span>
+                    <NumberField key={`${movesLive ? "" : displayedSnapshot.tick}:${selectedPose.positionMeters[axis]}`} label={`${axis.toUpperCase()} position`} name={`edit-position-${axis}`} defaultValue={selectedPose.positionMeters[axis]} quantity={axis} compact />
                   </form>
                 )}
               </dd>
@@ -323,7 +391,7 @@ export function PropertiesPanel(props: {
         </dl>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && !isPulley(editableScene, selectedDefinition) && (
+      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && !isPulley(editableScene, selectedDefinition) && (
         <ColorField
           key={selectedDefinition.id}
           color={selectedDefinition.color}
@@ -331,7 +399,22 @@ export function PropertiesPanel(props: {
           onChange={(color) => controllerRef.current?.setBodyColor(selectedDefinition.id, color)}
         />
       )}
-      {selectedMoving !== undefined && (
+      {/* In a scene with fields the charge comes first. */}
+      {grid.hasFields && chargeForm}
+      {selectedPoint !== undefined && (
+        <PointProperties key={`${selectedPoint.id}-${editableScene.revision}`} objectId={selectedPoint.id} point={selectedPoint} playing={props.playing === true} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition?.kind === "region" && (
+        <RegionProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} region={selectedDefinition.region} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition !== undefined && isPlanet(selectedDefinition) && (
+        <PlanetProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} planet={selectedDefinition} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition !== undefined && isFixedBall(selectedDefinition) && (
+        <HeldBallProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} radiusMeters={selectedDefinition.shape.radiusMeters} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedPoint !== undefined && freeBody !== undefined && <div className="property-editor-inline"><Forces scene={editableScene} body={selectedPoint} freeBody={freeBody} hasFields={grid.hasFields} /></div>}
+      {selectedMoving !== undefined && selectedPoint === undefined && (
         <form
           className="property-editor-inline"
           key={`${selectedMoving.id}-${editableScene.revision}`}
@@ -342,7 +425,7 @@ export function PropertiesPanel(props: {
             const formElement = event.currentTarget;
             const form = new FormData(formElement);
 
-            const read = (name: string) => String(form.get(name) ?? "").trim();
+            const read = (name: string) => fieldText(formElement, name);
 
             const rejectEdit = (message: string) => {
               setMovingEditError(message);
@@ -458,12 +541,12 @@ export function PropertiesPanel(props: {
             <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={selectedMoving.massKilograms} rule="positive" />
             {selectedMoving.shape.kind === "box" ? (
               <>
-                <NumberField label="Width" unit="m" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
-                <NumberField label="Height" unit="m" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
+                <NumberField label="Width" quantity="size" name="edit-width" defaultValue={selectedMoving.shape.widthMeters} rule="positive" />
+                <NumberField label="Height" quantity="size" name="edit-height" defaultValue={selectedMoving.shape.heightMeters} rule="positive" />
               </>
             ) : (
               <>
-                <NumberField label="Radius" unit="m" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
+                <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={selectedMoving.shape.radiusMeters} rule="positive" />
                 <label>
                   <span>Shape</span>
                   <Select
@@ -477,7 +560,7 @@ export function PropertiesPanel(props: {
             )}
             <div className="property-readout">
               <span>Inertia I</span>
-              <output>{Number(momentOfInertia(selectedMoving).toPrecision(4))} kg·m²</output>
+              <output>{grid.hasFields ? measureText(momentOfInertia(selectedMoving), 4, true) : inertiaText(momentOfInertia(selectedMoving))} kg·m²</output>
             </div>
           </fieldset>
           <fieldset className="property-group" disabled={props.playing === true}>
@@ -490,29 +573,7 @@ export function PropertiesPanel(props: {
             <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
             <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
           </fieldset>
-          {freeBody !== undefined && <fieldset className="property-group">
-            <legend>Forces</legend>
-            <div className="property-readout">
-              <span>Tension T</span>
-              <output>{freeBody.tensionsNewtons === undefined ? "—" : newtonsText(freeBody.tensionsNewtons)}</output>
-            </div>
-            {freeBody.springsNewtons.length > 0 && <div className="property-readout">
-              <span>Spring force Fs</span>
-              <output>{newtonsText(freeBody.springsNewtons)}</output>
-            </div>}
-            {freeBody.drivesNewtons.length > 0 && <div className="property-readout">
-              <span>Drive F</span>
-              <output>{newtonsText(freeBody.drivesNewtons)}</output>
-            </div>}
-            <div className="property-readout">
-              <span>Friction f</span>
-              <output>{freeBody.frictionNewtons === undefined ? "—" : `${freeBody.frictionNewtons.toFixed(2)} N`}</output>
-            </div>
-            <div className="property-readout">
-              <span>Angular accel. α</span>
-              <output>{freeBody.angularAccelerationRadiansPerSecondSquared === undefined ? "—" : `${(Math.abs(freeBody.angularAccelerationRadiansPerSecondSquared) < 0.005 ? 0 : freeBody.angularAccelerationRadiansPerSecondSquared).toFixed(2)} rad/s²`}</output>
-            </div>
-          </fieldset>}
+          {freeBody !== undefined && <Forces scene={editableScene} body={selectedMoving} freeBody={freeBody} hasFields={grid.hasFields} />}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />
@@ -535,7 +596,8 @@ export function PropertiesPanel(props: {
         </form>
       )
       }
-      {selectedMoving !== undefined && (
+      {!grid.hasFields && chargeForm}
+      {selectedMoving !== undefined && selectedPoint === undefined && (
         <DriveProperties
           key={`drive-${selectedMoving.id}-${editableScene.revision}`}
           bodyId={selectedMoving.id}
@@ -569,9 +631,8 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
 
-              const read = (name: string) => String(form.get(name) ?? "").trim();
+              const read = (name: string) => fieldText(formElement, name);
 
               const rejectEdit = (message: string) => {
                 setStaticBodyEditError(message);
@@ -655,8 +716,8 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Shape</legend>
-              <NumberField label="Width" unit="m" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
-              <NumberField label="Height" unit="m" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
+              <NumberField label="Width" quantity="size" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
+              <NumberField label="Height" quantity="size" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
               <NumberField label="Angle" unit="°" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} />
             </fieldset>
             <fieldset className="property-group" disabled={props.playing === true}>
@@ -683,7 +744,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const radius = Number(String(new FormData(formElement).get("edit-corner-radius") ?? "").trim());
+              const radius = Number(fieldText(formElement, "edit-corner-radius"));
               const controller = controllerRef.current;
 
               if (!Number.isFinite(radius) || controller === null) {
@@ -705,7 +766,7 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Corner</legend>
-              <NumberField label="Curve radius" unit="m" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
+              <NumberField label="Curve radius" quantity="size" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
             </fieldset>
           </form>
         )
@@ -720,8 +781,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
-              const read = (name: string) => String(form.get(name) ?? "").trim();
+              const read = (name: string) => fieldText(formElement, name);
               const rejectEdit = (message: string) => {
                 setStaticBodyEditError(message);
                 formElement.reset();
@@ -792,11 +852,7 @@ export function PropertiesPanel(props: {
               event.preventDefault();
 
               const formElement = event.currentTarget;
-              const form = new FormData(formElement);
-
-              const radiusText = String(
-                form.get("edit-target-radius") ?? "",
-              ).trim();
+              const radiusText = fieldText(formElement, "edit-target-radius");
 
               const rejectEdit = (message: string) => {
                 setTargetEditError(message);
@@ -847,7 +903,7 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" disabled={props.playing === true}>
               <legend>Size</legend>
-              <NumberField label="Radius" unit="m" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
+              <NumberField label="Radius" quantity="size" name="edit-target-radius" defaultValue={selectedTarget.shape.radiusMeters} rule="positive" />
             </fieldset>
 
             {targetEditError !== null && <p role="alert">{targetEditError}</p>}

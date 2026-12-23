@@ -1,10 +1,11 @@
 // Draws the ruler's dimensions over the scene, places new ones with snapping and moves, slides or removes the selected one; they live in the editor store in world metres, so they follow pan and zoom and never touch the scene.
 import { Container, Graphics, type Text } from "pixi.js";
 import type { Vector2 } from "@eureka/contracts";
-import { screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
+import { clipLine, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { dimensionNormal, endPosition, formatLength, lengthDecimals, rulerReading, snapPoint, type Dimension, type MeasureEnd, type SnapBody, type SnapKind } from "./measure-readings.js";
 import { sceneColors } from "./materials.js";
-import { gridStepMeters, notebookLabel } from "./sketchbook.js";
+import { gridStepMeters } from "./length-units.js";
+import { notebookLabel } from "./sketchbook.js";
 import { labStore, type LabEditorState } from "./store.js";
 
 const SNAP_PIXELS = 10;
@@ -90,7 +91,7 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   // A click or hover point in the world: snapped to the nearest snap point, or locked level or plumb from `from` with Shift.
   function placement(global: Vector2, viewport: ViewportTransform, shift: boolean, from: Vector2 | null): { readonly end: MeasureEnd; readonly kind?: SnapKind } {
     const free = screenToWorld(global, viewport);
-    const snap = snapPoint(free, host.bodies(), gridStepMeters(viewport.pixelsPerMeter) / 2, SNAP_PIXELS / viewport.pixelsPerMeter);
+    const snap = snapPoint(free, host.bodies(), gridStepMeters(viewport.pixelsPerMeter) / 2, SNAP_PIXELS / viewport.pixelsPerMeter, state().grid.zeroMeters);
 
     if (shift && from !== null) {
       const base = snap?.world ?? free;
@@ -115,7 +116,13 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     lines.stroke({ color: sceneColors.ink, width: 1.75, cap: "round", join: "round" });
   }
 
-  function dashed(from: Vector2, to: Vector2): void {
+  function dashed(start: Vector2, end: Vector2, viewport: ViewportTransform): void {
+    const [from, to] = clipLine([start, end], viewport)[0] ?? [];
+
+    if (from === undefined || to === undefined) {
+      return;
+    }
+
     const length = Math.hypot(to.x - from.x, to.y - from.y);
 
     for (let along = 0; along < length; along += DASH_PIXELS * 2) {
@@ -128,7 +135,8 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   // Extension lines from both points, the dimension line between them with an arrow at each end, the distance written along it, and on request the level and plumb legs.
   function drawDimension(id: string | null, a: Vector2, b: Vector2, offsetMeters: number, color: number, legs: boolean, grip: boolean, viewport: ViewportTransform): void {
     const { distance, dx, dy } = rulerReading(a, b);
-    const decimals = lengthDecimals(viewport.pixelsPerMeter);
+    const { unit } = state().grid;
+    const decimals = lengthDecimals(viewport.pixelsPerMeter * unit.meters);
     const normal = dimensionNormal(a, b);
     const pointA = worldToScreen(a, viewport);
     const pointB = worldToScreen(b, viewport);
@@ -165,7 +173,7 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     turn = turn > Math.PI / 2 || turn <= -Math.PI / 2 ? turn + Math.PI : turn;
     const middle = { x: (lineA.x + lineB.x) / 2, y: (lineA.y + lineB.y) / 2 };
     const labelAt = { x: middle.x + Math.sin(turn) * 11, y: middle.y - Math.cos(turn) * 11 };
-    const text = label(`${formatLength(distance, decimals)} m`, labelAt, turn, 14, color);
+    const text = label(`${formatLength(distance / unit.meters, decimals)} ${unit.symbol}`, labelAt, turn, 14, color);
 
     if (id !== null) {
       geometry.set(id, { a, b, screen: { a: pointA, b: pointB, a2: lineA, b2: lineB, label: labelAt, labelHalfWidth: text.width / 2 } });
@@ -174,10 +182,10 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     if (legs && Math.abs(pointB.x - pointA.x) > 3 && Math.abs(pointB.y - pointA.y) > 3) {
       const corner = worldToScreen({ x: b.x, y: a.y }, viewport);
       const mid = { x: (pointA.x + pointB.x) / 2, y: (pointA.y + pointB.y) / 2 };
-      dashed(pointA, corner);
-      dashed(corner, pointB);
-      label(`\u0394x ${formatLength(dx, decimals)}`, { x: (pointA.x + corner.x) / 2, y: corner.y + (corner.y >= mid.y ? 12 : -12) }, 0, 12, sceneColors.muted);
-      label(`\u0394y ${formatLength(dy, decimals)}`, { x: corner.x + (corner.x >= mid.x ? 30 : -30), y: (corner.y + pointB.y) / 2 }, 0, 12, sceneColors.muted);
+      dashed(pointA, corner, viewport);
+      dashed(corner, pointB, viewport);
+      label(`\u0394x ${formatLength(dx / unit.meters, decimals)}`, { x: (pointA.x + corner.x) / 2, y: corner.y + (corner.y >= mid.y ? 12 : -12) }, 0, 12, sceneColors.muted);
+      label(`\u0394y ${formatLength(dy / unit.meters, decimals)}`, { x: corner.x + (corner.x >= mid.x ? 30 : -30), y: (corner.y + pointB.y) / 2 }, 0, 12, sceneColors.muted);
     }
 
     if (grip) {

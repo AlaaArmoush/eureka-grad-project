@@ -2,6 +2,7 @@ import { useState, type ComponentProps } from "react";
 import { X } from "../icons.js";
 import { useStore } from "zustand";
 import { Tooltip } from "./Tooltip.js";
+import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { PropertiesPanel } from "./PropertiesPanel.js";
 import { OVERLAY_KEYS } from "@eureka/contracts";
@@ -27,7 +28,7 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
   // At tick 0 this changes the start; while paused mid-run it is queued for the next tick.
   function applyEnvironment(formElement: HTMLFormElement): void {
     const form = new FormData(formElement);
-    const read = (name: string) => String(form.get(name) ?? "").trim();
+    const read = (name: string) => fieldText(formElement, name);
     const strengthText = read("environment-gravity");
     const directionText = read("environment-direction");
     const dragText = read("environment-drag");

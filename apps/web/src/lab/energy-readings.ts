@@ -1,24 +1,33 @@
 // What the Energy tab shows: the energy channels of the whole scene or of one body, read from a snapshot, and the run's history of
-// them. The engine's ledger is for the whole scene, so a single body's K, Ug and Us are computed here from its mass, pose and
-// velocity and the springs attached to it; its losses and work are not booked per body, so they are left out.
+// them. The engine's ledger is for the whole scene, so a single body's K, Ug, Us and Ue are computed here from its mass, pose
+// and velocity, the springs attached to it and the charges and planets around it; its losses and work are not booked per body, so they are left out.
 import type { Body, Joint, Snapshot, Vector2 } from "@eureka/contracts";
+import { electricStrength, gravityStrength } from "@eureka/engine";
 import { momentOfInertia } from "./collision-readings.js";
+import { measureText } from "./length-units.js";
 
 export interface EnergyChannels {
   readonly kinetic: number;
   readonly gravitational: number;
   readonly spring: number;
+  // Missing when nothing in the scene is charged.
+  readonly electric?: number;
   // Every loss channel summed; only the scene has it.
   readonly thermal?: number;
-  // Pull, scheduled forces and edits; only the scene has it.
+  // Pull, scheduled forces, field regions and edits; only the scene has it.
   readonly work?: number;
+}
+
+// Until fromLowest adds it to the rest, a body's energy in the planets' gravity is kept apart: it counts from infinity, not from a height.
+export interface BodyEnergyChannels extends EnergyChannels {
+  readonly planet?: number;
 }
 
 export interface EnergySample {
   readonly timeSeconds: number;
   // Undefined when the snapshot has no ledger.
   readonly scene: EnergyChannels | undefined;
-  readonly bodies: ReadonlyMap<string, EnergyChannels>;
+  readonly bodies: ReadonlyMap<string, BodyEnergyChannels>;
 }
 
 export interface EnergyReading {
@@ -45,23 +54,26 @@ export function workReadings(snapshot: Snapshot): EnergyReading[] {
   return [
     { label: "Your pull", joules: snapshot.userInteractionWorkJoules ?? 0 },
     { label: "Scheduled forces", joules: snapshot.sinusoidalForceWorkJoules ?? 0 },
+    { label: "Field regions", joules: snapshot.fieldWorkJoules ?? 0 },
     { label: "Edits", joules: snapshot.energy?.editedEnergyJoules ?? 0 },
   ];
 }
 
 const sum = (readings: readonly EnergyReading[]): number => readings.reduce((total, { joules }) => total + joules, 0);
 
-// K + Ug + Us + Thermal: it stays level unless something is put in from outside.
-export function totalJoules({ kinetic, gravitational, spring, thermal = 0 }: EnergyChannels): number {
-  return kinetic + gravitational + spring + thermal;
+// K + Ug + Us + Ue + Thermal: it stays level unless something is put in from outside.
+export function totalJoules({ kinetic, gravitational, spring, electric = 0, thermal = 0 }: EnergyChannels): number {
+  return kinetic + gravitational + spring + electric + thermal;
 }
 
-type BodyChannels = { kinetic: number; gravitational: number; spring: number };
+type BodyChannels = { kinetic: number; gravitational: number; spring: number; electric?: number; planet?: number };
 
-// Springs join body centres; each end takes the spring's whole energy.
+// Springs join body centres; each end takes the spring's whole energy. A pair of charges is shared equally between two moving ones and
+// belongs whole to one moving near a fixed one, so the bodies' Ue add up to the scene's.
 export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: readonly Joint[], gravity: Vector2): EnergySample {
   const live = new Map(snapshot.bodies.map((body) => [body.id, body]));
   const perBody = new Map<string, BodyChannels>();
+  const charged = bodies.some((body) => (body.chargeCoulombs ?? 0) !== 0);
 
   for (const body of bodies) {
     const moving = live.get(body.id);
@@ -73,7 +85,33 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
         kinetic: 0.5 * body.massKilograms * (velocity.x ** 2 + velocity.y ** 2) + 0.5 * momentOfInertia(body) * spin ** 2,
         gravitational: -body.massKilograms * (gravity.x * x + gravity.y * y),
         spring: 0,
+        ...(charged ? { electric: 0 } : {}),
       });
+    }
+  }
+
+  for (const [id, channels] of perBody) {
+    const body = bodies.find((candidate) => candidate.id === id) as Body;
+
+    for (const other of bodies) {
+      const electric = other === body ? 0 : electricStrength(body, other);
+      const gravitational = other === body ? 0 : gravityStrength(body, other);
+      const from = live.get(id)?.pose.positionMeters;
+      const to = live.get(other.id)?.pose.positionMeters;
+
+      if ((electric === 0 && gravitational === 0) || from === undefined || to === undefined) {
+        continue;
+      }
+
+      const distance = Math.hypot(from.x - to.x, from.y - to.y);
+
+      if (electric !== 0) {
+        channels.electric = (channels.electric ?? 0) + electric / distance * (other.kind === "dynamic" ? 0.5 : 1);
+      }
+
+      if (gravitational !== 0) {
+        channels.planet = (channels.planet ?? 0) + gravitational / distance;
+      }
     }
   }
 
@@ -101,6 +139,7 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
       kinetic: ledger.kineticJoules,
       gravitational: ledger.gravitationalPotentialJoules,
       spring: ledger.springPotentialJoules,
+      ...(charged ? { electric: ledger.electricPotentialJoules ?? 0 } : {}),
       thermal: sum(lossReadings(snapshot)),
       work: sum(workReadings(snapshot)),
     },
@@ -109,15 +148,15 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
 }
 
 // Each body's Ug counted from y = 0, or from the lowest centre it has had in the run if that went below y = 0, so it is never negative and
-// a hanging pendulum trades K and Ug. The scene's Ug is the sum of the bodies'. The engine's ledger always counts from y = 0.
+// a hanging pendulum trades K and Ug. A planet's gravity counts from infinity, so it is below zero and added as it is. The scene's Ug is the sum of the bodies'. The engine's ledger always counts from y = 0.
 export function fromLowest(sample: EnergySample, lowest: ReadonlyMap<string, number>): EnergySample {
-  const bodies = new Map([...sample.bodies].map(([id, channels]) => [id, { ...channels, gravitational: channels.gravitational - Math.min(0, lowest.get(id) ?? 0) }]));
+  const bodies = new Map([...sample.bodies].map(([id, channels]) => [id, { ...channels, gravitational: channels.gravitational - Math.min(0, lowest.get(id) ?? 0) + (channels.planet ?? 0) }]));
   const gravitational = [...bodies.values()].reduce((total, channels) => total + channels.gravitational, 0);
   return { ...sample, bodies, scene: sample.scene === undefined ? undefined : { ...sample.scene, gravitational } };
 }
 
 // A new sample at least this far after the last, doubled each time the history is halved, so a long run stays small.
-const FIRST_INTERVAL_SECONDS = 1 / 30;
+const FIRST_INTERVAL_TICKS = 2;
 const MOST_SAMPLES = 1500;
 
 export interface EnergyRecorder {
@@ -132,7 +171,7 @@ export interface EnergyRecorder {
 
 export function createEnergyRecorder(): EnergyRecorder {
   let samples: { readonly tick: number; readonly sample: EnergySample }[] = [];
-  let interval = FIRST_INTERVAL_SECONDS;
+  let interval = FIRST_INTERVAL_TICKS;
   let now = 0;
   // Each time a body's lowest Ug fell.
   let lows: { readonly tick: number; readonly id: string; readonly value: number }[] = [];
@@ -153,7 +192,7 @@ export function createEnergyRecorder(): EnergyRecorder {
     observe(tick, sample, runTicks) {
       if (tick === 0 && runTicks === 0) {
         samples = [];
-        interval = FIRST_INTERVAL_SECONDS;
+        interval = FIRST_INTERVAL_TICKS;
         lows = [];
       }
 
@@ -171,7 +210,7 @@ export function createEnergyRecorder(): EnergyRecorder {
 
       const last = samples.at(-1);
 
-      if (tick === 0 || (last !== undefined && sample.timeSeconds - last.sample.timeSeconds < interval)) {
+      if (tick === 0 || (last !== undefined && tick - last.tick < interval)) {
         return;
       }
 
@@ -187,12 +226,12 @@ export function createEnergyRecorder(): EnergyRecorder {
   };
 }
 
-// A value for a readout: "—" when missing, a true minus sign, and no "−0.00".
-export function formatJoules(joules: number | undefined, decimals = Math.abs(joules ?? 0) < 100 ? 2 : 1): string {
+// A value for a readout: "—" when missing, a true minus sign, no "−0.00", and powers of ten in a scene with fields.
+export function formatJoules(joules: number | undefined, hasFields = false, decimals = Math.abs(joules ?? 0) < 100 ? 2 : 1): string {
   if (joules === undefined || !Number.isFinite(joules)) {
     return "—";
   }
 
-  const text = joules.toFixed(decimals);
-  return Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
+  const text = measureText(joules, decimals, hasFields);
+  return !hasFields && Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
 }

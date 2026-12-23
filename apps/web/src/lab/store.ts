@@ -1,5 +1,7 @@
 import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
+import { NO_PROBES, type ProbeState } from "./field-readings.js";
+import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
 // Supplies a framework-independent editor store.
 import { createStore } from "zustand/vanilla";
@@ -8,13 +10,14 @@ import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 
-// Share the camera scale between wheel input, zoom controls and initial editor state.
-export const CAMERA_ZOOM = {
-  basePixelsPerMeter: 48,
-  minimumPercent: 5,
-  maximumPercent: 3200,
-  stops: [5, 10, 15, 25, 50, 75, 100, 150, 200, 300, 400, 600, 800, 1200, 1600, 2400, 3200],
-} as const;
+// The scale of an ordinary scene, and the closest one a fit of it chooses.
+export const CAMERA_ZOOM = { basePixelsPerMeter: 48 } as const;
+
+// A camera move for the renderer to make: back to the whole scene, to one object, or to a view whose grid squares have this size (`near`: one step from here, so without a jump).
+export type CameraRequest =
+  | { readonly kind: "fit" }
+  | { readonly kind: "object"; readonly entityId: string }
+  | { readonly kind: "square"; readonly stepMeters: number; readonly near?: true };
 
 export type OverlayVisibility = OverlaySwitches;
 
@@ -23,13 +26,17 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   trail: { label: "Recorded trail", description: "The projectile's recorded positions.", on: true },
   velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
   components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
-  momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
-  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
+  momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: true },
+  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs, drive and fields.", on: true },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
+  fieldArrows: { label: "Field arrows", description: "Which way charges and planets push and pull, darker where the field is stronger.", on: true },
+  equipotentials: { label: "Equipotential lines", description: "Lines of equal potential around charges and planets.", on: true },
   grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
   labels: { label: "Object labels", description: "Names and annotations in the scene.", on: false },
 };
+
+export const DEFAULT_OVERLAYS = Object.fromEntries(OVERLAY_KEYS.map((key) => [key, OVERLAY_OPTIONS[key].on])) as OverlayVisibility;
 
 // A target object used as a challenge zone, and where the current attempt stands with it: red until reached, green once reached, amber when too close to call.
 export interface ChallengeZoneView {
@@ -65,12 +72,16 @@ export interface LabReadouts {
 export interface LabEditorState {
   readonly cameraCenterWorldMeters: Vector2;
   readonly pixelsPerMeter: number;
+  readonly canvasWidthPixels: number;
   readonly cameraInitialized: boolean;
-  readonly cameraFitRequest: number;
+  // A new object for every request, so asking twice moves twice.
+  readonly cameraRequest: CameraRequest | null;
+  requestCamera(request: CameraRequest): void;
+  // Set by the renderer as the view and scene change.
+  readonly grid: GridFrame;
   readonly pendingCameraView: CameraView | null;
   // The closest zoom a fit may choose; a question about small things sets its own.
   readonly maximumFitPixelsPerMeter: number;
-  fitCamera(): void;
   // The primary (last picked) object, which the single-object panels and overlays follow.
   readonly selectedEntityId: string | null;
   // Every selected object, the primary last.
@@ -101,10 +112,16 @@ export interface LabEditorState {
   // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
   readonly measure: MeasureState;
   setMeasure(measure: MeasureState): void;
+  readonly probe: ProbeState;
+  setProbe(probe: ProbeState): void;
 
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
   setTimeline(timeline: TimelineState): void;
+
+  // What one timeline mark stands for, and so the simulated time that passes each second.
+  readonly timescaleSeconds: number;
+  setTimescale(timescaleSeconds: number): void;
 }
 
 export type LabTool =
@@ -113,7 +130,10 @@ export type LabTool =
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
+  | { readonly kind: "probe" }
   | ({ readonly kind: "place" } & PlacementDefinition);
+
+export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
 
 // Share editor state outside React; keep it across canvas remounts.
 export const labStore = createStore<LabEditorState>()((set) => ({
@@ -123,11 +143,13 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   },
   // Startup framing may reduce this scale; later resizing preserves zoom.
   pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
+  canvasWidthPixels: 0,
   cameraInitialized: false,
-  cameraFitRequest: 0,
+  cameraRequest: null,
+  requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
+  grid: SCENE_GRID,
   pendingCameraView: null,
   maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
-  fitCamera: () => set((state) => ({ cameraFitRequest: state.cameraFitRequest + 1, pendingCameraView: null })),
   selectedEntityId: null,
   selectedEntityIds: [],
   selectionNotice: null,
@@ -144,7 +166,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setFieldGuide: (fieldGuide) => {
     set({ fieldGuide });
   },
-  overlayVisibility: Object.fromEntries(OVERLAY_KEYS.map((key) => [key, OVERLAY_OPTIONS[key].on])) as OverlayVisibility,
+  overlayVisibility: DEFAULT_OVERLAYS,
 
   challengeOverlay: { zones: [], live: [], ghosts: [] },
   setChallengeOverlay: (challengeOverlay) => {
@@ -216,13 +238,27 @@ export const labStore = createStore<LabEditorState>()((set) => ({
     set({ activeTool, selectionNotice: null });
   },
 
+  probe: NO_PROBES,
+  setProbe: (probe) => {
+    set({ probe });
+  },
+
   measure: NO_MEASURE,
   setMeasure: (measure) => {
     set({ measure });
   },
 
-  timeline: { tick: 0, lastTick: 0, seek: null },
+  timeline: { tick: 0, lastTick: 0, position: 0, seek: null },
   setTimeline: (timeline) => {
     set({ timeline });
   },
+
+  timescaleSeconds: 1,
+  setTimescale: (timescaleSeconds) => {
+    set({ timescaleSeconds });
+  },
 }));
+
+// The timeline position in ticks, every frame of a run. It has a store of its own because only the ruler follows it, and everything
+// that reads labStore would otherwise be asked again on every frame.
+export const playheadStore = createStore<{ readonly position: number }>()(() => ({ position: 0 }));

@@ -1,14 +1,16 @@
 // The forces on one moving body for its free-body diagram and Inspector readouts, from the engine's latest tick.
-// Contact pushes and rope and rod tensions come from the snapshot; weight, springs and drives follow from their
+// Contact pushes and rope and rod tensions come from the snapshot; weight, fields, springs and drives follow from their
 // formulas at the snapshot's positions, velocities and time. Before the first tick there is no engine
-// data, so only the weight is known. No React, Pixi or engine.
-import type { DynamicBody, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
+// data, so only the weight and the field forces are known. No React, Pixi or engine.
+import type { DynamicBody, SceneDefinition, Snapshot, SnapshotBody, Vector2 } from "@eureka/contracts";
+import { sampleField } from "@eureka/engine";
 import { ropeOverPulley } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
+import { sceneHasFields } from "./length-units.js";
 
 // One labelled force arrow on a body, in world axes (x right, y up).
 export interface FreeBodyForce {
-  readonly kind: "gravity" | "normal" | "friction" | "tension" | "spring" | "drive";
+  readonly kind: "gravity" | "normal" | "friction" | "tension" | "spring" | "drive" | "electric" | "magnetic" | "planet";
   readonly forceNewtons: Vector2;
 }
 
@@ -45,13 +47,43 @@ function torque(centre: Vector2, point: Vector2, force: Vector2): number {
   return (point.x - centre.x) * force.y - (point.y - centre.y) * force.x;
 }
 
+// The pushes of charges, planets and field regions, from the fields of everything but the body itself at its centre.
+function fieldForces(scene: SceneDefinition, bodies: readonly SnapshotBody[], body: DynamicBody): FreeBodyForce[] {
+  const self = bodies.find((candidate) => candidate.id === body.id);
+
+  if (self === undefined || !sceneHasFields(scene)) {
+    return [];
+  }
+
+  const field = sampleField(scene, bodies.filter((candidate) => candidate !== self), self.pose.positionMeters);
+
+  if (field.kind === "inside") {
+    return [];
+  }
+
+  const charge = body.chargeCoulombs ?? 0;
+  const { x, y } = self.velocity.linearMetersPerSecond;
+  const uniform = scene.environment.gravityMetersPerSecondSquared;
+  const { electricFieldNewtonsPerCoulomb: electric, gravityMetersPerSecondSquared: gravity, magneticFieldTeslas: magnetic } = field;
+  return [
+    { kind: "electric", forceNewtons: scale(electric, charge) },
+    // F = qv × B, with B out of the page.
+    { kind: "magnetic", forceNewtons: scale({ x: y, y: -x }, charge * magnetic) },
+    { kind: "planet", forceNewtons: scale({ x: gravity.x - uniform.x, y: gravity.y - uniform.y }, body.massKilograms) },
+  ];
+}
+
 // engineCurrent is false while a paused edit is waiting, because the last tick then describes the old scene.
 export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: DynamicBody, engineCurrent: boolean): FreeBodyReading {
   const gravity = scene.environment.gravityMetersPerSecondSquared;
   const weight: FreeBodyForce = { kind: "gravity", forceNewtons: scale(gravity, body.massKilograms) };
 
+  // A waiting edit has moved, added or changed bodies the last tick does not know.
+  const placed = engineCurrent ? snapshot.bodies : scene.bodies.map(({ id, pose, ...rest }) => ({ id, pose, velocity: "velocity" in rest ? rest.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }));
+  const fields = fieldForces(scene, placed, body);
+
   if (!engineCurrent || snapshot.tick === 0) {
-    return { forces: [weight], tensionsNewtons: undefined, springsNewtons: [], drivesNewtons: [], frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
+    return { forces: [weight, ...fields], tensionsNewtons: undefined, springsNewtons: [], drivesNewtons: [], frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
   }
 
   const positionOf = (id: string): Vector2 | undefined => snapshot.bodies.find((candidate) => candidate.id === id)?.pose.positionMeters;
@@ -175,7 +207,7 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
 
   // A pin's holding force is not reported yet, so a pinned body's diagram leaves it out.
   return {
-    forces: [weight, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }, { kind: "spring", forceNewtons: spring }, { kind: "drive", forceNewtons: drive }],
+    forces: [weight, ...fields, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }, { kind: "spring", forceNewtons: spring }, { kind: "drive", forceNewtons: drive }],
     tensionsNewtons: tensions,
     springsNewtons: springs,
     drivesNewtons: drives,

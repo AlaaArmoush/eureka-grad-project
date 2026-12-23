@@ -16,6 +16,7 @@ import type {
   Vector2,
 } from "@eureka/contracts";
 
+import { placeFieldObject, sceneObjects, type EditorObject, type FieldObjectKind, type ViewSize } from "./field-objects.js";
 import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
@@ -64,12 +65,15 @@ export type PlacementDefinition =
   | { readonly entityKind: "rope"; readonly firstBodyId: string | null; readonly pulleyId: string | null }
   // Two clicks like a rope, but never over a pulley.
   | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
-  | { readonly entityKind: "pulley" };
+  | { readonly entityKind: "pulley" }
+  | { readonly entityKind: FieldObjectKind };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
 export type PlacementRequest = PlacementDefinition & {
   readonly positionMeters: Vector2;
+  // What the canvas shows, which sizes a new region and says whether a particle joins an atom.
+  readonly view: ViewSize;
 };
 
 export interface MoveEntityRequest {
@@ -90,12 +94,8 @@ export function createUniqueEntityId(
 ): string {
   const existingIds = new Set<string>(reservedIds);
 
-  for (const sceneBody of scene.bodies) {
-    existingIds.add(sceneBody.id);
-  }
-
-  for (const sceneTrigger of scene.triggers) {
-    existingIds.add(sceneTrigger.id);
+  for (const object of sceneObjects(scene)) {
+    existingIds.add(object.id);
   }
 
   for (const joint of scene.joints ?? []) {
@@ -803,11 +803,8 @@ export function placeEntityInScene(
       joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
-    default: {
-      // Compile error here means a placement kind has no case.
-      const unplacedRequest: never = request;
-      return unplacedRequest;
-    }
+    default:
+      return { scene: { ...placeFieldObject(scene, request.entityKind, id, request.positionMeters, request.view), revision: scene.revision + 1 }, entityId: id };
   }
 
   return {
@@ -818,13 +815,13 @@ export function placeEntityInScene(
 
 // What Copy keeps: the object, and whether it is a pulley, so a pasted pulley gets its own centre pin.
 export interface CopiedEntity {
-  readonly entity: Body | TargetTrigger;
+  readonly entity: EditorObject;
   readonly pulley: boolean;
 }
 
 export function copyEntity(scene: SceneDefinition, entityId: string): CopiedEntity | undefined {
-  const entity = [...scene.bodies, ...scene.triggers].find((candidate) => candidate.id === entityId);
-  return entity === undefined ? undefined : { entity: structuredClone(entity), pulley: entity.kind !== "target" && isPulley(scene, entity) };
+  const entity = sceneObjects(scene).find((candidate) => candidate.id === entityId);
+  return entity === undefined ? undefined : { entity: structuredClone(entity), pulley: entity.kind !== "target" && entity.kind !== "region" && isPulley(scene, entity) };
 }
 
 // A copy with a new ID at positionMeters, keeping its size, material, angle and velocity. Ropes and pins stay with the original, except a pulley's own centre pin.
@@ -833,6 +830,10 @@ export function pasteEntityInScene(scene: SceneDefinition, copied: CopiedEntity,
   const id = createUniqueEntityId(copied.entity.id.replace(/-\d+$/, ""), scene, reservedIds);
   const pose = { ...copied.entity.pose, positionMeters: { ...positionMeters } };
   const revision = scene.revision + 1;
+
+  if (copied.entity.kind === "region") {
+    return { scene: { ...scene, revision, regions: [...(scene.regions ?? []), { ...structuredClone(copied.entity.region), id, centerMeters: { ...positionMeters } }] }, entityId: id };
+  }
 
   if (copied.entity.kind === "target") {
     return { scene: { ...scene, revision, triggers: [...scene.triggers, { ...structuredClone(copied.entity), id, pose }] }, entityId: id };
@@ -1108,7 +1109,7 @@ function segmentTouchesRect(a: Vector2, b: Vector2, rect: WorldRect): boolean {
 }
 
 // The IDs of the objects wholly inside the rectangle, or (inside false) touching it; a track counts as its line.
-export function entitiesInRect(entities: readonly (Body | TargetTrigger)[], rect: WorldRect, inside: boolean): string[] {
+export function entitiesInRect(entities: readonly EditorObject[], rect: WorldRect, inside: boolean): string[] {
   const within = (point: Vector2) => point.x >= rect.minX && point.x <= rect.maxX && point.y >= rect.minY && point.y <= rect.maxY;
 
   return entities.filter(({ shape, pose }) => {
@@ -1264,6 +1265,7 @@ export function moveEntityInScene(
       revision: scene.revision + 1,
       bodies: movedBodies,
       triggers: movedTriggers,
+      ...(scene.regions === undefined ? {} : { regions: scene.regions.map((region) => region.id === entityId ? { ...region, centerMeters: { ...positionMeters } } : region) }),
       ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
@@ -1317,7 +1319,7 @@ export function updateDriveInScene(scene: SceneDefinition, bodyId: string, prope
   return { scene: { ...scene, revision: scene.revision + 1, sinusoidalForces }, entityId: bodyId };
 }
 
-// Removes a body, target or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
+// Removes a body, target, region or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
@@ -1331,6 +1333,7 @@ export function deleteEntityFromScene(
       revision: scene.revision + 1,
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
+      ...(scene.regions === undefined ? {} : { regions: scene.regions.filter((region) => region.id !== entityId) }),
       ...(joints === undefined ? {} : { joints }),
       ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },

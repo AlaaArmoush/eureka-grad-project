@@ -1,13 +1,13 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
 import { copyEntities, groupCentre, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
+import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
 import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
 import { ObjectMenu, type MenuAction } from "./lab/ObjectMenu";
 import { ObjectLibrary } from "./lab/ObjectLibrary";
 import { HoverTips } from "./lab/HoverTips.js";
-import { Select } from "./lab/Select.js";
 import {
   PendulumStand,
   Moon,
@@ -33,21 +33,21 @@ import {
   Undo2,
   Redo2,
   PanelLeft,
+  NewPage,
   Expand,
   Shrink,
-  Timer,
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CAMERA_ZOOM, labStore, type LabReadouts } from "./lab/store";
-import { PLAYBACK_SPEEDS, type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
-import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack } from "./lab/Timeline.js";
+import { CAMERA_ZOOM, DEFAULT_OVERLAYS, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
+import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
+import { SlowNotice, TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
 import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { Body, ChallengeDefinition, SnapshotEvent, SceneDefinition, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { ChallengeDefinition, SnapshotEvent, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -56,6 +56,8 @@ import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
+import { NO_PROBES } from "./lab/field-readings.js";
+import { NO_MEASURE } from "./lab/measure-readings.js";
 import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
@@ -339,6 +341,7 @@ export function App() {
   );
   const selectedEntityIds = useStore(labStore, (state) => state.selectedEntityIds);
   const selectionNotice = useStore(labStore, (state) => state.selectionNotice);
+  const placing = useStore(labStore, (state) => state.activeTool.kind === "place");
 
   // Hold the last reported playback metadata for HTML rendering.
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
@@ -413,6 +416,34 @@ export function App() {
     setPendingLoad({ title: result.value.title, apply: () => applyDemonstration(result.value) });
   }
 
+  // An empty scene in the same lab, so Undo brings the old one back.
+  function handleNewScene(): void {
+    const controller = controllerRef.current;
+
+    if (controller === null || challengeActive) {
+      return;
+    }
+
+    controller.pause();
+    const { id, seed, numericalProfile, schemaVersion, revision } = editableScene;
+    const result = controller.setStartingScene({ schemaVersion, id, seed, numericalProfile, revision: revision + 1, environment: PROJECTILE_LAB_MOCK.scene.environment, bodies: [], triggers: [] });
+    reportLabResult("Couldn't make a new scene", result);
+
+    if (result.ok) {
+      setActiveDemonstration(null);
+      const editor = labStore.getState();
+      editor.selectEntity(null);
+      editor.setActiveTool({ kind: "select" });
+      editor.setFieldGuide(null);
+      editor.setMeasure(NO_MEASURE);
+      editor.setProbe(NO_PROBES);
+      editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
+      // A question's own display choices end with it.
+      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1, ...(activeDemonstration === null ? {} : { overlayVisibility: DEFAULT_OVERLAYS }) });
+      editor.requestCamera({ kind: "fit" });
+    }
+  }
+
   function handleChallengeOpen(definition: ChallengeDefinition): void {
     const result = prepareChallengeLoad(definition);
 
@@ -449,7 +480,10 @@ export function App() {
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
       maximumFitPixelsPerMeter: Math.max(CAMERA_ZOOM.basePixelsPerMeter, loaded.camera.pixelsPerMeter),
-      overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
+      // A question or challenge that says nothing about these two was made with them off.
+      overlayVisibility: { ...labStore.getState().overlayVisibility, momentum: false, forces: false, ...loaded.overlays },
+      probe: NO_PROBES,
+      timescaleSeconds: loaded.timescaleSeconds,
       fieldGuide: null,
     });
 
@@ -542,7 +576,7 @@ export function App() {
   }
 
   const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : atStart ? "Ready" : "Paused";
-  const slowNotice = <div className={`slow-notice${playbackState?.playing && playbackState.unableToMaintainRealTimeSpeed ? " is-shown" : ""}`} role="status"><span><Timer size={14} />Unable to maintain real-time speed.</span></div>;
+  const slowNotice = <SlowNotice scene={editableScene} shown={playbackState?.playing === true && playbackState.unableToMaintainRealTimeSpeed} />;
 
   function handleSeek(tick: number): void {
     const controller = controllerRef.current;
@@ -584,12 +618,12 @@ export function App() {
       return;
     }
 
-    const before = new Set([...editableScene.bodies, ...editableScene.triggers, ...(editableScene.joints ?? [])].map((entity) => entity.id));
+    const before = new Set([...sceneObjects(editableScene), ...(editableScene.joints ?? [])].map((entity) => entity.id));
     const result = controller[direction]();
     reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
 
     // Objects brought back (an undone Delete, a redone placement) become the selection.
-    const returned = result.ok ? [...result.value.triggers, ...result.value.bodies, ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
+    const returned = result.ok ? [...sceneObjects(result.value), ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
 
     if (returned.length > 0) {
       labStore.getState().selectEntities(returned);
@@ -599,7 +633,7 @@ export function App() {
     // Undoing a placement removes the object, so it can no longer stay selected.
     const selectedId = labStore.getState().selectedEntityId;
 
-    if (result.ok && selectedId !== null && ![...result.value.bodies, ...result.value.triggers].some((entity) => entity.id === selectedId)) {
+    if (result.ok && selectedId !== null && !sceneObjects(result.value).some((entity) => entity.id === selectedId)) {
       labStore.getState().selectEntity(null);
     }
   }
@@ -625,7 +659,7 @@ export function App() {
 
       if (key === "a") {
         event.preventDefault();
-        labStore.getState().selectEntities([...editableScene.triggers, ...editableScene.bodies].map((entity) => entity.id));
+        labStore.getState().selectEntities(sceneObjects(editableScene).map((entity) => entity.id));
         return;
       }
 
@@ -652,19 +686,6 @@ export function App() {
     } else if (key === "r") {
       handlePlaybackAction("reset");
     }
-  }
-
-  // Accept only a speed listed by the existing controller boundary.
-  function handleSpeedChange(value: string): void {
-    const controller = controllerRef.current;
-    const selectedSpeed = PLAYBACK_SPEEDS.find((candidate) => String(candidate) === value);
-
-    if (controller === null || selectedSpeed === undefined) {
-      setLabError("That speed isn't available.");
-      return;
-    }
-
-    reportLabResult("Couldn't change the speed", controller.setSpeed(selectedSpeed));
   }
 
   useEffect(() => {
@@ -694,8 +715,7 @@ export function App() {
   }, [activePage]);
   useEffect(() => {
     const exists = (id: string) =>
-      editableScene.bodies.some((body) => body.id === id) ||
-      editableScene.triggers.some((trigger) => trigger.id === id) ||
+      sceneObjects(editableScene).some((object) => object.id === id) ||
       (editableScene.joints ?? []).some((joint) => joint.id === id);
     const remaining = selectedEntityIds.filter(exists);
 
@@ -842,7 +862,7 @@ export function App() {
   const canvasPointerRef = useRef<Vector2 | null>(null);
   const canvasPageRef = useRef<HTMLDivElement>(null);
 
-  // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals (their width plus 0.5 m to the right), so the two do not overlap.
+  // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals, clear of them in this view.
   function keyboardPasteMeters(copies: readonly CopiedEntity[]): Vector2 {
     const pointer = canvasPointerRef.current;
     const canvas = canvasPageRef.current?.querySelector("canvas");
@@ -856,7 +876,7 @@ export function App() {
     const sizes = copies.map(({ entity: { shape, pose } }) => ({ x: pose.positionMeters.x, size: shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape) }));
     const width = Math.max(...sizes.map(({ x, size }) => x + size / 2)) - Math.min(...sizes.map(({ x, size }) => x - size / 2));
     const centre = groupCentre(copies);
-    return { x: centre.x + width + 0.5, y: centre.y };
+    return { x: centre.x + width + 0.05 * viewWidthMeters(labStore.getState()), y: centre.y };
   }
 
   // Ctrl+C, Ctrl+X and Ctrl+V act on the selected objects; the controller explains a refused change, such as one during a run.
@@ -915,9 +935,9 @@ export function App() {
     ];
   }
 
-  // A target zone is a round sensor with no angle, so it cannot be turned.
-  function transformLines(entity: Body | TargetTrigger | undefined, canEdit: boolean): MenuAction[] {
-    const body = entity?.kind === "target" ? undefined : entity;
+  // A target zone is a round sensor with no angle, and a region is always level, so they cannot be turned; nor can a point.
+  function transformLines(entity: EditorObject | undefined, canEdit: boolean): MenuAction[] {
+    const body = entity?.kind === "target" || entity?.kind === "region" || (entity !== undefined && isPoint(entity)) ? undefined : entity;
     const line = (label: string, transform: EntityTransform, extra = false): MenuAction => ({
       label,
       disabled: body === undefined || !canEdit || extra,
@@ -999,6 +1019,7 @@ export function App() {
           {/* The lab's page actions live in the top bar, so the canvas gets the vertical space. */}
           {activePage === "laboratory" && (
             <div className="topbar-actions">
+              <button className="tool-btn" type="button" disabled={!playbackReady || challengeActive} onClick={handleNewScene}><NewPage size={14} />New scene</button>
               {activeDemonstration !== null && !challengeActive && (
                 <button className="tool-btn" type="button" onClick={() => navigateTo(openQuestionTopic)}><ArrowLeft size={14} />Back to question</button>
               )}
@@ -1016,6 +1037,7 @@ export function App() {
           onOpenRotationFriction={() => navigateTo("rotationFriction")}
           onOpenOscillations={() => navigateTo("oscillations")}
           onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
+          onOpenFields={() => navigateTo("fields")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
@@ -1071,14 +1093,6 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <label className="visually-hidden" htmlFor="simulation-speed">Playback speed</label>
-                    <Select
-                      id="simulation-speed"
-                      value={String(playbackState?.speed ?? 1)}
-                      disabled={playbackState === null}
-                      options={PLAYBACK_SPEEDS.map((speed) => ({ value: String(speed), label: `${speed}×` }))}
-                      onChange={handleSpeedChange}
-                    />
                     <TimelineStepBack />
                     <span className="playback-action" data-tip="Forward one tick (.)">
                       <button
@@ -1091,7 +1105,8 @@ export function App() {
                       </button>
                     </span>
                   </div>
-                  <TimelineRuler />
+                  <TimescaleControl scene={editableScene} />
+                  <TimelineRuler playing={playbackState?.playing ?? false} />
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
                     <span className="status-dot" />
                   </span>
@@ -1109,7 +1124,7 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
+                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /></button>
                     <button
                       ref={outlineToggleRef}
                       className="tool-btn"
@@ -1120,9 +1135,9 @@ export function App() {
                       aria-controls="editor-panels"
                       onClick={toggleSceneOutline}
                     >
-                      <PanelLeft size={14} /><span className="tool-label">Scene</span>
+                      <PanelLeft size={14} />
                     </button>
-                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
+                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /></button>
                     <button
                       className="tool-btn"
                       type="button"
@@ -1152,8 +1167,8 @@ export function App() {
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                     />
-                    {/* An empty scene says what to do next instead of showing blank paper. */}
-                    {editableScene.bodies.length + editableScene.triggers.length === 0 && (
+                    {/* An empty scene says what to do next instead of showing blank paper, until an object is picked and waits for its place. */}
+                    {!placing && sceneObjects(editableScene).length === 0 && (
                       <div className="canvas-empty">
                         <p>{EMPTY_SCENE_HINT}</p>
                         <button type="button" className="tool-btn" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
@@ -1191,7 +1206,7 @@ export function App() {
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

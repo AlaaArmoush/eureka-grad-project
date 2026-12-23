@@ -45,6 +45,8 @@ export const Undo2 = icon(<><path d="M7 9H14.5A5 5 0 0 1 14.5 19H10.5" {...line}
 export const Redo2 = icon(<><path d="M17 9H9.5A5 5 0 0 0 9.5 19H13.5" {...line} /><path d="M15.5 4.5V13.5L20.2 9Z" {...solid} /></>);
 export const Download = icon(<><path d="M12 3.5V11" {...line} strokeWidth="2.8" /><path d="M7.5 10H16.5L12 15Z" {...solid} /><path d="M4.5 20H19.5" {...line} strokeWidth="2.8" /></>);
 
+export const NewPage = icon(<><path d="M7.4 3H13.5L19 8.5V18.6A2.4 2.4 0 0 1 16.6 21H7.4A2.4 2.4 0 0 1 5 18.6V5.4A2.4 2.4 0 0 1 7.4 3Z" {...faded} /><path d="M12 10.5V17.5M8.5 14H15.5" {...line} /></>);
+
 export const PanelLeft = icon(<><rect x="3" y="4" width="6.5" height="16" rx="2.2" /><rect x="11.3" y="4" width="9.7" height="16" rx="2.2" {...faded} /></>);
 export const Layers = icon(<><path d="M12 4L20 8.5L12 13L4 8.5Z" {...solid} /><path d="M4 14.5L12 19L20 14.5" {...line} {...faded} /></>);
 export const Scan = icon(<path d="M4.5 9V6.5A2 2 0 0 1 6.5 4.5H9M15 4.5H17.5A2 2 0 0 1 19.5 6.5V9M19.5 15V17.5A2 2 0 0 1 17.5 19.5H15M9 19.5H6.5A2 2 0 0 1 4.5 17.5V15" {...line} strokeWidth="2.7" />);

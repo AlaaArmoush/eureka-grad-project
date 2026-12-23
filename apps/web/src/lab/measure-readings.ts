@@ -98,7 +98,7 @@ function nearestOnSegment(point: Vector2, a: Vector2, b: Vector2): Vector2 {
 }
 
 // The point a click near `point` lands on: a body's centre, box corner or edge midpoint first, then the nearest point on a fixed box's top surface, then a grid intersection; undefined when none is within `toleranceMeters`.
-export function snapPoint(point: Vector2, bodies: readonly SnapBody[], gridStepMeters: number, toleranceMeters: number): Snap | undefined {
+export function snapPoint(point: Vector2, bodies: readonly SnapBody[], gridStepMeters: number, toleranceMeters: number, gridZero: Vector2): Snap | undefined {
   let best: Snap | undefined;
   let bestDistance = toleranceMeters;
   const near = (candidate: Vector2) => Math.hypot(candidate.x - point.x, candidate.y - point.y);
@@ -144,13 +144,13 @@ export function snapPoint(point: Vector2, bodies: readonly SnapBody[], gridStepM
     return best;
   }
 
-  const grid = { x: Math.round(point.x / gridStepMeters) * gridStepMeters, y: Math.round(point.y / gridStepMeters) * gridStepMeters };
+  const grid = { x: gridZero.x + Math.round((point.x - gridZero.x) / gridStepMeters) * gridStepMeters, y: gridZero.y + Math.round((point.y - gridZero.y) / gridStepMeters) * gridStepMeters };
   return near(grid) <= toleranceMeters ? { world: grid, kind: "grid" } : undefined;
 }
 
-// Decimals that the zoom can actually show: a pixel is worth less than a millimetre only when zoomed far in.
-export function lengthDecimals(pixelsPerMeter: number): number {
-  return pixelsPerMeter < 10 ? 1 : pixelsPerMeter < 400 ? 2 : 3;
+// Decimals that the zoom can actually show, by how many pixels one of the shown unit takes.
+export function lengthDecimals(pixelsPerUnit: number): number {
+  return pixelsPerUnit < 10 ? 1 : pixelsPerUnit < 400 ? 2 : 3;
 }
 
 // A value with a true minus sign, and no sign on a result that rounds to zero.

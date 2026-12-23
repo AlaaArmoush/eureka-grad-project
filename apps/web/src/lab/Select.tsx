@@ -5,7 +5,7 @@ const EDGE_PIXELS = 8;
 
 // A dropdown drawn by the app. A native <select> opens a list the browser draws in its own font, which no style can change.
 // `name` adds the value to the form around it, like a native one.
-export function Select({ options, value, defaultValue, name, id, label, disabled = false, onChange }: {
+export function Select({ options, value, defaultValue, name, id, label, text, disabled = false, onChange }: {
   readonly options: readonly { readonly value: string; readonly label: string }[];
   readonly value?: string;
   readonly defaultValue?: string;
@@ -13,6 +13,8 @@ export function Select({ options, value, defaultValue, name, id, label, disabled
   readonly id?: string;
   // Read out when no <label> names the field.
   readonly label?: string;
+  // Shown on the button in place of the chosen option.
+  readonly text?: string;
   readonly disabled?: boolean;
   readonly onChange?: (value: string, form: HTMLFormElement | null) => void;
 }) {
@@ -66,7 +68,7 @@ export function Select({ options, value, defaultValue, name, id, label, disabled
     const option = options[index];
     setActive(null);
 
-    if (option === undefined || option.value === current) {
+    if (option === undefined || (option.value === current && text === undefined)) {
       return;
     }
 
@@ -133,8 +135,8 @@ export function Select({ options, value, defaultValue, name, id, label, disabled
       >
         {/* Every option takes part in the width, so choosing one never moves what is beside it. */}
         <span className="select-text">
-          {options[currentIndex]?.label}
-          {options.map((option) => <span key={option.value} aria-hidden="true">{option.label}</span>)}
+          {text ?? options[currentIndex]?.label}
+          {text === undefined && options.map((option) => <span key={option.value} aria-hidden="true">{option.label}</span>)}
         </span>
       </button>
       {name !== undefined && <input ref={hiddenRef} type="hidden" name={name} value={current} disabled={disabled} />}

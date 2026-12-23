@@ -14,11 +14,13 @@ import {
 } from "./authoring.js";
 import { labStore, type LabTool } from "./store.js";
 import { Select } from "./Select.js";
+import { FIELD_OBJECT_KINDS } from "./field-objects.js";
+import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
 
-const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints" } as const;
+const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints", fields: "Fields" } as const;
 type Group = keyof typeof GROUP_NAMES;
 const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 interface LibraryObject {
@@ -29,7 +31,7 @@ interface LibraryObject {
   readonly tip: string;
   // The other words a student might type for it.
   readonly words: string;
-  // Chosen straight away; an object without one opens its placement form.
+  // Chosen straight away, as the field objects are; any other object without one opens its placement form.
   readonly tool?: LabTool;
 }
 
@@ -48,6 +50,15 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "spring", name: "Spring", group: "connectors", icon: "spring", tip: "Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.", words: "coil elastic bungee stretch stiffness oscillation joint", tool: { kind: "place", entityKind: "spring", firstBodyId: null } },
   { id: "rod", name: "Rod", group: "connectors", icon: "rod", tip: "Click two bodies to hold their centres at a fixed distance. It pulls and pushes.", words: "bar stick pole beam link rigid pendulum joint", tool: { kind: "place", entityKind: "rod", firstBodyId: null } },
   { id: "pulley", name: "Pulley", group: "connectors", icon: "pulley", tip: "A wheel pinned at its centre. It turns with real inertia, so rope tension differs on each side.", words: "wheel sheave rope tension inertia", tool: { kind: "place", entityKind: "pulley" } },
+  { id: "charged-ball", name: "Charged ball", group: "fields", icon: "charged-ball", tip: "A ball with electric charge. It can be held in place.", words: "coulomb electric electrostatic charge sphere positive negative" },
+  { id: "electric-region", name: "Electric region", group: "fields", icon: "electric-region", tip: "A rectangle with the same electric field everywhere in it.", words: "uniform field capacitor plates voltage e" },
+  { id: "magnetic-region", name: "Magnetic region", group: "fields", icon: "magnetic-region", tip: "A rectangle with the same magnetic field everywhere in it.", words: "uniform field magnet lorentz tesla b" },
+  { id: "electron", name: "Electron", group: "fields", icon: "electron", tip: "The real charge and mass. Near a proton it starts on a circle.", words: "particle negative atom hydrogen charge" },
+  { id: "proton", name: "Proton", group: "fields", icon: "proton", tip: "The real charge, mass and size.", words: "particle positive nucleus hydrogen atom charge" },
+  { id: "alpha-particle", name: "Alpha particle", group: "fields", icon: "alpha-particle", tip: "A helium nucleus: twice a proton's charge, four times its mass.", words: "helium nucleus positive charge" },
+  { id: "ion", name: "Ion", group: "fields", icon: "ion", tip: "A charged atom whose charge and mass you choose.", words: "particle sodium atom charge mass" },
+  { id: "planet", name: "Planet", group: "fields", icon: "planet", tip: "Pulls by Newton's law, with Earth's values to start. The uniform gravity is turned off.", words: "earth gravity moon star sun gravitation" },
+  { id: "satellite", name: "Satellite", group: "fields", icon: "satellite", tip: "Near a planet it starts on a circular orbit.", words: "orbit moon spacecraft space station gravity" },
 ];
 
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
@@ -136,9 +147,12 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
   }
 
   function choose(object: LibraryObject): void {
-    if (object.tool !== undefined) {
+    const fieldKind = FIELD_OBJECT_KINDS.find((kind) => kind === object.id);
+    const tool = object.tool ?? (fieldKind === undefined ? undefined : { kind: "place", entityKind: fieldKind } as const);
+
+    if (tool !== undefined) {
       setOpenForm(null);
-      labStore.getState().setActiveTool(object.tool);
+      labStore.getState().setActiveTool(tool);
       return;
     }
 
@@ -170,9 +184,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const massText = read("mass");
           const radiusText = read("radius");
@@ -251,7 +264,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         }}
       >
         <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.massKilograms} rule="positive" autoFocus />
-        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
+        <NumberField label="Radius (m)" quantity="meters" name="radius" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.radiusMeters} rule="positive" />
         <label>
           <span>Shape</span>
           <Select name="shape" defaultValue={DEFAULT_PROJECTILE_PROPERTIES.ballShape} options={BALL_SHAPE_OPTIONS} onChange={(shape) => isBallShape(shape) && setBallShape(shape)} />
@@ -285,8 +298,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => String(form.get(name) ?? "").trim());
+          const form = event.currentTarget;
+          const texts = ["mass", "width", "height", "bodyAngle", "speed", "angle", "restitution"].map((name) => fieldText(form, name));
 
           if (texts.some((text) => text === "")) {
             setBoxFormError("Every field is required.");
@@ -332,8 +345,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         }}
       >
         <NumberField label="Mass (kg)" name="mass" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.massKilograms} rule="positive" autoFocus />
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.widthMeters} rule="positive" />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Angle (°)" name="bodyAngle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.bodyAngleDegrees} />
         <NumberField label="Speed (m/s)" name="speed" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchSpeedMetersPerSecond} rule="nonnegative" />
         <NumberField label="Direction (°)" name="angle" defaultValue={DEFAULT_MOVING_BOX_PROPERTIES.launchAngleDegrees} />
@@ -362,9 +375,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const widthText = read("width");
           const heightText = read("height");
@@ -418,8 +430,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_PLATFORM_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_PLATFORM_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_PLATFORM_PROPERTIES.restitution} rule="unitInterval" />
 
         {platformFormError !== null && (
@@ -447,9 +459,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const read = (name: string) =>
-            String(form.get(name) ?? "").trim();
+          const form = event.currentTarget;
+          const read = (name: string) => fieldText(form, name);
 
           const widthText = read("width");
           const heightText = read("height");
@@ -509,8 +520,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Width (m)" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
-        <NumberField label="Height (m)" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
+        <NumberField label="Width (m)" quantity="meters" name="width" defaultValue={DEFAULT_RAMP_PROPERTIES.widthMeters} rule="positive" autoFocus />
+        <NumberField label="Height (m)" quantity="meters" name="height" defaultValue={DEFAULT_RAMP_PROPERTIES.heightMeters} rule="positive" />
         <NumberField label="Surface angle (°)" name="angle" defaultValue={DEFAULT_RAMP_PROPERTIES.angleDegrees} />
         <NumberField label="Bounciness e (0–1)" name="restitution" defaultValue={DEFAULT_RAMP_PROPERTIES.restitution} rule="unitInterval" />
 
@@ -537,8 +548,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
         onSubmit={(event) => {
           event.preventDefault();
 
-          const form = new FormData(event.currentTarget);
-          const radiusText = String(form.get("radius") ?? "").trim();
+          const form = event.currentTarget;
+          const radiusText = fieldText(form, "radius");
 
           if (radiusText === "") {
             setTargetFormError("Radius is required.");
@@ -569,7 +580,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
           setOpenForm(null);
         }}
       >
-        <NumberField label="Radius (m)" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
+        <NumberField label="Radius (m)" quantity="meters" name="radius" defaultValue={DEFAULT_TARGET_PROPERTIES.radiusMeters} rule="positive" autoFocus />
 
         {targetFormError !== null && (
           <p role="alert">{targetFormError}</p>

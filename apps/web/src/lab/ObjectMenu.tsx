@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent } from "react";
+import { Fragment, useEffect, useLayoutEffect, useRef, type KeyboardEvent, type RefObject } from "react";
 
 // One menu line: what it does, its shortcut, and whether it applies now. A disabled line stays visible so the menu keeps its shape.
 export interface MenuAction {
@@ -16,11 +16,14 @@ interface ObjectMenuProps {
   readonly x: number;
   readonly y: number;
   readonly actions: readonly MenuAction[];
+  readonly label?: string;
+  // The button that opened the menu and closes it itself.
+  readonly openerRef?: RefObject<HTMLElement | null>;
   onClose(): void;
 }
 
-// The canvas right-click menu, opened at the pointer. A pick, Esc, a click elsewhere or leaving the window closes it.
-export function ObjectMenu({ x, y, actions, onClose }: ObjectMenuProps) {
+// The canvas right-click menu, opened at the pointer, and the toolbar's list of sizes. A pick, Esc, a click elsewhere or leaving the window closes it.
+export function ObjectMenu({ x, y, actions, label = "Object actions", openerRef, onClose }: ObjectMenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
 
   // Keep the whole menu inside the window, then focus its first usable line for the keyboard.
@@ -39,7 +42,7 @@ export function ObjectMenu({ x, y, actions, onClose }: ObjectMenuProps) {
 
   useEffect(() => {
     const closeOutside = (event: PointerEvent): void => {
-      if (!(event.target instanceof Node) || menuRef.current?.contains(event.target) !== true) {
+      if (!(event.target instanceof Node) || (menuRef.current?.contains(event.target) !== true && openerRef?.current?.contains(event.target) !== true)) {
         onClose();
       }
     };
@@ -63,7 +66,7 @@ export function ObjectMenu({ x, y, actions, onClose }: ObjectMenuProps) {
       window.removeEventListener("blur", onClose);
       window.removeEventListener("resize", onClose);
     };
-  }, [onClose]);
+  }, [onClose, openerRef]);
 
   // Arrow keys move between the usable lines, wrapping round; Enter and Space press the focused one.
   function handleKeys(event: KeyboardEvent<HTMLDivElement>): void {
@@ -79,7 +82,7 @@ export function ObjectMenu({ x, y, actions, onClose }: ObjectMenuProps) {
   }
 
   return (
-    <div ref={menuRef} className="object-menu" role="menu" aria-label="Object actions" style={{ left: x, top: y }} onKeyDown={handleKeys} onContextMenu={(event) => event.preventDefault()}>
+    <div ref={menuRef} className="object-menu" role="menu" aria-label={label} style={{ left: x, top: y }} onKeyDown={handleKeys} onContextMenu={(event) => event.preventDefault()}>
       {actions.map((action) => (
         <Fragment key={action.label}>
           {action.groupStart === true && <div className="object-menu-divider" role="separator" />}

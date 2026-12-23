@@ -16,4 +16,4 @@ export type {
 
 export { surfaceContactGeometry } from "./geometry.js";
 
-export { sampleField } from "./fields.js";
+export { electricStrength, gravityStrength, sampleField } from "./fields.js";

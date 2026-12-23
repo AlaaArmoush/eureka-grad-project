@@ -1,18 +1,21 @@
 import { useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight } from "../icons.js";
-import type { Body, Diagnostic, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import type { Body, Diagnostic, FieldRegion, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { impactForHit, impactSpeeds, momentOfInertia, type RecordedCollision } from "./collision-readings.js";
+import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
+import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, sizeUnit, speedMeasure, withoutNoise, type Measure } from "./length-units.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
 import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
+import { timescaleOf, timeText } from "./timescale.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
 const STILL_SPEED_METERS_PER_SECOND = 0.00005;
 
-function formatMeasurement(value: number | undefined, decimals = 4): string {
+function formatMeasurement(value: number | undefined, decimals = 4, hasFields = false): string {
   // A body without readouts (a target, or nothing selected) shows a short dash, so every cell keeps its height.
   if (value === undefined) {
     return "—";
@@ -22,8 +25,8 @@ function formatMeasurement(value: number | undefined, decimals = 4): string {
     return "Unavailable";
   }
 
-  const text = value.toFixed(decimals);
-  return Number(text) === 0 ? (0).toFixed(decimals) : text;
+  const text = measureText(value, decimals, hasFields);
+  return !hasFields && Number(text) === 0 ? (0).toFixed(decimals) : text;
 }
 
 interface Reading {
@@ -32,21 +35,30 @@ interface Reading {
   readonly unit: string;
   readonly value: number | undefined;
   readonly decimals?: number;
+  // A place or a size, given in metres and shown as the grid counts.
+  readonly length?: "x" | "y" | "size";
+  // The value in a unit of its own, where `unit` is the SI one.
+  readonly shown?: Measure | undefined;
 }
 
 function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
+  const grid = useStore(labStore, (state) => state.grid);
+
   return (
     <dl className="readout-rows">
       {readings.map((reading) => {
         const available = reading.value !== undefined && Number.isFinite(reading.value);
+        const unit = reading.length === undefined || !available ? undefined : reading.length === "size" ? sizeUnit(reading.value ?? 0, grid) : positionUnit(reading.value ?? 0, reading.length, grid);
+        const text = available && reading.shown !== undefined ? reading.shown.text : unit === undefined ? formatMeasurement(reading.value, reading.decimals, grid.hasFields)
+          : reading.length === "x" || reading.length === "y" ? positionText(reading.value ?? 0, reading.length, grid, 4) : formatMeasurement((reading.value ?? 0) / unit.meters, 4, grid.hasFields);
 
         return (
           <div key={reading.label}>
             <dt>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
-            <dd data-tip={available ? `${reading.value} ${reading.unit}` : undefined}>
-              {formatMeasurement(reading.value, reading.decimals)}
-              <small>{available ? reading.unit : ""}</small>
+            <dd data-tip={available ? `${exactText(reading.value ?? 0)} ${reading.unit}` : undefined}>
+              {text}
+              <small>{available ? reading.shown?.unit ?? unit?.symbol ?? reading.unit : ""}</small>
             </dd>
           </div>
         );
@@ -74,24 +86,66 @@ function DirectionDial({ velocity }: { readonly velocity: { readonly x: number; 
 
 // The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in three cards:
 // where it is, how it moves, and (with the scene's bodies for its mass) its momentum and energy.
-export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], targets = [] }: {
+export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], targets = [], regions = [] }: {
   snapshot: Snapshot;
   selectedEntityId: string | null;
   readonly bodies?: readonly Body[] | undefined;
   readonly targets?: readonly TargetTrigger[] | undefined;
+  readonly regions?: readonly FieldRegion[] | undefined;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
+  const unit = useStore(labStore, (state) => timescaleOf(state.timescaleSeconds).unit);
+  const hasFields = useStore(labStore, (state) => state.grid.hasFields);
   const target = targets.find((item) => item.id === selectedEntityId);
-  // A target is not in the snapshot; it never moves, so its scene pose is its position.
-  const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined ? undefined : { id: target.id, pose: target.pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
+  const region = regions.find((item) => item.id === selectedEntityId);
+  // A target or region is not in the snapshot; it never moves, so its scene pose is its position.
+  const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined && region === undefined ? undefined : { pose: target?.pose ?? { positionMeters: region?.centerMeters ?? { x: 0, y: 0 }, angleRadians: 0 }, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
   const definition = bodies.find((item) => item.id === selectedEntityId);
   const moving = definition?.kind === "dynamic" ? definition : undefined;
   const fixed = definition?.kind === "static" ? definition : undefined;
-  const entity = definition ?? target;
+  const entity = definition ?? target ?? (region === undefined ? undefined : regionObject(region));
+  const sizeTitle = definition !== undefined && isPlanet(definition) ? "Size and mass" : definition?.chargeCoulombs === undefined ? "Size" : "Size and charge";
   const velocity = body?.velocity.linearMetersPerSecond;
   const spin = body?.velocity.angularRadiansPerSecond;
-  const speed = velocity === undefined ? undefined : Math.hypot(velocity.x, velocity.y);
+  const exactSpeed = velocity === undefined ? undefined : Math.hypot(velocity.x, velocity.y);
+  const speed = hasFields && exactSpeed !== undefined ? withoutNoise(exactSpeed) : exactSpeed;
   const mass = moving?.massKilograms;
+  // Nothing shows which way these, or a point, are turned.
+  const looksUnturned = region !== undefined || target !== undefined || fixed?.shape.kind === "circle";
+  const satellite = isSatellite(definition);
+  const component = (value: number | undefined) => value === undefined ? undefined : componentOf(value, speed ?? 0, hasFields);
+  const speedReading = (label: string, symbol: ReactNode, value: number | undefined): Reading => ({ label, symbol, unit: "m/s", value, shown: value !== undefined && satellite ? speedMeasure(value, true, 4, hasFields) : undefined });
+  const angleReading = (label: string, symbol: string, radians: number | undefined): Reading => ({ label, symbol, unit: "°", value: radians === undefined ? undefined : radians * 180 / Math.PI });
+  const chargeReadings: readonly Reading[] = definition?.chargeCoulombs === undefined ? [] : [{ label: "Charge", symbol: "q", unit: "C", value: definition.chargeCoulombs, shown: chargeMeasure(definition.chargeCoulombs, particleOf(definition) !== undefined) }];
+  const electric = region?.electricFieldNewtonsPerCoulomb;
+  const magnetic = region?.magneticFieldTeslas;
+  const positionReadings: readonly Reading[] = [
+    { label: "X", symbol: "", unit: "m", length: "x", value: body?.pose.positionMeters.x },
+    { label: "Y", symbol: "", unit: "m", length: "y", value: body?.pose.positionMeters.y },
+    ...(looksUnturned && hasFields || (moving !== undefined && isPoint(moving)) ? [] : [angleReading("Angle", "φ", body?.pose.angleRadians)]),
+  ];
+
+  function sizeReadings(): readonly Reading[] {
+    const size = (label: string, symbol: string, value: number): Reading => ({ label, symbol, unit: "m", length: "size", value });
+    const shape = target?.shape ?? fixed?.shape;
+
+    if (region !== undefined) {
+      return [size("Width", "", region.widthMeters), size("Height", "", region.heightMeters)];
+    }
+
+    if (shape === undefined) {
+      return [];
+    }
+
+    return shape.kind === "circle" ? [size("Radius", "r", shape.radiusMeters)]
+      : shape.kind === "box" ? [size("Width", "", shape.widthMeters), size("Height", "", shape.heightMeters)]
+        : [size("Length", "", trackLengthMeters(shape))];
+  }
+
+  const planetReadings: readonly Reading[] = fixed === undefined || !isPlanet(fixed) ? [] : [
+    { label: "Mass", symbol: "M", unit: "kg", value: fixed.attractingMassKilograms },
+    { label: "Surface gravity", symbol: "g", unit: "m/s²", value: surfaceGravity(fixed), shown: { text: measureText(Number(surfaceGravity(fixed).toPrecision(3)), 2, true), unit: "m/s²" } },
+  ];
   // Older snapshots omit the work total, which means zero.
   const pullWorkJoules = snapshot.userInteractionWorkJoules ?? 0;
 
@@ -103,58 +157,57 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
-          {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules)}</span>}
+          {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
         <div className="readouts-clock">
-          <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds)}</b> s</span>
+          <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds, 4, hasFields)}</b> {unit.symbol}</span>
           <span>Tick <b>{snapshot.tick}</b></span>
         </div>
       </header>
       <div className="readout-cards">
-        {/* A fixed object or a target never moves: its position and size. */}
-        {target !== undefined || fixed !== undefined ? (
+        {/* What never moves: its position, its size and what it acts with. */}
+        {target !== undefined || fixed !== undefined || region !== undefined ? (
           <>
             <section className="readout-card is-position" aria-label="Position">
               <h4>Position</h4>
-              <ReadingRows readings={[
-                { label: "X", symbol: "", unit: "m", value: body?.pose.positionMeters.x },
-                { label: "Y", symbol: "", unit: "m", value: body?.pose.positionMeters.y },
-                { label: "Angle", symbol: "φ", unit: "°", value: body === undefined ? undefined : body.pose.angleRadians * 180 / Math.PI },
-              ]} />
+              <ReadingRows readings={positionReadings} />
             </section>
-            <section className="readout-card is-size" aria-label="Size">
-              <h4>Size</h4>
-              <ReadingRows readings={target !== undefined
-                ? [{ label: "Radius", symbol: "r", unit: "m", value: target.shape.radiusMeters }]
-                : fixed?.shape.kind === "box" ? [{ label: "Width", symbol: "", unit: "m", value: fixed.shape.widthMeters }, { label: "Height", symbol: "", unit: "m", value: fixed.shape.heightMeters }]
-                  : fixed?.shape.kind === "track" ? [{ label: "Length", symbol: "", unit: "m", value: trackLengthMeters(fixed.shape) }] : []} />
+            <section className="readout-card is-size" aria-label={sizeTitle}>
+              <h4>{sizeTitle}</h4>
+              <ReadingRows readings={[...sizeReadings(), ...planetReadings, ...chargeReadings]} />
             </section>
+            {region !== undefined && (
+              <section className="readout-card is-field" aria-label="Field">
+                <h4>Field</h4>
+                <ReadingRows readings={[
+                  ...(electric === undefined ? [] : [{ label: "Electric field", symbol: "E", unit: "N/C", value: Math.hypot(electric.x, electric.y) }, angleReading("Direction", "θ", Math.atan2(electric.y, electric.x))]),
+                  ...(magnetic === undefined ? [] : [{ label: "Magnetic field", symbol: "B", unit: "T", value: Math.abs(magnetic), shown: { text: measureText(Math.abs(magnetic), 4, true), unit: magnetic > 0 ? "T out of page" : "T into page" } }]),
+                ]} />
+              </section>
+            )}
           </>
         ) : (
           <>
         <section className="readout-card is-position" aria-label="Position">
           <h4>Position</h4>
-          <ReadingRows readings={[
-            { label: "X", symbol: "", unit: "m", value: body?.pose.positionMeters.x },
-            { label: "Y", symbol: "", unit: "m", value: body?.pose.positionMeters.y },
-            { label: "Angle", symbol: "φ", unit: "°", value: body === undefined ? undefined : body.pose.angleRadians * 180 / Math.PI },
-          ]} />
+          <ReadingRows readings={positionReadings} />
         </section>
         <section className="readout-card is-velocity" aria-label="Velocity">
           <h4>Velocity</h4>
           <DirectionDial velocity={velocity} />
           <ReadingRows readings={[
-            { label: "Velocity X", symbol: <>v<sub>x</sub></>, unit: "m/s", value: velocity?.x },
-            { label: "Velocity Y", symbol: <>v<sub>y</sub></>, unit: "m/s", value: velocity?.y },
-            { label: "Speed", symbol: "|v|", unit: "m/s", value: speed },
-            { label: "Direction", symbol: "θ", unit: "°", value: velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(velocity.y, velocity.x) * 180 / Math.PI },
-            { label: "Spin", symbol: "ω", unit: "rad/s", value: spin },
+            speedReading("Velocity X", <>v<sub>x</sub></>, component(velocity?.x)),
+            speedReading("Velocity Y", <>v<sub>y</sub></>, component(velocity?.y)),
+            speedReading("Speed", "|v|", speed),
+            angleReading("Direction", "θ", velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(component(velocity.y) ?? 0, velocity.x)),
+            ...(moving !== undefined && isPoint(moving) ? [] : [{ label: "Spin", symbol: "ω", unit: "rad/s", value: spin }]),
           ]} />
         </section>
         <section className="readout-card is-momentum" aria-label="Momentum and energy">
           <h4>Momentum and energy</h4>
           <ReadingRows readings={[
             { label: "Mass", symbol: "m", unit: "kg", value: mass },
+            ...chargeReadings,
             { label: "Momentum", symbol: "", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
             { label: "Kinetic energy", symbol: "", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
           ]} />
@@ -176,7 +229,9 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const logRef = useRef<HTMLDivElement>(null);
+  const grid = useStore(labStore, (state) => state.grid);
   const following = useRef(true);
 
   useLayoutEffect(() => {
@@ -216,6 +271,11 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
             const previous = events[index - 1];
             const impact = event.kind === "groundContact" ? impactForHit(collisions, event) : undefined;
             const speeds = impact === undefined ? undefined : impactSpeeds(impact.contact, event.bodyId);
+            const satellite = isSatellite(impact?.bodies.find((item) => item.id === event.bodyId));
+            const speedText = (value: number | undefined): string => {
+              const shown = value === undefined ? undefined : speedMeasure(value, satellite, 2, grid.hasFields);
+              return shown === undefined ? "–" : `${shown.text} ${shown.unit}`;
+            };
             const open = impact === undefined ? undefined : () => {
               labStore.getState().selectEntity(event.bodyId);
               onChoose?.();
@@ -224,15 +284,15 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
 
             return (
               <tr key={event.id} className={event.kind === "targetEntered" ? "is-enter" : "is-hit"}>
-                <td data-tip={`${event.timeSeconds} s, tick ${event.tick}`}>{event.timeSeconds.toFixed(3)} s</td>
-                <td>{previous === undefined ? "–" : `+${(event.timeSeconds - previous.timeSeconds).toFixed(3)} s`}</td>
+                <td data-tip={`${exactText(event.timeSeconds)} s, tick ${event.tick}`}>{timeText(event.timeSeconds, timescale)}</td>
+                <td>{previous === undefined ? "–" : `+${timeText(event.timeSeconds - previous.timeSeconds, timescale)}`}</td>
                 <td>
                   <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
                   {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
                 </td>
-                <td>{event.kind === "groundContact" ? pointText(event.pointMeters) : "–"}</td>
-                <td>{speeds === undefined ? "–" : `${speeds.before.toFixed(2)} m/s`}</td>
-                <td>{speeds === undefined ? "–" : `${speeds.after.toFixed(2)} m/s`}</td>
+                <td>{event.kind === "groundContact" ? pointText(event.pointMeters, grid) : "–"}</td>
+                <td>{speedText(speeds?.before)}</td>
+                <td>{speedText(speeds?.after)}</td>
                 <td>{speeds?.bounce === undefined ? "–" : speeds.bounce.toFixed(2)}</td>
               </tr>
             );
