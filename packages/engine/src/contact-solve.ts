@@ -9,7 +9,7 @@ import { createWeldCluster, jointsAroundHit, placeWeldMembers, recordTensions, r
 import { type Bounds, boundsApart, boundsOf, boxClearOfTrack, boxBoxContact, boxesTouch, boxFrame, boxCurveContacts, contactToleranceMeters, CONTACT_MARGIN_METERS, type BoxFrame, type BoxState, surfaceContactGeometry, circleCircleContactGeometry } from "./geometry.js";
 import type { PlacedTrack } from "./track.js";
 import { createSolverContact, kineticEnergy, normalSpeedWith, HIT_POSITION_ITERATIONS, HIT_VELOCITY_ITERATIONS, refreshBounceTarget, solveContactPositions, solveContactVelocities, VELOCITY_ITERATIONS, type SolverContact } from "./solver.js";
-import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, orderedPair, recordedVelocity, contactId, gravityOn, pullOn, restingSpeed } from "./tick-context.js";
+import { type WarmStartImpulse, type TickContext, movingCircleState, refreshGroupViews, STILL_VELOCITY, bodyPairKey, orderedPair, recordedVelocity, contactId, gravityOn, pullOn, restingSpeed } from "./tick-context.js";
 import { type PlannedBody, type CirclePairEvent } from "./hits.js";
 
 // One name per touching point: both bodies plus which point.
@@ -32,7 +32,10 @@ export function forgetWarmStarts(
 // A real hit: the bodies were already closing, when the substep began, faster than gravity adds in one substep.
 // Anything slower is a resting touch, where a body "falls" a hair into its support and is stopped again. In zero gravity
 // only the contact tolerance remains, so slow elastic scenes keep their bounce.
-function isImpact(contact: SolverContact, context: TickContext): boolean {
+export function isImpact(contact: SolverContact, context: TickContext): boolean {
+  if (context.pressedPairs.size > 0 && context.pressedPairs.has(bodyPairKey(contact.bodyA.id, contact.bodyB.id))) {
+    return false;
+  }
   const startA =
     context.substepStartVelocities.get(contact.bodyA.id) ?? STILL_VELOCITY;
   const startB =
@@ -289,6 +292,9 @@ export function solveAndRecordContacts(
         contact.accumulatedNormalImpulse = saved.normalImpulse;
         contact.accumulatedTangentImpulse = saved.tangentImpulse;
       }
+      if (context.pressedPairs.size > 0) {
+        contact.aimedNormalImpulse = context.pressedPairs.get(bodyPairKey(bodyA.id, bodyB.id))?.get(contact.feature) ?? 0;
+      }
       bouncing.push(contact);
     }
   }
@@ -346,7 +352,7 @@ export function solveAndRecordContacts(
       bodyBId: reportB.id,
       pointMeters: { ...contact.pointMeters },
       normal: { ...contact.normal },
-      normalImpulseNewtonSeconds: contact.accumulatedNormalImpulse,
+      normalImpulseNewtonSeconds: contact.accumulatedNormalImpulse + (contact.aimedNormalImpulse ?? 0),
       tangentImpulseNewtonSeconds: contact.accumulatedTangentImpulse,
       bodyAVelocityBefore: aBefore,
       bodyBVelocityBefore: bBefore,
@@ -509,13 +515,15 @@ export function startTouchTests(placedTracks: ReadonlyMap<string, PlacedTrack>):
   return { boundsFor, touch };
 }
 
-// Boxes are not swept, so at the end of a substep collect every touching point that has a moving box in it.
+// Boxes are not swept, nor are the pairs that aimPressedPairs brought to touch, so at the end of a substep collect every
+// touching point that has a moving box or such a pair in it.
 export function findBoxContacts(
   sorted: readonly MutableBodyState[], // by name, so in every pair the first body is A
   restitutionSpeedThreshold: number,
   movingBodiesCollide: boolean,
   startVelocities: ReadonlyMap<string, Velocity>,
   placedTracks: ReadonlyMap<string, PlacedTrack>,
+  pressedPairs: TickContext["pressedPairs"],
 ): SolverContact[] {
   const contacts: SolverContact[] = [];
 
@@ -528,23 +536,24 @@ export function findBoxContacts(
       if (first === undefined || second === undefined) {
         continue;
       }
-      if (pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
+      const pressed = pressedPairs.size > 0 && (pressedPairs.get(bodyPairKey(first.id, second.id))?.size ?? 0) > 0;
+      if (!pressed && pairApart(first, bounds[i]!, second, bounds[j]!, placedTracks)) {
         continue;
       }
 
-      // Only pairs with a moving box; ball pairs and ball-wall pairs were already swept.
+      // Only pairs with a moving box or pressed together; other ball pairs and ball-wall pairs were already swept.
       const firstIsMovingBox =
         first.kind === "dynamic" && first.shape.kind === "box";
       const secondIsMovingBox =
         second.kind === "dynamic" && second.shape.kind === "box";
-      if (!firstIsMovingBox && !secondIsMovingBox) {
+      if (!firstIsMovingBox && !secondIsMovingBox && !pressed) {
         continue;
       }
       if (!movingBodiesCollide && first.kind === "dynamic" && second.kind === "dynamic") {
         continue;
       }
 
-      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold, startVelocities));
+      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold, startVelocities, pressed ? CONTACT_MARGIN_METERS : undefined));
     }
   }
 
@@ -557,6 +566,7 @@ export function contactsBetween(
   second: MutableBodyState,
   restitutionSpeedThreshold: number,
   startVelocities?: ReadonlyMap<string, Velocity>,
+  ballReachMeters?: number, // the widest gap at which a ball still counts, if not the contact tolerance
 ): SolverContact[] {
   // Two boxes (a wall is a box too): up to two touching points.
   if (first.shape.kind === "box" && second.shape.kind === "box") {
@@ -587,7 +597,7 @@ export function contactsBetween(
   // Two balls, one of them perhaps fixed: one touching point.
   if (first.shape.kind === "circle" && second.shape.kind === "circle") {
     const geometry = circleCircleContactGeometry(movingCircleState(first), movingCircleState(second));
-    return geometry.clearanceMeters > contactToleranceMeters(first, second)
+    return geometry.clearanceMeters > (ballReachMeters ?? contactToleranceMeters(first, second))
       ? []
       : [createSolverContact(first, second, geometry.pointMeters, geometry.normal, geometry.clearanceMeters, restitutionSpeedThreshold, "circle")];
   }
@@ -599,7 +609,7 @@ export function contactsBetween(
     return [];
   }
   const geometry = surfaceContactGeometry(movingCircleState(ball), { pose: box.pose, shape: box.shape });
-  if (geometry.clearanceMeters > contactToleranceMeters(ball, box)) {
+  if (geometry.clearanceMeters > (ballReachMeters ?? contactToleranceMeters(ball, box))) {
     return [];
   }
 

@@ -2,13 +2,14 @@
 // letting a fast ball pass through a wall or another ball. A ball hitting a fixed surface is answered here
 // straight away (bounce, friction, the ground-contact event and its record); a ball-on-ball hit is handed to
 // contact-solve.
-import type { BoxShape, Vector2, Velocity } from "@eureka/contracts";
-import { cannotMove, type MutableDynamicBody, type MutableStaticBody } from "./body-state.js";
-import { type Bounds, boundsApart, boxClearOfTrack, boxCurveContacts, contactToleranceMeters, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import type { BoxShape, Pose, Vector2, Velocity } from "@eureka/contracts";
+import { cannotMove, separationMeters, type MutableBodyState, type MutableDynamicBody, type MutableStaticBody } from "./body-state.js";
+import { type Bounds, boundsApart, boxClearOfTrack, boxCurveContacts, CONTACT_MARGIN_METERS, contactToleranceMeters, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { centralForce, electricStrength } from "./fields.js";
 import { nearestOnTrack } from "./track.js";
-import { holdBody } from "./contact-solve.js";
+import { contactsBetween, holdBody, isImpact } from "./contact-solve.js";
 import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
-import { cross, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity } from "./solver.js";
+import { applyImpulseToBody, cross, denominatorAlong, impulseBodyOf, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity, type SolverContact } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, fieldPullOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
@@ -399,6 +400,60 @@ function aimBoxAtArcs(
       body.velocity.angularRadiansPerSecond += (pushes[index]! * point.lever) / inertia;
     });
   }
+}
+
+// Opposite charges in contact move together, circling or rolling on each other. Each pair gets half of its pull before
+// the drift, with the push at its touching points that ends the drift just touching; the other half and what the contact
+// answers to it come after the drift. The push cancels the pull of a pair at rest, so what it lies on sees no motion.
+// Returns the pushes by pair and touching point.
+export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (body: MutableBodyState) => Pose, seconds: number, context: TickContext): Map<string, Map<string, number>> {
+  const pressed = new Map<string, Map<string, number>>();
+  const rows: { readonly contact: SolverContact; readonly response: number; readonly pushes: Map<string, number> }[] = [];
+  const charged = bodies.filter((body) => (body.chargeCoulombs ?? 0) !== 0);
+  for (const [index, a] of charged.entries()) {
+    for (const b of charged.slice(index + 1)) {
+      // aimBoxAtArcs takes care of a box on a fixed charge.
+      if ((a.kind === "static" && b.shape.kind === "box") || (b.kind === "static" && a.shape.kind === "box")) {
+        continue;
+      }
+      const strength = electricStrength(a, b);
+      const contacts = strength < 0 ? contactsBetween(a, b, 0, undefined, CONTACT_MARGIN_METERS) : [];
+      if (contacts.length === 0 || contacts.some((contact) => isImpact(contact, context))) {
+        continue;
+      }
+      const force = centralForce(strength, separationMeters(a, b));
+      for (const [body, sign] of [[a, -1], [b, 1]] as const) {
+        const fromBodies = context.fieldForces.get(body.id)?.fromBodies;
+        if (body.kind === "static" || fromBodies === undefined) {
+          continue;
+        }
+        const [x, y] = [sign * force.x, sign * force.y];
+        fromBodies.x -= x;
+        fromBodies.y -= y;
+        const given = context.pressedPulls.get(body.id) ?? { x: 0, y: 0 };
+        context.pressedPulls.set(body.id, { x: given.x + x / body.massKilograms, y: given.y + y / body.massKilograms });
+        applyImpulseToBody(body, body.pose.positionMeters, { x: (x * seconds) / 2, y: (y * seconds) / 2 });
+      }
+      const pushes = new Map<string, number>();
+      pressed.set(bodyPairKey(a.id, b.id), pushes);
+      rows.push(...contacts.map((contact) => ({ contact, pushes, response: denominatorAlong(impulseBodyOf(a, contact.pointMeters), impulseBodyOf(b, contact.pointMeters), contact.normal) })));
+    }
+  }
+
+  for (let pass = 0; pass < 4; pass += 1) {
+    for (const { contact: { bodyA, bodyB, feature, pointMeters, normal }, response, pushes } of rows) {
+      const gap = contactsBetween({ ...bodyA, pose: endOf(bodyA) }, { ...bodyB, pose: endOf(bodyB) }, 0, undefined, Infinity).find((end) => end.feature === feature)?.startSeparationMeters ?? 0;
+      const before = pushes.get(feature) ?? 0;
+      const push = Math.max(before - gap / (seconds * response), 0);
+      if (push === before) {
+        continue;
+      }
+      pushes.set(feature, push);
+      applyImpulseToBody(bodyA, pointMeters, { x: (before - push) * normal.x, y: (before - push) * normal.y });
+      applyImpulseToBody(bodyB, pointMeters, { x: (push - before) * normal.x, y: (push - before) * normal.y });
+    }
+  }
+  return pressed;
 }
 
 // Keep previously handled supports from accumulating penetration. For a resting ball this is the push that carries

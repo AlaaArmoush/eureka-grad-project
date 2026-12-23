@@ -181,6 +181,7 @@ export interface SolverContact {
   readonly restitution: number;
   readonly restitutionSpeedThreshold: number;
   accumulatedNormalImpulse: number; // total push given so far
+  aimedNormalImpulse?: number; // push given before the drift, which friction and the record count too
   readonly staticFriction: number;
   readonly kineticFriction: number;
   accumulatedTangentImpulse: number; // total friction push on B along t
@@ -392,8 +393,9 @@ function solveNormal(prepared: PreparedContact): void {
 // Friction along t: stick under μs, else slide with μk.
 function solveFriction({ contact, a, b, tangentX, tangentY, tangentDenominator }: PreparedContact): void {
   const wanted = contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangentX, tangentY) / tangentDenominator;
-  const staticLimit = contact.staticFriction * contact.accumulatedNormalImpulse;
-  const kineticLimit = contact.kineticFriction * contact.accumulatedNormalImpulse;
+  const pressing = contact.accumulatedNormalImpulse + (contact.aimedNormalImpulse ?? 0);
+  const staticLimit = contact.staticFriction * pressing;
+  const kineticLimit = contact.kineticFriction * pressing;
   contact.slipping = Math.abs(wanted) > staticLimit;
   const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
   const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;

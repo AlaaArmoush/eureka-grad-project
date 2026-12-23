@@ -69,6 +69,8 @@ export interface TickContext {
   readonly fieldSources: readonly MutableBodyState[]; // the charged bodies and planets, points included
   fieldForces: ReadonlyMap<string, FieldForce>; // on ordinary bodies when this substep began, by ID
   fieldAccelerations: Map<string, Vector2>; // the same for each body or welded group as it moves, beside uniform gravity
+  pressedPairs: ReadonlyMap<string, ReadonlyMap<string, number>>; // the pushes aimPressedPairs gave, by pair and touching point
+  pressedPulls: Map<string, Vector2>; // the part of fieldAccelerations that aimPressedPairs took over
   fastestFieldRate: number; // rad/s, of the quickest pair
   electricPulls: Map<string, number>; // m/s², how hard electric regions push each body or welded group in this substep
   fastestTurnRate: number; // rad/s, of the quickest turn in a magnetic region
@@ -117,7 +119,11 @@ export function movingCircleState(body: MutableBodyState): MovingCircleState {
 export function gravityOn(body: MutableBodyState, context: TickContext): Vector2 {
   const uniform = context.settings.gravityMetersPerSecondSquared;
   const pull = context.fieldAccelerations.get(body.id);
-  return pull === undefined ? uniform : { x: uniform.x + pull.x, y: uniform.y + pull.y };
+  if (pull === undefined) {
+    return uniform;
+  }
+  const given = context.pressedPulls.get(body.id);
+  return { x: uniform.x + pull.x - (given?.x ?? 0), y: uniform.y + pull.y - (given?.y ?? 0) };
 }
 
 // The most that charges and planets can bring these bodies together by (m/s²), a hair wide so that a pair they press

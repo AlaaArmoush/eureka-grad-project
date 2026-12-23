@@ -11,7 +11,7 @@ import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, electricPullOn, fieldPullOn, gravityOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
-import { aimAtArcs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
+import { aimAtArcs, aimPressedPairs, applyStaticContact, maintainHandledSupports, type PlannedBody, findEarliestWorldEvent, startNearbyBalls } from "./hits.js";
 import { solveAndRecordContacts, findTouchingCirclePairs, findBoxContacts, contactsBetween, findWeldedContacts, startTouchTests, type TouchTests } from "./contact-solve.js";
 import { applyImpulseToBody, kineticEnergy, type SolverContact } from "./solver.js";
 import { boundsApart, boundsOf, contactToleranceMeters } from "./geometry.js";
@@ -621,6 +621,15 @@ function advanceWorldSubstep(
     aimLengths(freeLengths, jointBodies, endPositions, internalTimeStepSeconds);
   }
 
+  context.pressedPairs = new Map();
+  context.pressedPulls = new Map();
+  if (context.fieldForces.size > 0 && settings.movingBodiesCollide) {
+    const sortedFree = context.sortedBodies.filter((body) => !weldedAtStart.has(body.id));
+    context.pressedPairs = aimPressedPairs(sortedFree, (body) => body.kind === "static" ? body.pose : smoothMotion(body, internalTimeStepSeconds, settings, collectBodyForces(body, internalTimeStepSeconds, context)), internalTimeStepSeconds, context);
+    // Between two touching ends the straight path cuts inside the curve, which is no hit.
+    [...context.pressedPairs.keys()].forEach((pair) => handledPairs.add(pair));
+  }
+
   //  Make one card per moving body, with its first plan.
   const cards: PlannedBody[] = [];
   for (const body of movingBodies) {
@@ -635,7 +644,7 @@ function advanceWorldSubstep(
     cards.push({
       body,
       forces,
-      handledSurfaceIds: new Set<string>(),
+      handledSurfaceIds: new Set(context.pressedPairs.size === 0 ? [] : staticSurfaces.map(({ id }) => id).filter((id) => context.pressedPairs.has(bodyPairKey(id, body.id)))),
       aimedImpulses,
       plan: plan.value,
       eventAdvanceCount: 0,
@@ -835,7 +844,7 @@ function advanceWorldSubstep(
 
   solveAndRecordContacts(
     [
-      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities, context.placedTracks),
+      ...findBoxContacts(freeBodies, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.substepStartVelocities, context.placedTracks, context.pressedPairs),
       ...findWeldedContacts(context.sortedBodies, groupOf, settings.restitutionSpeedThresholdMetersPerSecond, settings.movingBodiesCollide, context.placedTracks),
     ],
     substepEndSeconds,
@@ -958,6 +967,8 @@ export function simulateTick(
     fieldSources: allBodies.filter((body) => (body.chargeCoulombs ?? 0) !== 0 || (body.kind === "static" && (body.attractingMassKilograms ?? 0) !== 0)),
     fieldForces: new Map(),
     fieldAccelerations: new Map(),
+    pressedPairs: new Map(),
+    pressedPulls: new Map(),
     fastestFieldRate: 0,
     electricPulls: new Map(),
     fastestTurnRate: 0,

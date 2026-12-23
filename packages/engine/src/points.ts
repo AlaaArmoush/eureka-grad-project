@@ -13,7 +13,7 @@ import { crossRegions, interactionForce, sinusoidalImpulse, type RegionPush } fr
 import { MAXIMUM_TURN_PER_STEP, readRegions } from "./region-pushes.js";
 import { applyImpulseToBody, contactPointVelocity, denominatorAlong, impulseBodyOf } from "./solver.js";
 import { recordTargetEntries, updateTargetMembership } from "./targets.js";
-import { copyVelocity, type TickContext } from "./tick-context.js";
+import { contactId, copyVelocity, type TickContext } from "./tick-context.js";
 import { nearestOnTrack, trackLengthMeters } from "./track.js";
 
 // The shortest step is the substep over this many.
@@ -691,16 +691,40 @@ function holdBySolid(mover: Mover, solid: Solid, offsetMeters: Vector2, context:
 }
 
 // Two opposite charges that met go on as one, with the momentum they had.
-function holdTogether({ a, b }: PointPair, context: TickContext): void {
+function holdTogether({ a, b }: PointPair, timeSeconds: number, context: TickContext): void {
   const heavier = !isFree(a) || (isFree(b) && a.leader.massKilograms >= b.leader.massKilograms) ? a.leader : b.leader;
   const lighter = heavier === a.leader ? b.leader : a.leader;
   const [kept, given] = [heavier.body.velocity.linearMetersPerSecond, lighter.body.velocity.linearMetersPerSecond];
   const share = isFree(heavier) ? lighter.massKilograms / (heavier.massKilograms + lighter.massKilograms) : 0;
   const [gapX, gapY] = [given.x - kept.x, given.y - kept.y];
+  const [first, second] = a.body.id.localeCompare(b.body.id) < 0 ? [a, b] : [b, a];
+  const [firstBefore, secondBefore] = [copyVelocity(first.leader.body), copyVelocity(second.leader.body)];
   context.weldLossJoules += 0.5 * lighter.massKilograms * (1 - share) * (gapX ** 2 + gapY ** 2);
   kept.x += share * gapX;
   kept.y += share * gapY;
   lighter.path.hold = { byId: heavier.body.id, offsetMeters: { x: 0, y: 0 } };
+
+  // Recorded like two balls meeting.
+  const [from, to] = [first.body.pose.positionMeters, second.body.pose.positionMeters];
+  const distance = Math.hypot(to.x - from.x, to.y - from.y);
+  const normal = distance === 0 ? { x: 1, y: 0 } : { x: (to.x - from.x) / distance, y: (to.y - from.y) / distance };
+  const pushShare = (lighter === second.leader ? -1 : 1) * lighter.massKilograms * (1 - share);
+  const after = copyVelocity(heavier.body);
+  context.tickContacts.push({
+    id: contactId(context.tick + 1, context.tickContacts.length, first.body.id, second.body.id),
+    tick: context.tick + 1,
+    timeSeconds,
+    bodyAId: first.body.id,
+    bodyBId: second.body.id,
+    pointMeters: { x: (from.x + to.x) / 2, y: (from.y + to.y) / 2 },
+    normal,
+    normalImpulseNewtonSeconds: pushShare * (gapX * normal.x + gapY * normal.y),
+    tangentImpulseNewtonSeconds: pushShare * (gapY * normal.x - gapX * normal.y),
+    bodyAVelocityBefore: firstBefore,
+    bodyBVelocityBefore: secondBefore,
+    bodyAVelocityAfter: after,
+    bodyBVelocityAfter: copyVelocity(heavier.body),
+  });
 }
 
 // Answer a point's touch with a surface: it stays on a sticky or oppositely charged one and bounces off any other. A
@@ -836,7 +860,7 @@ export function advancePoints(context: TickContext, startPositions: ReadonlyMap<
       continue;
     }
     if ("pair" in meeting) {
-      holdTogether(meeting.pair, context);
+      holdTogether(meeting.pair, step.startSeconds + step.elapsedSeconds, context);
       groupMovers(movers, solids);
       continue;
     }
