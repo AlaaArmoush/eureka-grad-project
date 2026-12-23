@@ -1,7 +1,5 @@
-import { useEffect, useState, type CSSProperties, type KeyboardEvent, type PointerEvent } from "react";
+import { useState, type KeyboardEvent, type PointerEvent } from "react";
 import { useStore } from "zustand";
-import { EnergyBars } from "./EnergyBars.js";
-import { EnergyDivider, type EnergyPanelSize } from "./EnergyDivider.js";
 import { niceCeiling } from "./graph-axis.js";
 import { objectName } from "./lab-messages.js";
 import { SWING_HISTORY_TICKS, type SwingRecord } from "./oscillation-readings.js";
@@ -16,21 +14,6 @@ const MARGIN = { left: 76, right: 20, top: 14, bottom: 44 };
 const SHORTEST_SPAN_TICKS = 600;
 // Angles read best against these, up to the top at 180°.
 const ANGLE_LIMITS_DEGREES = [1, 2, 5, 10, 20, 30, 60, 90, 180];
-const ENERGY_SIZE_KEY = "eureka-swing-energy";
-const DEFAULT_ENERGY_SIZE: EnergyPanelSize = { widthPixels: 260, open: true };
-
-// The energy bars' last width, and whether they were folded away.
-function loadEnergySize(): EnergyPanelSize {
-  try {
-    const saved: unknown = JSON.parse(localStorage.getItem(ENERGY_SIZE_KEY) ?? "null");
-    const { widthPixels, open } = (typeof saved === "object" && saved !== null ? saved : {}) as Record<string, unknown>;
-    return typeof widthPixels === "number" && Number.isFinite(widthPixels) && typeof open === "boolean" ? { widthPixels, open } : DEFAULT_ENERGY_SIZE;
-  } catch {
-    // Storage can be blocked or hold unreadable data; the default still works.
-    return DEFAULT_ENERGY_SIZE;
-  }
-}
-
 function signed(value: number, decimals: number): string {
   const text = value.toFixed(decimals);
   return Number(text) === 0 ? (0).toFixed(decimals) : text.replace("-", "−");
@@ -39,22 +22,12 @@ function signed(value: number, decimals: number): string {
 // A faint decaying swing for the empty plot, as a fraction of the half-height, over the plot's width.
 const GHOST_SWING = Array.from({ length: 49 }, (_, index) => ({ across: index / 48, up: 0.7 * Math.exp(-2.2 * index / 48) * Math.cos(2 * Math.PI * 2.5 * index / 48) }));
 
-// Displacement from equilibrium against simulation time, for the selected oscillating body, beside its energy at the
-// moment being read. Without a record it draws the same axes empty, with `hint` as its one line.
+// Displacement from equilibrium against simulation time, for one oscillating body. Without a record it draws the same
+// axes empty, with `hint` as its one line.
 export function SwingGraph({ record, hint = record === undefined ? "No swing recorded" : "Waiting for the run" }: { record: SwingRecord | undefined; hint?: string }) {
   const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
   // The time under the pointer, or moved to with the arrow keys; null shows no reading.
   const [probeSeconds, setProbeSeconds] = useState<number | null>(null);
-  const [energySize, setEnergySize] = useState(loadEnergySize);
-
-  useEffect(() => {
-    try {
-      localStorage.setItem(ENERGY_SIZE_KEY, JSON.stringify(energySize));
-    } catch {
-      // The size still applies for this visit.
-    }
-  }, [energySize]);
-
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const timeUnit = timescaleOf(timescale).unit;
   const last = record?.samples.at(-1);
@@ -63,7 +36,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   const unit = record === undefined ? "" : spring ? "m" : "°";
   const decimals = spring ? 3 : 1;
   const toShown = (displacement: number): number => spring ? displacement : displacement * 180 / Math.PI;
-  const samples = (record?.samples ?? []).map((sample) => ({ seconds: sample.timeSeconds, value: toShown(sample.displacement), source: sample }));
+  const samples = (record?.samples ?? []).map((sample) => ({ seconds: sample.timeSeconds, value: toShown(sample.displacement) }));
 
   const tickSeconds = record?.tickSeconds ?? timescale / 60;
   const longest = SWING_HISTORY_TICKS * tickSeconds;
@@ -114,7 +87,7 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   }
 
   return (
-    <div className="swing-graph" style={{ "--energy-width": energySize.open ? `${energySize.widthPixels}px` : "0px" } as CSSProperties}>
+    <div className="swing-graph">
       <header className="readouts-head swing-head">
         <div>
           {record === undefined ? <span className="ghost-line" aria-hidden="true" /> : <strong>{objectName(record.oscillator.bodyId)}</strong>}
@@ -171,8 +144,6 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
           )}
         </svg>
       </div>
-      <EnergyDivider size={energySize} onChange={setEnergySize} />
-      {energySize.open && <EnergyBars sample={probe?.source ?? last} peakJoules={record?.peakJoules} now={probe === undefined} />}
     </div>
   );
 }

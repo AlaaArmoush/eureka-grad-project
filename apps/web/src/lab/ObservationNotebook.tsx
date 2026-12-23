@@ -39,6 +39,8 @@ interface Reading {
   readonly length?: "x" | "y" | "size";
   // The value in a unit of its own, where `unit` is the SI one.
   readonly shown?: Measure | undefined;
+  // The equation the value comes from, on hovering the name.
+  readonly tip?: string;
 }
 
 function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
@@ -54,7 +56,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
 
         return (
           <div key={reading.label}>
-            <dt>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
+            <dt data-tip={reading.tip} tabIndex={reading.tip === undefined ? undefined : 0}>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
             <dd data-tip={available ? `${exactText(reading.value ?? 0)} ${reading.unit}` : undefined}>
               {text}
@@ -144,7 +146,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
 
   const planetReadings: readonly Reading[] = fixed === undefined || !isPlanet(fixed) ? [] : [
     { label: "Mass", symbol: "M", unit: "kg", value: fixed.attractingMassKilograms },
-    { label: "Surface gravity", symbol: "g", unit: "m/s²", value: surfaceGravity(fixed), shown: { text: measureText(Number(surfaceGravity(fixed).toPrecision(3)), 2, true), unit: "m/s²" } },
+    { label: "Surface gravity", symbol: "g", tip: "g = GM/R²", unit: "m/s²", value: surfaceGravity(fixed), shown: { text: measureText(Number(surfaceGravity(fixed).toPrecision(3)), 2, true), unit: "m/s²" } },
   ];
   // Older snapshots omit the work total, which means zero.
   const pullWorkJoules = snapshot.userInteractionWorkJoules ?? 0;
@@ -208,8 +210,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           <ReadingRows readings={[
             { label: "Mass", symbol: "m", unit: "kg", value: mass },
             ...chargeReadings,
-            { label: "Momentum", symbol: "", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
-            { label: "Kinetic energy", symbol: "", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
+            { label: "Momentum", symbol: "p", tip: "p = mv", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
+            { label: "Kinetic energy", symbol: "K", tip: "K = ½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
           ]} />
         </section>
           </>

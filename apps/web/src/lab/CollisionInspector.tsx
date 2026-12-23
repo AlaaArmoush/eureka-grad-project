@@ -171,7 +171,7 @@ function CollisionDiagram({ contact, readings, definitions }: { contact: Contact
 }
 
 // The table's header: one row of quantities, with a blank column for the before/after marks.
-function CollisionTableHead({ speedUnit = "m/s" }: { speedUnit?: string }) {
+function CollisionTableHead({ speedUnit = "m/s", focus }: { speedUnit?: string; focus?: number }) {
   return (
     <thead>
       <tr>
@@ -179,8 +179,8 @@ function CollisionTableHead({ speedUnit = "m/s" }: { speedUnit?: string }) {
         <th scope="col">Mass <small>kg</small></th>
         <th scope="col"><span className="visually-hidden">Moment</span></th>
         <th scope="col">Velocity <small>{speedUnit}</small></th>
-        <th scope="col">Momentum <small>kg·m/s</small></th>
-        <th scope="col">Kinetic energy <small>J</small></th>
+        <th scope="col" tabIndex={focus} data-tip="p = mv, as (x, y)">Momentum <small>kg·m/s</small></th>
+        <th scope="col" tabIndex={focus} data-tip="K = ½mv² + ½Iω²">Kinetic energy <small>J</small></th>
       </tr>
     </thead>
   );
@@ -204,10 +204,10 @@ function PhaseRows({ name, mass, before, after, total }: { name: ReactNode; mass
   );
 }
 
-function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, ReactNode, boolean?])[] }) {
+function CollisionFacts({ facts }: { facts: readonly (readonly [ReactNode, ReactNode, boolean?, string?])[] }) {
   return (
     <dl className="collision-facts">
-      {facts.map(([label, value, loss], index) => <div key={index}><dt>{label}</dt><dd className={loss === true ? "is-loss" : undefined}>{value}</dd></div>)}
+      {facts.map(([label, value, loss, tip], index) => <div key={index}><dt data-tip={tip} tabIndex={tip === undefined ? undefined : 0}>{label}</dt><dd className={loss === true ? "is-loss" : undefined}>{value}</dd></div>)}
     </dl>
   );
 }
@@ -263,7 +263,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
         <div className="collision-numbers">
           <div className="collision-scroll">
             <table className="collision-table">
-              <CollisionTableHead speedUnit={inKilometers ? "km/s" : "m/s"} />
+              <CollisionTableHead speedUnit={inKilometers ? "km/s" : "m/s"} focus={0} />
               {bodies.map((body) => {
                 const name = <><span className={`collision-swatch${body.isStatic ? " is-static" : ""}`} style={bodyColor(body.bodyId, collision.bodies)} aria-hidden="true" />{objectName(body.bodyId)}</>;
 
@@ -291,8 +291,8 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
           <CollisionFacts facts={[
             [<><span className="key-line is-push" aria-hidden="true" />Push</>, `${formatValue(contact.normalImpulseNewtonSeconds)} N·s`],
             ["Contact time", timeText(collision.stepSeconds, timescale)],
-            ["Average force", `${formatValue(force)} N`],
-            ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0],
+            ["Average force", `${formatValue(force)} N`, false, "F = J / Δt: the push J over the contact time Δt"],
+            ["Energy lost", lost === undefined ? "Unavailable" : `${formatValue(lost)} J`, lost !== undefined && formatValue(lost) !== "0" && lost > 0, "K before − K after, of the moving bodies"],
           ]} />
         </div>
       </div>

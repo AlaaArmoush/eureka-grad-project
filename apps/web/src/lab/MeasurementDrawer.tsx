@@ -17,7 +17,7 @@ const NO_REGIONS: readonly FieldRegion[] = [];
 const NO_GRAVITY: Vector2 = { x: 0, y: 0 };
 
 // Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
-type InstrumentId = "readouts" | "events" | "collisions" | "swing" | "energy" | "notes";
+type InstrumentId = "readouts" | "events" | "collisions" | "energy" | "swing" | "notes";
 
 // Each tool's drawing, in the object icons' line and tint: a dial, a stopwatch, a ball in front of an impact burst, a pendulum, stacked energy bars, a note.
 function InstrumentIcon({ id }: { readonly id: InstrumentId }) {
@@ -51,7 +51,7 @@ interface DrawerPreferences {
 }
 
 const PREFERENCES_KEY = "eureka-measurement-drawer";
-const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "swing", "energy", "notes"];
+const INSTRUMENT_IDS: readonly InstrumentId[] = ["readouts", "events", "collisions", "energy", "swing", "notes"];
 const DEFAULT_PREFERENCES: DrawerPreferences = { open: true, tab: "readouts" };
 
 // The last open/closed state and tab this browser used.
@@ -125,8 +125,8 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
     readouts,
     { id: "events", label: "Events", count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
     { id: "collisions", label: "Collisions", count: impacts.length, content: <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
-    { id: "swing", label: "Swing", content: <SwingGraph record={swing} hint="Nothing in this scene swings" /> },
     { id: "energy", label: "Energy", content: <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
+    { id: "swing", label: "Swing", content: <SwingGraph record={swing} hint="Nothing in this scene swings" /> },
     { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 

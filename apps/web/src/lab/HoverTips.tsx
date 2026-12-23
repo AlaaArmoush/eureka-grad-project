@@ -71,7 +71,8 @@ export function HoverTips() {
     const target = tip.target.getBoundingClientRect();
     const left = Math.max(EDGE_PIXELS, Math.min(target.left + (target.width - bubble.width) / 2, window.innerWidth - bubble.width - EDGE_PIXELS));
     const below = target.bottom + 8;
-    setPlace({ left, top: below + bubble.height + EDGE_PIXELS > window.innerHeight ? target.top - 8 - bubble.height : below });
+    // A reading's name has its value right under it, so its tip goes above.
+    setPlace({ left, top: tip.target.matches("dt, th") || below + bubble.height + EDGE_PIXELS > window.innerHeight ? target.top - 8 - bubble.height : below });
   }, [tip]);
 
   return tip === null ? null : <span ref={bubbleRef} className="tooltip" aria-hidden="true" style={{ left: place?.left ?? 0, top: place?.top ?? 0, visibility: place === null ? "hidden" : "visible" }}>{tip.text}</span>;
