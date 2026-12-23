@@ -151,10 +151,24 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
 
 // Each body's Ug counted from y = 0, or from the lowest centre it has had in the run if that went below y = 0, so it is never negative and
 // a hanging pendulum trades K and Ug. A planet's gravity counts from infinity, so it is below zero and added as it is. The scene's Ug is the sum of the bodies'. The engine's ledger always counts from y = 0.
-export function fromLowest(sample: EnergySample, lowest: ReadonlyMap<string, number>): EnergySample {
-  const bodies = new Map([...sample.bodies].map(([id, channels]) => [id, { ...channels, gravitational: channels.gravitational - Math.min(0, lowest.get(id) ?? 0) + (channels.planet ?? 0) }]));
-  const gravitational = [...bodies.values()].reduce((total, channels) => total + channels.gravitational, 0);
-  return { ...sample, bodies, scene: sample.scene === undefined ? undefined : { ...sample.scene, gravitational } };
+// Undefined bodyId means the whole scene.
+export function fromLowest(sample: EnergySample, lowest: ReadonlyMap<string, number>, bodyId: string | undefined): EnergyChannels | undefined {
+  if (bodyId !== undefined) {
+    const channels = sample.bodies.get(bodyId);
+    return channels && { ...channels, gravitational: channels.gravitational - Math.min(0, lowest.get(bodyId) ?? 0) + (channels.planet ?? 0) };
+  }
+
+  if (sample.scene === undefined) {
+    return undefined;
+  }
+
+  let gravitational = 0;
+
+  for (const [id, channels] of sample.bodies) {
+    gravitational += channels.gravitational - Math.min(0, lowest.get(id) ?? 0) + (channels.planet ?? 0);
+  }
+
+  return { ...sample.scene, gravitational };
 }
 
 // A new sample at least this far after the last, doubled each time the history is halved, so a long run stays small.
@@ -177,13 +191,16 @@ export function createEnergyRecorder(): EnergyRecorder {
   let now = 0;
   // Each time a body's lowest Ug fell.
   let lows: { readonly tick: number; readonly id: string; readonly value: number }[] = [];
+  // The furthest tick observed, and the lowest values up to `now`: while the run only goes on, neither has to be looked for in the lists.
+  let furthest = 0;
+  let low = new Map<string, number>();
 
-  function lowest(): Map<string, number> {
+  function lowestAt(tick: number): Map<string, number> {
     const found = new Map<string, number>();
 
-    for (const { tick, id, value } of lows) {
-      if (tick <= now) {
-        found.set(id, Math.min(value, found.get(id) ?? Infinity));
+    for (const kept of lows) {
+      if (kept.tick <= tick) {
+        found.set(kept.id, Math.min(kept.value, found.get(kept.id) ?? Infinity));
       }
     }
 
@@ -192,21 +209,29 @@ export function createEnergyRecorder(): EnergyRecorder {
 
   return {
     observe(tick, sample, runTicks) {
-      if (tick === 0 && runTicks === 0) {
+      const end = Math.max(tick, runTicks);
+      const startsOver = tick === 0 && runTicks === 0;
+
+      if (startsOver) {
         samples = [];
         interval = FIRST_INTERVAL_TICKS;
         lows = [];
+      } else if (furthest > end) {
+        samples = samples.filter((kept) => kept.tick <= end);
+        lows = lows.filter((kept) => kept.tick <= end);
       }
 
-      const end = Math.max(tick, runTicks);
-      samples = samples.filter((kept) => kept.tick <= end);
-      lows = lows.filter((kept) => kept.tick <= end);
+      if (startsOver || tick < furthest || now < furthest) {
+        low = lowestAt(tick);
+      }
+
+      furthest = startsOver ? 0 : Math.max(tick, Math.min(furthest, end));
       now = tick;
-      const low = lowest();
 
       for (const [id, { gravitational }] of sample.bodies) {
         if (gravitational < (low.get(id) ?? Infinity)) {
           lows.push({ tick, id, value: gravitational });
+          low.set(id, gravitational);
         }
       }
 
@@ -224,7 +249,7 @@ export function createEnergyRecorder(): EnergyRecorder {
       }
     },
     read: () => samples.filter((kept) => kept.tick <= now).map((kept) => kept.sample),
-    lowest,
+    lowest: () => low,
   };
 }
 

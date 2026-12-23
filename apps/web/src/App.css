@@ -298,8 +298,11 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-status { display: inline-flex; align-items: center; height: var(--h-sm); padding: 0 6px; color: var(--text-3); }
 .playback-status .status-dot { width: 6px; height: 6px; background: var(--line-3); }
 .playback-status.is-playing { color: var(--accent); }
-.playback-status.is-playing .status-dot { background: var(--accent-bright); animation: status-pulse 1.4s ease-in-out infinite; }
-@keyframes status-pulse { 50% { box-shadow: 0 0 0 4px rgb(35 160 127 / 0.2); } }
+/* The pulse is a ring that only fades and grows: any other animated property makes the browser paint the page again on every frame of a run. */
+.playback-status.is-playing .status-dot { position: relative; background: none; }
+.playback-status.is-playing .status-dot::before, .playback-status.is-playing .status-dot::after { content: ""; position: absolute; inset: 0; border-radius: 50%; background: var(--accent-bright); }
+.playback-status.is-playing .status-dot::before { inset: -4px; background: rgb(35 160 127); opacity: 0; animation: status-pulse 1.4s ease-in-out infinite; }
+@keyframes status-pulse { 0%, 100% { opacity: 0; transform: scale(.43); } 50% { opacity: .2; transform: none; } }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); border-left-color: transparent; }
 .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
 /* A narrow canvas column keeps the bar on one row: the status shows as its dot alone (its text is still announced). */
@@ -1089,18 +1092,22 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .timeline-readout input:disabled { color: var(--text-3); }
 /* The ruler: marks and their labels, a thin line under the part run, a playhead with a handle. */
 .timeline-ruler { user-select: none; position: relative; z-index: 6; flex: 1 1 0; min-width: 0; height: 32px; border-radius: var(--r-sm); cursor: pointer; touch-action: none; }
-.timeline-ruler svg { display: block; border-radius: var(--r-sm); }
+.ruler-window { position: absolute; inset: 0; overflow: hidden; border-radius: var(--r-sm); }
+.ruler-window > * { position: absolute; top: 0; left: 0; }
+.ruler-window > svg { will-change: transform; }
 .timeline-ruler.is-off { cursor: default; }
 .timeline-ruler:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; }
 .ruler-baseline { stroke: var(--line-3); }
 .ruler-tick { stroke: var(--text-3); opacity: .75; }
 .ruler-label { fill: var(--text-3); font-family: var(--font-sans); font-size: 10.5px; font-weight: 500; font-variant-numeric: tabular-nums; }
-.ruler-run { stroke: var(--accent); stroke-width: 2; }
+.ruler-window > .ruler-run { inset: 30px 0 0; }
+.ruler-run > div { height: 2px; background: var(--accent); will-change: transform; }
 .ruler-hover { stroke: var(--accent); opacity: .35; }
 .ruler-playhead { stroke: var(--accent); stroke-width: 1.5; }
 .ruler-handle { fill: var(--accent); stroke: var(--bg-2); stroke-width: 1; stroke-linejoin: round; }
 .timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
 .timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
+.ruler-window > .ruler-head { left: -8px; }
 .ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
 /* Everything up to the CSV button stays on Run's line, whatever is left for the ruler; the undo and view buttons drop to a second one. */
 @container workbench (max-width: 1020px) {

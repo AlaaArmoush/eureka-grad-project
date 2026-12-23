@@ -1,16 +1,16 @@
-// Draws what can be seen of the fields: arrows around each charge and planet, the marks inside field regions, lines of equal potential, and
-// the probe with its pinned readings. It redraws only when the view or something that makes a field changed. Pins live in the
+// Draws what can be seen of the fields: arrows around each charge and planet, the marks inside magnetic regions, lines of equal potential, and
+// the probe with its pinned readings. It redraws only when the view, something that makes a field or something in the way of a mark changed. Pins live in the
 // editor store in world metres, so they follow pan and zoom and never touch the scene.
 import { Container, Graphics, GraphicsContext, type Text } from "pixi.js";
-import type { FieldSample, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
+import type { Body, FieldSample, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { sampleField } from "@eureka/engine";
-import { findBodyAt } from "./authoring.js";
-import { screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
+import { findBodyAt, oncePerScene } from "./authoring.js";
+import { LONG_LINE_PIXELS, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { contourLevels, drawnSources, electricSources, gravitySources, potentialAt, potentialGrid, readingText, type PotentialSource, type ProbePin } from "./field-readings.js";
 import { gridStepMeters } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { circleReachPixels, sceneColors } from "./materials.js";
-import { notebookLabel, type LabelBox } from "./sketchbook.js";
+import { clearDrawing, notebookLabel, sameValues, type LabelBox } from "./sketchbook.js";
 import { labStore, type LabEditorState } from "./store.js";
 
 const MARK_SPACING_PIXELS = 46;
@@ -35,8 +35,11 @@ const OUT_OF_PAGE = new GraphicsContext().circle(0, 0, 4.6).stroke({ color: 0xff
 const INTO_PAGE = new GraphicsContext().moveTo(-3.8, -3.8).lineTo(3.8, 3.8).moveTo(3.8, -3.8).lineTo(-3.8, 3.8).stroke({ color: 0xffffff, width: 1.7, cap: "round" });
 
 export interface FieldOverlayHost {
-  // The shown scene with every body where it is drawn now.
+  // The shown scene, and the same with every body where it is drawn now, which has to be made each time.
+  shown(): SceneDefinition;
   scene(): SceneDefinition;
+  // Where a body is drawn now.
+  positionOf(body: Body): Vector2;
   // The numbers written on the grid.
   gridLabels(): readonly LabelBox[];
   requestRender(): void;
@@ -48,17 +51,22 @@ function placedBodies(scene: SceneDefinition): SnapshotBody[] {
 
 export function createFieldOverlay(host: FieldOverlayHost) {
   const lines = new Graphics();
-  const marks = new Container();
+  // Each kind of potential. A source that is the only one of its kind has circles, drawn about its own centre, so they just move with it.
+  const lineKinds = [
+    { of: electricSources, color: sceneColors.ink, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+    { of: gravitySources, color: sceneColors.planet, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+  ];
+  const marks = new Container({ label: "field-marks", isRenderGroup: true });
   // Under the bodies and their paths.
-  const under = new Container({ eventMode: "none", children: [lines, marks] });
+  const under = new Container({ eventMode: "none", children: [lines, ...lineKinds.map(({ rings }) => rings), marks] });
   const pinLines = new Graphics();
   const pinGraphic = new Graphics();
   const over = new Container({ eventMode: "none" });
   const pools = new Map<GraphicsContext, { readonly items: Graphics[]; used: number }>();
   const texts: Text[] = [];
   let usedTexts = 0;
-  let linesKey = "";
-  let marksKey = "";
+  let linesFor: readonly unknown[] = [];
+  let marksFor: readonly unknown[] = [];
   let cursor: Vector2 | null = null;
   let drag: { readonly id: string; readonly pointerId: number } | null = null;
   let nextId = 1;
@@ -66,6 +74,9 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   over.addChild(pinGraphic);
 
   const state = () => labStore.getState();
+  // What makes a field, and what of it is drawn.
+  const fieldMakers = oncePerScene((scene) => ({ makers: scene.bodies.filter((body) => (body.chargeCoulombs ?? 0) !== 0 || "attractingMassKilograms" in body), sources: drawnSources(scene) }));
+  const placedAt = (bodies: readonly Body[]): Body[] => bodies.map((body): Body => ({ ...body, pose: { ...body.pose, positionMeters: host.positionOf(body) } }));
 
   function mark(context: GraphicsContext, x: number, y: number, color: number, alpha: number, rotation = 0, scale = 1): void {
     const pool = pools.get(context) ?? { items: [], used: 0 };
@@ -98,20 +109,32 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     }
   }
 
-  function drawMarks(scene: SceneDefinition, viewport: ViewportTransform, editor: LabEditorState): void {
-    const { widthPixels, heightPixels, pixelsPerMeter } = viewport;
-    const sources = editor.overlayVisibility.fieldArrows ? drawnSources(scene) : [];
-    const regions = scene.regions ?? [];
+  // The bodies that could stand in the way of a mark: those near a source with arrows or a magnetic region.
+  function bodiesInTheWay(scene: SceneDefinition, viewport: ViewportTransform, sources: readonly Body[]): Body[] {
+    const { pixelsPerMeter } = viewport;
+    const reachOf = (body: Body): number => {
+      const { shape } = body;
+      return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, pixelsPerMeter) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * pixelsPerMeter : Infinity;
+    };
+    const near = sources.map((source) => ({ ...host.positionOf(source), reach: reachOf(source) + ARROWS_GONE_PIXELS }));
+    return scene.bodies.filter((body) => {
+      const { x, y } = host.positionOf(body);
+      const reach = reachOf(body) + ARROW_HALF_PIXELS + 2;
+      return near.some((source) => Math.hypot(source.x - x, source.y - y) * pixelsPerMeter <= source.reach + reach) ||
+        (scene.regions ?? []).some(({ centerMeters, widthMeters, heightMeters, magneticFieldTeslas }) => magneticFieldTeslas !== undefined && (Math.abs(centerMeters.x - x) - widthMeters / 2) * pixelsPerMeter <= reach && (Math.abs(centerMeters.y - y) - heightMeters / 2) * pixelsPerMeter <= reach);
+    });
+  }
 
-    if (sources.length === 0 && regions.length === 0) {
-      return;
-    }
+  // The bodies stand where they are drawn; `inTheWay` are those that can hide a mark.
+  function drawMarks(scene: SceneDefinition, sources: Body[], inTheWay: Body[], viewport: ViewportTransform, editor: LabEditorState): void {
+    const { widthPixels, heightPixels, pixelsPerMeter } = viewport;
+    const regions = scene.regions ?? [];
 
     // Planets alone, without the uniform gravity, which is the same everywhere and needs no arrows.
     const sampled: SceneDefinition = { ...scene, bodies: sources, environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } } };
     const placed = placedBodies(sampled);
-    const circles = scene.bodies.flatMap((body) => body.shape.kind === "circle" ? [{ ...worldToScreen(body.pose.positionMeters, viewport), reach: circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter) + ARROW_HALF_PIXELS + 2 }] : []);
-    const others = { ...scene, bodies: scene.bodies.filter((body) => body.shape.kind !== "circle") };
+    const circles = inTheWay.flatMap((body) => body.shape.kind === "circle" ? [{ ...worldToScreen(body.pose.positionMeters, viewport), reach: circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter) + ARROW_HALF_PIXELS + 2 }] : []);
+    const others = { ...scene, bodies: inTheWay.filter((body) => body.shape.kind !== "circle") };
     // A region's name stands in its upper left corner.
     const names = !editor.overlayVisibility.labels ? [] : regions.map(({ centerMeters, widthMeters, heightMeters }) => {
       const corner = worldToScreen({ x: centerMeters.x - widthMeters / 2, y: centerMeters.y + heightMeters / 2 }, viewport);
@@ -152,15 +175,14 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     const inRegion = (point: Vector2, electric: boolean, gap: number): boolean => regions.some((region) => (electric ? region.electricFieldNewtonsPerCoulomb : region.magneticFieldTeslas) !== undefined &&
       Math.abs(point.x - region.centerMeters.x) * pixelsPerMeter <= region.widthMeters * pixelsPerMeter / 2 - gap && Math.abs(point.y - region.centerMeters.y) * pixelsPerMeter <= region.heightMeters * pixelsPerMeter / 2 - gap);
     const charges = sources.filter((body) => (body.chargeCoulombs ?? 0) !== 0);
+    // An electric region's own drawing shows its field, so no arrow stands in one or across its edge.
+    const outsideElectric = (near: (x: number, y: number) => number) => (x: number, y: number, point: Vector2): number => inRegion(point, true, -ARROW_HALF_PIXELS) ? 0 : near(x, y);
     const hasElectric = charges.length > 0 || regions.some((region) => region.electricFieldNewtonsPerCoulomb !== undefined);
     const planets = sources.filter((body) => "attractingMassKilograms" in body);
-    const hasPlanet = planets.length > 0;
 
-    if (hasElectric) {
+    if (charges.length > 0) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
-      const nearCharges = aroundSources(charges);
-      // An electric region draws its own field with itself; a charge passing through would drown it.
-      eachPlace(0.5, 0.5, 8, (x, y, point) => inRegion(point, true, -ARROW_HALF_PIXELS) ? 0 : nearCharges(x, y), (x, y, { electricFieldNewtonsPerCoulomb: field }, _point, shown) => {
+      eachPlace(0.5, 0.5, 8, outsideElectric(aroundSources(charges)), (x, y, { electricFieldNewtonsPerCoulomb: field }, _point, shown) => {
         if (field.x !== 0 || field.y !== 0) {
           arrows.push({ x, y, field, color: sceneColors.ink, shown });
         }
@@ -168,15 +190,15 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       drawArrows(arrows);
     }
 
-    if (hasPlanet) {
+    if (planets.length > 0) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
-      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, aroundSources(planets), (x, y, { gravityMetersPerSecondSquared: field }, _point, shown) => arrows.push({ x, y, field, color: sceneColors.planet, shown }));
+      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, outsideElectric(aroundSources(planets)), (x, y, { gravityMetersPerSecondSquared: field }, _point, shown) => arrows.push({ x, y, field, color: sceneColors.planet, shown }));
       drawArrows(arrows);
     }
 
     if (regions.some((region) => region.magneticFieldTeslas !== undefined)) {
       // Between the arrows where there are any.
-      eachPlace(0.5, hasElectric || hasPlanet ? 0 : 0.5, 4, (_x, _y, point) => inRegion(point, false, MARK_GAP_PIXELS) ? 1 : 0, (x, y, { magneticFieldTeslas: field }) => {
+      eachPlace(0.5, hasElectric || planets.length > 0 ? 0 : 0.5, 4, (_x, _y, point) => inRegion(point, false, MARK_GAP_PIXELS) ? 1 : 0, (x, y, { magneticFieldTeslas: field }) => {
         // Not on an axis, where it would read as a mark of the grid.
         if (field !== 0 && Math.abs(x - zero.x) > MARK_GAP_PIXELS && Math.abs(y - zero.y) > MARK_GAP_PIXELS) {
           mark(field > 0 ? OUT_OF_PAGE : INTO_PAGE, x, y, sceneColors.magneticRegion, 0.72);
@@ -195,51 +217,62 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     }
   }
 
-  function gridOf(sources: readonly PotentialSource[], viewport: ViewportTransform) {
-    return potentialGrid((x, y) => {
-      const point = screenToWorld({ x, y }, viewport);
-      return potentialAt(sources, point.x, point.y);
-    }, viewport.widthPixels, viewport.heightPixels, sources.length);
+  // Alone, a source has a circle for each value.
+  function drawRings(rings: Graphics, { strength, radiusMeters }: PotentialSource, color: number, pixelsPerMeter: number): void {
+    rings.clear();
+
+    for (const level of contourLevels(0, Math.abs(strength) / radiusMeters)) {
+      const radius = Math.abs(strength) / level * pixelsPerMeter;
+
+      if (radius <= radiusMeters * pixelsPerMeter + LINES_REACH_PIXELS) {
+        rings.circle(0, 0, radius).stroke({ color, width: 1, alpha: 0.3 });
+      }
+    }
   }
 
-  function drawLines(scene: SceneDefinition, viewport: ViewportTransform, editor: LabEditorState): void {
-    const drawn = editor.overlayVisibility.equipotentials ? drawnSources(scene) : [];
+  function drawLines(sources: readonly PotentialSource[], color: number, viewport: ViewportTransform): void {
+    const grid = potentialGrid(sources, viewport);
+    const edges = sources.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), reach: radiusMeters * viewport.pixelsPerMeter + LINES_REACH_PIXELS }));
+    const staysNear = (x: number, y: number): boolean => edges.some((edge) => (edge.x - x) ** 2 + (edge.y - y) ** 2 <= edge.reach ** 2);
 
-    for (const [of, color] of [[electricSources, sceneColors.ink], [gravitySources, sceneColors.planet]] as const) {
+    for (const contour of grid.contours(contourLevels(grid.lowest, grid.highest), staysNear).values()) {
+      strokeContour(lines, contour, { color, width: 1, alpha: 0.3 });
+    }
+  }
+
+  function redrawLines(scene: SceneDefinition, sources: readonly Body[], viewport: ViewportTransform, editor: LabEditorState): void {
+    const { pixelsPerMeter } = viewport;
+    const { pins } = editor.probe;
+    const placed = placedAt(sources);
+    const everyBody = pins.length === 0 ? [] : placedAt(scene.bodies);
+    clearDrawing(lines);
+    clearDrawing(pinLines);
+
+    for (const kind of lineKinds) {
+      const { of, color, rings } = kind;
       // Lines start at the edge of what is drawn, so they keep their places while a small charge moves.
-      const shown = of(drawn).map((source) => ({ ...source, radiusMeters: Math.max(source.radiusMeters, SMALLEST_RING_PIXELS / viewport.pixelsPerMeter) }));
+      const shown = of(placed).map((source) => ({ ...source, radiusMeters: Math.max(source.radiusMeters, SMALLEST_RING_PIXELS / pixelsPerMeter) }));
+      const alone = shown.length === 1 && shown[0] !== undefined && shown[0].radiusMeters * pixelsPerMeter < LONG_LINE_PIXELS / 2 ? shown[0] : undefined;
+      rings.visible = alone !== undefined;
 
-      if (shown.length > 0) {
-        const grid = gridOf(shown, viewport);
-        const edges = shown.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), radius: radiusMeters * viewport.pixelsPerMeter }));
-        const staysNear = (contour: readonly number[]): boolean => {
-          for (let index = 0; index + 1 < contour.length; index += 2) {
-            const [x, y] = [contour[index] as number, contour[index + 1] as number];
+      if (alone !== undefined) {
+        const at = worldToScreen(alone.position, viewport);
+        const ringsFor = [alone.strength, alone.radiusMeters, pixelsPerMeter];
+        rings.position.set(at.x, at.y);
 
-            if (edges.every((edge) => Math.hypot(edge.x - x, edge.y - y) - edge.radius > LINES_REACH_PIXELS)) {
-              return false;
-            }
-          }
-
-          return true;
-        };
-
-        for (const level of contourLevels(grid.lowest, grid.highest)) {
-          const contour = grid.contour(level);
-
-          if (staysNear(contour)) {
-            strokeContour(lines, contour, { color, width: 1, alpha: 0.3 });
-          }
+        if (!sameValues(ringsFor, kind.ringsFor)) {
+          kind.ringsFor = ringsFor;
+          drawRings(rings, alone, color, pixelsPerMeter);
         }
+      } else if (shown.length > 0) {
+        drawLines(shown, color, viewport);
       }
 
-      const all = editor.probe.pins.length === 0 ? [] : of(scene.bodies);
+      const all = of(everyBody);
 
       if (all.length > 0) {
-        const grid = gridOf(all, viewport);
-
-        for (const { pointMeters } of editor.probe.pins) {
-          strokeContour(pinLines, grid.contour(potentialAt(all, pointMeters.x, pointMeters.y)), { color, width: 2, alpha: 0.85 });
+        for (const contour of potentialGrid(all, viewport).contours(pins.map(({ pointMeters }) => potentialAt(all, pointMeters.x, pointMeters.y))).values()) {
+          strokeContour(pinLines, contour, { color, width: 2, alpha: 0.85 });
         }
       }
     }
@@ -337,38 +370,42 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     under,
     over,
     drawUnder(viewport: ViewportTransform, editor: LabEditorState): void {
-      const scene = host.scene();
-      const { fieldArrows, equipotentials } = editor.overlayVisibility;
-      const makesField = (body: SceneDefinition["bodies"][number]) => (body.chargeCoulombs ?? 0) !== 0 || "attractingMassKilograms" in body;
-      const sources = scene.bodies.filter(makesField);
-      const quiet = sources.length === 0 && (scene.regions ?? []).length === 0;
-      const keyOf = (bodies: SceneDefinition["bodies"], ...rest: unknown[]) => quiet ? "" : JSON.stringify([viewport, scene.regions, rest, bodies.map(({ id, pose, shape, ...body }) => [id, pose, shape, body.chargeCoulombs, "attractingMassKilograms" in body && body.attractingMassKilograms])]);
-      const newLinesKey = keyOf(sources, equipotentials, editor.probe.pins);
+      const scene = host.shown();
+      const { makers, sources } = fieldMakers(scene);
+      const { fieldArrows, equipotentials, labels } = editor.overlayVisibility;
+      const view = [scene, viewport.widthPixels, viewport.heightPixels, viewport.pixelsPerMeter, viewport.centerWorldMeters.x, viewport.centerWorldMeters.y];
+      const placesOf = (bodies: readonly Body[]): unknown[] => bodies.flatMap((body) => {
+        const { x, y } = host.positionOf(body);
+        return [body.id, x, y];
+      });
+      const newLinesFor = makers.length === 0 ? [] : [...view, equipotentials, editor.probe.pins, ...placesOf(makers)];
 
-      if (newLinesKey !== linesKey) {
-        linesKey = newLinesKey;
-        lines.clear();
-        pinLines.clear();
-        drawLines(scene, viewport, editor);
+      if (!sameValues(newLinesFor, linesFor)) {
+        linesFor = newLinesFor;
+        redrawLines(scene, equipotentials ? sources : [], viewport, editor);
       }
 
-      // Any body in the way of a mark counts, but only while there is a field to draw.
-      const newMarksKey = keyOf(scene.bodies, editor.grid.zeroMeters, fieldArrows, editor.overlayVisibility.labels);
+      const arrowSources = fieldArrows ? sources : [];
+      const inTheWay = arrowSources.length === 0 && (scene.regions ?? []).length === 0 ? [] : bodiesInTheWay(scene, viewport, arrowSources);
+      const newMarksFor = inTheWay.length === 0 && (scene.regions ?? []).length === 0 ? [] : [...view, editor.grid.zeroMeters, host.gridLabels(), fieldArrows, labels, ...placesOf(arrowSources), ...placesOf(inTheWay)];
 
-      if (newMarksKey === marksKey) {
+      if (sameValues(newMarksFor, marksFor)) {
         return;
       }
 
-      marksKey = newMarksKey;
+      marksFor = newMarksFor;
       pools.forEach((pool) => { pool.used = 0; });
-      drawMarks(scene, viewport, editor);
+
+      if (newMarksFor.length > 0) {
+        drawMarks(scene, placedAt(arrowSources), placedAt(inTheWay), viewport, editor);
+      }
 
       for (const { items, used } of pools.values()) {
         items.forEach((item, index) => { item.visible = index < used; });
       }
     },
     drawOver(viewport: ViewportTransform, editor: LabEditorState): void {
-      pinGraphic.clear();
+      clearDrawing(pinGraphic);
       usedTexts = 0;
       const hovering = editor.activeTool.kind === "probe" && drag === null ? cursor : null;
 

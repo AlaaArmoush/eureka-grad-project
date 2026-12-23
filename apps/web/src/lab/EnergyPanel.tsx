@@ -1,4 +1,4 @@
-import { Fragment, type CSSProperties, type ReactNode } from "react";
+import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
 import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannelId, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
@@ -69,6 +69,29 @@ function axisOf(values: readonly number[], hasFields: boolean): { min: number; m
 // A faint exchange between two kinds of energy for the empty graph, as fractions of the plot's width and height.
 const GHOST_CURVES = [1, -1].map((sign) => Array.from({ length: 49 }, (_, index) => ({ across: index / 48, up: 0.5 + sign * 0.3 * Math.cos(2 * Math.PI * 1.5 * index / 48) })));
 
+interface PastEnergy {
+  readonly sample: EnergySample;
+  readonly channels: EnergyChannels;
+}
+
+// Writes each energy's line, adding only the new points while the axes stay as they are: a long run has thousands.
+function createLineWriter() {
+  const written = new Map<EnergyChannelId, { readonly axes: string; readonly count: number; readonly last: EnergySample | undefined; readonly line: string }>();
+
+  return (id: EnergyChannelId, axes: string, past: readonly PastEnergy[], pointOf: (at: PastEnergy) => string): string => {
+    const before = written.get(id);
+    const goesOn = before !== undefined && before.axes === axes && past[before.count - 1]?.sample === before.last;
+    let line = goesOn ? before.line : "";
+
+    for (let index = goesOn ? before.count : 0; index < past.length; index += 1) {
+      line += `${index === 0 ? "M" : "L"}${pointOf(past[index] as PastEnergy)}`;
+    }
+
+    written.set(id, { axes, count: past.length, last: past.at(-1)?.sample, line });
+    return line;
+  };
+}
+
 // Energy against time for the run, beside the energy now as vertical bars, for the selected body or, with none, the whole scene. The
 // same layout shows before the run, with empty axes and bars.
 export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, hasSprings, bodyId, swatch }: {
@@ -87,11 +110,9 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const timeUnit = timescaleOf(timescale).unit;
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
   const waiting = snapshot.tick === 0;
-  const now = fromLowest(reading, lowest);
-  const history = samples.map((sample) => fromLowest(sample, lowest));
-  const own = (sample: EnergySample): EnergyChannels | undefined => bodyId === undefined ? sample.scene : sample.bodies.get(bodyId);
-  const past = waiting ? [] : history.flatMap((sample) => { const channels = own(sample); return channels === undefined ? [] : [{ timeSeconds: sample.timeSeconds, channels }]; });
-  const current = waiting ? undefined : own(now);
+  const [lineOf] = useState(createLineWriter);
+  const past = waiting ? [] : samples.flatMap((sample): PastEnergy[] => { const channels = fromLowest(sample, lowest, bodyId); return channels === undefined ? [] : [{ sample, channels }]; });
+  const current = waiting ? undefined : fromLowest(reading, lowest, bodyId);
   const worked = past.some(({ channels }) => (channels.work ?? 0) !== 0) || (current?.work ?? 0) !== 0;
   const electric = [...reading.bodies.values()].some((channels) => channels.electric !== undefined);
   const planet = [...reading.bodies.values()].some((channels) => channels.planet !== undefined);
@@ -107,7 +128,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const range = axis.max - axis.min;
   const tickSeconds = waiting ? timescale / 60 : snapshot.simulationTimeSeconds / snapshot.tick;
   // The time axis, in the chosen unit.
-  const span = niceCeiling(Math.max(SHORTEST_SPAN_TICKS * tickSeconds, past.at(-1)?.timeSeconds ?? 0) / timeUnit.seconds);
+  const span = niceCeiling(Math.max(SHORTEST_SPAN_TICKS * tickSeconds, past.at(-1)?.sample.timeSeconds ?? 0) / timeUnit.seconds);
   const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
   const plotHeight = Math.max(0, size.height - MARGIN.top - MARGIN.bottom);
   const toX = (seconds: number): number => MARGIN.left + seconds / timeUnit.seconds / span * plotWidth;
@@ -119,6 +140,8 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const valueDecimals = Math.max(0, -Math.floor(Math.log10(axis.step / power) + 1e-9));
   const timeStep = niceCeiling(span / 10);
   const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
+  // Everything a point's place depends on besides its sample.
+  const axes = [bodyId, size.width, size.height, timeUnit.symbol, span, axis.min, axis.max, ...[...lowest].filter(([, joules]) => joules < 0).flat()].join(" ");
   // Total is drawn last, over the others.
   const lines = [...visible.filter(({ id }) => id !== "total"), ...visible.filter(({ id }) => id === "total")];
 
@@ -131,7 +154,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
           <span>Total = {shown.filter(({ id }) => id !== "total" && id !== "work").map(({ id, label }, index) => <Fragment key={id}>{index > 0 && " + "}{label}</Fragment>)}</span>
         </div>
         <div className="readouts-clock">
-          <span>Time <b>{waiting ? "—" : measureText(now.timeSeconds / timeUnit.seconds, 2, hasFields)}</b> {timeUnit.symbol}</span>
+          <span>Time <b>{waiting ? "—" : measureText(reading.timeSeconds / timeUnit.seconds, 2, hasFields)}</b> {timeUnit.symbol}</span>
         </div>
       </header>
       <div ref={frameRef} className="energy-plot">
@@ -156,7 +179,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
             </>
           )}
           {lines.map(({ id, read }) => (
-            <path key={id} className={`energy-line is-${id}`} d={past.map(({ timeSeconds, channels }, index) => `${index === 0 ? "M" : "L"}${toX(timeSeconds).toFixed(1)},${toY(read(channels) ?? 0).toFixed(1)}`).join("")} />
+            <path key={id} className={`energy-line is-${id}`} d={lineOf(id, axes, past, ({ sample, channels }) => `${toX(sample.timeSeconds).toFixed(1)},${toY(read(channels) ?? 0).toFixed(1)}`)} />
           ))}
         </svg>
       </div>

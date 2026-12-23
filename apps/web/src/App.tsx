@@ -47,7 +47,7 @@ import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { ChallengeDefinition, SnapshotEvent, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { ChallengeDefinition, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -55,7 +55,6 @@ import { SceneOutline } from "./lab/SceneOutline.js";
 import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
-import type { RecordedCollision } from "./lab/collision-readings.js";
 import { NO_PROBES } from "./lab/field-readings.js";
 import { NO_MEASURE } from "./lab/measure-readings.js";
 import { findOscillators } from "./lab/oscillation-readings.js";
@@ -145,7 +144,7 @@ export function App() {
       throw new Error("The starting projectile scene must be accepted by the engine.");
     }
 
-    return createStore<LabReadouts>()(() => ({ snapshot: result.value, swings: new Map() }));
+    return createStore<LabReadouts>()(() => ({ snapshot: result.value, swings: new Map(), runEvents: [], collisions: [] }));
   });
   const atStart = useStore(readoutStore, (state) => state.snapshot.tick === 0);
   // The simulation source: only loading a question or challenge replaces it, and with it the engine.
@@ -345,9 +344,6 @@ export function App() {
 
   // Hold the last reported playback metadata for HTML rendering.
   const [playbackState, setPlaybackState] = useState<PlaybackState | null>(null);
-  // The current run's events; changes only when an event arrives or Reset clears them.
-  const [runEvents, setRunEvents] = useState<readonly SnapshotEvent[]>([]);
-  const [runCollisions, setRunCollisions] = useState<readonly RecordedCollision[]>([]);
   const [exportingCsv, setExportingCsv] = useState(false);
   // Holding Step repeats it.
   const stepHold = useHoldRepeat(() => handlePlaybackAction("stepOnce"));
@@ -1159,7 +1155,7 @@ export function App() {
                     <LabCanvas
                       source={labSource}
                       onSceneView={handleSceneView}
-                      setDisplayedSnapshot={(snapshot) => readoutStore.setState({ snapshot })} setActiveController={setActiveController} setRunEvents={setRunEvents} setRunCollisions={setRunCollisions} setSwings={(swings) => readoutStore.setState({ swings })}
+                      setDisplayedSnapshot={(snapshot) => readoutStore.setState({ snapshot })} setActiveController={setActiveController} setRunEvents={(runEvents) => readoutStore.setState({ runEvents })} setRunCollisions={(collisions) => readoutStore.setState({ collisions })} setSwings={(swings) => readoutStore.setState({ swings })}
                       onPlaybackChange={setPlaybackState}
                       onTick={challenge.onTick}
                       onOperationResult={reportLabResult}
@@ -1206,7 +1202,7 @@ export function App() {
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} runEvents={runEvents} collisions={runCollisions} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

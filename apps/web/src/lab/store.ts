@@ -1,4 +1,4 @@
-import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type Vector2 } from "@eureka/contracts";
+import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type SnapshotEvent, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 import { NO_PROBES, type ProbeState } from "./field-readings.js";
 import { SCENE_GRID, type GridFrame } from "./length-units.js";
@@ -6,6 +6,7 @@ import { SCENE_GRID, type GridFrame } from "./length-units.js";
 // Supplies a framework-independent editor store.
 import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
+import type { RecordedCollision } from "./collision-readings.js";
 import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
 import type { EnergyChannelId } from "./energy-readings.js";
@@ -63,11 +64,14 @@ export interface FieldGuide {
   readonly message: string;
 }
 
-// What the controller reports about ten times a second during a run, kept apart so only the panels that show it draw again.
+// What the controller reports during a run, about ten times a second or when something happens, kept apart so only the panels that show it draw again.
 export interface LabReadouts {
   readonly snapshot: Snapshot;
   // Each oscillating body's swing.
   readonly swings: ReadonlyMap<string, SwingRecord>;
+  // The run's events and recorded impacts; they change only when one arrives or Reset clears them.
+  readonly runEvents: readonly SnapshotEvent[];
+  readonly collisions: readonly RecordedCollision[];
 }
 
 export interface LabEditorState {

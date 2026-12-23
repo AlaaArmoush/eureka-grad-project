@@ -297,7 +297,14 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
     const end = points[to - 1];
 
     if (start === undefined || end === undefined || to - from < 2) {
+      const isNew = chunks.length + spareChunks.length === 0;
       clear();
+
+      // An empty chunk, so the GPU has the shader and this line's buffers before the first tick needs them.
+      if (isNew) {
+        startChunk();
+      }
+
       return;
     }
 

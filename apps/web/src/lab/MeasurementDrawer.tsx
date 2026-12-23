@@ -8,7 +8,7 @@ import { EnergyPanel } from "./EnergyPanel.js";
 import { createEnergyRecorder, readEnergy } from "./energy-readings.js";
 import { labStore, type LabReadouts } from "./store.js";
 import { swatchColor } from "./materials.js";
-import { impactsInvolving, type RecordedCollision } from "./collision-readings.js";
+import { impactsInvolving } from "./collision-readings.js";
 import { SwingGraph } from "./SwingGraph.js";
 
 const NO_BODIES: readonly Body[] = [];
@@ -42,7 +42,8 @@ interface Instrument {
   readonly count?: number;
   // Problems use the warning look.
   readonly alert?: boolean;
-  readonly content: ReactNode;
+  // Called only for the open tool, so a closed one costs nothing during a run.
+  readonly content: () => ReactNode;
 }
 
 interface DrawerPreferences {
@@ -83,7 +84,7 @@ function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: str
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, regions = NO_REGIONS, selectedEntityId: selectedId, runEvents, collisions = [], onInspectImpact }: {
+export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, regions = NO_REGIONS, selectedEntityId: selectedId, onInspectImpact }: {
   readoutStore: StoreApi<LabReadouts>;
   // The scene's bodies, for the readouts that need a mass.
   readonly bodies?: readonly Body[] | undefined;
@@ -93,14 +94,13 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
   readonly targets?: readonly TargetTrigger[] | undefined;
   readonly regions?: readonly FieldRegion[] | undefined;
   selectedEntityId: string | null;
-  runEvents: readonly SnapshotEvent[];
-  // The run's recorded impacts.
-  collisions?: readonly RecordedCollision[] | undefined;
   // Choosing an impact or an event pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
 }) {
   const snapshot = useStore(readoutStore, (state) => state.snapshot);
   const swings = useStore(readoutStore, (state) => state.swings);
+  const runEvents = useStore(readoutStore, (state) => state.runEvents);
+  const collisions = useStore(readoutStore, (state) => state.collisions);
   // A region has readouts but no events, impacts or energy of its own; those tabs then show the whole scene.
   const selectedEntityId = regions.some((region) => region.id === selectedId) ? null : selectedId;
   const [preferences, setPreferences] = useState(loadPreferences);
@@ -116,18 +116,18 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
   const energyBody = bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
 
   const events = selectionEvents(runEvents, selectedEntityId);
-  const readouts: Instrument = { id: "readouts", label: "Readouts", content: <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} bodies={bodies} targets={targets} regions={regions} /> };
+  const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} bodies={bodies} targets={targets} regions={regions} /> };
   // Selecting the spring or rod shows the body it holds. Otherwise the first body that swings, so no selection is needed.
   const swinging = [...swings.values()];
   const swing = swinging.find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId) ?? swinging[0];
   const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
-    { id: "events", label: "Events", count: events.length, content: <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
-    { id: "collisions", label: "Collisions", count: impacts.length, content: <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
-    { id: "energy", label: "Energy", content: <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
-    { id: "swing", label: "Swing", content: <SwingGraph record={swing} hint="Nothing in this scene swings" /> },
-    { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: <SimulationNotes diagnostics={snapshot.diagnostics} /> },
+    { id: "events", label: "Events", count: events.length, content: () => <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
+    { id: "collisions", label: "Collisions", count: impacts.length, content: () => <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "energy", label: "Energy", content: () => <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
+    { id: "swing", label: "Swing", content: () => <SwingGraph record={swing} hint="Nothing in this scene swings" /> },
+    { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: () => <SimulationNotes diagnostics={snapshot.diagnostics} /> },
   ];
 
   const active = instruments.find((instrument) => instrument.id === preferences.tab) ?? readouts;
@@ -216,7 +216,7 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
       </div>
       {/* Only the open tool renders, and while closing, the one sliding shut. */}
       <div id="measurement-panel" className={`drawer-body${open ? "" : " is-closing"}`} role="tabpanel" aria-labelledby={`drawer-tab-${active.id}`} hidden={!open && !closing}>
-        {(open || closing) && active.content}
+        {(open || closing) && active.content()}
       </div>
     </section>
   );
