@@ -86,6 +86,8 @@ const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 // A flight's trail stays whole this long after it has ended, then fades out over the second number.
 const TRAIL_AFTER_FLIGHT_TICKS = 180;
 const TRAIL_FADE_TICKS = 90;
+// After a flight the trail follows a touch this long, so a bounce or a short ride joins it to the next flight.
+const TRAIL_TOUCH_TICKS = 90;
 // A trail is its body's colour lightened, not see-through, so a path run over again gets no darker.
 const TRAIL_PAPER_SHARE = 0.3;
 // One notch of the wheel zooms by 30%.
@@ -128,12 +130,16 @@ interface RenderItem {
   readonly updateAppearance: ReturnType<typeof createEntityVisual>["update"];
 }
 
-// The path of a body from one touch to the next. What slides, rolls or rests touches in every tick, so it leaves none.
+// The path of a body through the air, and on along what it lands on until it takes off again or has touched too long. What
+// slides, rolls or rests without having flown leaves none.
 interface Flight {
   readonly startTick: number;
   readonly points: TrailPoint[];
   // The tick the body was first farther from the start than it is wide; until then it hides the path itself.
   seenTick: number;
+  // When it landed, and when it last left what it landed on; Infinity until then.
+  landTick: number;
+  leaveTick: number;
   // Infinity while it goes on.
   endTick: number;
 }
@@ -2015,8 +2021,29 @@ export function mountLabRenderer(
           points.shift();
         }
 
-        if (!heldIds.has(id) && !followers.has(id)) {
-          continue;
+        if (!followers.has(id)) {
+          if (heldIds.has(id)) {
+            flight.landTick = Math.min(flight.landTick, snapshot.tick);
+            flight.leaveTick = Infinity;
+
+            if (flight.seenTick !== Infinity && snapshot.tick - flight.landTick < TRAIL_TOUCH_TICKS) {
+              continue;
+            }
+          } else if (flight.landTick === Infinity) {
+            continue;
+          } else {
+            flight.leaveTick = Math.min(flight.leaveTick, snapshot.tick);
+            const leaveIndex = Math.max(0, firstPointAfter(points, flight.leaveTick) - 1);
+            const left = points[leaveIndex]?.positionMeters ?? positionMeters;
+
+            // A hop shorter than the body is still part of the touch; a longer one is the next flight, from where it left.
+            if (Math.hypot(positionMeters.x - left.x, positionMeters.y - left.y) > body.widthMeters) {
+              flight.endTick = flight.leaveTick;
+              flights.push({ startTick: flight.leaveTick, points: points.splice(leaveIndex, Infinity, points[leaveIndex] ?? point), seenTick: snapshot.tick, landTick: Infinity, leaveTick: Infinity, endTick: Infinity });
+            }
+
+            continue;
+          }
         }
 
         flight.endTick = snapshot.tick;
@@ -2028,7 +2055,7 @@ export function mountLabRenderer(
       }
 
       if (!followers.has(id)) {
-        flights.push({ startTick: snapshot.tick, points: [point], seenTick: Infinity, endTick: Infinity });
+        flights.push({ startTick: snapshot.tick, points: [point], seenTick: Infinity, landTick: Infinity, leaveTick: Infinity, endTick: Infinity });
       }
 
       while ((flights[0]?.endTick ?? Infinity) < firstTick) {
@@ -2163,6 +2190,8 @@ export function mountLabRenderer(
         ...flight,
         points: flight.points.slice(0, firstPointAfter(flight.points, shownTick)),
         seenTick: flight.seenTick > shownTick ? Infinity : flight.seenTick,
+        landTick: flight.landTick > shownTick ? Infinity : flight.landTick,
+        leaveTick: flight.leaveTick > shownTick ? Infinity : flight.leaveTick,
         endTick: flight.endTick > shownTick ? Infinity : flight.endTick,
       })));
     }
