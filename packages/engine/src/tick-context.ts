@@ -7,6 +7,7 @@ import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
 import type { FieldForce } from "./field-pushes.js";
+import type { AimedPush } from "./solver.js";
 import type { PlacedTrack } from "./track.js";
 import { type ForceInteraction, type RegionPush, type SmoothMotionStepResult } from "./mechanics.js";
 
@@ -69,7 +70,7 @@ export interface TickContext {
   readonly fieldSources: readonly MutableBodyState[]; // the charged bodies and planets, points included
   fieldForces: ReadonlyMap<string, FieldForce>; // on ordinary bodies when this substep began, by ID
   fieldAccelerations: Map<string, Vector2>; // the same for each body or welded group as it moves, beside uniform gravity
-  pressedPairs: ReadonlyMap<string, ReadonlyMap<string, number>>; // the pushes aimPressedPairs gave, by pair and touching point
+  pressedPairs: ReadonlyMap<string, ReadonlyMap<string, AimedPush>>; // the pushes aimPressedPairs gave, by pair and touching point
   pressedPulls: Map<string, Vector2>; // the part of fieldAccelerations that aimPressedPairs took over
   fastestFieldRate: number; // rad/s, of the quickest pair
   electricPulls: Map<string, number>; // m/s², how hard electric regions push each body or welded group in this substep
