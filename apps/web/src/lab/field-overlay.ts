@@ -159,10 +159,10 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     if (hasElectric) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
       const nearCharges = aroundSources(charges);
-      eachPlace(0.5, 0.5, 8, (x, y, point) => inRegion(point, true, 0) ? 1 : nearCharges(x, y), (x, y, { electricFieldNewtonsPerCoulomb: field }, point, shown) => {
-        // None across a region's edge, where the field changes at once.
-        if ((field.x !== 0 || field.y !== 0) && inRegion(point, true, ARROW_HALF_PIXELS) === inRegion(point, true, -ARROW_HALF_PIXELS)) {
-          arrows.push({ x, y, field, color: inRegion(point, true, 0) ? sceneColors.electricRegion : sceneColors.ink, shown });
+      // An electric region draws its own field with itself; a charge passing through would drown it.
+      eachPlace(0.5, 0.5, 8, (x, y, point) => inRegion(point, true, -ARROW_HALF_PIXELS) ? 0 : nearCharges(x, y), (x, y, { electricFieldNewtonsPerCoulomb: field }, _point, shown) => {
+        if (field.x !== 0 || field.y !== 0) {
+          arrows.push({ x, y, field, color: sceneColors.ink, shown });
         }
       });
       drawArrows(arrows);
