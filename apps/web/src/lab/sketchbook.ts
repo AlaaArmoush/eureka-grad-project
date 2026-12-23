@@ -48,7 +48,7 @@ export function createNotebookGrid() {
     paintPaper(page.clear(), width, height);
     let used = 0;
     boxes = [];
-    const label = (text: string, x: number, y: number, color: number = sceneColors.ink, size = 13) => {
+    const label = (text: string, x: number, y: number, color: number = sceneColors.ink, size = 13, rightEdge = Infinity) => {
       let item = labels[used];
       if (item === undefined) {
         item = notebookLabel(text, color, size);
@@ -59,9 +59,10 @@ export function createNotebookGrid() {
       item.text = text;
       item.style.fill = color;
       item.style.fontSize = size;
-      item.position.set(x, y);
+      const left = Math.min(x, rightEdge - item.width);
+      item.position.set(left, y);
       item.visible = true;
-      boxes.push({ x, y: y + 2, width: item.width, height: item.height - 4 });
+      boxes.push({ x: left, y: y + 2, width: item.width, height: item.height - 4 });
     };
     const line = (x1: number, y1: number, x2: number, y2: number, color: number, weight = 1, alpha = 1) => {
       lines.moveTo(x1, y1).lineTo(x2, y2).stroke({ color, width: weight, alpha });
@@ -90,7 +91,7 @@ export function createNotebookGrid() {
         } else {
           line(x, 0, x, height, sceneColors.fineGrid, .55, .2);
         }
-        if (major && x > 24 && x < width - 92) {
+        if (major && x > 24 && x < width - 92 - 6 * (unit.symbol.length - 1)) {
           label(format(value), x + 4, xAxisVisible ? origin.y - 23 : height - 54);
           if (xAxisVisible) line(x, origin.y - 3, x, origin.y + 3, sceneColors.ink);
         }
@@ -119,7 +120,7 @@ export function createNotebookGrid() {
         line(origin.x - 4, 88, origin.x, 80, sceneColors.axisY);
         line(origin.x + 4, 88, origin.x, 80, sceneColors.axisY);
       }
-      label(`x (${unit.symbol})`, width - 58, xAxisVisible ? origin.y - 25 : height - 54, sceneColors.axisX, 15);
+      label(`x (${unit.symbol})`, width - 58, xAxisVisible ? origin.y - 25 : height - 54, sceneColors.axisX, 15, width - 8);
       label(`y (${unit.symbol})`, yAxisVisible ? origin.x + 9 : 10, 76, sceneColors.axisY, 15);
     }
     const rulerLength = step * scale;
@@ -131,7 +132,7 @@ export function createNotebookGrid() {
       const tick = index === 0 || index === 4 ? 4 : 2;
       line(x, rulerY - tick, x, rulerY + tick, sceneColors.muted, .8);
     }
-    label(`${format(step)} ${unit.symbol}`, rulerX + rulerLength / 2 - 10, rulerY - 20, sceneColors.muted, 12);
+    label(`${format(step)} ${unit.symbol}`, rulerX + rulerLength / 2 - 10, rulerY - 20, sceneColors.muted, 12, width - 8);
     for (let index = used; index < labels.length; index++) {
       const item = labels[index];
       if (item !== undefined) item.visible = false;

@@ -5,9 +5,7 @@ import { useStore } from "zustand";
 import { FAMILIAR_SIZES, gridStepMeters, lengthText, neighbourStepMeters } from "./length-units.js";
 import { ObjectMenu } from "./ObjectMenu.js";
 import { labStore } from "./store.js";
-
-const LARGEST_SQUARE_METERS = 1e11;
-const SMALLEST_SQUARE_METERS = 1e-16;
+import { LARGEST_SQUARE_METERS, SMALLEST_SQUARE_METERS } from "./view-targets.js";
 
 // The ruler's drawing, in the object icons' line weight and pale tint.
 function RulerIcon({ size }: { readonly size: number }) {

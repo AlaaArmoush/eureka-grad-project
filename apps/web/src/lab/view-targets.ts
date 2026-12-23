@@ -12,6 +12,9 @@ import { trackLengthMeters } from "./tracks.js";
 
 // A grid square asked for by name or by the − and + buttons is drawn this wide.
 const SQUARE_PIXELS = 80;
+// The wheel and the − and + buttons zoom between these two.
+export const LARGEST_SQUARE_METERS = 1e11;
+export const SMALLEST_SQUARE_METERS = 1e-16;
 const PARTICLE_SQUARE_METERS = 5e-12;
 // An object is shown in a view this many times its size.
 const VIEW_PER_SIZE = 3.6;
