@@ -29,7 +29,8 @@ import { bodyPigment, circleReachPixels, createPaperTexture, mixColors, sceneCol
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
-import { clearDrawing, createNotebookGrid, notebookLabel } from "./sketchbook.js";
+import { clearDrawing, createNotebookGrid, notebookLabel, type LabelBox } from "./sketchbook.js";
+import { createArrowLabels } from "./arrow-labels.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
@@ -60,10 +61,15 @@ export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
 // How far beside the velocity arrow the momentum arrow runs.
 const MOMENTUM_SHIFT_PIXELS = 11;
 const SMALL_BODY_PIXELS = 40;
-// How often a label moves on to find a free place.
-const LABEL_STEPS = 60;
-// Space between an arrow's tip (or the body's edge) and its label.
-const LABEL_GAP_PIXELS = 4;
+// Beside a body drawn smaller than this, its arrows and their labels are smaller too, down to this share of their size.
+const FULL_ARROWS_BODY_PIXELS = 20;
+const SMALLEST_ARROWS_SHARE = 0.6;
+// Around a body drawn smaller than this there is no room for the numbers of its momentum and spin beside those of its velocity and forces.
+const CROWDED_BODY_PIXELS = 15;
+// Around one smaller than this, a mere dot, only its velocity and forces are drawn.
+const DOT_BODY_PIXELS = 5;
+// A component shorter than this is all arrowhead.
+const SHORTEST_COMPONENT_PIXELS = 10;
 // Dash and gap lengths of a Curriculum question's setup A path.
 const REFERENCE_DASH_PIXELS = 8;
 const REFERENCE_GAP_PIXELS = 6;
@@ -82,6 +88,8 @@ export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
 // Below these a resting body's solver jitter would make arrows flip direction every frame, so none is drawn.
 const RESTING_SPEED_METERS_PER_SECOND = 0.01;
 const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
+// Below this a body settling against others changes direction every few ticks, so in a run its arrow turns instead of jumping.
+const SETTLING_SPEED_METERS_PER_SECOND = 0.5;
 
 // A flight's trail stays whole this long after it has ended, then fades out over the second number.
 const TRAIL_AFTER_FLIGHT_TICKS = 180;
@@ -111,6 +119,8 @@ const SWINGING_TRAIL_TICKS = 300;
 const PULLEY_TRAIL_TICKS = 90;
 // During a run the numbers beside the arrows change as often as those in the panels: each new text is a new picture to make.
 const READING_MILLISECONDS = 100;
+// Those that move along with a body change less often, or they cannot be read.
+const ARROW_READING_MILLISECONDS = 250;
 
 // A joint whose ends moved less than this since it was drawn looks the same.
 const SEEN_MOVE_PIXELS = 0.01;
@@ -382,9 +392,8 @@ export function mountLabRenderer(
   const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
   referenceLabel.anchor.set(0.5, 1);
   const challengePathLayer = new Container({ eventMode: "none", children: [challengePathGraphic, referenceLabel] });
-  const velocityGraphic = new Graphics({ label: "selected-projectile-velocity" });
+  const velocityGraphic = new Graphics({ label: "selected-projectile-velocity", eventMode: "none" });
   const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
-  const velocityLayer = new Container({ eventMode: "none", children: [velocityGraphic] });
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
@@ -397,12 +406,11 @@ export function mountLabRenderer(
   const protractorReading = notebookLabel("", sceneColors.trail, 18);
   protractorReading.anchor.set(0.5);
   const protractorLayer = new Container({ eventMode: "none", children: [protractorGraphic, protractorReading] });
-  const vectorGraphic = new Graphics();
+  const vectorGraphic = new Graphics({ eventMode: "none" });
   const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
   const spinLabel = notebookLabel("", sceneColors.velocity, 14);
   const normalLabel = notebookLabel("", sceneColors.normal, 14);
-  const vectorOverlay = new Container({ eventMode: "none", children: [vectorGraphic, momentumLabel, spinLabel, normalLabel] });
-  const forceGraphic = new Graphics();
+  const forceGraphic = new Graphics({ eventMode: "none" });
   const forceLabels: Record<FreeBodyForce["kind"], Text> = {
     gravity: notebookLabel("", sceneColors.gravity, 14),
     normal: notebookLabel("", sceneColors.normal, 14),
@@ -414,11 +422,12 @@ export function mountLabRenderer(
     magnetic: notebookLabel("", sceneColors.magnetic, 14),
     planet: notebookLabel("", sceneColors.planet, 14),
   };
-  // Paper patches behind the force and velocity labels. They and the labels sit in the top layer, so an arrow
-  // that crosses a label passes behind its text.
-  const forcePatches = new Graphics();
-  const velocityPatch = new Graphics();
-  const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
+  // They sit above all the arrows, so an arrow that crosses a label passes behind its text.
+  const arrowLabels = createArrowLabels([velocityLabel, ...Object.values(forceLabels), momentumLabel, spinLabel, normalLabel]);
+  // The selected body's velocity as its arrows show it this frame.
+  let shownVelocity: ReturnType<typeof arrowLabels.steady>;
+  // On which side of the velocity arrow the momentum runs.
+  let momentumSide = 1;
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
@@ -443,8 +452,6 @@ export function mountLabRenderer(
   // When each reading last changed and whose it was; one held back is written by a later frame, at the latest the first after a pause.
   const lastReadings = new Map<Text, { readonly of: string | null; readonly at: number }>();
   let readingDue = false;
-  // The bodies a label must not hide, found once a frame, when a label first asks.
-  let smallBodies: ReturnType<typeof findSmallBodies> | null = null;
   // The targets entered in this run, so they stay coloured after that tick.
   let enteredTargetIds: ReadonlySet<string> = new Set();
   const background = new Graphics();
@@ -884,30 +891,44 @@ export function mountLabRenderer(
     }
   }
 
+  // How large a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out.
+  // A particle keeps its drawn size, and with it that of its arrows.
+  function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
+    const body = shownBody(entityId);
+    return body !== undefined && isPoint(body) ? 1 : Math.min(1, Math.max(SMALLEST_ARROWS_SHARE, bodyReachPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS));
+  }
+
+  // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
+  function motionArrowPixels(naturalPixels: number, size: number, viewport: ViewportTransform): number {
+    const maximumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels * size, Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
+    return Math.min(maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, naturalPixels * size));
+  }
+
+  // Settles what the arrows and labels of the selected body start from in this frame.
+  function beginArrows(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
+    arrowLabels.begin({ playing: pullHandlers.isPlaying(), bodyId: selectedEntityId, tick: currentSnapshot.tick, size: arrowSize(selectedEntityId, viewport) });
+    const selected = selectedDynamic(selectedEntityId);
+    const velocity = (selected !== undefined && previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selected?.id))?.velocity.linearMetersPerSecond;
+    const speed = velocity === undefined ? 0 : Math.hypot(velocity.x, velocity.y);
+    shownVelocity = arrowLabels.steady("velocity", speed >= RESTING_SPEED_METERS_PER_SECOND ? velocity : undefined, speed < SETTLING_SPEED_METERS_PER_SECOND);
+  }
+
   // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
   function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; label: string } | undefined {
     const selectedBody = selectedDynamic(state.selectedEntityId);
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
-    if (selectedBody === undefined || snapshotBody === undefined) {
+    if (selectedBody === undefined || snapshotBody === undefined || shownVelocity === undefined) {
       return undefined;
     }
 
-    const velocity = snapshotBody.velocity.linearMetersPerSecond;
+    const velocity = shownVelocity.shown;
     const speed = Math.hypot(velocity.x, velocity.y);
-
-    if (speed < RESTING_SPEED_METERS_PER_SECOND) {
-      return undefined;
-    }
-
-    // Bound screen length independently of zoom and leave room on small canvases.
-    const maximumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
-    const minimumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.minimumLengthPixels, maximumLengthPixels);
-    const lengthPixels = Math.min(maximumLengthPixels, Math.max(minimumLengthPixels, speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond));
+    const lengthPixels = motionArrowPixels(speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond, arrowSize(selectedBody.id, viewport), viewport);
     // Screen y points down, so the velocity's y is flipped.
     const start = arrowStart(selectedBody, snapshotBody.pose.positionMeters, velocity, viewport);
     const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
-    const { text, unit } = speedMeasure(speed, isSatellite(selectedBody), 2, state.grid.hasFields);
+    const { text, unit } = speedMeasure(Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y), isSatellite(selectedBody), 2, state.grid.hasFields);
     return { start, tip, label: `v ${text} ${unit}` };
   }
 
@@ -925,30 +946,32 @@ export function mountLabRenderer(
 
   function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
     clearDrawing(velocityGraphic);
-    clearDrawing(velocityPatch);
-    velocityLabel.visible = false;
     const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
-      showLabelPastTip(velocityLabel, arrow.label, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport), velocityPatch);
+      labelArrow(velocityLabel, arrow.label, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport));
     }
   }
 
   // The horizontal and vertical parts of the displayed velocity arrow.
   function redrawVelocityComponents(viewport: ViewportTransform, state: LabEditorState): void {
     clearDrawing(componentsGraphic);
-    const arrow = state.overlayVisibility.components ? selectedVelocityArrow(viewport, state) : undefined;
+    const arrow = state.overlayVisibility.components && bodyReachPixels(state.selectedEntityId, viewport) >= DOT_BODY_PIXELS ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       // Tip to tail, so the vertical one stands clear of the forces that start at the body. A velocity along an axis is its own component.
       const corner = { x: arrow.tip.x, y: arrow.start.y };
 
-      if (Math.abs(arrow.tip.x - arrow.start.x) > 4 && Math.abs(arrow.tip.y - arrow.start.y) > 4) {
+      if (hasComponents(arrow.start, arrow.tip)) {
         drawVelocityArrow(componentsGraphic, arrow.start, corner, 1);
         drawVelocityArrow(componentsGraphic, corner, arrow.tip, 1);
       }
     }
+  }
+
+  function hasComponents(start: Vector2, tip: Vector2): boolean {
+    return Math.abs(tip.x - start.x) > SHORTEST_COMPONENT_PIXELS && Math.abs(tip.y - start.y) > SHORTEST_COMPONENT_PIXELS;
   }
 
   // A line from the grab point on the ball to the pointer while a pull is held.
@@ -993,7 +1016,7 @@ export function mountLabRenderer(
         continue;
       }
 
-      const lengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond));
+      const lengthPixels = motionArrowPixels(speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond, arrowSize(ball.id, viewport), viewport);
       const start = arrowStart(ball, ball.pose.positionMeters, velocity, viewport);
       // Screen y points down, so the velocity's y is flipped.
       const tip = { x: start.x + velocity.x / speed * lengthPixels, y: start.y - velocity.y / speed * lengthPixels };
@@ -1260,12 +1283,6 @@ export function mountLabRenderer(
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, grid: { hasFields } }: LabEditorState): void {
     clearDrawing(forceGraphic);
-    clearDrawing(forcePatches);
-
-    for (const label of Object.values(forceLabels)) {
-      label.visible = false;
-    }
-
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
     const body = selectedDynamic(selectedEntityId);
 
@@ -1278,24 +1295,22 @@ export function mountLabRenderer(
     const bodyReach = bodyReachPixels(body.id, viewport);
     const gap = startsOutside(body) ? bodyReach + 2 : 0;
 
-    const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
-    const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
+    const exactLargest = Math.max(...forces.map(({ forceNewtons }) => Math.hypot(forceNewtons.x, forceNewtons.y)));
+    // A force that would read 0.00 N, such as tension with no rope, has no arrow.
+    const leastNewtons = hasFields ? exactLargest * 1e-3 : 0.005;
+    const arrows = forces.flatMap(({ kind, forceNewtons }) => {
+      const size = Math.hypot(forceNewtons.x, forceNewtons.y);
+      const arrow = arrowLabels.steady(kind, size === 0 || size < leastNewtons ? undefined : forceNewtons, true);
+      return arrow === undefined ? [] : [{ kind, shown: arrow.shown, shownNewtons: Math.hypot(arrow.shown.x, arrow.shown.y), size: Math.hypot(arrow.exact.x, arrow.exact.y) }];
+    });
+    const pixelsPerNewton = FORCE_ARROW_SCALE.largestArrowPixels * arrowSize(body.id, viewport) / Math.max(...arrows.map(({ shownNewtons }) => shownNewtons));
 
-    for (const force of forces) {
-      const size = Math.hypot(force.forceNewtons.x, force.forceNewtons.y);
-
-      // A force that would read 0.00 N, such as tension with no rope, has no arrow.
-      if (size < (hasFields ? largestNewtons * 1e-3 : 0.005) || size === 0) {
-        continue;
-      }
-
+    for (const { kind, shown, shownNewtons, size } of arrows) {
       // Screen y points down, so the force's y is flipped.
-      const start = { x: centre.x + force.forceNewtons.x / size * gap, y: centre.y - force.forceNewtons.y / size * gap };
-      const tip = { x: start.x + force.forceNewtons.x * pixelsPerNewton, y: start.y - force.forceNewtons.y * pixelsPerNewton };
-      drawVelocityArrow(forceGraphic, start, tip, 2, sceneColors[force.kind]);
-      // The velocity and protractor labels are already drawn this frame, so the force labels make room for them too.
-      const others = [velocityLabel, momentumLabel, spinLabel, ...Object.values(forceLabels), ...(protractorLayer.visible ? [protractorReading] : [])];
-      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, centre, tip, bodyReach, forcePatches, others);
+      const start = { x: centre.x + shown.x / shownNewtons * gap, y: centre.y - shown.y / shownNewtons * gap };
+      const tip = { x: start.x + shown.x * pixelsPerNewton, y: start.y - shown.y * pixelsPerNewton };
+      drawVelocityArrow(forceGraphic, start, tip, 2, sceneColors[kind]);
+      labelArrow(forceLabels[kind], `${FORCE_SYMBOLS[kind]} ${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, start, tip, bodyReach - gap);
     }
   }
 
@@ -1328,7 +1343,7 @@ export function mountLabRenderer(
     return undefined;
   }
 
-  function setReading(label: Text, text: string): void {
+  function setReading(label: Text, text: string, everyMilliseconds = READING_MILLISECONDS): void {
     if (label.text === text) {
       return;
     }
@@ -1337,7 +1352,7 @@ export function mountLabRenderer(
     const now = performance.now();
     const last = lastReadings.get(label);
 
-    if (last !== undefined && last.of === selectedEntityId && now - last.at < READING_MILLISECONDS && pullHandlers.isPlaying()) {
+    if (last !== undefined && last.of === selectedEntityId && now - last.at < everyMilliseconds && pullHandlers.isPlaying()) {
       readingDue = true;
       return;
     }
@@ -1346,10 +1361,9 @@ export function mountLabRenderer(
     label.text = text;
   }
 
-  function showLabel(label: Text, text: string, at: Vector2, below = false): void {
-    setReading(label, text);
-    label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
-    label.visible = true;
+  function labelArrow(label: Text, text: string, start: Vector2, tip: Vector2, reach: number): void {
+    setReading(label, text, ARROW_READING_MILLISECONDS);
+    arrowLabels.add(label, { start, tip, reach });
   }
 
   // How far a body reaches from its centre, in pixels: its radius, or half a box's diagonal.
@@ -1364,102 +1378,83 @@ export function mountLabRenderer(
     return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * viewport.pixelsPerMeter : 0;
   }
 
-  // Puts a label just past an arrow's tip, in the arrow's direction and outside the body, so labels of
-  // arrows pointing different ways fan out instead of piling up on a small body. A label that would cover one of
-  // `others` moves on past it, for arrows pointing the same way.
-  function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics, others: readonly Text[] = []): void {
-    const length = Math.hypot(tip.x - start.x, tip.y - start.y);
-    const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
-    setReading(label, text);
-    label.anchor.set(0.5);
-    // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
-    const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
-    let distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
-    label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
-
-    for (let step = 0; step < LABEL_STEPS && (others.some((other) => labelsMeet(label, other)) || coversSmallBody(label)); step += 1) {
-      distance += LABEL_GAP_PIXELS;
-      label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
-    }
-
-    label.visible = true;
-    patch.roundRect(label.x - label.width / 2 - 3, label.y - label.height / 2, label.width + 6, label.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
+  function placeArrowLabels(viewport: ViewportTransform): void {
+    arrowLabels.draw({ width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: notebook.labelBoxes(), readings: protractorLayer.visible ? [protractorReading] : [] });
   }
 
-  function labelsMeet(label: Text, other: Text): boolean {
-    return other !== label && other.visible && Math.abs(other.x - label.x) < (other.width + label.width) / 2 + 6 && Math.abs(other.y - label.y) < (other.height + label.height) / 2;
-  }
-
-  // Whether a label hides a dot or small ball; a large body may carry one.
-  function coversSmallBody(label: Text): boolean {
-    smallBodies ??= findSmallBodies(getViewport());
-    const halfWidth = label.width / 2;
-    const halfHeight = label.height / 2;
-    return smallBodies.some(({ x, y, reach }) => Math.abs(x - label.x) < halfWidth + reach && Math.abs(y - label.y) < halfHeight + reach);
-  }
-
-  function findSmallBodies(viewport: ViewportTransform): { readonly x: number; readonly y: number; readonly reach: number }[] {
+  // The dots and small bodies a label would hide; a large body may carry one.
+  function findSmallBodies(viewport: ViewportTransform): LabelBox[] {
     return [...renderItems.values()].flatMap((item) => {
       const reach = item.kind === "body" ? bodyReachPixels(item.entityId, viewport) : 0;
-      return reach > 0 && reach < SMALL_BODY_PIXELS ? [{ ...worldToScreen(item.positionMeters, viewport), reach }] : [];
+
+      if (reach === 0 || reach >= SMALL_BODY_PIXELS) {
+        return [];
+      }
+
+      const shape = shownBody(item.entityId)?.shape;
+      const cosine = Math.abs(Math.cos(item.angleRadians));
+      const sine = Math.abs(Math.sin(item.angleRadians));
+      const size = shape?.kind === "box"
+        ? { width: (shape.widthMeters * cosine + shape.heightMeters * sine) * viewport.pixelsPerMeter, height: (shape.widthMeters * sine + shape.heightMeters * cosine) * viewport.pixelsPerMeter }
+        : { width: 2 * reach, height: 2 * reach };
+      return [{ ...worldToScreen(item.positionMeters, viewport), ...size }];
     });
   }
 
   function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact, grid }: LabEditorState): void {
     clearDrawing(vectorGraphic);
-
-    for (const label of [momentumLabel, spinLabel, normalLabel]) {
-      label.visible = false;
-    }
-
     const selected = selectedDynamic(selectedEntityId);
     const motion = previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selectedEntityId);
 
     if (selected !== undefined && motion !== undefined) {
       const start = worldToScreen(motion.pose.positionMeters, viewport);
-      const velocity = motion.velocity.linearMetersPerSecond;
-      const momentum = { x: selected.massKilograms * velocity.x, y: selected.massKilograms * velocity.y };
-      const size = Math.hypot(momentum.x, momentum.y);
+      const reach = bodyReachPixels(selected.id, viewport);
+      const size = arrowSize(selected.id, viewport);
+      const isCrowded = reach < CROWDED_BODY_PIXELS && overlayVisibility.velocity;
+      const isDot = reach < DOT_BODY_PIXELS && overlayVisibility.velocity;
 
-      if (overlayVisibility.momentum && size >= selected.massKilograms * RESTING_SPEED_METERS_PER_SECOND) {
+      if (overlayVisibility.momentum && shownVelocity !== undefined && !isDot) {
+        const velocity = shownVelocity.shown;
+        const speed = Math.hypot(velocity.x, velocity.y);
+        const newtonSeconds = selected.massKilograms * Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y);
         // Among fields a momentum can be 10⁻²⁴ or 10⁶ kg·m/s, so there it is as long as the velocity beside it.
-        const length = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, grid.hasFields ? Math.hypot(velocity.x, velocity.y) * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond : size * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond));
-        const along = { x: momentum.x / size, y: -momentum.y / size };
-        // It points where the velocity does, so it runs beside it, on the side away from the components.
-        const side = along.x * along.y <= 0 ? { x: along.y, y: -along.x } : { x: -along.y, y: along.x };
-        const shift = MOMENTUM_SHIFT_PIXELS;
-        const from = arrowStart(selected, motion.pose.positionMeters, velocity, viewport);
-        const beside = { x: from.x + side.x * shift, y: from.y + side.y * shift };
-        const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
-        drawVelocityArrow(vectorGraphic, beside, tip, 4, sceneColors.momentum);
-        setReading(momentumLabel, `p ${readoutText(size, 2, grid.hasFields)} kg·m/s`);
-        momentumLabel.anchor.set(0.5);
-        let reach = (Math.abs(side.x) * momentumLabel.width + Math.abs(side.y) * momentumLabel.height) / 2 + LABEL_GAP_PIXELS;
-        momentumLabel.position.set(tip.x + side.x * reach, tip.y + side.y * reach);
+        const length = motionArrowPixels(grid.hasFields ? speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond : newtonSeconds * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond, size, viewport);
+        const along = { x: velocity.x / speed, y: -velocity.y / speed };
 
-        for (let step = 0; step < LABEL_STEPS && (labelsMeet(momentumLabel, velocityLabel) || coversSmallBody(momentumLabel)); step += 1) {
-          reach += LABEL_GAP_PIXELS;
-          momentumLabel.position.set(tip.x + side.x * reach, tip.y + side.y * reach);
+        // It points where the velocity does, so it runs beside it, on the side away from the components.
+        if (hasComponents({ x: 0, y: 0 }, { x: along.x * length, y: along.y * length })) {
+          momentumSide = along.x * along.y <= 0 ? 1 : -1;
         }
 
-        vectorGraphic.roundRect(momentumLabel.x - momentumLabel.width / 2 - 3, momentumLabel.y - momentumLabel.height / 2, momentumLabel.width + 6, momentumLabel.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
-        momentumLabel.visible = true;
+        const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT_PIXELS, y: 0 }, true)?.shown.x ?? 0;
+        const from = arrowStart(selected, motion.pose.positionMeters, velocity, viewport);
+        const beside = { x: from.x + along.y * shift, y: from.y - along.x * shift };
+        const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
+        drawVelocityArrow(vectorGraphic, beside, tip, 4 * size, sceneColors.momentum);
+
+        if (!isCrowded) {
+          labelArrow(momentumLabel, `p ${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
+        }
       }
 
       const spin = motion.velocity.angularRadiansPerSecond;
+      const shownSpin = overlayVisibility.velocity && !isDot ? arrowLabels.steady("spin", Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND ? { x: spin, y: 0 } : undefined, false)?.exact.x : undefined;
 
-      if (overlayVisibility.velocity && Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND) {
+      if (shownSpin !== undefined) {
         // Off the canvas once the body is larger than it.
-        const radius = Math.min(bodyReachPixels(selected.id, viewport), viewport.widthPixels + viewport.heightPixels) + 8;
+        const radius = Math.min(reach, viewport.widthPixels + viewport.heightPixels) + 8;
         // Screen y points down, so anticlockwise (positive) spin decreases the screen angle.
-        const turn = spin > 0 ? -1 : 1;
+        const turn = shownSpin > 0 ? -1 : 1;
         const from = -Math.PI / 4;
         const to = from + turn * 1.5 * Math.PI;
         const end = { x: start.x + radius * Math.cos(to), y: start.y + radius * Math.sin(to) };
         const tail = { x: end.x + turn * 12 * Math.sin(to), y: end.y - turn * 12 * Math.cos(to) };
-        vectorGraphic.moveTo(start.x + radius * Math.cos(from), start.y + radius * Math.sin(from)).arc(start.x, start.y, radius, from, to, spin > 0).stroke({ color: sceneColors.velocity, width: 1.5 });
+        vectorGraphic.moveTo(start.x + radius * Math.cos(from), start.y + radius * Math.sin(from)).arc(start.x, start.y, radius, from, to, shownSpin > 0).stroke({ color: sceneColors.velocity, width: 1.5 });
         drawVelocityArrow(vectorGraphic, tail, end, 1.5);
-        showLabel(spinLabel, `ω ${spin.toFixed(2)} rad/s`, end);
+
+        if (!isCrowded) {
+          labelArrow(spinLabel, `ω ${shownSpin.toFixed(2)} rad/s`, start, end, 0);
+        }
       }
     }
 
@@ -1471,7 +1466,7 @@ export function mountLabRenderer(
       const tip = { x: point.x + sign * inspectedContact.normal.x * 40, y: point.y - sign * inspectedContact.normal.y * 40 };
       vectorGraphic.circle(point.x, point.y, 5).stroke({ color: sceneColors.normal, width: 2 });
       drawVelocityArrow(vectorGraphic, point, tip, 1.5, sceneColors.normal);
-      showLabel(normalLabel, "n", tip);
+      labelArrow(normalLabel, "n", point, tip, 0);
     }
   }
 
@@ -1792,13 +1787,13 @@ export function mountLabRenderer(
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
-    // The other arrows' labels make room for the velocity's, so it is drawn first.
-    { graphic: velocityLayer, draw: redrawSelectedVelocity },
-    { graphic: vectorOverlay, draw: redrawVectorOverlay },
+    { graphic: velocityGraphic, draw: redrawSelectedVelocity },
+    { graphic: vectorGraphic, draw: redrawVectorOverlay },
     { graphic: pullGraphic, draw: redrawPull },
     { graphic: jointLayer, draw: redrawJoints },
     { graphic: protractorLayer, draw: redrawProtractor },
-    { graphic: forceLayer, draw: redrawForces },
+    { graphic: forceGraphic, draw: redrawForces },
+    { graphic: arrowLabels.layer, draw: placeArrowLabels },
     { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
     { graphic: fieldOverlay.over, draw: fieldOverlay.drawOver },
     { graphic: marqueeGraphic, draw: redrawMarquee },
@@ -1871,7 +1866,7 @@ export function mountLabRenderer(
     background.cursor = toolCursor;
 
     const viewport = getViewport();
-    smallBodies = null;
+    beginArrows(viewport, editorState);
     if (paper !== undefined) {
       paper.width = width;
       paper.height = height;
