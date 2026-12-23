@@ -18,8 +18,10 @@ const ARROW_HALF_PIXELS = 13;
 // Room kept between a dot or cross and its region's edge or an axis.
 const MARK_GAP_PIXELS = 9;
 // Arrows around a charge or planet are whole up to the first distance from its edge and gone at the second, so the rest of the paper stays clear.
-const ARROWS_FULL_PIXELS = 50;
-const ARROWS_GONE_PIXELS = 150;
+const ARROWS_FULL_PIXELS = 30;
+const ARROWS_GONE_PIXELS = 95;
+// Lines of equal potential that reach farther than this from every charge or planet are left out whole, so none is cut open.
+const LINES_REACH_PIXELS = 85;
 const REGION_NAME_PIXELS = 118;
 const PIN_GRAB_PIXELS = 10;
 const SMALLEST_RING_PIXELS = 18;
@@ -209,9 +211,25 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
       if (shown.length > 0) {
         const grid = gridOf(shown, viewport);
+        const edges = shown.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), radius: radiusMeters * viewport.pixelsPerMeter }));
+        const staysNear = (contour: readonly number[]): boolean => {
+          for (let index = 0; index + 1 < contour.length; index += 2) {
+            const [x, y] = [contour[index] as number, contour[index + 1] as number];
+
+            if (edges.every((edge) => Math.hypot(edge.x - x, edge.y - y) - edge.radius > LINES_REACH_PIXELS)) {
+              return false;
+            }
+          }
+
+          return true;
+        };
 
         for (const level of contourLevels(grid.lowest, grid.highest)) {
-          strokeContour(lines, grid.contour(level), { color, width: 1, alpha: 0.3 });
+          const contour = grid.contour(level);
+
+          if (staysNear(contour)) {
+            strokeContour(lines, contour, { color, width: 1, alpha: 0.3 });
+          }
         }
       }
 
