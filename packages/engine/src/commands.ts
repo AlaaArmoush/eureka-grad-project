@@ -4,10 +4,10 @@
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload, EditBodyCommand, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
-import { cannotMove, createMutableBody, describeBody, releasePoints, startPath } from "./body-state.js";
+import { cannotMove, createMutableBody, describeBody, refreshInverses, releasePoints, startPath } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
-import { refreshTargetMembership } from "./targets.js";
-import { forgetWarmStarts } from "./contact-solve.js";
+import { noteTargetsInside } from "./targets.js";
+import { withoutPushesOn } from "./contact-solve.js";
 import { validateBodyPlacements } from "./validation.js";
 import { breakWeldsWith, restartJointsWith } from "./constraints.js";
 import { type WorldState, copyTarget, copyEnvironment } from "./world.js";
@@ -243,13 +243,17 @@ function applyBodyCommand(
     changes.placed.add(body.id);
     changes.membership.add(body.id);
   }
+
+  if (body.kind === "dynamic") {
+    refreshInverses(body);
+  }
 }
 
 // Let go of what this body holds, and of what those hold in turn.
 function releaseHeldBy(world: WorldState, bodyId: string): void {
   for (const body of world.bodies) {
     if (body.kind === "dynamic" && body.heldById === bodyId) {
-      delete body.heldById;
+      body.heldById = undefined;
       releaseHeldBy(world, body.id);
     }
   }
@@ -260,14 +264,14 @@ function releaseAfter(payload: EditBodyCommand | LaunchBodyCommand | RemoveEntit
   const body = world.bodies.find((candidate) => candidate.id === bodyId);
   const moved = payload.kind !== "editBody" || payload.changes.pose !== undefined || payload.changes.velocity !== undefined || payload.changes.shape !== undefined;
   if (moved && body?.kind === "dynamic") {
-    delete body.heldById;
+    body.heldById = undefined;
   }
   if (moved || (body?.kind === "static" && body.material.sticky !== true)) {
     releaseHeldBy(world, bodyId);
   }
   for (const cluster of world.weldClusters) {
     if (!cluster.members.some((member) => world.bodies.some((candidate) => candidate.id === member.bodyId && cannotMove(candidate)))) {
-      delete cluster.body.heldById;
+      cluster.body.heldById = undefined;
     }
   }
 }
@@ -309,13 +313,13 @@ export function applyCommands(
     // An edited launched or removed body also leaves its weld group
     if (payload.kind === "editBody" || payload.kind === "launchBody") {
       releasePoints(world.bodies, payload.bodyId);
-      forgetWarmStarts(world.warmStarts, payload.bodyId);
+      world.warmStarts = withoutPushesOn(world.warmStarts, payload.bodyId);
       world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
       releaseAfter(payload, payload.bodyId, world);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
     } else if (payload.kind === "removeEntity") {
       releasePoints(world.bodies, payload.entityId);
-      forgetWarmStarts(world.warmStarts, payload.entityId);
+      world.warmStarts = withoutPushesOn(world.warmStarts, payload.entityId);
       world.weldClusters = breakWeldsWith(
         world.weldClusters,
         payload.entityId,
@@ -337,12 +341,7 @@ export function applyCommands(
   }
 
   if (changes.membership.size > 0) {
-    refreshTargetMembership(
-      world.insideTargetPairs,
-      world.bodies,
-      world.targets,
-      changes.membership,
-    );
+    noteTargetsInside(world.bodies, world.targets, changes.membership);
   }
 
   return { ok: true, value: changes.removed };

@@ -4,19 +4,15 @@
 // contact-solve.
 import type { BoxShape, Pose, Vector2, Velocity } from "@eureka/contracts";
 import { cannotMove, separationMeters, type MutableBodyState, type MutableDynamicBody, type MutableStaticBody } from "./body-state.js";
-import { type Bounds, boundsApart, boxClearOfTrack, boxCurveContacts, CONTACT_MARGIN_METERS, contactToleranceMeters, findCircleContactCandidate, findStaticContactCandidate, type CircleContactCandidate, surfaceContactGeometry } from "./geometry.js";
+import { boxClearOfTrack, boxCurveContacts, boxFrame, CONTACT_MARGIN_METERS, contactToleranceMeters, findCircleContactCandidate, findStaticTouchTime, outOfReach, placedContactGeometry, touchesSurface, type CircleContactCandidate } from "./geometry.js";
 import { centralForce, electricStrength } from "./fields.js";
 import { nearestOnTrack } from "./track.js";
 import { contactsBetween, holdBody, isImpact } from "./contact-solve.js";
 import { jointsAroundHit, ropeSnapLossJoules, rotate, solveJointVelocities } from "./constraints.js";
 import { applyImpulseToBody, cross, denominatorAlong, impulseBodyOf, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity, speedAlong, type AimedPush, type SolverContact } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
-import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, fieldPullOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
-
-// Room each listed ball gets beyond its own travel, so small bounces do not list the pairs again.
-const NEARBY_PADDING_METERS = 1e-3;
-// Wider than the contact tolerance, so a pair left out is never one that touches.
-const NEARBY_SLACK_METERS = 1e-5;
+import { boxCurveTouches, listNeighbours, staysInRoom, type NearPair } from "./neighbours.js";
+import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, bodyPairKey, fieldPullOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
 // The farthest a body can get in this time, a little widened so rounding never makes it too short.
 function travelMeters(maximumSpeedMetersPerSecond: number, seconds: number): number {
@@ -24,75 +20,63 @@ function travelMeters(maximumSpeedMetersPerSecond: number, seconds: number): num
 }
 
 // Choose the earliest unhandled contact, retaining the existing time and ID rules.
-function findEarliestContact(
-  body: MutableDynamicBody,
-  staticSurfaces: readonly MutableStaticBody[],
-  staticBounds: readonly Bounds[],
-  handledSurfaceIds: ReadonlySet<string>,
-  remainingTimeSeconds: number,
-  positionAtTime: (timeSeconds: number) => Vector2,
-  maximumSpeedMetersPerSecond: number,
-): SelectedStaticContact | undefined {
+function findEarliestContact(item: PlannedBody, remainingTimeSeconds: number, context: TickContext): SelectedStaticContact | undefined {
+  const { body, handledSurfaces, plan: { positionAtTime, maximumSpeedMetersPerSecond } } = item;
   const circle = movingCircleState(body);
   const velocity = body.velocity.linearMetersPerSecond;
   let earliestContact: SelectedStaticContact | undefined;
-  const { x, y } = circle.positionMeters;
-  const centre: Bounds = { minX: x, maxX: x, minY: y, maxY: y };
-  const reachMeters = circle.radiusMeters + travelMeters(maximumSpeedMetersPerSecond, remainingTimeSeconds);
+  let isClear = true;
+  const travel = travelMeters(maximumSpeedMetersPerSecond, remainingTimeSeconds);
 
-  for (const [surfaceIndex, surface] of staticSurfaces.entries()) {
+  for (const place of context.neighbours.surfacesNear[item.place]!) {
+    const surface = context.staticSurfaces[place]!;
+    const placed = context.placedSurfaces[place]!;
     // Too far away to reach in the time left.
-    if (boundsApart(centre, staticBounds[surfaceIndex]!, reachMeters)) {
+    if (outOfReach(circle.positionMeters, circle.radiusMeters + travel, placed.bounds)) {
       continue;
     }
-    const candidate = findStaticContactCandidate(
-      circle,
-      surface,
-      remainingTimeSeconds,
-      positionAtTime,
-      maximumSpeedMetersPerSecond,
-    );
     // A wall already hit this substep and still touching now is a resting support, not a new hit.
-    if (
-      candidate !== undefined &&
-      candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
-      handledSurfaceIds.has(surface.id)
-    ) {
+    if (handledSurfaces.includes(place) && touchesSurface(circle, surface, placed)) {
+      isClear = false;
+      continue;
+    }
+    const timeOffsetSeconds = findStaticTouchTime(circle, surface, placed, remainingTimeSeconds, positionAtTime, maximumSpeedMetersPerSecond);
+    if (timeOffsetSeconds === undefined) {
+      continue;
+    }
+    isClear = false;
+    if (timeOffsetSeconds === "undecided") {
+      continue;
+    }
+    const touchesNow = timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS;
+    if (touchesNow && handledSurfaces.includes(place)) {
       continue;
     }
 
+    const { pointMeters, normal } = placedContactGeometry({ ...circle, positionMeters: positionAtTime(timeOffsetSeconds) }, surface, placed);
     // Leaving the wall. A ball that gravity brings back before the time is up, or whose outward speed is only
     // rounding, is still resting on it.
     if (
-      candidate !== undefined &&
-      candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS &&
-      velocity.x * candidate.normal.x + velocity.y * candidate.normal.y > 0 &&
-      surfaceContactGeometry({ ...circle, positionMeters: positionAtTime(remainingTimeSeconds) }, surface).clearanceMeters > contactToleranceMeters(body, surface)
+      touchesNow &&
+      velocity.x * normal.x + velocity.y * normal.y > 0 &&
+      placedContactGeometry({ ...circle, positionMeters: positionAtTime(remainingTimeSeconds) }, surface, placed).clearanceMeters > contactToleranceMeters(body, surface)
     ) {
       continue;
     }
 
-    if (
-      candidate !== undefined &&
-      (earliestContact === undefined ||
-        candidate.timeOffsetSeconds <
-          earliestContact.candidate.timeOffsetSeconds ||
-        (Math.abs(
-          candidate.timeOffsetSeconds -
-            earliestContact.candidate.timeOffsetSeconds,
-        ) <= EVENT_TIME_TOLERANCE_SECONDS &&
-          candidate.surfaceBodyId < earliestContact.candidate.surfaceBodyId))
-    ) {
-      earliestContact = { candidate, surface };
+    const gapSeconds = earliestContact === undefined ? -Infinity : timeOffsetSeconds - earliestContact.candidate.timeOffsetSeconds;
+    if (gapSeconds < 0 || (gapSeconds <= EVENT_TIME_TOLERANCE_SECONDS && surface.id < earliestContact!.surface.id)) {
+      earliestContact = { candidate: { timeOffsetSeconds, bodyId: body.id, surfaceBodyId: surface.id, pointMeters, normal }, surface, place };
     }
   }
 
+  item.clearOfSurfacesAt = isClear ? item.pathChanges : -1;
   return earliestContact;
 }
 
 // Apply the existing contact response and append its event to the draft.
 export function applyStaticContact(
-  body: MutableDynamicBody,
+  { body, place }: PlannedBody,
   earliestContact: SelectedStaticContact,
   segmentStartTimeSeconds: number,
   context: TickContext,
@@ -101,6 +85,7 @@ export function applyStaticContact(
 
   const { candidate, surface } = earliestContact;
   const ballBefore = copyVelocity(body);
+  const ballIsA = place < context.neighbours.placesOfSurfaces[earliestContact.place]!;
 
   // Preserve the first impact time until another explicit launch occurs.
   const contactTimeSeconds =
@@ -128,22 +113,20 @@ export function applyStaticContact(
     timeSeconds: contactTimeSeconds,
     bodyId: candidate.bodyId,
     surfaceBodyId: candidate.surfaceBodyId,
-    pointMeters: { ...candidate.pointMeters },
-    normal: { ...candidate.normal },
+    pointMeters: candidate.pointMeters,
+    normal: candidate.normal,
   });
 
   // A ball an earlier hit this substep turned into this surface is hit as well; a resting ball's touch is numerical.
   const wallToBall = candidate.normal;
-  const start = context.substepStartVelocities.get(body.id)
-    ?.linearMetersPerSecond ?? { x: 0, y: 0 };
   const isHit =
-    context.hitBodyIds.has(body.id) ||
-    start.x * wallToBall.x + start.y * wallToBall.y <
+    body.wasHit ||
+    body.startVelocityX * wallToBall.x + body.startVelocityY * wallToBall.y <
     -restingSpeed(contactToleranceMeters(body, surface), fieldPullOn(context, body), context.internalTimeStepSeconds);
 
   if (isHit && surface.material.sticky === true) {
     const push = holdBody(body, body, surface, contactTimeSeconds, context);
-    recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, push.x * wallToBall.x + push.y * wallToBall.y, push.y * wallToBall.x - push.x * wallToBall.y, ballBefore, context);
+    recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, push.x * wallToBall.x + push.y * wallToBall.y, push.y * wallToBall.x - push.x * wallToBall.y, ballBefore, ballIsA, context);
     return;
   }
 
@@ -156,10 +139,10 @@ export function applyStaticContact(
   // A real hit loses the wall push times the average normal speed it acted on: −J(vn_before + vn_after)/2.
   if (isHit) {
     context.restitutionLossJoules -= 0.5 * normalImpulse * (normalBefore + normalAfter);
-    context.hitBodyIds.add(body.id);
+    body.wasHit = true;
   }
 
-  recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
+  recordSurfacePush(body, surface.id, candidate.pointMeters, wallToBall, contactTimeSeconds, normalImpulse, tangentImpulse, ballBefore, ballIsA, context);
 }
 
 // Answer a ball's hit on a fixed surface: set its new velocity and give back the push the wall gave along the normal
@@ -168,7 +151,7 @@ export function applyStaticContact(
 // passes as a contact at a substep end, so the joint reaction is never mistaken for the wall's push.
 function resolveWallHit(body: MutableDynamicBody, surface: MutableStaticBody, normal: Vector2, context: TickContext): { normalImpulse: number; normalBefore: number } {
   const normalSpeed = () => body.velocity.linearMetersPerSecond.x * normal.x + body.velocity.linearMetersPerSecond.y * normal.y;
-  const held = normalSpeed() < 0 ? jointsAroundHit(context.joints, context.jointBodies, [body.id]) : undefined;
+  const held = normalSpeed() < 0 && context.jointedIds.has(body.id) ? jointsAroundHit(context.links, context.jointBodies, [body.id]) : undefined;
   const restitution = Math.min(body.material.restitution, surface.material.restitution);
 
   if (held === undefined || held.rows.length === 0) {
@@ -207,12 +190,12 @@ export function recordSurfacePush(
   normalImpulse: number,
   tangentImpulse: number,
   ballBefore: Velocity,
+  ballIsA: boolean, // A is the one whose name sorts first
   context: TickContext,
 ): void {
   const tick = context.tick + 1;
   const ballAfter = copyVelocity(body);
-  // A is the name that sorts first; the normal must point from A to B.
-  const ballIsA = body.id.localeCompare(surfaceId) < 0;
+  // The normal must point from A to B.
   let bodyAId = surfaceId;
   let bodyBId = body.id;
   let normal = { x: wallToBall.x, y: wallToBall.y };
@@ -236,7 +219,7 @@ export function recordSurfacePush(
     timeSeconds,
     bodyAId,
     bodyBId,
-    pointMeters: { ...pointMeters },
+    pointMeters,
     normal,
     normalImpulseNewtonSeconds: normalImpulse,
     // Flipping n also flips t, so the push on B along t has the same sign either way.
@@ -283,41 +266,45 @@ function applyCircleSurfaceFriction(
   return impulse;
 }
 
+const NO_AIMED_IMPULSES: ReadonlyMap<number, number> = new Map();
+
 // A ball riding a track's arc or a fixed circle is pushed before it drifts, just hard enough that the drift ends on
 // the arc (as aimLengths does for rods). Taking the inward velocity out only afterwards would cut the corner each
 // substep and lose energy. A ball that a magnetic field turns into a flat surface is pushed the same way.
-// Returns each surface's push, which the end-of-substep support adds to the push it records.
+// Returns each surface's push by its place among the fixed ones, which the end-of-substep support adds to the push it records.
 export function aimAtArcs(
   body: MutableDynamicBody,
-  staticSurfaces: readonly MutableStaticBody[],
+  place: number, // among the sorted bodies
   endAfterKick: (velocityChange: Vector2, spinChange: number) => { positionMeters: Vector2; angleRadians: number },
   remainingTimeSeconds: number,
   turns: boolean,
   context: TickContext,
-): Map<string, number> {
-  const aimedImpulses = new Map<string, number>();
-  if (cannotMove(body)) return aimedImpulses;
+): ReadonlyMap<number, number> {
+  if (cannotMove(body)) return NO_AIMED_IMPULSES;
   if (body.shape.kind === "box") {
-    aimBoxAtArcs(body, body.shape, staticSurfaces, endAfterKick, remainingTimeSeconds, context);
-    return aimedImpulses;
+    aimBoxAtArcs(body, body.shape, place, endAfterKick, remainingTimeSeconds, context);
+    return NO_AIMED_IMPULSES;
   }
-  if (body.shape.kind !== "circle") return aimedImpulses;
 
-  const { x, y } = body.pose.positionMeters;
-  const centre: Bounds = { minX: x, maxX: x, minY: y, maxY: y };
-  for (const [surfaceIndex, surface] of staticSurfaces.entries()) {
-    const circle = movingCircleState(body);
-    if ((surface.shape.kind === "box" && !turns) || boundsApart(centre, context.staticBounds[surfaceIndex]!, circle.radiusMeters) || (surface.shape.kind === "track" && !turns && !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc)) {
+  let aimedImpulses: Map<number, number> | undefined;
+  for (const surfacePlace of context.neighbours.surfacesNear[place]!) {
+    const surface = context.staticSurfaces[surfacePlace]!;
+    const placed = context.placedSurfaces[surfacePlace]!;
+    if (surface.shape.kind === "box" && !turns) {
       continue;
     }
-    const { clearanceMeters, normal } = surfaceContactGeometry(circle, surface);
+    const circle = movingCircleState(body);
+    if (outOfReach(circle.positionMeters, circle.radiusMeters, placed.bounds) || (surface.shape.kind === "track" && !turns && !nearestOnTrack({ pose: surface.pose, shape: surface.shape }, circle.positionMeters).onArc)) {
+      continue;
+    }
+    const { clearanceMeters, normal } = placedContactGeometry(circle, surface, placed);
     const velocity = body.velocity.linearMetersPerSecond;
     const tolerance = contactToleranceMeters(body, surface);
     // A ball that is not touching, or is arriving fast, is a hit for the sweep, not a ride.
     if (clearanceMeters > tolerance || velocity.x * normal.x + velocity.y * normal.y < -restingSpeed(tolerance, pullOn(context, body), remainingTimeSeconds)) {
       continue;
     }
-    const endClearance = (kickMetersPerSecond: number) => surfaceContactGeometry({ ...circle, positionMeters: endAfterKick({ x: kickMetersPerSecond * normal.x, y: kickMetersPerSecond * normal.y }, 0).positionMeters }, surface).clearanceMeters;
+    const endClearance = (kickMetersPerSecond: number) => placedContactGeometry({ ...circle, positionMeters: endAfterKick({ x: kickMetersPerSecond * normal.x, y: kickMetersPerSecond * normal.y }, 0).positionMeters }, surface, placed).clearanceMeters;
     if (endClearance(0) >= 0) {
       continue;
     }
@@ -328,10 +315,11 @@ export function aimAtArcs(
     }
     velocity.x += kick * normal.x;
     velocity.y += kick * normal.y;
-    aimedImpulses.set(surface.id, body.massKilograms * kick);
+    aimedImpulses ??= new Map();
+    aimedImpulses.set(surfacePlace, body.massKilograms * kick);
   }
 
-  return aimedImpulses;
+  return aimedImpulses ?? NO_AIMED_IMPULSES;
 }
 
 // The same for a box on an arc: each touching point gets a push along its normal, found by passes like a contact solve,
@@ -339,7 +327,7 @@ export function aimAtArcs(
 function aimBoxAtArcs(
   body: MutableDynamicBody,
   shape: BoxShape,
-  staticSurfaces: readonly MutableStaticBody[],
+  place: number,
   endAfterKick: (velocityChange: Vector2, spinChange: number) => { positionMeters: Vector2; angleRadians: number },
   remainingTimeSeconds: number,
   context: TickContext,
@@ -348,20 +336,19 @@ function aimBoxAtArcs(
   const velocity = body.velocity.linearMetersPerSecond;
   const spin = body.velocity.angularRadiansPerSecond;
 
-  for (const surface of staticSurfaces) {
-    if (surface.shape.kind === "box" || (surface.shape.kind === "track" && boxClearOfTrack({ pose: body.pose, shape }, context.placedTracks.get(surface.id)!))) {
+  for (const surfacePlace of context.neighbours.surfacesNear[place]!) {
+    const surface = context.staticSurfaces[surfacePlace]!;
+    if (surface.shape.kind === "box" || (surface.shape.kind === "track" && boxClearOfTrack({ pose: body.pose, shape }, context.placedSurfaces[surfacePlace]!.track!))) {
       continue;
     }
     const curve = { pose: surface.pose, shape: surface.shape };
-    const track = surface.shape.kind === "track" ? { pose: surface.pose, shape: surface.shape } : undefined;
     const tolerance = contactToleranceMeters(body, surface);
     const slowest = restingSpeed(tolerance, pullOn(context, body), remainingTimeSeconds);
     // The points on an arc that touch now and are not arriving fast (that is a hit, not a ride).
-    const points = boxCurveContacts({ pose: body.pose, shape }, curve).flatMap((contact) => {
+    const points = boxCurveTouches(context.neighbours, place, surfacePlace).flatMap((contact) => {
       const arm = { x: contact.pointMeters.x - body.pose.positionMeters.x, y: contact.pointMeters.y - body.pose.positionMeters.y };
       const closing = (velocity.x - spin * arm.y) * contact.normal.x + (velocity.y + spin * arm.x) * contact.normal.y;
-      const onArc = track === undefined || contact.feature.startsWith("face") || nearestOnTrack(track, contact.pointMeters).onArc;
-      if (!onArc || contact.clearanceMeters > tolerance || closing < -slowest) {
+      if (!contact.onArc || contact.clearanceMeters > tolerance || closing < -slowest) {
         return [];
       }
       const lever = cross(arm, contact.normal);
@@ -380,7 +367,8 @@ function aimBoxAtArcs(
         spinChange += (pushes[index]! * point.lever) / inertia;
       });
       const end = endAfterKick(change, spinChange);
-      const touching = boxCurveContacts({ pose: { positionMeters: end.positionMeters, angleRadians: end.angleRadians }, shape }, curve);
+      const box = { pose: { positionMeters: end.positionMeters, angleRadians: end.angleRadians }, shape };
+      const touching = boxCurveContacts(box, boxFrame(box), curve);
       return points.map((point) => touching.find((contact) => contact.feature === point.feature)?.clearanceMeters ?? Infinity);
     };
     if (endClearances().every((clearance) => clearance >= 0)) {
@@ -408,7 +396,7 @@ function contactAtEnd(contact: SolverContact, poseA: Pose, poseB: Pose): SolverC
   const { pointMeters, startPoseA, startPoseB, startSeparationMeters } = contact;
   const [bodyA, bodyB] = [{ ...contact.bodyA, pose: poseA }, { ...contact.bodyB, pose: poseB }];
   if (bodyA.shape.kind !== "box" || bodyB.shape.kind !== "box") {
-    return contactsBetween(bodyA, bodyB, 0, undefined, Infinity)[0] ?? contact;
+    return contactsBetween(bodyA, bodyB, 0, false, Infinity)[0] ?? contact;
   }
   const carried = (from: Pose, to: Pose) => {
     const arm = rotate({ x: pointMeters.x - from.positionMeters.x, y: pointMeters.y - from.positionMeters.y }, to.angleRadians - from.angleRadians);
@@ -441,7 +429,7 @@ export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (bod
         continue;
       }
       const strength = electricStrength(a, b);
-      const contacts = strength < 0 ? contactsBetween(a, b, 0, undefined, CONTACT_MARGIN_METERS) : [];
+      const contacts = strength < 0 ? contactsBetween(a, b, 0, false, CONTACT_MARGIN_METERS) : [];
       if (contacts.length === 0 || contacts.some((contact) => isImpact(contact, context))) {
         continue;
       }
@@ -500,22 +488,12 @@ export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (bod
 // Keep previously handled supports from accumulating penetration. For a resting ball this is the push that carries
 // its weight, so it is recorded like a hit. A support that aimed the ball (aimedImpulses) still holds it on the arc
 // when the drift ends on it, and its push counts too.
-export function maintainHandledSupports(
-  body: MutableDynamicBody,
-  staticSurfaces: readonly MutableStaticBody[],
-  handledSurfaceIds: ReadonlySet<string>,
-  timeSeconds: number,
-  aimedImpulses: ReadonlyMap<string, number>,
-  context: TickContext,
-): void {
+export function maintainHandledSupports({ body, place, handledSurfaces, aimedImpulses }: PlannedBody, timeSeconds: number, context: TickContext): void {
   if (body.shape.kind !== "circle" || cannotMove(body)) return;
-  for (const surface of staticSurfaces) {
-    if (!handledSurfaceIds.has(surface.id)) {
-      continue;
-    }
-
-    const geometry = surfaceContactGeometry(movingCircleState(body), surface);
-    const aimedImpulse = aimedImpulses.get(surface.id) ?? 0;
+  for (const surfacePlace of handledSurfaces) {
+    const surface = context.staticSurfaces[surfacePlace]!;
+    const geometry = placedContactGeometry(movingCircleState(body), surface, context.placedSurfaces[surfacePlace]!);
+    const aimedImpulse = aimedImpulses.size === 0 ? 0 : aimedImpulses.get(surfacePlace) ?? 0;
 
     if (geometry.clearanceMeters < 0 || (aimedImpulse > 0 && geometry.clearanceMeters <= contactToleranceMeters(body, surface))) {
       body.pose.positionMeters.x -=
@@ -530,7 +508,7 @@ export function maintainHandledSupports(
       if (inwardSpeed < 0 || aimedImpulse > 0) {
         const removedSpeed = Math.max(-inwardSpeed, 0);
         // What stops a ball an earlier hit sent into this support is lost energy; only gravity's own push is not.
-        if (context.hitBodyIds.has(body.id) && removedSpeed > restingSpeed(contactToleranceMeters(body, surface), pullOn(context, body), context.internalTimeStepSeconds)) {
+        if (body.wasHit && removedSpeed > restingSpeed(contactToleranceMeters(body, surface), pullOn(context, body), context.internalTimeStepSeconds)) {
           context.restitutionLossJoules += 0.5 * body.massKilograms * removedSpeed ** 2;
         }
         const ballBefore = copyVelocity(body);
@@ -540,7 +518,7 @@ export function maintainHandledSupports(
           removedSpeed * geometry.normal.y;
         const normalImpulse = removedSpeed * body.massKilograms + aimedImpulse;
         const tangentImpulse = applyCircleSurfaceFriction(body, surface, geometry.normal, normalImpulse, context);
-        recordSurfacePush(body, surface.id, geometry.pointMeters, geometry.normal, timeSeconds, normalImpulse, tangentImpulse, ballBefore, context);
+        recordSurfacePush(body, surface.id, geometry.pointMeters, geometry.normal, timeSeconds, normalImpulse, tangentImpulse, ballBefore, place < context.neighbours.placesOfSurfaces[surfacePlace]!, context);
       }
     }
   }
@@ -549,22 +527,37 @@ export function maintainHandledSupports(
 // per moving body for the whole substep: the body, its forces, its current plan, and its hits so far.
 export interface PlannedBody {
   readonly body: MutableDynamicBody;
+  readonly place: number; // among the sorted bodies, so a lower place is a name that sorts first
   forces: BodyForces; // replaced when a hit holds the body
-  readonly handledSurfaceIds: Set<string>;
-  readonly aimedImpulses: ReadonlyMap<string, number>; // pushes given before the drift, by surface
+  readonly handledSurfaces: number[]; // the surfaces it hit, as places among the fixed ones, lowest first
+  readonly aimedImpulses: ReadonlyMap<number, number>; // pushes given before the drift, by surface
   plan: BodyMotionPlan; // updated after every hit
   eventAdvanceCount: number; // hits so far this substep
   hitBall: boolean; // a ball hit it this substep
   stalledHits: number; // hits with no time between them
+  // Where its own path last took it (see noteFlight in stepping.ts), and how often something else moved or turned it.
+  flownX: number;
+  flownY: number;
+  flownVelocityX: number;
+  flownVelocityY: number;
+  pathChanges: number;
+  clearOfSurfacesAt: number; // the count when its path was last found to reach no surface in the time left
+}
+
+export function noteHandledSurface({ handledSurfaces }: PlannedBody, surfacePlace: number): void {
+  if (!handledSurfaces.includes(surfacePlace)) {
+    handledSurfaces.push(surfacePlace);
+    handledSurfaces.sort((left, right) => left - right);
+  }
 }
 
 // A ball hits a wall or floor.
 interface SurfaceEvent {
   readonly kind: "surface";
   readonly timeOffsetSeconds: number; // when (from the start of what's left of the substep)
-  readonly bodyAId: string; // first name alphabetically
-  readonly bodyBId: string; // second name alphabetically
-  readonly body: MutableDynamicBody; // the ball
+  readonly placeA: number; // of the two bodies among the sorted ones, lower first
+  readonly placeB: number;
+  readonly card: PlannedBody; // the ball
   readonly contact: SelectedStaticContact; // the wall and the hit details
 }
 
@@ -572,8 +565,8 @@ interface SurfaceEvent {
 export interface CirclePairEvent {
   readonly kind: "circlePair";
   readonly timeOffsetSeconds: number;
-  readonly bodyAId: string;
-  readonly bodyBId: string;
+  readonly placeA: number;
+  readonly placeB: number;
   readonly bodyA: MutableDynamicBody;
   readonly bodyB: MutableDynamicBody;
   readonly candidate: CircleContactCandidate; // when/where/which way
@@ -581,75 +574,36 @@ export interface CirclePairEvent {
 
 type WorldEvent = SurfaceEvent | CirclePairEvent;
 
-// Should `candidate` replace `current` as the earliest event so far
-function isEarlierEvent(
-  candidate: WorldEvent,
-  current: WorldEvent | undefined,
-): boolean {
+// Should a hit at this time between the bodies at these places replace `current` as the earliest event so far
+function isEarlierEvent(timeOffsetSeconds: number, placeA: number, placeB: number, current: WorldEvent | undefined): boolean {
   // Nothing chosen yet: take the candidate.
   if (current === undefined) {
     return true;
   }
 
   // Clearly different times: the smaller time wins.
-  const timeGap = candidate.timeOffsetSeconds - current.timeOffsetSeconds;
+  const timeGap = timeOffsetSeconds - current.timeOffsetSeconds;
   if (Math.abs(timeGap) > EVENT_TIME_TOLERANCE_SECONDS) {
     return timeGap < 0;
   }
 
   // Same moment: the pair whose names sort first wins (same answer every run).
-  const compareA = candidate.bodyAId.localeCompare(current.bodyAId);
-  if (compareA !== 0) {
-    return compareA < 0;
-  }
-  return candidate.bodyBId.localeCompare(current.bodyBId) < 0;
+  return placeA === current.placeA ? placeB < current.placeB : placeA < current.placeA;
 }
 
-//  search which wall this ball hits first, and package it as a SurfaceEvent.
-function findSurfaceEvent(
-  item: PlannedBody,
-  staticSurfaces: readonly MutableStaticBody[],
-  staticBounds: readonly Bounds[],
-  remainingTimeSeconds: number,
-): SurfaceEvent | undefined {
-  if (item.body.shape.kind !== "circle" || cannotMove(item.body)) return undefined;
-  const contact = findEarliestContact(
-    item.body,
-    staticSurfaces,
-    staticBounds,
-    item.handledSurfaceIds,
-    remainingTimeSeconds,
-    item.plan.positionAtTime,
-    item.plan.maximumSpeedMetersPerSecond,
-  );
-
-  if (contact === undefined) {
-    return undefined;
-  }
-
-  const pair = orderedPair(item.body.id, contact.surface.id);
-
-  return {
-    kind: "surface",
-    timeOffsetSeconds: contact.candidate.timeOffsetSeconds,
-    bodyAId: pair[0]!,
-    bodyBId: pair[1]!,
-    body: item.body,
-    contact: contact,
-  };
+// What a pair of balls already handled this substep is remembered by.
+export function ballPairKey(first: PlannedBody, second: PlannedBody, context: TickContext): number {
+  return first.place * context.sortedBodies.length + second.place;
 }
 
-// when these two balls touch, and package it as a CirclePairEvent.
-function findCirclePairEvent(
-  first: PlannedBody,
-  second: PlannedBody,
-  handledPairs: ReadonlySet<string>,
-  remainingTimeSeconds: number,
-): CirclePairEvent | undefined {
-  if (first.body.shape.kind !== "circle" || second.body.shape.kind !== "circle")
-    return undefined;
+// when these two balls touch, unless the pair is no new hit.
+function findCirclePairTouch(first: PlannedBody, second: PlannedBody, handledPairs: ReadonlySet<number>, remainingTimeSeconds: number, context: TickContext): CircleContactCandidate | "undecided" | undefined {
   // Already handled this pair earlier in this substep, or both are held.
-  if ((cannotMove(first.body) && cannotMove(second.body)) || handledPairs.has(bodyPairKey(first.body.id, second.body.id))) {
+  if ((cannotMove(first.body) && cannotMove(second.body)) || handledPairs.has(ballPairKey(first, second, context))) {
+    return undefined;
+  }
+  // Between two touching ends the straight path cuts inside the curve, which is no hit.
+  if (context.pressedPairs.size > 0 && context.pressedPairs.has(bodyPairKey(first.body.id, second.body.id))) {
     return undefined;
   }
 
@@ -663,8 +617,8 @@ function findCirclePairEvent(
     first.plan.maximumSpeedMetersPerSecond,
     second.plan.maximumSpeedMetersPerSecond,
   );
-  if (candidate === undefined) {
-    return undefined;
+  if (candidate === undefined || candidate === "undecided") {
+    return candidate;
   }
 
   // 3. Touching right now but flying apart: not a new hit.
@@ -675,23 +629,11 @@ function findCirclePairEvent(
     (velocityB.y - velocityA.y) * candidate.normal.y;
   const touchingNow =
     candidate.timeOffsetSeconds <= EVENT_TIME_TOLERANCE_SECONDS;
-  if (touchingNow && separatingSpeed > 0) {
-    return undefined;
-  }
-
-  return {
-    kind: "circlePair",
-    timeOffsetSeconds: candidate.timeOffsetSeconds,
-    bodyAId: first.body.id,
-    bodyBId: second.body.id,
-    bodyA: first.body,
-    bodyB: second.body,
-    candidate: candidate,
-  };
+  return touchingNow && separatingSpeed > 0 ? undefined : candidate;
 }
 
 // True when no sweep could find a new hit between these two balls in the time left. Skipped pairs are ones the sweep
-// and findCirclePairEvent would reject anyway: out of reach at top speed, never close enough along their path (balls
+// and findCirclePairTouch would reject anyway: out of reach at top speed, never close enough along their path (balls
 // moved by gravity alone follow a path that is a line plus a known bend), or touching and already moving apart.
 function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSeconds: number): boolean {
   const positionA = first.body.pose.positionMeters;
@@ -701,9 +643,12 @@ function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSecond
   const touchDistance = circleRadiusMeters(first.body) + circleRadiusMeters(second.body);
   const tolerance = contactToleranceMeters(first.body, second.body);
   const margin = tolerance + 1e-7;
-  const reach = (first.plan.maximumSpeedMetersPerSecond + second.plan.maximumSpeedMetersPerSecond) * remainingTimeSeconds;
+  const farthest = touchDistance + margin + (first.plan.maximumSpeedMetersPerSecond + second.plan.maximumSpeedMetersPerSecond) * remainingTimeSeconds * (1 + 1e-6);
+  if (Math.abs(offsetX) > farthest || Math.abs(offsetY) > farthest) {
+    return true;
+  }
   const distance = Math.hypot(offsetX, offsetY);
-  if (distance - touchDistance - margin > reach * (1 + 1e-6)) {
+  if (distance > farthest) {
     return true;
   }
   const accelerationA = first.plan.constantAcceleration;
@@ -729,86 +674,92 @@ function cannotMeet(first: PlannedBody, second: PlannedBody, remainingTimeSecond
   return closestDistance - bend - touchDistance - margin > 0;
 }
 
-// The balls of a substep and the pairs of them near enough to meet. Each ball was listed with a padded reach around
-// the place it had then; as long as every ball stays inside its own, the pairs left out cannot meet.
+// Two balls near each other, and how often each had changed path when they were last found not to meet in the time left.
+interface BallPair {
+  readonly first: PlannedBody;
+  readonly second: PlannedBody;
+  clearAtFirst: number;
+  clearAtSecond: number;
+}
+
+// The balls of a substep and the pairs of them near enough to meet, taken from the neighbours of all bodies.
 export interface NearbyBalls {
   readonly balls: readonly PlannedBody[];
-  readonly listed: { x: number; y: number; reachMeters: number }[]; // one per ball, empty before the first listing
-  pairs: (readonly [PlannedBody, PlannedBody])[]; // in the order of the balls
+  readonly cardAt: ReadonlyMap<number, PlannedBody>; // by place
+  listedFrom: readonly NearPair[] | undefined; // the neighbours' list the pairs were taken from
+  pairs: BallPair[]; // in the order of the balls
 }
 
 export function startNearbyBalls(planned: readonly PlannedBody[]): NearbyBalls {
-  return { balls: planned.filter((item) => item.body.shape.kind === "circle"), listed: [], pairs: [] };
+  const balls = planned.filter((item) => item.body.shape.kind === "circle");
+  return { balls, cardAt: new Map(balls.map((ball) => [ball.place, ball])), listedFrom: undefined, pairs: [] };
 }
 
-// List the pairs again if any ball could leave its reach in the time left. Whatever moved or sped a ball up since the
-// last listing, its position and top speed now are what is checked.
-function refreshNearbyPairs(nearby: NearbyBalls, remainingTimeSeconds: number): void {
-  const { balls, listed } = nearby;
-  const staysInReach = (ball: PlannedBody, index: number) => {
-    const place = listed[index];
-    if (place === undefined) {
-      return false;
-    }
-    const { x, y } = ball.body.pose.positionMeters;
-    const travel = travelMeters(ball.plan.maximumSpeedMetersPerSecond, remainingTimeSeconds);
-    return Math.abs(x - place.x) + travel <= place.reachMeters && Math.abs(y - place.y) + travel <= place.reachMeters;
-  };
-  if (balls.every(staysInReach)) {
+// Have the neighbours listed again if any ball could leave its room in the time left. Whatever moved or sped a ball up
+// since then, its position and top speed now are what is checked.
+function refreshNearbyPairs(nearby: NearbyBalls, remainingTimeSeconds: number, { neighbours }: TickContext): void {
+  let allStay = true;
+  let farthestMeters = 0;
+  for (const { place, plan } of nearby.balls) {
+    const travel = travelMeters(plan.maximumSpeedMetersPerSecond, remainingTimeSeconds);
+    allStay &&= staysInRoom(neighbours, place, travel);
+    farthestMeters = Math.max(farthestMeters, travel);
+  }
+  if (!allStay) {
+    listNeighbours(neighbours, farthestMeters);
+  }
+  if (nearby.listedFrom === neighbours.pairs) {
     return;
   }
 
-  balls.forEach((ball, index) => {
-    const { x, y } = ball.body.pose.positionMeters;
-    listed[index] = { x, y, reachMeters: 1.5 * travelMeters(ball.plan.maximumSpeedMetersPerSecond, remainingTimeSeconds) + NEARBY_PADDING_METERS };
-  });
+  nearby.listedFrom = neighbours.pairs;
   nearby.pairs = [];
-  for (let i = 0; i < balls.length; i += 1) {
-    const first = listed[i]!;
-    const firstReach = first.reachMeters + circleRadiusMeters(balls[i]!.body) + NEARBY_SLACK_METERS;
-    for (let j = i + 1; j < balls.length; j += 1) {
-      const second = listed[j]!;
-      const reach = firstReach + second.reachMeters + circleRadiusMeters(balls[j]!.body);
-      if (Math.abs(first.x - second.x) <= reach && Math.abs(first.y - second.y) <= reach) {
-        nearby.pairs.push([balls[i]!, balls[j]!]);
-      }
+  for (const pair of neighbours.pairs) {
+    const first = nearby.cardAt.get(pair.first);
+    const second = nearby.cardAt.get(pair.second);
+    if (first !== undefined && second !== undefined) {
+      nearby.pairs.push({ first, second, clearAtFirst: -1, clearAtSecond: -1 });
     }
   }
 }
 
-export function findEarliestWorldEvent(
-  planned: readonly PlannedBody[],
-  nearby: NearbyBalls,
-  staticSurfaces: readonly MutableStaticBody[],
-  staticBounds: readonly Bounds[],
-  handledPairs: ReadonlySet<string>,
-  remainingTimeSeconds: number,
-  movingBodiesCollide: boolean,
-): WorldEvent | undefined {
+export function findEarliestWorldEvent(nearby: NearbyBalls, handledPairs: ReadonlySet<number>, remainingTimeSeconds: number, context: TickContext): WorldEvent | undefined {
   let earliest: WorldEvent | undefined = undefined;
+  refreshNearbyPairs(nearby, remainingTimeSeconds, context);
 
   // every ball against the walls.
-  for (const item of planned) {
-    const event = findSurfaceEvent(item, staticSurfaces, staticBounds, remainingTimeSeconds);
-    if (event !== undefined && isEarlierEvent(event, earliest)) {
-      earliest = event;
+  for (const card of nearby.balls) {
+    const contact = cannotMove(card.body) || card.clearOfSurfacesAt === card.pathChanges ? undefined : findEarliestContact(card, remainingTimeSeconds, context);
+    if (contact === undefined) {
+      continue;
+    }
+    const { timeOffsetSeconds } = contact.candidate;
+    const surfacePlace = context.neighbours.placesOfSurfaces[contact.place]!;
+    const placeA = Math.min(card.place, surfacePlace);
+    const placeB = Math.max(card.place, surfacePlace);
+    if (isEarlierEvent(timeOffsetSeconds, placeA, placeB, earliest)) {
+      earliest = { kind: "surface", timeOffsetSeconds, placeA, placeB, card, contact };
     }
   }
 
-  if (!movingBodiesCollide) {
+  if (!context.settings.movingBodiesCollide) {
     return earliest;
   }
 
   // every pair of nearby balls, once each, skipping those that cannot meet this substep without a sweep.
-  refreshNearbyPairs(nearby, remainingTimeSeconds);
-  for (const [first, second] of nearby.pairs) {
-    if (cannotMeet(first, second, remainingTimeSeconds)) {
+  for (const pair of nearby.pairs) {
+    const { first, second } = pair;
+    if (pair.clearAtFirst === first.pathChanges && pair.clearAtSecond === second.pathChanges) {
       continue;
     }
-
-    const event = findCirclePairEvent(first, second, handledPairs, remainingTimeSeconds);
-    if (event !== undefined && isEarlierEvent(event, earliest)) {
-      earliest = event;
+    const candidate = cannotMeet(first, second, remainingTimeSeconds) ? undefined : findCirclePairTouch(first, second, handledPairs, remainingTimeSeconds, context);
+    // Pulled alike, two balls that do not meet now meet no later either, unless something changes a path.
+    if (candidate === undefined && first.plan.constantAcceleration !== undefined && first.plan.constantAcceleration === second.plan.constantAcceleration) {
+      pair.clearAtFirst = first.pathChanges;
+      pair.clearAtSecond = second.pathChanges;
+    }
+    if (candidate !== undefined && candidate !== "undecided" && isEarlierEvent(candidate.timeOffsetSeconds, first.place, second.place, earliest)) {
+      earliest = { kind: "circlePair", timeOffsetSeconds: candidate.timeOffsetSeconds, placeA: first.place, placeB: second.place, bodyA: first.body, bodyB: second.body, candidate };
     }
   }
 

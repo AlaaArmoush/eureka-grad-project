@@ -1,15 +1,15 @@
 // The engine the app talks to. It owns one run: the committed world, the queue of user commands and the
 // running totals. Each tick it copies the world, applies the commands due now (commands.ts), lets stepping.ts
-// simulate the copy, builds the snapshot (snapshot.ts), and swaps the copy in only if every step succeeded, so a
-// failure never leaves a half-updated world. It also handles reset, scene restarts and disposal.
+// simulate the copy, checks that a snapshot (snapshot.ts) can show it, and swaps the copy in only if every step
+// succeeded, so a failure never leaves a half-updated world. It also handles reset, scene restarts and disposal.
 import type { CollisionEnergyLosses, Command, NumericalProfile, RestartState, SceneDefinition, Snapshot, SnapshotEvent, ContactObservation, WeldObservation } from "@eureka/contracts";
 import { describeBody } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult, type EngineStatus } from "./diagnostics.js";
-import { simulateTick } from "./stepping.js";
+import { simulateTick, type RunningTotals } from "./stepping.js";
 import type { StepSettings } from "./tick-context.js";
 import { validateCommand, validateScene } from "./validation.js";
-import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld } from "./world.js";
-import { ENGINE_BUILD, makeSnapshot } from "./snapshot.js";
+import { type WorldState, copyTarget, copyEnvironment, createWorld, copyWorld, layOutScene } from "./world.js";
+import { ENGINE_BUILD, findSnapshotFailure, makeSnapshot, type SnapshotSource } from "./snapshot.js";
 import { repeatedSleepingContacts, sleepLinks, updateSleep, wakeAll } from "./sleeping.js";
 import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
@@ -146,7 +146,7 @@ class EngineInstance implements Engine {
 
     // A command for the current boundary is tried on a copy with the commands already due there.
     if (command.targetTick === this.#tick) {
-      const projection = applyCommands(copyWorld(this.#world), [
+      const projection = applyCommands(copyWorld(this.#world, true), [
         ...this.#dueCommands(),
         command,
       ], this.#defaultMaximumForceNewtons);
@@ -200,40 +200,29 @@ class EngineInstance implements Engine {
 
     for (let stepIndex = 0; stepIndex < tickCount; stepIndex += 1) {
       // A spring too stiff for its substep reruns the tick from scratch with twice the substeps.
+      const due = this.#dueCommands();
+      const running: RunningTotals = { userInteractionWorkJoules: this.#userInteractionWorkJoules, sinusoidalForceWorkJoules: this.#sinusoidalForceWorkJoules, collisionEnergyLosses: this.#collisionEnergyLosses, energyLosses: this.#energyTotals };
       let split = 1;
       let draft: WorldState;
       let applied: EngineResult<ReadonlySet<string>>;
       let editedEnergyJoules: number;
       let step: ReturnType<typeof simulateTick>;
       while (true) {
-        draft = copyWorld(this.#world);
-        applied = applyCommands(draft, this.#dueCommands(), this.#defaultMaximumForceNewtons);
+        draft = copyWorld(this.#world, due.length > 0);
+        applied = applyCommands(draft, due, this.#defaultMaximumForceNewtons);
         if (!applied.ok) {
           return applied;
         }
         // Every kind of command counts: the energy it adds or takes is the stored energy after minus before.
-        editedEnergyJoules = this.#dueCommands().length === 0 ? 0 : storedEnergyJoules(draft, this.#finestSubstepSeconds) - storedEnergyJoules(this.#world, this.#finestSubstepSeconds);
+        editedEnergyJoules = due.length === 0 ? 0 : storedEnergyJoules(draft, this.#finestSubstepSeconds) - storedEnergyJoules(this.#world, this.#finestSubstepSeconds);
 
         // Edits, pulls and scheduled pushes act on any body, so nothing sleeps through them.
-        if (this.#dueCommands().length > 0 || draft.interactions.size > 0 || draft.sinusoidalForces.length > 0) {
+        if (due.length > 0 || draft.interactions.size > 0 || draft.sinusoidalForces.length > 0) {
           wakeAll(draft.bodies);
         }
 
         const settings = this.#stepSettings(draft);
-        step = simulateTick(
-          draft.bodies,
-          draft.insideTargetPairs,
-          this.#tick,
-          { ...settings, substepCount: settings.substepCount * split, atSubstepLimit: split >= MAXIMUM_SUBSTEP_SPLIT },
-          draft.interactions,
-          this.#userInteractionWorkJoules,
-          draft.warmStarts,
-          this.#collisionEnergyLosses,
-          draft.weldClusters,
-          this.#sinusoidalForceWorkJoules,
-          draft.joints,
-          this.#energyTotals,
-        );
+        step = simulateTick(draft, this.#tick, { ...settings, substepCount: settings.substepCount * split, atSubstepLimit: split >= MAXIMUM_SUBSTEP_SPLIT }, running);
         if (step.ok || step.diagnostics[0]?.path !== "numericalProfile.substeps" || split >= MAXIMUM_SUBSTEP_SPLIT) {
           break;
         }
@@ -254,45 +243,32 @@ class EngineInstance implements Engine {
             asleepById.set(body.id, body.asleep);
           }
         }
+        const links = draft.weldClusters.length === 0 && draft.layout !== undefined ? draft.layout.jointLinks : sleepLinks(draft.joints, draft.weldClusters);
         contacts = [...contacts, ...repeatedSleepingContacts(this.#currentContacts, asleepById, this.#tick + 1, contacts.length, this.#scene.numericalProfile.fixedTimeStepSeconds)];
-        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds, step.value.pulledBodyIds);
+        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, links, draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds, step.value.pulledBodyIds);
         losses = { ...losses, frictionLossJoules: losses.frictionLossJoules + settledJoules };
       }
 
       const totals: EnergyTotals = { ...this.#energyTotals, ...step.value.energyLosses, editedEnergyJoules: this.#energyTotals.editedEnergyJoules + editedEnergyJoules };
 
       // Validate the observations before committing the proposed physical state.
-      const nextSnapshot = makeSnapshot(
-        draft.bodies,
-        step.value.events,
-        contacts,
-        this.#tick + 1,
-        this.#scene.numericalProfile.fixedTimeStepSeconds,
-        step.value.userInteractionWorkJoules,
-        losses,
-        step.value.welds,
-        draft.weldClusters,
-        step.value.sinusoidalForceWorkJoules,
-        draft.joints,
-        makeEnergyLedger(draft, totals, losses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
-        totals.fieldWorkJoules,
-      );
+      const { events, welds, userInteractionWorkJoules, sinusoidalForceWorkJoules } = step.value;
+      const snapshotFailure = findSnapshotFailure(this.#snapshotSource({ world: draft, events, contacts, welds, tick: this.#tick + 1, losses, totals, userInteractionWorkJoules, sinusoidalForceWorkJoules }));
 
-      if (!nextSnapshot.ok) {
-        return nextSnapshot;
+      if (snapshotFailure !== undefined) {
+        return snapshotFailure;
       }
 
       // Only a successful tick replaces the authoritative state and its observations.
-      draft.insideTargetPairs = step.value.insideTargetPairs;
       draft.warmStarts = step.value.warmStarts;
       this.#world = draft;
       this.#collisionEnergyLosses = losses;
       this.#energyTotals = totals;
-      this.#currentEvents = step.value.events;
+      this.#currentEvents = events;
       this.#currentContacts = contacts;
-      this.#currentWelds = step.value.welds;
-      this.#userInteractionWorkJoules = step.value.userInteractionWorkJoules;
-      this.#sinusoidalForceWorkJoules = step.value.sinusoidalForceWorkJoules;
+      this.#currentWelds = welds;
+      this.#userInteractionWorkJoules = userInteractionWorkJoules;
+      this.#sinusoidalForceWorkJoules = sinusoidalForceWorkJoules;
 
       const removedIds = applied.value;
 
@@ -305,7 +281,7 @@ class EngineInstance implements Engine {
         );
       });
       this.#tick += 1;
-      this.#borrowedSnapshot = nextSnapshot.value;
+      this.#borrowedSnapshot = undefined;
     }
 
     return { ok: true, value: { lastValidTick: this.#tick } };
@@ -320,27 +296,14 @@ class EngineInstance implements Engine {
     }
 
     if (this.#borrowedSnapshot === undefined) {
-      const snapshot = makeSnapshot(
-        this.#world.bodies,
-        this.#currentEvents,
-        this.#currentContacts,
-        this.#tick,
-        this.#scene.numericalProfile.fixedTimeStepSeconds,
-        this.#userInteractionWorkJoules,
-        this.#collisionEnergyLosses,
-        this.#currentWelds,
-        this.#world.weldClusters,
-        this.#sinusoidalForceWorkJoules,
-        this.#world.joints,
-        makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
-        this.#energyTotals.fieldWorkJoules,
-      );
+      const source = this.#snapshotSource({ world: this.#world, events: this.#currentEvents, contacts: this.#currentContacts, welds: this.#currentWelds, tick: this.#tick, losses: this.#collisionEnergyLosses, totals: this.#energyTotals, userInteractionWorkJoules: this.#userInteractionWorkJoules, sinusoidalForceWorkJoules: this.#sinusoidalForceWorkJoules });
+      const snapshotFailure = findSnapshotFailure(source);
 
-      if (!snapshot.ok) {
-        return snapshot;
+      if (snapshotFailure !== undefined) {
+        return snapshotFailure;
       }
 
-      this.#borrowedSnapshot = snapshot.value;
+      this.#borrowedSnapshot = makeSnapshot(source, makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules, this.#finestSubstepSeconds));
     }
 
     return { ok: true, value: this.#borrowedSnapshot };
@@ -566,8 +529,7 @@ class EngineInstance implements Engine {
     this.#disposed = true;
     this.#pendingCommands = [];
     this.#world.interactions.clear();
-    this.#world.insideTargetPairs.clear();
-    this.#world.warmStarts.clear();
+    this.#world.warmStarts = [];
     this.#world.weldClusters = [];
     this.#world.joints = [];
     this.#acceptedCommandIds.clear();
@@ -601,6 +563,11 @@ class EngineInstance implements Engine {
     this.#borrowedSnapshot = undefined;
   }
 
+  #snapshotSource({ world, losses, totals, ...records }: Pick<SnapshotSource, "events" | "contacts" | "welds" | "tick" | "userInteractionWorkJoules" | "sinusoidalForceWorkJoules"> & { readonly world: WorldState; readonly losses: CollisionEnergyLosses; readonly totals: EnergyTotals }): SnapshotSource {
+    world.layout ??= layOutScene(world);
+    return { ...records, bodies: world.bodies, bodyOrder: world.layout.bodyOrder, weldClusters: world.weldClusters, joints: world.joints, collisionEnergyLosses: losses, fieldWorkJoules: totals.fieldWorkJoules, fixedTimeStepSeconds: this.#scene.numericalProfile.fixedTimeStepSeconds };
+  }
+
   #dueCommands(): Command[] {
     return this.#pendingCommands
       .filter((queued) => queued.command.targetTick === this.#tick)
@@ -621,9 +588,7 @@ class EngineInstance implements Engine {
       linearDragKilogramsPerSecond:
         world.environment.linearDragKilogramsPerSecond,
       movingBodiesCollide: world.environment.movingBodiesCollide ?? true,
-      targets: [...world.targets].sort((left, right) =>
-        left.id.localeCompare(right.id),
-      ),
+      targets: (world.layout ??= layOutScene(world)).targets,
       restitutionSpeedThresholdMetersPerSecond:
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
       sinusoidalForces: world.sinusoidalForces,

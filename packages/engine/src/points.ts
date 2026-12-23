@@ -339,7 +339,7 @@ function setPressing(step: PointStep): void {
       const { normal } = solidGap(rest.member, rest.link, solidOffset(step, rest.member, rest.link.solid, NO_MOVE, 0));
       const outward = outwardAcceleration(leader, normal);
       if (outward > 0) {
-        delete rest.member.path.restingOnId;
+        rest.member.path.restingOnId = undefined;
       } else {
         leader.pressing = -outward;
         leader.acceleration = alongSurface(leader.acceleration, normal);
@@ -546,7 +546,7 @@ function settleOnRest(step: PointStep, leader: Mover, seconds: number): void {
   const gap = solidGap(rest.member, rest.link, solidOffset(step, rest.member, rest.link.solid, NO_MOVE, 0));
   const kept = keptGap(rest.link, gap);
   if (gap.clearanceMeters > 4 * kept + 0.5 * leader.pressing * seconds ** 2) {
-    delete rest.member.path.restingOnId;
+    rest.member.path.restingOnId = undefined;
     return;
   }
   const { normal } = gap;
@@ -646,7 +646,7 @@ function takeStep(step: PointStep, seconds: number): void {
     context.sinusoidalForceWorkJoules += leader.scheduledForce.x * move.x + leader.scheduledForce.y * move.y;
   }
   for (const { body } of movers) {
-    updateTargetMembership(body, context.settings.targets, context.nextInsideTargetPairs);
+    updateTargetMembership(body, context.settings.targets);
   }
 }
 
@@ -656,7 +656,8 @@ function strike(body: MutableDynamicBody, context: TickContext) {
   const target = cluster?.body ?? body;
   body.asleep = false;
   body.sleepSeconds = 0;
-  context.hitBodyIds.add(body.id).add(target.id);
+  body.wasHit = true;
+  target.wasHit = true;
   return {
     target,
     push: (pointMeters: Vector2, impulse: Vector2) => {
@@ -686,7 +687,7 @@ function holdBySolid(mover: Mover, solid: Solid, offsetMeters: Vector2, context:
   const toLeader = { x: leader.body.pose.positionMeters.x - mover.body.pose.positionMeters.x, y: leader.body.pose.positionMeters.y - mover.body.pose.positionMeters.y };
   leader.path.hold = { byId: solid.body.id, offsetMeters: rotated({ x: offsetMeters.x + toLeader.x, y: offsetMeters.y + toLeader.y }, -solid.body.pose.angleRadians) };
   for (const { path } of leader.members) {
-    delete path.restingOnId;
+    path.restingOnId = undefined;
   }
 }
 
@@ -773,7 +774,7 @@ function meetSolid(step: PointStep, mover: Mover, link: Link, side: 1 | -1, step
       if (other.kind === "static" && (rebound === 0 || rebound < 0.25 * weight * stepSeconds)) {
         rebound = 0;
         for (const member of leader.members) {
-          delete member.path.restingOnId;
+          member.path.restingOnId = undefined;
         }
         mover.path.restingOnId = other.id;
       }
@@ -790,7 +791,7 @@ function meetSolid(step: PointStep, mover: Mover, link: Link, side: 1 | -1, step
     const after = leader.body.velocity.linearMetersPerSecond;
     const impulse = leader.massKilograms * ((after.x - before.linearMetersPerSecond.x) * normal.x + (after.y - before.linearMetersPerSecond.y) * normal.y);
     body.velocity.linearMetersPerSecond = { ...after };
-    recordSurfacePush(body, other.id, pointMeters, normal, timeSeconds, impulse, 0, before, context);
+    recordSurfacePush(body, other.id, pointMeters, normal, timeSeconds, impulse, 0, before, body.id.localeCompare(other.id) < 0, context);
   }
 }
 

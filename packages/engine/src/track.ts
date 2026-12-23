@@ -29,27 +29,15 @@ export function trackLengthMeters(shape: TrackShape): number {
 }
 
 // The points of the track's arcs whose surface normal on the rider's side is `leftNormal` (a unit vector). A flat face
-// laid on a curve touches it there, which can be nowhere near a corner.
-export function arcPointsFacing(track: TrackState, leftNormal: Vector2): Vector2[] {
+// laid on a curve touches it there, which can be nowhere near a corner. Arcs with no point within reach of `near` may be
+// left out.
+export function arcPointsFacing(track: TrackState, leftNormal: Vector2, near?: Vector2, reachMeters = Infinity): Vector2[] {
   const points: Vector2[] = [];
-  let startX = track.pose.positionMeters.x;
-  let startY = track.pose.positionMeters.y;
-  let heading = track.pose.angleRadians;
-
-  for (const piece of track.shape.pieces) {
-    const cosine = Math.cos(heading);
-    const sine = Math.sin(heading);
-    if (piece.kind === "straight") {
-      startX += cosine * piece.lengthMeters;
-      startY += sine * piece.lengthMeters;
+  for (const { arc, minX, maxX, minY, maxY } of measureTrack(track).pieces) {
+    if (arc === undefined || (near !== undefined && (near.x < minX - reachMeters || near.x > maxX + reachMeters || near.y < minY - reachMeters || near.y > maxY + reachMeters))) {
       continue;
     }
-
-    const turnSign = Math.sign(piece.turnRadians);
-    const centreX = startX - turnSign * piece.radiusMeters * sine;
-    const centreY = startY + turnSign * piece.radiusMeters * cosine;
-    const startUX = turnSign * sine;
-    const startUY = -turnSign * cosine;
+    const { centreX, centreY, startUX, startUY, radiusMeters, turnSign, sweep } = arc;
     // The wanted normal is -turnSign times the unit vector from the centre to the point.
     const wantedUX = -turnSign * leftNormal.x;
     const wantedUY = -turnSign * leftNormal.y;
@@ -57,15 +45,10 @@ export function arcPointsFacing(track: TrackState, leftNormal: Vector2): Vector2
     if (angle < 0) {
       angle += FULL_TURN_RADIANS;
     }
-    if (angle <= Math.abs(piece.turnRadians)) {
-      points.push({ x: centreX + piece.radiusMeters * wantedUX, y: centreY + piece.radiusMeters * wantedUY });
+    if (angle <= sweep) {
+      points.push({ x: centreX + radiusMeters * wantedUX, y: centreY + radiusMeters * wantedUY });
     }
-    const turned = piece.turnRadians;
-    startX = centreX + piece.radiusMeters * (startUX * Math.cos(turned) - startUY * Math.sin(turned));
-    startY = centreY + piece.radiusMeters * (startUY * Math.cos(turned) + startUX * Math.sin(turned));
-    heading += piece.turnRadians;
   }
-
   return points;
 }
 
@@ -79,7 +62,7 @@ interface PlacedPiece {
   readonly arc: { readonly centre: Vector2; readonly radiusMeters: number; readonly turnSign: number; readonly overHalfTurn: boolean } | undefined;
 }
 
-// A fixed track worked out once per tick, so a body far from it need not measure the line.
+// A fixed track worked out once, so a body far from it need not measure the line.
 export interface PlacedTrack {
   readonly pieces: readonly PlacedPiece[];
   readonly minX: number;
@@ -120,8 +103,9 @@ export function placeTrack(track: TrackState): PlacedTrack {
 // Whether everything within `radiusMeters` of the centre is off the line and sees the same side of it. Distance alone
 // is not enough for a box: a corner whose nearest point shows it the other side than the box centre counts as across
 // the line, however far away it is. A piece can be nearest only to points beside it, so pieces the circle is not
-// beside are left out; the rest must all show the side the centre is pushed to.
-export function clearOfTrack(track: PlacedTrack, centre: Vector2, radiusMeters: number): boolean {
+// beside are left out; the rest must all show the side the centre is pushed to. With `roomMeters` the answer also
+// holds for every smaller circle whose centre is that much off, as long as the radius given covers it.
+export function clearOfTrack(track: PlacedTrack, centre: Vector2, radiusMeters: number, roomMeters = 0): boolean {
   let side = 0;
   for (const { start, end, startDirection, endDirection, lengthMeters, arc } of track.pieces) {
     const fromStart = (centre.x - start.x) * startDirection.x + (centre.y - start.y) * startDirection.y;
@@ -151,7 +135,7 @@ export function clearOfTrack(track: PlacedTrack, centre: Vector2, radiusMeters: 
   const first = track.pieces[0]!;
   const last = track.pieces.at(-1)!;
   // On the line's own extension the side is down to rounding, so that counts as the wrong one.
-  const showsSide = (point: Vector2, direction: Vector2) => side * ((centre.y - point.y) * direction.x - (centre.x - point.x) * direction.y) > 1e-6;
+  const showsSide = (point: Vector2, direction: Vector2) => side * ((centre.y - point.y) * direction.x - (centre.x - point.x) * direction.y) > 1e-6 + roomMeters;
   const pastStart = (centre.x - first.start.x) * first.startDirection.x + (centre.y - first.start.y) * first.startDirection.y < radiusMeters;
   const pastFinish = (centre.x - last.end.x) * last.endDirection.x + (centre.y - last.end.y) * last.endDirection.y > -radiusMeters;
   return (!pastStart || showsSide(first.start, first.startDirection)) && (!pastFinish || showsSide(last.end, last.endDirection));
@@ -166,17 +150,30 @@ interface MeasuredPiece {
   readonly cosine: number;
   readonly sine: number;
   readonly lengthMeters: number;
+  // The rectangle around the piece, a hair wide for rounding.
+  readonly minX: number;
+  readonly maxX: number;
+  readonly minY: number;
+  readonly maxY: number;
   readonly arc: { readonly centreX: number; readonly centreY: number; readonly startUX: number; readonly startUY: number; readonly radiusMeters: number; readonly turnSign: number; readonly sweep: number } | undefined;
 }
 
 // A contact asks the same track for many points, so its layout is kept for as long as its shape is.
-const measuredTracks = new WeakMap<TrackShape, { readonly x: number; readonly y: number; readonly angleRadians: number; readonly pieces: readonly MeasuredPiece[] }>();
+interface MeasuredTrack {
+  readonly x: number;
+  readonly y: number;
+  readonly angleRadians: number;
+  readonly pieces: readonly MeasuredPiece[];
+  nearest: number; // the piece last found nearest, a good first guess for the next point
+}
 
-function measuredPieces({ pose, shape }: TrackState): readonly MeasuredPiece[] {
+const measuredTracks = new WeakMap<TrackShape, MeasuredTrack>();
+
+function measureTrack({ pose, shape }: TrackState): MeasuredTrack {
   const { positionMeters: { x, y }, angleRadians } = pose;
   const known = measuredTracks.get(shape);
   if (known !== undefined && known.x === x && known.y === y && known.angleRadians === angleRadians) {
-    return known.pieces;
+    return known;
   }
 
   let startX = x;
@@ -189,7 +186,7 @@ function measuredPieces({ pose, shape }: TrackState): readonly MeasuredPiece[] {
     if (piece.kind === "straight") {
       startX += cosine * piece.lengthMeters;
       startY += sine * piece.lengthMeters;
-      return { ...start, endX: startX, endY: startY, lengthMeters: piece.lengthMeters, arc: undefined };
+      return { ...start, endX: startX, endY: startY, lengthMeters: piece.lengthMeters, ...rectangleAround(start, startX, startY, 0), arc: undefined };
     }
     // The circle's centre is on the side the track turns toward.
     const { radiusMeters, turnRadians } = piece;
@@ -199,10 +196,18 @@ function measuredPieces({ pose, shape }: TrackState): readonly MeasuredPiece[] {
     startX = end.x;
     startY = end.y;
     heading += turnRadians;
-    return { ...start, endX: startX, endY: startY, lengthMeters: radiusMeters * arc.sweep, arc };
+    // An arc bulges past the line between its ends by R(1 − cos(sweep/2)), or by up to 2R beyond half a turn.
+    const bulgeMeters = arc.sweep < Math.PI ? radiusMeters * (1 - Math.cos(arc.sweep / 2)) : 2 * radiusMeters;
+    return { ...start, endX: startX, endY: startY, lengthMeters: radiusMeters * arc.sweep, ...rectangleAround(start, startX, startY, bulgeMeters), arc };
   });
-  measuredTracks.set(shape, { x, y, angleRadians, pieces });
-  return pieces;
+  const measured: MeasuredTrack = { x, y, angleRadians, pieces, nearest: 0 };
+  measuredTracks.set(shape, measured);
+  return measured;
+}
+
+function rectangleAround({ startX, startY }: { readonly startX: number; readonly startY: number }, endX: number, endY: number, extraMeters: number) {
+  const extra = extraMeters * (1 + 1e-9) + 1e-9 * (Math.abs(startX) + Math.abs(startY) + Math.abs(endX) + Math.abs(endY));
+  return { minX: Math.min(startX, endX) - extra, maxX: Math.max(startX, endX) + extra, minY: Math.min(startY, endY) - extra, maxY: Math.max(startY, endY) + extra };
 }
 
 function pointOnArc({ centreX, centreY, startUX, startUY, radiusMeters, turnSign }: NonNullable<MeasuredPiece["arc"]>, arcAngle: number): Vector2 {
@@ -214,28 +219,55 @@ function pointOnArc({ centreX, centreY, startUX, startUY, radiusMeters, turnSign
 }
 
 export function nearestOnTrack(track: TrackState, query: Vector2): TrackPoint {
-  const pieces = measuredPieces(track);
+  const measured = measureTrack(track);
+  const { pieces } = measured;
   const lastIndex = pieces.length - 1;
-  let best: TrackPoint | undefined;
+  const guess = measured.nearest;
+  let bestIndex = -1;
+  let bestMeters = Infinity;
+  let bestX = 0;
+  let bestY = 0;
+  let bestNormalX = 0;
+  let bestNormalY = 0;
+  let bestPastEnd = false;
+  let bestOnArc = false;
 
-  for (const [index, { startX, startY, endX, endY, cosine, sine, lengthMeters, arc }] of pieces.entries()) {
-    let point: Vector2;
-    let leftNormal: Vector2;
+  // The guess is measured first, then the others in order; of two pieces equally near, the earlier one counts.
+  for (let turn = -1; turn <= lastIndex; turn += 1) {
+    const index = turn < 0 ? guess : turn;
+    if (turn === guess) {
+      continue;
+    }
+    const piece = pieces[index]!;
+    if (query.x < piece.minX - bestMeters || query.x > piece.maxX + bestMeters || query.y < piece.minY - bestMeters || query.y > piece.maxY + bestMeters) {
+      continue;
+    }
+    const { startX, startY, endX, endY, cosine, sine, lengthMeters, arc } = piece;
+    let pointX: number;
+    let pointY: number;
+    let normalX: number;
+    let normalY: number;
     let pastEnd: boolean;
 
+    // A piece whose whole rectangle, line or circle is farther than one already measured is left out (the slack covers rounding).
     if (arc === undefined) {
-      const along = (query.x - startX) * cosine + (query.y - startY) * sine;
+      const fromStartX = query.x - startX;
+      const fromStartY = query.y - startY;
+      if (Math.abs(fromStartY * cosine - fromStartX * sine) > bestMeters * (1 + 1e-9) + 1e-9 * lengthMeters) {
+        continue;
+      }
+      const along = fromStartX * cosine + fromStartY * sine;
       const reach = Math.max(0, Math.min(lengthMeters, along));
-      point = { x: startX + cosine * reach, y: startY + sine * reach };
-      leftNormal = { x: -sine, y: cosine };
+      pointX = startX + cosine * reach;
+      pointY = startY + sine * reach;
+      normalX = -sine;
+      normalY = cosine;
       pastEnd = (index === 0 && along < 0) || (index === lastIndex && along > lengthMeters);
     } else {
       const { centreX, centreY, startUX, startUY, radiusMeters, turnSign, sweep } = arc;
       const offsetX = query.x - centreX;
       const offsetY = query.y - centreY;
-
-      // Even the whole circle is farther than a piece already measured (the slack covers rounding).
-      if (best !== undefined && Math.abs(Math.hypot(offsetX, offsetY) - radiusMeters) > best.distanceMeters * (1 + 1e-9) + 1e-9 * radiusMeters) {
+      if (Math.abs(Math.hypot(offsetX, offsetY) - radiusMeters) > bestMeters * (1 + 1e-9) + 1e-9 * radiusMeters) {
         continue;
       }
 
@@ -252,22 +284,35 @@ export function nearestOnTrack(track: TrackState, query: Vector2): TrackPoint {
         angle = toStart <= toEnd ? 0 : sweep;
         pastEnd = angle === 0 ? index === 0 : index === lastIndex;
       }
-      point = pointOnArc(arc, angle);
-      leftNormal = { x: -turnSign * ((point.x - centreX) / radiusMeters), y: -turnSign * ((point.y - centreY) / radiusMeters) };
+      const turned = turnSign * angle;
+      const cosineTurned = Math.cos(turned);
+      const sineTurned = Math.sin(turned);
+      pointX = centreX + radiusMeters * (startUX * cosineTurned - startUY * sineTurned);
+      pointY = centreY + radiusMeters * (startUY * cosineTurned + startUX * sineTurned);
+      normalX = -turnSign * ((pointX - centreX) / radiusMeters);
+      normalY = -turnSign * ((pointY - centreY) / radiusMeters);
     }
 
-    const distanceMeters = Math.hypot(query.x - point.x, query.y - point.y);
-    if (best === undefined || distanceMeters < best.distanceMeters) {
-      best = {
-        pointMeters: point,
-        leftNormal,
-        offsetMeters: (query.x - point.x) * leftNormal.x + (query.y - point.y) * leftNormal.y,
-        distanceMeters,
-        pastEnd,
-        onArc: arc !== undefined,
-      };
+    const distanceMeters = Math.hypot(query.x - pointX, query.y - pointY);
+    if (distanceMeters < bestMeters || (distanceMeters === bestMeters && index < bestIndex)) {
+      bestIndex = index;
+      bestMeters = distanceMeters;
+      bestX = pointX;
+      bestY = pointY;
+      bestNormalX = normalX;
+      bestNormalY = normalY;
+      bestPastEnd = pastEnd;
+      bestOnArc = arc !== undefined;
     }
   }
 
-  return best!;
+  measured.nearest = bestIndex;
+  return {
+    pointMeters: { x: bestX, y: bestY },
+    leftNormal: { x: bestNormalX, y: bestNormalY },
+    offsetMeters: (query.x - bestX) * bestNormalX + (query.y - bestY) * bestNormalY,
+    distanceMeters: bestMeters,
+    pastEnd: bestPastEnd,
+    onArc: bestOnArc,
+  };
 }
