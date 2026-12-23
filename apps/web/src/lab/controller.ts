@@ -94,6 +94,9 @@ const LONGEST_UNDRAWN_TICK_SECONDS = 1 / 60;
 
 // How long the slow message stays after the lab last fell behind.
 const SLOW_NOTICE_MILLISECONDS = 1000;
+// The lab has fallen behind once it has lost this much time; a run at 95% of real time or better makes up for what it loses.
+const NOTICED_LOSS_SECONDS = 0.1;
+const FORGIVEN_LOSS_SHARE = 0.05;
 
 // A restart state with what the controller recorded up to the same tick.
 interface Checkpoint {
@@ -467,6 +470,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // The lab counts as slow until this browser time.
   let slowUntilMilliseconds = 0;
   let droppedWallTimeSeconds = 0;
+  let recentLossSeconds = 0;
   let pendingFrameHandle: number | null = null;
   let lastReportedPlaybackState: PlaybackState | undefined;
   // Track the last retained readout's browser timestamp.
@@ -860,6 +864,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     ticksOwed = drawnFrom === null ? 0 : ticksOwed;
     lastFrameTimeMilliseconds = nowMilliseconds();
     slowUntilMilliseconds = 0;
+    recentLossSeconds = 0;
     playing = true;
     reportPlaybackChange();
     requestNextFrame();
@@ -1084,8 +1089,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     droppedWallTimeSeconds += droppedThisFrameSeconds;
 
+    recentLossSeconds = Math.max(0, recentLossSeconds - FORGIVEN_LOSS_SHARE * elapsedWallSeconds) + droppedThisFrameSeconds;
+
     // Held a moment, because the lab can fall behind and catch up many times a second.
-    if (droppedThisFrameSeconds > 0) {
+    if (droppedThisFrameSeconds > 0 && recentLossSeconds > NOTICED_LOSS_SECONDS) {
       slowUntilMilliseconds = currentTimeMilliseconds + SLOW_NOTICE_MILLISECONDS;
     }
 
