@@ -2,6 +2,7 @@
 // and the edits only they have. Everything here turns one scene into another; the controller sends the difference to the engine.
 import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
+import { PROJECTILE_LAB_MOCK } from "./mocks.js";
 
 export const ELEMENTARY_CHARGE_COULOMBS = 1.602176634e-19;
 // Points smaller than this are particles; larger ones are satellites.
@@ -202,14 +203,24 @@ function newRegion(kind: "electric-region" | "magnetic-region", id: string, cent
   return { ...region, magneticFieldTeslas };
 }
 
+// The opening scene's ground with its top at the grid's zero, or at a whole metre at least one below something lower.
+function groundUnder(y: number): Body[] {
+  const top = Math.min(0, Math.floor(y - CHARGED_BALL_RADIUS_METERS - 1));
+  return PROJECTILE_LAB_MOCK.scene.bodies.flatMap((body) => body.id === "default-ground" && body.kind === "static" && body.shape.kind === "box" ? [{ ...body, pose: { positionMeters: { x: 0, y: top - body.shape.heightMeters / 2 }, angleRadians: 0 } }] : []);
+}
+
 // The scene with one new object at a point. `view` is what the canvas shows, which sizes a region.
 export function placeFieldObject(scene: SceneDefinition, kind: FieldObjectKind, id: string, positionMeters: Vector2, view: ViewSize): SceneDefinition {
   const withBody = (body: Body): SceneDefinition => ({ ...scene, bodies: [...scene.bodies, body] });
   const pose = { positionMeters: { ...positionMeters }, angleRadians: 0 };
 
   switch (kind) {
-    case "charged-ball":
-      return withBody({ ...freeBall(id, pose, CHARGED_BALL_RADIUS_METERS, FREE_BALL_MASS_KILOGRAMS), chargeCoulombs: CHARGED_BALL_COULOMBS });
+    case "charged-ball": {
+      const ball = { ...freeBall(id, pose, CHARGED_BALL_RADIUS_METERS, FREE_BALL_MASS_KILOGRAMS), chargeCoulombs: CHARGED_BALL_COULOMBS };
+      // The first object of a scene with gravity brings the usual ground, or it would fall out of sight.
+      const ground = scene.bodies.length === 0 && scene.environment.gravityMetersPerSecondSquared.y < 0 ? groundUnder(positionMeters.y) : [];
+      return { ...scene, bodies: [...scene.bodies, ...ground, ball] };
+    }
     case "electric-region":
     case "magnetic-region":
       return { ...scene, regions: [...(scene.regions ?? []), newRegion(kind, id, positionMeters, scene, view)] };
