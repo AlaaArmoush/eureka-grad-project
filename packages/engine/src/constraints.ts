@@ -166,7 +166,7 @@ export function breakWeldsWith(
 }
 
 // Turn a vector counter-clockwise by an angle.
-function rotate(vector: Vector2, angleRadians: number): Vector2 {
+export function rotate(vector: Vector2, angleRadians: number): Vector2 {
   const cosine = Math.cos(angleRadians);
   const sine = Math.sin(angleRadians);
   return {

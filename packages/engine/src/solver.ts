@@ -170,6 +170,13 @@ const POSITION_CORRECTION_FRACTION = 0.4;
 // Biggest move in one pass, so bodies never jump (m).
 const MAXIMUM_POSITION_CORRECTION_METERS = 0.2;
 
+// What a touching point got before the drift: its push and the friction with it, on B (N·s).
+export interface AimedPush {
+  readonly normal: number;
+  readonly tangent: number;
+  readonly slip: number; // m/s, how fast B then slides past A along t
+}
+
 // One touching point the solver works on; A sorts first by name and n points from A to B.
 export interface SolverContact {
   readonly bodyA: MutableBodyState;
@@ -181,7 +188,7 @@ export interface SolverContact {
   readonly restitution: number;
   readonly restitutionSpeedThreshold: number;
   accumulatedNormalImpulse: number; // total push given so far
-  aimedNormalImpulse?: number; // push given before the drift, which friction and the record count too
+  aimed?: AimedPush | undefined; // given before the drift, which friction and the record count too
   readonly staticFriction: number;
   readonly kineticFriction: number;
   accumulatedTangentImpulse: number; // total friction push on B along t
@@ -392,12 +399,13 @@ function solveNormal(prepared: PreparedContact): void {
 
 // Friction along t: stick under μs, else slide with μk.
 function solveFriction({ contact, a, b, tangentX, tangentY, tangentDenominator }: PreparedContact): void {
-  const wanted = contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangentX, tangentY) / tangentDenominator;
-  const pressing = contact.accumulatedNormalImpulse + (contact.aimedNormalImpulse ?? 0);
+  const given = contact.aimed?.tangent ?? 0;
+  const wanted = given + contact.accumulatedTangentImpulse - relativeSpeed(a, b, tangentX, tangentY) / tangentDenominator;
+  const pressing = contact.accumulatedNormalImpulse + (contact.aimed?.normal ?? 0);
   const staticLimit = contact.staticFriction * pressing;
   const kineticLimit = contact.kineticFriction * pressing;
   contact.slipping = Math.abs(wanted) > staticLimit;
-  const tangentTotal = contact.slipping ? Math.sign(wanted) * kineticLimit : wanted;
+  const tangentTotal = (contact.slipping ? Math.sign(wanted) * kineticLimit : wanted) - given;
   const tangentApplied = tangentTotal - contact.accumulatedTangentImpulse;
   contact.accumulatedTangentImpulse = tangentTotal;
   pushSide(a, -tangentApplied * tangentX, -tangentApplied * tangentY);
@@ -489,7 +497,8 @@ function measureLosses(prepared: readonly PreparedContact[], isHit: (contact: So
     }
     // Sticking friction only undoes the gravity kick of this substep, so only slipping contacts lose energy to it.
     if (contact.slipping || hit) {
-      frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * (startTangentSpeed + relativeSpeed(a, b, tangentX, tangentY));
+      // The slip in the drift, not with the pull that came after it, which friction only undoes.
+      frictionLoss -= contact.accumulatedTangentImpulse * 0.5 * ((contact.aimed?.slip ?? startTangentSpeed) + relativeSpeed(a, b, tangentX, tangentY));
     }
   }
 

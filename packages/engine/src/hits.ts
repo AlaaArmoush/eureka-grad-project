@@ -8,8 +8,8 @@ import { type Bounds, boundsApart, boxClearOfTrack, boxCurveContacts, CONTACT_MA
 import { centralForce, electricStrength } from "./fields.js";
 import { nearestOnTrack } from "./track.js";
 import { contactsBetween, holdBody, isImpact } from "./contact-solve.js";
-import { jointsAroundHit, ropeSnapLossJoules, solveJointVelocities } from "./constraints.js";
-import { applyImpulseToBody, cross, denominatorAlong, impulseBodyOf, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity, type SolverContact } from "./solver.js";
+import { jointsAroundHit, ropeSnapLossJoules, rotate, solveJointVelocities } from "./constraints.js";
+import { applyImpulseToBody, cross, denominatorAlong, impulseBodyOf, VELOCITY_ITERATIONS, mixFriction, resolveStaticContactVelocity, speedAlong, type AimedPush, type SolverContact } from "./solver.js";
 import { momentOfInertia } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type TickContext, type SelectedStaticContact, circleRadiusMeters, movingCircleState, STILL_VELOCITY, copyVelocity, contactId, orderedPair, bodyPairKey, fieldPullOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
 
@@ -402,13 +402,37 @@ function aimBoxAtArcs(
   }
 }
 
+// A touching point once its bodies have moved to these poses. A corner of a box stays that corner, against the same face
+// of the other box: the one gap between two boxes would let them tilt about either corner.
+function contactAtEnd(contact: SolverContact, poseA: Pose, poseB: Pose): SolverContact {
+  const { pointMeters, startPoseA, startPoseB, startSeparationMeters } = contact;
+  const [bodyA, bodyB] = [{ ...contact.bodyA, pose: poseA }, { ...contact.bodyB, pose: poseB }];
+  if (bodyA.shape.kind !== "box" || bodyB.shape.kind !== "box") {
+    return contactsBetween(bodyA, bodyB, 0, undefined, Infinity)[0] ?? contact;
+  }
+  const carried = (from: Pose, to: Pose) => {
+    const arm = rotate({ x: pointMeters.x - from.positionMeters.x, y: pointMeters.y - from.positionMeters.y }, to.angleRadians - from.angleRadians);
+    return { x: to.positionMeters.x + arm.x, y: to.positionMeters.y + arm.y };
+  };
+  const [onA, onB, cornerOfA] = [carried(startPoseA, poseA), carried(startPoseB, poseB), contact.feature.startsWith("a")];
+  const normal = rotate(contact.normal, cornerOfA ? poseB.angleRadians - startPoseB.angleRadians : poseA.angleRadians - startPoseA.angleRadians);
+  return { ...contact, bodyA, bodyB, normal, pointMeters: cornerOfA ? onA : onB, startSeparationMeters: startSeparationMeters + (onB.x - onA.x) * normal.x + (onB.y - onA.y) * normal.y };
+}
+
+const tangentOf = ({ normal }: SolverContact): Vector2 => ({ x: -normal.y, y: normal.x });
+
+function speedOf(contact: SolverContact, direction: Vector2): number {
+  return speedAlong(impulseBodyOf(contact.bodyA, contact.pointMeters), impulseBodyOf(contact.bodyB, contact.pointMeters), direction);
+}
+
 // Opposite charges in contact move together, circling or rolling on each other. Each pair gets half of its pull before
 // the drift, with the push at its touching points that ends the drift just touching; the other half and what the contact
 // answers to it come after the drift. The push cancels the pull of a pair at rest, so what it lies on sees no motion.
+// Friction goes with the push, so that the surfaces do not slip on average over the drift; without it the pair would creep.
 // Returns the pushes by pair and touching point.
-export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (body: MutableBodyState) => Pose, seconds: number, context: TickContext): Map<string, Map<string, number>> {
-  const pressed = new Map<string, Map<string, number>>();
-  const rows: { readonly contact: SolverContact; readonly response: number; readonly pushes: Map<string, number> }[] = [];
+export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (body: MutableBodyState) => Pose, seconds: number, context: TickContext): Map<string, Map<string, AimedPush>> {
+  const pressed = new Map<string, Map<string, AimedPush>>();
+  const rows: { readonly contact: SolverContact; readonly response: number; readonly tangentResponse: number; readonly startSlip: number; readonly pushes: Map<string, AimedPush>; slipping: boolean }[] = [];
   const charged = bodies.filter((body) => (body.chargeCoulombs ?? 0) !== 0);
   for (const [index, a] of charged.entries()) {
     for (const b of charged.slice(index + 1)) {
@@ -421,6 +445,12 @@ export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (bod
       if (contacts.length === 0 || contacts.some((contact) => isImpact(contact, context))) {
         continue;
       }
+      const pushes = new Map<string, AimedPush>();
+      pressed.set(bodyPairKey(a.id, b.id), pushes);
+      rows.push(...contacts.map((contact) => {
+        const [sideA, sideB] = [impulseBodyOf(a, contact.pointMeters), impulseBodyOf(b, contact.pointMeters)];
+        return { contact, pushes, response: denominatorAlong(sideA, sideB, contact.normal), tangentResponse: denominatorAlong(sideA, sideB, tangentOf(contact)), startSlip: speedOf(contact, tangentOf(contact)), slipping: false };
+      }));
       const force = centralForce(strength, separationMeters(a, b));
       for (const [body, sign] of [[a, -1], [b, 1]] as const) {
         const fromBodies = context.fieldForces.get(body.id)?.fromBodies;
@@ -434,23 +464,34 @@ export function aimPressedPairs(bodies: readonly MutableBodyState[], endOf: (bod
         context.pressedPulls.set(body.id, { x: given.x + x / body.massKilograms, y: given.y + y / body.massKilograms });
         applyImpulseToBody(body, body.pose.positionMeters, { x: (x * seconds) / 2, y: (y * seconds) / 2 });
       }
-      const pushes = new Map<string, number>();
-      pressed.set(bodyPairKey(a.id, b.id), pushes);
-      rows.push(...contacts.map((contact) => ({ contact, pushes, response: denominatorAlong(impulseBodyOf(a, contact.pointMeters), impulseBodyOf(b, contact.pointMeters), contact.normal) })));
     }
   }
 
-  for (let pass = 0; pass < 4; pass += 1) {
-    for (const { contact: { bodyA, bodyB, feature, pointMeters, normal }, response, pushes } of rows) {
-      const gap = contactsBetween({ ...bodyA, pose: endOf(bodyA) }, { ...bodyB, pose: endOf(bodyB) }, 0, undefined, Infinity).find((end) => end.feature === feature)?.startSeparationMeters ?? 0;
-      const before = pushes.get(feature) ?? 0;
-      const push = Math.max(before - gap / (seconds * response), 0);
-      if (push === before) {
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    for (const row of rows) {
+      const { contact, response, tangentResponse, pushes } = row;
+      const { bodyA, bodyB, feature, pointMeters, normal, staticFriction, kineticFriction } = contact;
+      const end = contactAtEnd(contact, endOf(bodyA), endOf(bodyB));
+      const before = pushes.get(feature) ?? { normal: 0, tangent: 0, slip: 0 };
+      const push = Math.max(before.normal - end.startSeparationMeters / (seconds * response), 0);
+      const slip = (speedOf(contact, tangentOf(contact)) + speedOf(end, tangentOf(end))) / 2;
+      const wanted = before.tangent - slip / tangentResponse;
+      row.slipping = Math.abs(wanted) > staticFriction * push;
+      const tangent = row.slipping ? Math.sign(wanted) * kineticFriction * push : wanted;
+      if (push === before.normal && tangent === before.tangent) {
         continue;
       }
-      pushes.set(feature, push);
-      applyImpulseToBody(bodyA, pointMeters, { x: (before - push) * normal.x, y: (before - push) * normal.y });
-      applyImpulseToBody(bodyB, pointMeters, { x: (push - before) * normal.x, y: (push - before) * normal.y });
+      pushes.set(feature, { normal: push, tangent, slip: slip + (tangent - before.tangent) * tangentResponse });
+      const [along, across] = [push - before.normal, tangent - before.tangent];
+      const impulse = { x: along * normal.x - across * normal.y, y: along * normal.y + across * normal.x };
+      applyImpulseToBody(bodyA, pointMeters, { x: -impulse.x, y: -impulse.y });
+      applyImpulseToBody(bodyB, pointMeters, impulse);
+    }
+  }
+  for (const { contact, startSlip, pushes, slipping } of rows) {
+    const aimed = pushes.get(contact.feature);
+    if (slipping && aimed !== undefined) {
+      context.frictionLossJoules -= aimed.tangent * 0.5 * (startSlip + aimed.slip);
     }
   }
   return pressed;

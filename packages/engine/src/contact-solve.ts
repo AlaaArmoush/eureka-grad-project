@@ -293,7 +293,7 @@ export function solveAndRecordContacts(
         contact.accumulatedTangentImpulse = saved.tangentImpulse;
       }
       if (context.pressedPairs.size > 0) {
-        contact.aimedNormalImpulse = context.pressedPairs.get(bodyPairKey(bodyA.id, bodyB.id))?.get(contact.feature) ?? 0;
+        contact.aimed = context.pressedPairs.get(bodyPairKey(bodyA.id, bodyB.id))?.get(contact.feature);
       }
       bouncing.push(contact);
     }
@@ -352,8 +352,8 @@ export function solveAndRecordContacts(
       bodyBId: reportB.id,
       pointMeters: { ...contact.pointMeters },
       normal: { ...contact.normal },
-      normalImpulseNewtonSeconds: contact.accumulatedNormalImpulse + (contact.aimedNormalImpulse ?? 0),
-      tangentImpulseNewtonSeconds: contact.accumulatedTangentImpulse,
+      normalImpulseNewtonSeconds: contact.accumulatedNormalImpulse + (contact.aimed?.normal ?? 0),
+      tangentImpulseNewtonSeconds: contact.accumulatedTangentImpulse + (contact.aimed?.tangent ?? 0),
       bodyAVelocityBefore: aBefore,
       bodyBVelocityBefore: bBefore,
       bodyAVelocityAfter: recordedVelocity(reportA),
@@ -553,7 +553,7 @@ export function findBoxContacts(
         continue;
       }
 
-      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold, startVelocities, pressed ? CONTACT_MARGIN_METERS : undefined));
+      contacts.push(...contactsBetween(first, second, restitutionSpeedThreshold, pressed ? undefined : startVelocities, pressed ? CONTACT_MARGIN_METERS : undefined));
     }
   }
 
