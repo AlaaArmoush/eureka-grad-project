@@ -89,8 +89,11 @@ const FORWARD_JUMP_TICKS = 8;
 // A long rewind replays in slices this long, so the page stays responsive.
 const SEEK_SLICE_MILLISECONDS = 12;
 
-// A tick on screen for longer than this is drawn in between, so the picture stays smooth.
-const LONGEST_UNDRAWN_TICK_SECONDS = 1 / 60;
+// A tick on screen for longer than this is drawn in between. Few screens refresh in step with the ticks (75 Hz against 60 ticks a
+// second shows every fourth tick twice), so only ticks shorter than any screen's refresh go without.
+const LONGEST_UNDRAWN_TICK_SECONDS = 1 / 250;
+// Pausing a run whose ticks are at most this long on screen lands on the tick itself, so every reading is one the engine worked out.
+const LONGEST_FINISHED_TICK_SECONDS = 1 / 60;
 
 // How long the slow message stays after the lab last fell behind.
 const SLOW_NOTICE_MILLISECONDS = 1000;
@@ -135,7 +138,8 @@ export interface PlaybackState {
 
 // Describe browser scheduling and visibility without requiring a real browser in tests.
 export interface PlaybackBrowser {
-  requestFrame(callback: () => void): number;
+  // The callback gets the time of the frame it belongs to.
+  requestFrame(callback: (timeMilliseconds: number) => void): number;
   cancelFrame(handle: number): void;
   isHidden(): boolean;
   subscribeVisibilityChange(listener: () => void): () => void;
@@ -767,14 +771,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     pendingFrameHandle = playbackBrowser.requestFrame(runScheduledFrame);
   }
 
-  function runScheduledFrame(): void {
+  function runScheduledFrame(timeMilliseconds: number): void {
     pendingFrameHandle = null;
 
     if (!playing || disposed) {
       return;
     }
 
-    const result = advanceFrame();
+    const result = advanceFrame(timeMilliseconds);
     playbackBrowser?.onFrameResult(result);
     requestNextFrame();
   }
@@ -814,6 +818,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
     if (pendingFrameHandle !== null && playbackBrowser !== undefined) {
       playbackBrowser.cancelFrame(pendingFrameHandle);
       pendingFrameHandle = null;
+    }
+
+    if (tickSeconds() / timescaleSeconds() <= LONGEST_FINISHED_TICK_SECONDS) {
+      showRealTick();
     }
 
     // Show the exact paused state even if the normal readout interval has not elapsed.
@@ -1016,7 +1024,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   // Convert elapsed browser time into a bounded number of whole engine ticks.
-  function advanceFrame(): EngineStatus {
+  function advanceFrame(currentTimeMilliseconds = nowMilliseconds()): EngineStatus {
     const status = activeStatus();
 
     if (!status.ok || !playing) {
@@ -1028,7 +1036,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: true };
     }
 
-    const currentTimeMilliseconds = nowMilliseconds();
+    const startedMilliseconds = nowMilliseconds();
     const elapsedWallSeconds = Math.max(
       0,
       (currentTimeMilliseconds - lastFrameTimeMilliseconds) / 1000,
@@ -1057,7 +1065,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     let ticksSkipped = 0;
 
     for (let ticksRun = 0; playing && ticksRun < ticksToRun; ticksRun += 1) {
-      if (ticksRun > 0 && nowMilliseconds() - currentTimeMilliseconds > tickBudgetMilliseconds) {
+      if (ticksRun > 0 && nowMilliseconds() - startedMilliseconds > tickBudgetMilliseconds) {
         ticksSkipped = ticksToRun - ticksRun;
         break;
       }
