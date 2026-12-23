@@ -61,13 +61,15 @@ export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
 // How far beside the velocity arrow the momentum arrow runs.
 const MOMENTUM_SHIFT_PIXELS = 11;
 const SMALL_BODY_PIXELS = 40;
-// Beside a body drawn smaller than this, its arrows and their labels are smaller too, down to this share of their size.
+// Beside a body drawn smaller than this its arrows shrink with it, as if they were part of the scene.
 const FULL_ARROWS_BODY_PIXELS = 20;
-const SMALLEST_ARROWS_SHARE = 0.6;
-// Around a body drawn smaller than this there is no room for the numbers of its momentum and spin beside those of its velocity and forces.
+// Around a body drawn smaller than this only its velocity and forces are drawn, and in a run without numbers, which nobody can
+// read on something that small and moving.
 const CROWDED_BODY_PIXELS = 15;
-// Around one smaller than this, a mere dot, only its velocity and forces are drawn.
-const DOT_BODY_PIXELS = 5;
+// Beside one this small a number would cover the scene around it.
+const NUMBERS_BODY_PIXELS = 6;
+// Beside a mere dot there are no arrows at all.
+const DOT_BODY_PIXELS = 3;
 // A component shorter than this is all arrowhead.
 const SHORTEST_COMPONENT_PIXELS = 10;
 // Dash and gap lengths of a Curriculum question's setup A path.
@@ -895,13 +897,19 @@ export function mountLabRenderer(
   // A particle keeps its drawn size, and with it that of its arrows.
   function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
     const body = shownBody(entityId);
-    return body !== undefined && isPoint(body) ? 1 : Math.min(1, Math.max(SMALLEST_ARROWS_SHARE, bodyReachPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS));
+    return body !== undefined && isPoint(body) ? 1 : Math.min(1, bodyReachPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS);
+  }
+
+  // Whether a body is drawn too small for all of its arrows, or for any. A particle is always drawn large enough.
+  function isDrawnBelow(entityId: string | null, pixels: number, viewport: ViewportTransform): boolean {
+    const body = shownBody(entityId);
+    return body !== undefined && !isPoint(body) && bodyReachPixels(entityId, viewport) < pixels;
   }
 
   // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
   function motionArrowPixels(naturalPixels: number, size: number, viewport: ViewportTransform): number {
     const maximumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels * size, Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
-    return Math.min(maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, naturalPixels * size));
+    return Math.min(maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels * size, naturalPixels * size));
   }
 
   // Settles what the arrows and labels of the selected body start from in this frame.
@@ -918,7 +926,7 @@ export function mountLabRenderer(
     const selectedBody = selectedDynamic(state.selectedEntityId);
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
-    if (selectedBody === undefined || snapshotBody === undefined || shownVelocity === undefined) {
+    if (selectedBody === undefined || snapshotBody === undefined || shownVelocity === undefined || isDrawnBelow(selectedBody.id, DOT_BODY_PIXELS, viewport)) {
       return undefined;
     }
 
@@ -957,7 +965,7 @@ export function mountLabRenderer(
   // The horizontal and vertical parts of the displayed velocity arrow.
   function redrawVelocityComponents(viewport: ViewportTransform, state: LabEditorState): void {
     clearDrawing(componentsGraphic);
-    const arrow = state.overlayVisibility.components && bodyReachPixels(state.selectedEntityId, viewport) >= DOT_BODY_PIXELS ? selectedVelocityArrow(viewport, state) : undefined;
+    const arrow = state.overlayVisibility.components && !isDrawnBelow(state.selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       // Tip to tail, so the vertical one stands clear of the forces that start at the body. A velocity along an axis is its own component.
@@ -1286,7 +1294,7 @@ export function mountLabRenderer(
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
     const body = selectedDynamic(selectedEntityId);
 
-    if (!overlayVisibility.forces || item === undefined || body === undefined) {
+    if (!overlayVisibility.forces || item === undefined || body === undefined || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
       return;
     }
 
@@ -1362,6 +1370,10 @@ export function mountLabRenderer(
   }
 
   function labelArrow(label: Text, text: string, start: Vector2, tip: Vector2, reach: number): void {
+    if (isDrawnBelow(labStore.getState().selectedEntityId, pullHandlers.isPlaying() ? CROWDED_BODY_PIXELS : NUMBERS_BODY_PIXELS, getViewport())) {
+      return;
+    }
+
     setReading(label, text, ARROW_READING_MILLISECONDS);
     arrowLabels.add(label, { start, tip, reach });
   }
@@ -1410,10 +1422,9 @@ export function mountLabRenderer(
       const start = worldToScreen(motion.pose.positionMeters, viewport);
       const reach = bodyReachPixels(selected.id, viewport);
       const size = arrowSize(selected.id, viewport);
-      const isCrowded = reach < CROWDED_BODY_PIXELS && overlayVisibility.velocity;
-      const isDot = reach < DOT_BODY_PIXELS && overlayVisibility.velocity;
+      const isCrowded = isDrawnBelow(selected.id, overlayVisibility.velocity ? CROWDED_BODY_PIXELS : DOT_BODY_PIXELS, viewport);
 
-      if (overlayVisibility.momentum && shownVelocity !== undefined && !isDot) {
+      if (overlayVisibility.momentum && shownVelocity !== undefined && !isCrowded) {
         const velocity = shownVelocity.shown;
         const speed = Math.hypot(velocity.x, velocity.y);
         const newtonSeconds = selected.massKilograms * Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y);
@@ -1432,13 +1443,11 @@ export function mountLabRenderer(
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
         drawVelocityArrow(vectorGraphic, beside, tip, 4 * size, sceneColors.momentum);
 
-        if (!isCrowded) {
-          labelArrow(momentumLabel, `p ${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
-        }
+        labelArrow(momentumLabel, `p ${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
       }
 
       const spin = motion.velocity.angularRadiansPerSecond;
-      const shownSpin = overlayVisibility.velocity && !isDot ? arrowLabels.steady("spin", Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND ? { x: spin, y: 0 } : undefined, false)?.exact.x : undefined;
+      const shownSpin = overlayVisibility.velocity && !isCrowded ? arrowLabels.steady("spin", Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND ? { x: spin, y: 0 } : undefined, false)?.exact.x : undefined;
 
       if (shownSpin !== undefined) {
         // Off the canvas once the body is larger than it.
@@ -1452,9 +1461,7 @@ export function mountLabRenderer(
         vectorGraphic.moveTo(start.x + radius * Math.cos(from), start.y + radius * Math.sin(from)).arc(start.x, start.y, radius, from, to, shownSpin > 0).stroke({ color: sceneColors.velocity, width: 1.5 });
         drawVelocityArrow(vectorGraphic, tail, end, 1.5);
 
-        if (!isCrowded) {
-          labelArrow(spinLabel, `ω ${shownSpin.toFixed(2)} rad/s`, start, end, 0);
-        }
+        labelArrow(spinLabel, `ω ${shownSpin.toFixed(2)} rad/s`, start, end, 0);
       }
     }
 
