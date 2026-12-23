@@ -332,7 +332,8 @@ export function solveAndRecordContacts(
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing, joints.length === 0 ? undefined : () => solveJointPositions(joints, context.jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
+    const jointBodies = new Map(joints.length === 0 ? [] : context.jointBodies.map((body) => [body.id, body]));
+    solveContactPositions(bouncing, joints.length === 0 ? undefined : () => solveJointPositions(joints, jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
   }
   afterSolve?.();
 

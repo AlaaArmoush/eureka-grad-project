@@ -134,7 +134,7 @@ export function applyImpulseToBody(
   impulse: Vector2,
 ): void {
   const body = moverOf(member);
-  if (body.kind === "static") {
+  if (body.kind === "static" || (impulse.x === 0 && impulse.y === 0)) {
     return;
   }
   const side = impulseBodyOf(body, pointMeters);

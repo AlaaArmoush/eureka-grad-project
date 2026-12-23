@@ -8,7 +8,7 @@ import { failure, type EngineResult } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
 // A new name whenever results can change: a restart state is accepted only from the same build.
-export const ENGINE_BUILD = "fields-v4";
+export const ENGINE_BUILD = "fields-v5";
 
 // Build a finite public snapshot without exposing internal body or flight records.
 export function makeSnapshot(
