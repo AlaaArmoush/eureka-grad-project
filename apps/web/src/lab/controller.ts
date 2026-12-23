@@ -17,6 +17,7 @@ import type {
 } from "@eureka/contracts";
 // Supplies the headless engine boundary and typed results.
 import {
+  validateScene,
   type AdvanceReceipt,
   type Engine,
   type EngineResult,
@@ -63,7 +64,7 @@ import {
 } from "./authoring.js";
 import { editFieldObject, isFixedSource, isFreeBall, isPlanet, sceneObjects, type FieldEdit } from "./field-objects.js";
 import { PULL_NEEDS_RUN } from "./lab-messages.js";
-import { sceneTime, withFittingTick } from "./timescale.js";
+import { outgrowsTick, sceneTime, withFittingTick } from "./timescale.js";
 
 // Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
 export const RUN_EVENT_LIMIT = 100;
@@ -1475,14 +1476,36 @@ export function createLabController(options: LabControllerOptions): EngineResult
           return;
         }
 
-        undoScenes.push(start);
-        undoScenes.splice(0, undoScenes.length - HISTORY_LIMIT);
-        redoScenes.length = 0;
+        rememberForUndo(start);
       });
       return result.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(nextScene) } } : result;
     }
 
     const nextScene = built.value.scene;
+
+    // Atoms removed from a room, or added to one, need another tick, and a run keeps the one it began with. So the run ends here and
+    // the scene as it stands, with the edit, becomes the new start; Undo brings the old start back.
+    if (outgrowsTick(base, nextScene, viewWidthMeters())) {
+      const velocities = new Map(base.bodies.flatMap((body) => body.kind === "dynamic" && body.id !== relaunchBodyId ? [[body.id, body.velocity]] : []));
+      const bodies = nextScene.bodies.map((body) => body.kind === "dynamic" ? { ...body, velocity: velocities.get(body.id) ?? body.velocity } : body);
+      // A drive's times count from the new zero. One under way starts its swing again, because a drive cannot start before zero.
+      const sinusoidalForces = nextScene.sinusoidalForces?.map((force) => ({ ...force, startTimeSeconds: Math.max(0, force.startTimeSeconds - snapshotResult.value.simulationTimeSeconds), endTimeSeconds: force.endTimeSeconds - snapshotResult.value.simulationTimeSeconds })).filter((force) => force.endTimeSeconds > 0);
+      const newStart = withFittingTick({ ...nextScene, bodies, ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }) }, viewWidthMeters());
+
+      // Checked before the run is given up; a scene the engine would refuse goes on as an ordinary edit of the run.
+      if (validateScene(newStart).ok) {
+        const wasPlaying = playing;
+        const oldStart = start;
+        const ended = reset();
+        const replaced = ended.ok ? replaceStart(newStart, () => rememberForUndo(oldStart)) : ended;
+
+        if (replaced.ok && wasPlaying) {
+          play();
+        }
+
+        return replaced.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(newStart) } } : replaced;
+      }
+    }
 
     // The engine has no run command for pins and ropes, so they change only in the starting scene.
     // A body removed mid-run may still take its own joints with it; the engine drops those itself.
@@ -1519,6 +1542,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     return { ok: true, value: structuredClone(built.value) };
+  }
+
+  function rememberForUndo(scene: SceneDefinition): void {
+    undoScenes.push(scene);
+    undoScenes.splice(0, undoScenes.length - HISTORY_LIMIT);
+    redoScenes.length = 0;
   }
 
   // Make nextScene the start at tick 0; recordHistory runs once the engine has accepted it, before the scene is published.

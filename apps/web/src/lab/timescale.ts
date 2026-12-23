@@ -98,7 +98,8 @@ function regionTimes(body: DynamicBody, regions: NonNullable<SceneDefinition["re
   return chargePerMass === 0 ? [] : regions.flatMap(({ widthMeters, electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic }) => [
     widthMeters / speed,
     Math.sqrt(2 * widthMeters / (chargePerMass * Math.hypot(electric?.x ?? 0, electric?.y ?? 0))),
-    2 * Math.PI / (chargePerMass * Math.abs(magnetic ?? 0)),
+    // A charge at rest feels no magnetic force, so it does not turn.
+    speed === 0 ? Infinity : 2 * Math.PI / (chargePerMass * Math.abs(magnetic ?? 0)),
   ]);
 }
 
@@ -109,16 +110,19 @@ export function sceneTime(scene: SceneDefinition, viewWidthMeters = Infinity): n
     return EVERYDAY_SCENE_SECONDS;
   }
 
+  const { x: gravityX, y: gravityY } = scene.environment.gravityMetersPerSecondSquared;
+  const falling = gravityX !== 0 || gravityY !== 0;
   const shortest = Math.min(...scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic").map((body) => {
     const others = scene.bodies.filter((other) => other !== body);
     const times = [...others.flatMap((other) => pairTimes(body, other)), ...regionTimes(body, scene.regions ?? [])];
 
-    if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
-      return Math.min(...times);
+    // An ordinary body falls and collides at an everyday pace, however weak the fields on it are; only a planet's own gravity sets another.
+    if (!isPoint(body) && (falling || (!times.some(Number.isFinite) && !others.some((other) => gravityStrength(body, other) !== 0)))) {
+      return Math.min(...times, EVERYDAY_SCENE_SECONDS);
     }
 
-    if (!isPoint(body)) {
-      return EVERYDAY_SCENE_SECONDS;
+    if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
+      return Math.min(...times);
     }
 
     // A particle nothing acts on crosses the scene to the nearest other object, or the view when it is alone.
@@ -146,4 +150,15 @@ export function withFittingTick<T extends SceneDefinition>(scene: T, viewWidthMe
   const everyday = seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest;
   const fixedTimeStepSeconds = everyday ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
   return fixedTimeStepSeconds === scene.numericalProfile.fixedTimeStepSeconds ? scene : { ...scene, numericalProfile: { ...scene.numericalProfile, fixedTimeStepSeconds } };
+}
+
+// Whether a run's tick no longer serves the scene an edit leaves behind. The engine splits a tick up to 64 times by itself, so a smaller
+// change, such as a stronger field, runs on. A tick far too long counts only when the edit made it so: two charges about to touch are
+// also quick for a moment.
+export function outgrowsTick(before: SceneDefinition, after: SceneDefinition, viewWidthMeters: number): boolean {
+  const seconds = sceneTime(after, viewWidthMeters);
+  const secondsBefore = sceneTime(before, viewWidthMeters) ?? Infinity;
+  const tick = after.numericalProfile.fixedTimeStepSeconds;
+  const fitting = withFittingTick(after, viewWidthMeters).numericalProfile.fixedTimeStepSeconds;
+  return seconds !== undefined && (fitting > 64 * tick || (tick > 64 * fitting && secondsBefore > 2 * seconds));
 }

@@ -36,13 +36,12 @@ import {
   NewPage,
   Expand,
   Shrink,
-  Timer,
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
 import { CAMERA_ZOOM, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
 import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
-import { TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
+import { SlowNotice, TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
 import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
@@ -436,7 +435,7 @@ export function App() {
       editor.setFieldGuide(null);
       editor.setMeasure(NO_MEASURE);
       editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
-      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter });
+      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1 });
       editor.requestCamera({ kind: "fit" });
     }
   }
@@ -571,7 +570,7 @@ export function App() {
   }
 
   const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : atStart ? "Ready" : "Paused";
-  const slowNotice = <div className={`slow-notice${playbackState?.playing && playbackState.unableToMaintainRealTimeSpeed ? " is-shown" : ""}`} role="status"><span><Timer size={14} />Unable to maintain real-time speed.</span></div>;
+  const slowNotice = <SlowNotice scene={editableScene} shown={playbackState?.playing === true && playbackState.unableToMaintainRealTimeSpeed} />;
 
   function handleSeek(tick: number): void {
     const controller = controllerRef.current;
@@ -1118,7 +1117,7 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /><span className="tool-label">Add</span></button>
+                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /></button>
                     <button
                       ref={outlineToggleRef}
                       className="tool-btn"
@@ -1129,9 +1128,9 @@ export function App() {
                       aria-controls="editor-panels"
                       onClick={toggleSceneOutline}
                     >
-                      <PanelLeft size={14} /><span className="tool-label">Scene</span>
+                      <PanelLeft size={14} />
                     </button>
-                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /><span className="tool-label">Inspector</span></button>
+                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /></button>
                     <button
                       className="tool-btn"
                       type="button"

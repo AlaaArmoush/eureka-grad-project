@@ -111,8 +111,6 @@ export interface LabEditorState {
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
   setTimeline(timeline: TimelineState): void;
-  // The timeline position in ticks, every frame of a run; only the ruler reads it.
-  readonly playhead: number;
 
   // What one timeline mark stands for, and so the simulated time that passes each second.
   readonly timescaleSeconds: number;
@@ -241,10 +239,13 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setTimeline: (timeline) => {
     set({ timeline });
   },
-  playhead: 0,
 
   timescaleSeconds: 1,
   setTimescale: (timescaleSeconds) => {
     set({ timescaleSeconds });
   },
 }));
+
+// The timeline position in ticks, every frame of a run. It has a store of its own because only the ruler follows it, and everything
+// that reads labStore would otherwise be asked again on every frame.
+export const playheadStore = createStore<{ readonly position: number }>()(() => ({ position: 0 }));

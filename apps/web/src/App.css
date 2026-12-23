@@ -302,7 +302,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 @keyframes status-pulse { 50% { box-shadow: 0 0 0 4px rgb(35 160 127 / 0.2); } }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); border-left-color: transparent; }
 .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
-@container workbench (max-width: 900px) { .playback-bar .viewport-actions .tool-label { display: none; } }
 /* A narrow canvas column keeps the bar on one row: the status shows as its dot alone (its text is still announced). */
 @container workbench (max-width: 640px) {
   .playback-status { font-size: 0; }
@@ -750,7 +749,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .workspace-topbar { padding: 0 12px; }
   .workspace-breadcrumb { margin-left: auto; font-size: 12px; }
   .workspace-breadcrumb > span, .workspace-breadcrumb > svg { display: none; }
-  .viewport-actions .tool-label { display: none; }
   .viewport-actions { padding-left: 6px; }
   .scene-dock { position: absolute; z-index: 7; top: 0; bottom: 0; left: 0; width: min(var(--scene-width), 100%); box-shadow: var(--shadow-pop); }
   .canvas-heading { top: 10px; left: 10px; }
@@ -1097,7 +1095,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 
 /* The time ruler fills the top row between the timescale and the status. */
 .timeline-readout { display: flex; align-items: center; gap: 2px; margin-left: auto; }
-.timeline-readout input { width: 88px; height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
+.timeline-readout input { height: var(--h-sm); padding: 0 6px; border: 1px solid transparent; border-radius: var(--r-sm); background: transparent; color: var(--text); font: inherit; font-size: 12px; font-weight: 500; font-variant-numeric: tabular-nums; text-align: right; }
 .timeline-readout input:hover:enabled { border-color: var(--line-2); }
 .timeline-readout input:focus-visible { outline: none; border-color: var(--accent); background: var(--bg-2); box-shadow: 0 0 0 3px var(--accent-dim); }
 .timeline-readout input:disabled { color: var(--text-3); }
@@ -1116,13 +1114,20 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
 .timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
 .ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
-/* Without room for a 260 px ruler beside everything, two full rows: run and view buttons, then the timescale, the ruler and the clock. */
-@container workbench (max-width: 1330px) {
-  .playback-bar { column-gap: 6px; }
-  .playback-bar > :is(.timescale, .timeline-ruler, .playback-status, .timeline-readout) { order: 1; }
-  .playback-bar .viewport-actions { flex: 1 1 calc(100% - 300px); justify-content: flex-end; }
-  .playback-bar .playback-status { padding: 0 2px; }
+/* Everything up to the CSV button stays on Run's line, whatever is left for the ruler; the undo and view buttons drop to a second one. */
+@container workbench (max-width: 1020px) {
+  .playback-bar .viewport-actions { flex-basis: 100%; }
+}
+@container workbench (max-width: 700px) {
+  .playback-bar { column-gap: 4px; }
+  .playback-bar .run-button { min-width: 84px; padding: 0 10px; margin-right: 0; }
+  .playback-bar :is(.transport-divider, .playback-status) { display: none; }
   .timescale { gap: 0; }
+}
+/* The offered scale hangs in the second row, or it would leave the ruler no room. */
+@container workbench (min-width: 521px) and (max-width: 700px) {
+  .timescale { position: relative; }
+  .playback-bar button.timescale-suggestion { position: absolute; z-index: 1; top: calc(100% + 10px); left: 36px; margin: 0; }
 }
 /* A narrow canvas column has no room for the ruler: the step buttons, the typed time and the CSV remain. */
 @container workbench (max-width: 480px) {
@@ -1132,7 +1137,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 }
 
 .timescale { display: flex; align-items: center; gap: 2px; }
-.playback-bar .timescale button.select { justify-content: center; min-width: 62px; padding: 0 8px; background-image: none; font-variant-numeric: tabular-nums; }
+.playback-bar .timescale button.select { justify-content: center; min-width: 52px; background-color: transparent; padding: 0 8px; background-image: none; font-variant-numeric: tabular-nums; }
 .playback-bar button.timescale-suggestion { width: auto; height: 28px; margin-left: 4px; padding: 0 11px; border-radius: 99px; background: var(--accent-wash); color: var(--accent-2); font-weight: 600; white-space: nowrap; }
 
 /* ── Shared shapes ──────────────────────────────────────────────
@@ -1170,7 +1175,6 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .bodies button[aria-pressed="true"] .object-icon, .bodies button:hover .object-icon, .object-tool-button:hover .object-icon { background: var(--bg-2); }
 .playback-bar button:not(.run-button, .select, .timescale-suggestion) { width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .playback-bar .run-button, .playback-bar button.select { height: 34px; }
-.playback-bar button:has(.tool-label) { width: auto; padding: 0 12px; border-radius: 99px; }
 .readout-card:not(:has(> svg)) .readout-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .direction-dial circle:first-of-type { stroke: transparent; fill: var(--results); }
 .event-table tbody tr:nth-child(odd) td { background: var(--block); }
@@ -1182,9 +1186,6 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .placement-submenu button.select { height: 34px; }
 .object-menu, .select-list { padding: 6px; border-color: transparent; border-radius: 14px; }
 .object-menu button, .select-list li { border-radius: 9px; }
-@container workbench (max-width: 900px) {
-  .playback-bar button:has(.tool-label) { width: 32px; padding: 0; border-radius: 50%; }
-}
 @container (max-width: 1180px) {
   .readout-cards { grid-template-columns: minmax(0, 1fr) minmax(0, 1.75fr) minmax(0, 1.2fr); gap: 8px; }
   .readout-card { grid-template-columns: 64px minmax(0, 1fr); column-gap: 14px; padding: 12px 14px; }

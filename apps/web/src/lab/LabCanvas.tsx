@@ -13,7 +13,7 @@ import { createLabController, type LabController, type LabSceneView, type Playba
 import { mountLabRenderer, type ContextMenuRequest, type LabRenderer, type PullHandlers } from "./renderer.js";
 // Names a failed tick so App can tell it apart from other rejected actions.
 import { placementStep, PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
-import { labStore, viewWidthMeters } from "./store.js";
+import { labStore, playheadStore, viewWidthMeters } from "./store.js";
 import { useElementSize } from "./useElementSize.js";
 import { useStore } from "zustand";
 
@@ -184,7 +184,7 @@ export function LabCanvas(props: LabCanvasProps) {
       consumeRunCollisions: (collisions) => latest.current.setRunCollisions(collisions),
       consumeSwings: (swings) => latest.current.setSwings(swings),
       consumeTimeline: (timeline) => labStore.getState().setTimeline(timeline),
-      consumePlayhead: (playhead) => labStore.setState({ playhead }),
+      consumePlayhead: (position) => playheadStore.setState({ position }),
       viewWidthMeters: () => viewWidthMeters(labStore.getState()),
       timescaleSeconds: () => labStore.getState().timescaleSeconds,
       consumeRunBranch: renderer.branchTrails,
