@@ -25,6 +25,36 @@ interface SmoothMotionStepInput {
   readonly angularRadiansPerSecond: number;
   readonly momentOfInertiaKilogramMetersSquared: number;
   readonly interactions: readonly ForceInteraction[];
+  readonly region?: RegionPush | undefined;
+}
+
+// What electric and magnetic regions do to one mover during a step.
+export interface RegionPush {
+  readonly acceleration: Vector2; // electric
+  readonly angularAcceleration: number; // electric, on a welded group whose charges are off its centre
+  // Magnetic, in rad/s: z turns the velocity, clockwise when positive; x and y trade it with the spin of such a group.
+  readonly turn: { readonly x: number; readonly y: number; readonly z: number };
+  readonly spinLengthMeters: number; // √(I/m), or 0 when the regions cannot spin the mover
+  readonly electricForces: readonly { readonly id: string; readonly force: Vector2 }[]; // on each charged body
+}
+
+// What a region does to the velocity in the middle of a step: half its electric push, the magnetic turn, the other half.
+// The turn takes tan(half the angle) = qBh/2m, which keeps the speed exactly, and keeps a charge at v = E/B straight.
+export function crossRegions(velocity: Vector2, spin: number, { acceleration, angularAcceleration, turn, spinLengthMeters }: RegionPush, seconds: number): { readonly velocity: Vector2; readonly spin: number } {
+  const half = 0.5 * seconds;
+  const x = velocity.x + acceleration.x * half;
+  const y = velocity.y + acceleration.y * half;
+  // Spin counts as a third speed, so that the turn keeps the energy of a group too.
+  const z = spinLengthMeters * (spin + angularAcceleration * half);
+  const [turnX, turnY, turnZ] = [turn.x * half, turn.y * half, turn.z * half];
+  const middleX = x + y * turnZ - z * turnY;
+  const middleY = y + z * turnX - x * turnZ;
+  const middleZ = z + x * turnY - y * turnX;
+  const share = 2 / (1 + turnX ** 2 + turnY ** 2 + turnZ ** 2);
+  return {
+    velocity: { x: x + share * (middleY * turnZ - middleZ * turnY) + acceleration.x * half, y: y + share * (middleZ * turnX - middleX * turnZ) + acceleration.y * half },
+    spin: spinLengthMeters === 0 ? spin : (z + share * (middleX * turnY - middleY * turnX)) / spinLengthMeters + angularAcceleration * half,
+  };
 }
 
 export interface SmoothMotionStepResult {
@@ -87,8 +117,8 @@ export function sinusoidalImpulse(
 }
 
 // Spring-damper at each grab point: F = k(target − p) − c·v_p, τ = r × F.
-function interactionForce(
-  input: SmoothMotionStepInput,
+export function interactionForce(
+  input: Pick<SmoothMotionStepInput, "interactions">,
   position: Vector2,
   angle: number,
   velocity: Vector2,
@@ -173,24 +203,43 @@ export function integrateSmoothMotion(
     y: velocityAfterFirstDragY,
   }, input.angularRadiansPerSecond);
   const angularAcceleration = firstForce.torque / input.momentOfInertiaKilogramMetersSquared;
-  const midpointSpin = input.angularRadiansPerSecond + angularAcceleration * halfTimeStepSeconds;
-  const nextAngle = input.angleRadians + midpointSpin * input.timeStepSeconds;
+  let midpointSpin = input.angularRadiansPerSecond + angularAcceleration * halfTimeStepSeconds;
+  let nextAngle = input.angleRadians + midpointSpin * input.timeStepSeconds;
   const accelerationX =
     input.gravityMetersPerSecondSquared.x + firstForce.x / input.massKilograms;
   const accelerationY =
     input.gravityMetersPerSecondSquared.y + firstForce.y / input.massKilograms;
 
   // Advance velocity through the first gravity/interaction half-kick.
-  const midpointVelocityX =
+  let midpointVelocityX =
     velocityAfterFirstDragX + accelerationX * halfTimeStepSeconds;
-  const midpointVelocityY =
+  let midpointVelocityY =
     velocityAfterFirstDragY + accelerationY * halfTimeStepSeconds;
 
   // Drift position through the complete substep.
-  const nextPositionX =
+  let nextPositionX =
     input.positionMeters.x + midpointVelocityX * input.timeStepSeconds;
-  const nextPositionY =
+  let nextPositionY =
     input.positionMeters.y + midpointVelocityY * input.timeStepSeconds;
+
+  // The velocity the drift had, plus the first half-kick again, unless a region changes it halfway.
+  let expectedVelocity = {
+    x: velocityAfterFirstDragX + accelerationX * input.timeStepSeconds,
+    y: velocityAfterFirstDragY + accelerationY * input.timeStepSeconds,
+  };
+  let expectedSpin = input.angularRadiansPerSecond + angularAcceleration * input.timeStepSeconds;
+
+  if (input.region !== undefined) {
+    const crossed = crossRegions({ x: midpointVelocityX, y: midpointVelocityY }, midpointSpin, input.region, input.timeStepSeconds);
+    nextPositionX = input.positionMeters.x + (midpointVelocityX + crossed.velocity.x) * halfTimeStepSeconds;
+    nextPositionY = input.positionMeters.y + (midpointVelocityY + crossed.velocity.y) * halfTimeStepSeconds;
+    nextAngle = input.angleRadians + (midpointSpin + crossed.spin) * halfTimeStepSeconds;
+    midpointVelocityX = crossed.velocity.x;
+    midpointVelocityY = crossed.velocity.y;
+    midpointSpin = crossed.spin;
+    expectedVelocity = { x: midpointVelocityX + accelerationX * halfTimeStepSeconds, y: midpointVelocityY + accelerationY * halfTimeStepSeconds };
+    expectedSpin = midpointSpin + angularAcceleration * halfTimeStepSeconds;
+  }
 
   // Predict endpoint velocity for the interaction's damping term. Together with
   // the two half-kicks this is second order, including velocity-dependent forces.
@@ -198,11 +247,8 @@ export function integrateSmoothMotion(
     input,
     { x: nextPositionX, y: nextPositionY },
     nextAngle,
-    {
-      x: velocityAfterFirstDragX + accelerationX * input.timeStepSeconds,
-      y: velocityAfterFirstDragY + accelerationY * input.timeStepSeconds,
-    },
-    input.angularRadiansPerSecond + angularAcceleration * input.timeStepSeconds,
+    expectedVelocity,
+    expectedSpin,
   );
   const finalAccelerationX =
     input.gravityMetersPerSecondSquared.x + lastForce.x / input.massKilograms;

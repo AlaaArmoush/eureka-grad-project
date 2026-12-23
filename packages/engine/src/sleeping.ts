@@ -2,9 +2,10 @@
 // island, and an island sleeps only when every body in it is ready. A sleeping body keeps its pose, has no velocity, and
 // is left out of stepping, contact search and solving until something awake comes near it, or an edit, a pull or a
 // scheduled push touches the run, when it wakes along with everything it touches. Bodies joined by a rope, rod, spring or
-// pin, and the members of a weld group, belong to one island, so they sleep and wake together.
-import type { ContactObservation, Vector2 } from "@eureka/contracts";
-import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+// pin, and the members of a weld group, belong to one island, so they sleep and wake together. A body that a charge or
+// planet acts on stays awake, and its island with it.
+import type { ContactObservation } from "@eureka/contracts";
+import { cannotMove, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
 import type { JointState, WeldCluster } from "./constraints.js";
 import { boundsApart, boundsOf } from "./geometry.js";
 import { kineticEnergy } from "./solver.js";
@@ -99,7 +100,7 @@ function reachMeters(body: MutableDynamicBody): number {
 
 // Wake every sleeper an awake body could reach in this step, and then whatever touches a woken body. An awake body
 // can leave at twice the fastest awake speed (a hit passes motion on), and gravity adds a little. Returns whether any woke.
-export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSeconds: number, gravity: Vector2, links: SleepLinks): boolean {
+export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSeconds: number, gravityMetersPerSecondSquared: number, links: SleepLinks): boolean {
   const sleepers: MutableDynamicBody[] = [];
   const awake: MutableDynamicBody[] = [];
   let fastest = 0;
@@ -118,7 +119,7 @@ export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSe
     return false;
   }
 
-  let extraMeters = 2 * fastest * durationSeconds + Math.hypot(gravity.x, gravity.y) * durationSeconds * durationSeconds;
+  let extraMeters = 2 * fastest * durationSeconds + gravityMetersPerSecondSquared * durationSeconds * durationSeconds;
   let frontier = awake.map(boundsOf);
   let waiting = sleepers;
   let woke = false;
@@ -147,16 +148,16 @@ export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSe
 
 // After a tick (before is the world as the tick started): count each awake body's calm time and put every island whose bodies are all ready to sleep. Returns
 // the kinetic energy the sleepers lose by coming to rest, for the energy ledger.
-export function updateSleep(bodies: readonly MutableBodyState[], before: readonly MutableBodyState[], contacts: readonly ContactObservation[], links: SleepLinks, weldClusters: readonly WeldCluster[], durationSeconds: number): number {
+export function updateSleep(bodies: readonly MutableBodyState[], before: readonly MutableBodyState[], contacts: readonly ContactObservation[], links: SleepLinks, weldClusters: readonly WeldCluster[], durationSeconds: number, pulledBodyIds: ReadonlySet<string>): number {
   const poseBefore = new Map(before.map((body) => [body.id, body.pose]));
   const movers: MutableDynamicBody[] = [];
   const indexOf = new Map<string, number>();
   for (const body of bodies) {
-    if (body.kind !== "dynamic" || body.asleep) {
+    if (body.kind !== "dynamic" || body.asleep || body.point) {
       continue;
     }
     const was = poseBefore.get(body.id);
-    const calm = was !== undefined && Math.hypot(body.pose.positionMeters.x - was.positionMeters.x, body.pose.positionMeters.y - was.positionMeters.y) < SLEEP_LINEAR_METERS_PER_SECOND * durationSeconds && Math.abs(body.pose.angleRadians - was.angleRadians) < SLEEP_ANGULAR_RADIANS_PER_SECOND * durationSeconds;
+    const calm = !pulledBodyIds.has(body.id) && was !== undefined && Math.hypot(body.pose.positionMeters.x - was.positionMeters.x, body.pose.positionMeters.y - was.positionMeters.y) < SLEEP_LINEAR_METERS_PER_SECOND * durationSeconds && Math.abs(body.pose.angleRadians - was.angleRadians) < SLEEP_ANGULAR_RADIANS_PER_SECOND * durationSeconds;
     body.sleepSeconds = calm ? body.sleepSeconds + durationSeconds : 0;
     indexOf.set(body.id, movers.length);
     movers.push(body);
@@ -170,7 +171,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
     }
     return index;
   };
-  const touching = new Array<boolean>(movers.length).fill(false);
+  const touching = movers.map(cannotMove);
   for (const contact of contacts) {
     const first = indexOf.get(contact.bodyAId);
     const second = indexOf.get(contact.bodyBId);
@@ -200,7 +201,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
     }
   }
 
-  // A body is ready when it has been calm long enough and rests on something.
+  // A body is ready when it has been calm long enough and rests on something or is held.
   const islandReady = new Array<boolean>(movers.length).fill(true);
   movers.forEach((body, index) => {
     if (!touching[index] || body.sleepSeconds < SLEEP_SECONDS) {

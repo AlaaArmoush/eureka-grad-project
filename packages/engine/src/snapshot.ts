@@ -8,7 +8,7 @@ import { failure, type EngineResult } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
 // A new name whenever results can change: a restart state is accepted only from the same build.
-export const ENGINE_BUILD = "sleeping-v4";
+export const ENGINE_BUILD = "fields-v3";
 
 // Build a finite public snapshot without exposing internal body or flight records.
 export function makeSnapshot(
@@ -24,6 +24,7 @@ export function makeSnapshot(
   sinusoidalForceWorkJoules: number,
   joints: readonly JointState[],
   energy: EnergyLedger,
+  fieldWorkJoules: number,
 ): EngineResult<Snapshot> {
   const simulationTimeSeconds = tick * fixedTimeStepSeconds;
   const snapshotBodies: SnapshotBody[] = [];
@@ -52,6 +53,10 @@ export function makeSnapshot(
       "sinusoidalForceWorkJoules",
       `Tick ${tick} would expose nonfinite scheduled force work.`,
     );
+  }
+
+  if (!Number.isFinite(fieldWorkJoules)) {
+    return failure("NONFINITE_STATE", "fieldWorkJoules", `Tick ${tick} would expose nonfinite work by electric regions.`);
   }
 
   if (!Object.values(collisionEnergyLosses).every(Number.isFinite)) {
@@ -163,6 +168,7 @@ export function makeSnapshot(
       contacts: [...contacts],
       collisionEnergyLosses: { ...collisionEnergyLosses },
       sinusoidalForceWorkJoules,
+      fieldWorkJoules,
       welds: [...welds],
       // only the group ID and original body IDs are public
       weldClusters: [...weldClusters]

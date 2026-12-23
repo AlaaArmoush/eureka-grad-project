@@ -41,6 +41,7 @@ const DEMONSTRATION = record({
     marginsMeters: record({ left: NUMBER, right: NUMBER, bottom: NUMBER, top: NUMBER }),
     pixelsPerMeter: NUMBER,
     runSeconds: optional(NUMBER),
+    timescaleSeconds: optional(NUMBER),
     layout: optional(oneOf("overlay", "sideBySide")),
   }),
 });
@@ -160,8 +161,8 @@ function findReferenceProblems(demonstration: SavedDemonstration): readonly Diag
 
   const margins = demonstration.framing.marginsMeters;
 
-  if (!(demonstration.framing.pixelsPerMeter > 0) || [margins.left, margins.right, margins.bottom, margins.top].some((margin) => margin < 0) || (demonstration.framing.runSeconds !== undefined && !(demonstration.framing.runSeconds > 0))) {
-    report("OUT_OF_RANGE", "framing", "The framing needs a positive scale and run time, and margins that are not negative.");
+  if (!(demonstration.framing.pixelsPerMeter > 0) || [margins.left, margins.right, margins.bottom, margins.top].some((margin) => margin < 0) || (demonstration.framing.runSeconds !== undefined && !(demonstration.framing.runSeconds > 0)) || (demonstration.framing.timescaleSeconds !== undefined && !(demonstration.framing.timescaleSeconds > 0))) {
+    report("OUT_OF_RANGE", "framing", "The framing needs a positive scale, run time and timescale, and margins that are not negative.");
   }
 
   return problems;

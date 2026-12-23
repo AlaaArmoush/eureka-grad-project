@@ -2,12 +2,13 @@
 // it builds up (events, contacts, losses, welds, joints), and small helpers for reading a body the same way
 // everywhere. It exists so stepping, targets, hits and contact-solve can share one context without importing
 // each other.
-import type { ContactObservation, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
+import type { ContactObservation, FieldRegion, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
 import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import type { FieldForce } from "./field-pushes.js";
 import type { PlacedTrack } from "./track.js";
-import { type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
+import { type ForceInteraction, type RegionPush, type SmoothMotionStepResult } from "./mechanics.js";
 
 export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
 
@@ -21,6 +22,7 @@ export interface StepSettings {
   readonly targets: readonly TargetTrigger[];
   readonly restitutionSpeedThresholdMetersPerSecond: number;
   readonly sinusoidalForces: readonly SinusoidalForceDefinition[]; // scheduled pushes
+  readonly regions: readonly FieldRegion[];
 }
 
 // The pushes one contact gave in the last substep.
@@ -62,6 +64,20 @@ export interface TickContext {
   bodies: readonly MutableBodyState[]; // the bodies awake now; sleepers are left out
   sortedBodies: readonly MutableBodyState[]; // the same bodies, sorted by name
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
+  readonly points: readonly MutableDynamicBody[]; // moved by points.ts; no other list here holds them
+  readonly ordinaryBodies: readonly MutableBodyState[]; // every body that is not a point, sleepers included
+  readonly fieldSources: readonly MutableBodyState[]; // the charged bodies and planets, points included
+  fieldForces: ReadonlyMap<string, FieldForce>; // on ordinary bodies when this substep began, by ID
+  fieldAccelerations: Map<string, Vector2>; // the same for each body or welded group as it moves, beside uniform gravity
+  pressedPairs: ReadonlyMap<string, ReadonlyMap<string, number>>; // the pushes aimPressedPairs gave, by pair and touching point
+  pressedPulls: Map<string, Vector2>; // the part of fieldAccelerations that aimPressedPairs took over
+  fastestFieldRate: number; // rad/s, of the quickest pair
+  electricPulls: Map<string, number>; // m/s², how hard electric regions push each body or welded group in this substep
+  fastestTurnRate: number; // rad/s, of the quickest turn in a magnetic region
+  readonly regionForces: Map<string, { readonly force: Vector2; readonly fromMeters: Vector2 }>; // electric, by ID, and where the body was when it began
+  fieldWorkJoules: number; // running work total of electric regions
+  readonly pulledBodyIds: Set<string>; // bodies a charge, planet or region acted on in this tick, which must not sleep
+  readonly pointReactions: Map<string, Vector2>; // impulse (N·s) the points gave each moving ordinary body in this substep, by ID
   supportedBoxIds: ReadonlySet<string>; // boxes at rest on something this substep
 }
 
@@ -82,7 +98,7 @@ export interface MotionSegment {
   readonly maximumSpeedMetersPerSecond: number;
 }
 
-export function circleRadiusMeters(body: MutableDynamicBody): number {
+export function circleRadiusMeters(body: MutableBodyState): number {
   if (body.shape.kind !== "circle")
     throw new Error(
       "Internal error: a moving box reached circle-only contact code.",
@@ -90,13 +106,54 @@ export function circleRadiusMeters(body: MutableDynamicBody): number {
   return body.shape.radiusMeters;
 }
 
-// Give contact geometry only the projectile fields it needs.
-export function movingCircleState(body: MutableDynamicBody): MovingCircleState {
+// Give contact geometry only the circle fields it needs.
+export function movingCircleState(body: MutableBodyState): MovingCircleState {
   return {
     id: body.id,
     radiusMeters: circleRadiusMeters(body),
     positionMeters: body.pose.positionMeters,
   };
+}
+
+// Uniform gravity and the pull of charges and planets on a body or welded group, as one acceleration for this substep.
+export function gravityOn(body: MutableBodyState, context: TickContext): Vector2 {
+  const uniform = context.settings.gravityMetersPerSecondSquared;
+  const pull = context.fieldAccelerations.get(body.id);
+  if (pull === undefined) {
+    return uniform;
+  }
+  const given = context.pressedPulls.get(body.id);
+  return { x: uniform.x + pull.x - (given?.x ?? 0), y: uniform.y + pull.y - (given?.y ?? 0) };
+}
+
+// The most that charges and planets can bring these bodies together by (m/s²), a hair wide so that a pair they press
+// together never counts as hitting.
+export function fieldPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  let total = 0;
+  if (context.fieldAccelerations.size > 0) {
+    for (const body of bodies) {
+      const pull = context.fieldAccelerations.get(body.id);
+      total += pull === undefined ? 0 : Math.hypot(pull.x, pull.y) * (1 + 1e-6);
+    }
+  }
+  return total;
+}
+
+// The most that electric regions can do the same. A magnetic force only turns, so it counts in none of these.
+export function electricPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  return context.electricPulls.size === 0 ? 0 : bodies.reduce((total, body) => total + (context.electricPulls.get(body.id) ?? 0) * (1 + 1e-6), 0);
+}
+
+// All of it, with uniform gravity.
+export function pullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
+  const { x, y } = context.settings.gravityMetersPerSecondSquared;
+  return Math.hypot(x, y) + fieldPullOn(context, ...bodies) + electricPullOn(context, ...bodies);
+}
+
+// Below this speed a touch is a body settling on its support, not a hit: what the pull on it adds in this time, or what
+// the contact tolerance hides.
+export function restingSpeed(toleranceMeters: number, pullMetersPerSecondSquared: number, seconds: number): number {
+  return Math.max(toleranceMeters / seconds, pullMetersPerSecondSquared * seconds);
 }
 
 // A wall never moves, so its velocity in a contact record is always zero.
@@ -147,8 +204,10 @@ export function bodyPairKey(firstId: string, secondId: string): string {
 // The user forces that push one body during this substep, collected once.
 export interface BodyForces {
   readonly interactions: ForceInteraction[];
-  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves.
+  // A box at rest on something takes its gravity after the drift, so the contact answers before it moves; a held body takes none.
   readonly gravityAfterDrift: boolean;
+  readonly gravityMetersPerSecondSquared: Vector2; // see gravityOn
+  readonly region: RegionPush | undefined; // read halfway through the time left
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
 }

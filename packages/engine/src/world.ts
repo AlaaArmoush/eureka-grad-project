@@ -1,7 +1,7 @@
 // The engine's world: everything about a run that commands can change and ticks advance, gathered in one record
 // so a tick can work on a full copy and the engine can swap it in only when the tick succeeds. It builds that
 // record from a scene at the start of a run or after a reset, and makes the copies each tick works on.
-import type { SceneDefinition, SinusoidalForceDefinition, TargetTrigger } from "@eureka/contracts";
+import type { FieldRegion, SceneDefinition, SinusoidalForceDefinition, TargetTrigger } from "@eureka/contracts";
 import { cloneBodies, createMutableBody, type MutableBodyState } from "./body-state.js";
 import type { WarmStartImpulse } from "./tick-context.js";
 import { collectInsideTargetPairs } from "./targets.js";
@@ -21,6 +21,7 @@ export interface WorldState {
   weldClusters: WeldCluster[];
   sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes from the scene
   joints: JointState[];
+  regions: readonly FieldRegion[]; // replaced as a whole, never changed in place
 }
 
 export function copyTarget(target: TargetTrigger): TargetTrigger {
@@ -60,6 +61,7 @@ export function createWorld(scene: SceneDefinition): WorldState {
     // force records never change so sharing them is safe
     sinusoidalForces: [...(scene.sinusoidalForces ?? [])],
     joints: createJointStates(scene.joints ?? [], bodies),
+    regions: scene.regions ?? [],
   };
 }
 
@@ -73,8 +75,9 @@ export function copyWorld(world: WorldState): WorldState {
     interactions: new Map(world.interactions),
     insideTargetPairs: new Set(world.insideTargetPairs),
     warmStarts: new Map(world.warmStarts),
-    weldClusters: structuredClone(world.weldClusters),
+    weldClusters: world.weldClusters.length === 0 ? [] : structuredClone(world.weldClusters),
     sinusoidalForces: [...world.sinusoidalForces],
-    joints: structuredClone(world.joints),
+    joints: world.joints.length === 0 ? [] : structuredClone(world.joints),
+    regions: world.regions,
   };
 }

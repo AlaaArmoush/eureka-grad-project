@@ -110,6 +110,10 @@ export function objectSummary(entity: SceneObject | SpringJoint | RodJoint): str
     return angle === 0 ? `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long` : `Track · ${shortNumber(trackLengthMeters(entity.shape))} m long at ${shortNumber(angle)}°`;
   }
 
+  if (entity.shape.kind === "circle") {
+    return `Fixed ball · ${shortNumber(entity.shape.radiusMeters)} m radius`;
+  }
+
   const size = `${shortNumber(entity.shape.widthMeters)} × ${shortNumber(entity.shape.heightMeters)} m`;
   const angle = entity.pose.angleRadians * 180 / Math.PI;
   return angle === 0 ? `Surface · ${size}` : `Surface · ${size} at ${shortNumber(angle)}°`;

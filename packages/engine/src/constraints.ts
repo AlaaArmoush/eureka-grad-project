@@ -5,7 +5,7 @@
 // solver.ts's passes so they and the contacts agree. A spring is a force, not a rule: it pushes its ends before and
 // after each drift.
 import type { Joint, PinJoint, RodJoint, RodObservation, RopeJoint, RopeObservation, SpringJoint, Vector2 } from "@eureka/contracts";
-import type { MutableBodyState, MutableDynamicBody } from "./body-state.js";
+import { cannotMove, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
 import { momentOfInertia, type ForceInteraction } from "./mechanics.js";
 import { applyImpulseToBody, contactPointVelocity, cross, denominatorAlong, impulseBodyOf, kineticEnergy, moveBody, speedAlong, VELOCITY_ITERATIONS } from "./solver.js";
 
@@ -415,9 +415,9 @@ function pulleyGeometry(pulley: MutableBodyState, radius: number, wrap: RopeJoin
 function piece(body1: MutableBodyState, point1: Vector2, body2: MutableBodyState, point2: Vector2, restMeters: number): RopePiece | undefined {
   const offset = subtract(point2, point1);
   const lengthMeters = Math.hypot(offset.x, offset.y);
-  // Two points of one welded group cannot move against each other, so a line between them holds nothing.
+  // Two points of one welded group, or of bodies that cannot move, never move against each other, so a line between them holds nothing.
   const group = groupOfBody(body1);
-  if (lengthMeters <= ROPE_SLACK_TOLERANCE_METERS || (group !== undefined && group === groupOfBody(body2))) {
+  if (lengthMeters <= ROPE_SLACK_TOLERANCE_METERS || (group !== undefined && group === groupOfBody(body2)) || (cannotMove(body1) && cannotMove(body2))) {
     return undefined;
   }
   return { body1, point1, body2, point2, direction: scale(offset, 1 / lengthMeters), lengthMeters, restMeters };

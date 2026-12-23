@@ -1,10 +1,10 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
-// exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls and
-// environment changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
+// environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
-import type { Command, CommandPayload } from "@eureka/contracts";
-import { createMutableBody, describeBody } from "./body-state.js";
+import type { Command, CommandPayload, EditBodyCommand, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
+import { cannotMove, createMutableBody, describeBody, releasePoints, startPath } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { refreshTargetMembership } from "./targets.js";
 import { forgetWarmStarts } from "./contact-solve.js";
@@ -52,8 +52,14 @@ export function findReferenceFailure(
     case "setEnvironment":
       return undefined;
 
+    case "setRegions": {
+      const index = payload.regions.findIndex((region) => hasEntity(world, region.id) || world.joints.some((state) => state.joint.id === region.id));
+      const taken = payload.regions[index];
+      return taken === undefined ? undefined : failure("DUPLICATE_ENTITY_ID", `payload.regions[${index}].id`, `Entity ID "${taken.id}" already exists.`, taken.id);
+    }
+
     case "addEntity":
-      return hasEntity(world, payload.entity.id)
+      return hasEntity(world, payload.entity.id) || world.regions.some((region) => region.id === payload.entity.id)
         ? failure(
             "DUPLICATE_ENTITY_ID",
             "payload.entity.id",
@@ -128,6 +134,10 @@ export function findReferenceFailure(
     );
   }
 
+  if (payload.kind === "editBody" && payload.changes.attractingMassKilograms !== undefined && (targetBody.kind !== "static" || targetBody.shape.kind !== "circle")) {
+    return failure("INVALID_BODY_KIND", "payload.changes.attractingMassKilograms", "Only a fixed circle can have an attracting mass.", targetBody.id);
+  }
+
   if (
     payload.kind === "setForceInteraction" &&
     payload.maximumForceNewtons === undefined &&
@@ -176,6 +186,9 @@ function applyBodyCommand(
         launchPositionXMeters: payload.positionMeters.x,
         firstContactTimeSeconds: undefined,
       };
+      if (body.path !== undefined) {
+        body.path = startPath(payload.positionMeters);
+      }
     }
     changes.placed.add(body.id);
     return;
@@ -189,6 +202,14 @@ function applyBodyCommand(
     body.declaredMomentOfInertiaKilogramMetersSquared = payload.changes.momentOfInertiaKilogramMetersSquared;
   }
 
+  if (payload.changes.chargeCoulombs !== undefined) {
+    body.chargeCoulombs = payload.changes.chargeCoulombs;
+  }
+
+  if (payload.changes.attractingMassKilograms !== undefined && body.kind === "static") {
+    body.attractingMassKilograms = payload.changes.attractingMassKilograms;
+  }
+
   if (payload.changes.material !== undefined) {
     body.material = { ...payload.changes.material };
   }
@@ -198,6 +219,9 @@ function applyBodyCommand(
       positionMeters: { ...payload.changes.pose.positionMeters },
       angleRadians: payload.changes.pose.angleRadians,
     };
+    if (body.kind === "dynamic" && body.path !== undefined) {
+      body.path = startPath(payload.changes.pose.positionMeters);
+    }
     changes.placed.add(body.id);
   }
 
@@ -213,14 +237,38 @@ function applyBodyCommand(
   const shape = payload.changes.shape;
 
   if (shape !== undefined) {
-    if (body.kind === "dynamic" && shape.kind !== "track") {
-      body.shape = { ...shape };
-    } else if (shape.kind === "box") {
-      //static
+    if (shape.kind !== "track") {
       body.shape = { ...shape };
     }
     changes.placed.add(body.id);
     changes.membership.add(body.id);
+  }
+}
+
+// Let go of what this body holds, and of what those hold in turn.
+function releaseHeldBy(world: WorldState, bodyId: string): void {
+  for (const body of world.bodies) {
+    if (body.kind === "dynamic" && body.heldById === bodyId) {
+      delete body.heldById;
+      releaseHeldBy(world, body.id);
+    }
+  }
+}
+
+// A held body comes loose when it is moved or launched, and when what holds it is moved, removed or no longer sticky.
+function releaseAfter(payload: EditBodyCommand | LaunchBodyCommand | RemoveEntityCommand, bodyId: string, world: WorldState): void {
+  const body = world.bodies.find((candidate) => candidate.id === bodyId);
+  const moved = payload.kind !== "editBody" || payload.changes.pose !== undefined || payload.changes.velocity !== undefined || payload.changes.shape !== undefined;
+  if (moved && body?.kind === "dynamic") {
+    delete body.heldById;
+  }
+  if (moved || (body?.kind === "static" && body.material.sticky !== true)) {
+    releaseHeldBy(world, bodyId);
+  }
+  for (const cluster of world.weldClusters) {
+    if (!cluster.members.some((member) => world.bodies.some((candidate) => candidate.id === member.bodyId && cannotMove(candidate)))) {
+      delete cluster.body.heldById;
+    }
   }
 }
 
@@ -260,15 +308,19 @@ export function applyCommands(
     const payload = command.payload;
     // An edited launched or removed body also leaves its weld group
     if (payload.kind === "editBody" || payload.kind === "launchBody") {
+      releasePoints(world.bodies, payload.bodyId);
       forgetWarmStarts(world.warmStarts, payload.bodyId);
       world.weldClusters = breakWeldsWith(world.weldClusters, payload.bodyId);
+      releaseAfter(payload, payload.bodyId, world);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.bodyId);
     } else if (payload.kind === "removeEntity") {
+      releasePoints(world.bodies, payload.entityId);
       forgetWarmStarts(world.warmStarts, payload.entityId);
       world.weldClusters = breakWeldsWith(
         world.weldClusters,
         payload.entityId,
       );
+      releaseAfter(payload, payload.entityId, world);
       world.joints = restartJointsWith(world.joints, world.bodies, payload.entityId);
     }
   }
@@ -319,6 +371,10 @@ function applyCommand(
 
     case "setEnvironment":
       world.environment = copyEnvironment(payload.environment);
+      return;
+
+    case "setRegions":
+      world.regions = payload.regions;
       return;
 
     case "addEntity": {

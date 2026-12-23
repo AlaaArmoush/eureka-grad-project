@@ -63,9 +63,9 @@ function defaultMaximumForce(scene: SceneDefinition): number {
   return force;
 }
 
-function sameProfile(left: NumericalProfile, right: NumericalProfile): boolean {
+// The tick may differ: the lab picks one that suits the scene before each run.
+function sameProfileExceptTick(left: NumericalProfile, right: NumericalProfile): boolean {
   return (
-    left.fixedTimeStepSeconds === right.fixedTimeStepSeconds &&
     left.substeps === right.substeps &&
     left.restitutionSpeedThresholdMetersPerSecond ===
       right.restitutionSpeedThresholdMetersPerSecond &&
@@ -255,7 +255,7 @@ class EngineInstance implements Engine {
           }
         }
         contacts = [...contacts, ...repeatedSleepingContacts(this.#currentContacts, asleepById, this.#tick + 1, contacts.length, this.#scene.numericalProfile.fixedTimeStepSeconds)];
-        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds);
+        const settledJoules = updateSleep(draft.bodies, this.#world.bodies, step.value.contacts, sleepLinks(draft.joints, draft.weldClusters), draft.weldClusters, this.#scene.numericalProfile.fixedTimeStepSeconds, step.value.pulledBodyIds);
         losses = { ...losses, frictionLossJoules: losses.frictionLossJoules + settledJoules };
       }
 
@@ -275,6 +275,7 @@ class EngineInstance implements Engine {
         step.value.sinusoidalForceWorkJoules,
         draft.joints,
         makeEnergyLedger(draft, totals, losses, step.value.userInteractionWorkJoules + step.value.sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
+        totals.fieldWorkJoules,
       );
 
       if (!nextSnapshot.ok) {
@@ -332,6 +333,7 @@ class EngineInstance implements Engine {
         this.#sinusoidalForceWorkJoules,
         this.#world.joints,
         makeEnergyLedger(this.#world, this.#energyTotals, this.#collisionEnergyLosses, this.#userInteractionWorkJoules + this.#sinusoidalForceWorkJoules, this.#finestSubstepSeconds),
+        this.#energyTotals.fieldWorkJoules,
       );
 
       if (!snapshot.ok) {
@@ -375,6 +377,7 @@ class EngineInstance implements Engine {
         triggers: this.#world.targets.map(copyTarget),
         ...(this.#world.joints.length === 0 ? {} : { joints: this.#world.joints.map((state) => structuredClone(state.joint)) }),
         ...(this.#world.sinusoidalForces.length === 0 ? {} : { sinusoidalForces: structuredClone(this.#world.sinusoidalForces) }),
+        ...(this.#world.regions.length === 0 ? {} : { regions: structuredClone(this.#world.regions) }),
       },
     };
   }
@@ -416,7 +419,7 @@ class EngineInstance implements Engine {
       );
     }
 
-    if (!sameProfile(scene.numericalProfile, this.#scene.numericalProfile)) {
+    if (!sameProfileExceptTick(scene.numericalProfile, this.#scene.numericalProfile)) {
       return failure(
         "SOURCE_CHANGED",
         "numericalProfile",
@@ -624,6 +627,7 @@ class EngineInstance implements Engine {
       restitutionSpeedThresholdMetersPerSecond:
         profile.restitutionSpeedThresholdMetersPerSecond ?? defaultThreshold,
       sinusoidalForces: world.sinusoidalForces,
+      regions: world.regions,
     };
   }
 

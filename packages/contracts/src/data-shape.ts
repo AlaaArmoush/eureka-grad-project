@@ -5,7 +5,7 @@ export type Shape =
   | { readonly kind: "string" }
   | { readonly kind: "number" }
   | { readonly kind: "boolean" }
-  | { readonly kind: "exactly"; readonly value: string | number }
+  | { readonly kind: "exactly"; readonly value: string | number | boolean }
   | { readonly kind: "oneOf"; readonly values: readonly string[] }
   | { readonly kind: "orNull"; readonly shape: Shape }
   | { readonly kind: "listOf"; readonly item: Shape }
@@ -18,7 +18,7 @@ export type Shape =
 export const TEXT: Shape = { kind: "string" };
 export const NUMBER: Shape = { kind: "number" };
 export const FLAG: Shape = { kind: "boolean" };
-export const exactly = (value: string | number): Shape => ({ kind: "exactly", value });
+export const exactly = (value: string | number | boolean): Shape => ({ kind: "exactly", value });
 export const oneOf = (...values: string[]): Shape => ({ kind: "oneOf", values });
 export const orNull = (shape: Shape): Shape => ({ kind: "orNull", shape });
 export const listOf = (item: Shape): Shape => ({ kind: "listOf", item });
@@ -66,12 +66,15 @@ export const SCENE = record({
       pose: POSE,
       velocity: record({ linearMetersPerSecond: VECTOR, angularRadiansPerSecond: NUMBER }),
       momentOfInertiaKilogramMetersSquared: optional(NUMBER),
+      chargeCoulombs: optional(NUMBER),
+      point: optional(exactly(true)),
     }),
     static: record({
       id: TEXT,
       kind: exactly("static"),
       shape: variants("kind", {
         box: record({ kind: exactly("box"), widthMeters: NUMBER, heightMeters: NUMBER }),
+        circle: record({ kind: exactly("circle"), radiusMeters: NUMBER }),
         track: record({
           kind: exactly("track"),
           pieces: listOf(variants("kind", {
@@ -83,6 +86,8 @@ export const SCENE = record({
       material: MATERIAL,
       color: optional(TEXT),
       pose: POSE,
+      chargeCoulombs: optional(NUMBER),
+      attractingMassKilograms: optional(NUMBER),
     }),
   })),
   triggers: listOf(record({ id: TEXT, kind: exactly("target"), shape: record({ kind: exactly("circle"), radiusMeters: NUMBER }), pose: POSE })),
@@ -108,6 +113,14 @@ export const SCENE = record({
     }),
     spring: record({ kind: exactly("spring"), id: TEXT, bodyAId: TEXT, bodyBId: TEXT, restLengthMeters: NUMBER, stiffnessNewtonsPerMeter: NUMBER, dampingNewtonSecondsPerMeter: NUMBER }),
     rod: record({ kind: exactly("rod"), id: TEXT, bodyAId: TEXT, bodyBId: TEXT, lengthMeters: NUMBER }),
+  }))),
+  regions: optional(listOf(record({
+    id: TEXT,
+    centerMeters: VECTOR,
+    widthMeters: NUMBER,
+    heightMeters: NUMBER,
+    electricFieldNewtonsPerCoulomb: optional(VECTOR),
+    magneticFieldTeslas: optional(NUMBER),
   }))),
 });
 
