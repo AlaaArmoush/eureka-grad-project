@@ -131,8 +131,8 @@ export const sceneColors = {
   electric: 0x0b7f91,
   magnetic: 0x3f4fa6,
   planet: 0x207949,
-  electricRegion: 0xa9701a,
-  magneticRegion: 0x4a6a94,
+  electricRegion: 0x0b7f91,
+  magneticRegion: 0x6a4fb0,
   positive: PARTICLES.proton.color,
   negative: PARTICLES.electron.color,
   planetBody: 0x4d9fd0,
@@ -671,47 +671,12 @@ function paintHugePlanet(g: Graphics, part: HugeCirclePaint, pigment: BallPigmen
   if (share > 0) paintPlanetGround(g, part, pigment, isEarth, share);
 }
 
-const REGION_MARK_SPACING_PIXELS = 44;
-
-// A light tint with marks at fixed distances: dots for B out of the page, crosses for B into it, thin arrows along E.
-function paintRegion(g: Graphics, box: BoxPaint, { electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic }: FieldRegion): void {
-  const { edges, visible } = box;
-  const color = electric === undefined ? sceneColors.magneticRegion : sceneColors.electricRegion;
-  drawnRect(g, box).fill({ color, alpha: .08 });
-  drawnRect(g, box).stroke({ color, width: 1.3, alpha: .8 });
-
-  // Counted from the region's middle, so the marks belong to it and not to the view.
-  const eachMark = (shift: number, reach: number, mark: (x: number, y: number) => void) => {
-    const places = (low: number, high: number, from: number, to: number) => {
-      const middle = (low + high) / 2 + shift;
-      const first = middle + Math.ceil((Math.max(low + reach, from) - middle) / REGION_MARK_SPACING_PIXELS) * REGION_MARK_SPACING_PIXELS;
-      const last = Math.min(high - reach, to);
-      return Array.from({ length: Math.max(0, Math.floor((last - first) / REGION_MARK_SPACING_PIXELS) + 1) }, (_, index) => first + index * REGION_MARK_SPACING_PIXELS);
-    };
-    const rows = places(edges.top, edges.bottom, visible.top, visible.bottom);
-    for (const x of places(edges.left, edges.right, visible.left, visible.right)) for (const y of rows) mark(x, y);
-  };
-
-  if (magnetic !== undefined && magnetic > 0) {
-    eachMark(0, 4, (x, y) => g.circle(x, y, 2.4));
-    g.fill({ color: sceneColors.magneticRegion, alpha: .8 });
-  } else if (magnetic !== undefined && magnetic < 0) {
-    eachMark(0, 5, (x, y) => g.moveTo(x - 4, y - 4).lineTo(x + 4, y + 4).moveTo(x + 4, y - 4).lineTo(x - 4, y + 4));
-    g.stroke({ color: sceneColors.magneticRegion, width: 1.5, alpha: .8, cap: "round" });
-  }
-
-  if (electric !== undefined) {
-    const strength = Math.hypot(electric.x, electric.y);
-    const ux = electric.x / strength;
-    const uy = -electric.y / strength;
-    // Between the marks of B when the region has both.
-    eachMark(magnetic === undefined ? 0 : REGION_MARK_SPACING_PIXELS / 2, 4, (x, y) => {
-      const tip = { x: x + 11 * ux, y: y + 11 * uy };
-      g.moveTo(x - 11 * ux, y - 11 * uy).lineTo(tip.x, tip.y);
-      for (const side of [-1, 1]) g.moveTo(tip.x - 5 * ux + side * 3 * uy, tip.y - 5 * uy - side * 3 * ux).lineTo(tip.x, tip.y);
-    });
-    g.stroke({ color: sceneColors.electricRegion, width: 1.2, alpha: .75, cap: "round" });
-  }
+// A soft tint and one pencil edge in the field's own colour. Its dots, crosses and arrows belong to the field overlay, which
+// places them clear of everything else.
+function paintRegion(g: Graphics, box: BoxPaint, region: FieldRegion): void {
+  const color = regionColor(region);
+  drawnRect(g, box).fill({ color, alpha: .1 });
+  drawnRect(g, box).stroke({ color, width: 1.3, alpha: .6 });
 }
 
 // `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.

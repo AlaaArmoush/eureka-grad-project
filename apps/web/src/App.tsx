@@ -39,7 +39,7 @@ import {
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CAMERA_ZOOM, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
+import { CAMERA_ZOOM, DEFAULT_OVERLAYS, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
 import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 import { SlowNotice, TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
@@ -56,6 +56,7 @@ import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
 import type { RecordedCollision } from "./lab/collision-readings.js";
+import { NO_PROBES } from "./lab/field-readings.js";
 import { NO_MEASURE } from "./lab/measure-readings.js";
 import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
@@ -435,8 +436,10 @@ export function App() {
       editor.setActiveTool({ kind: "select" });
       editor.setFieldGuide(null);
       editor.setMeasure(NO_MEASURE);
+      editor.setProbe(NO_PROBES);
       editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
-      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1 });
+      // A question's own display choices end with it.
+      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1, ...(activeDemonstration === null ? {} : { overlayVisibility: DEFAULT_OVERLAYS }) });
       editor.requestCamera({ kind: "fit" });
     }
   }
@@ -477,7 +480,9 @@ export function App() {
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
       maximumFitPixelsPerMeter: Math.max(CAMERA_ZOOM.basePixelsPerMeter, loaded.camera.pixelsPerMeter),
-      overlayVisibility: { ...labStore.getState().overlayVisibility, ...loaded.overlays },
+      // A question or challenge that says nothing about these two was made with them off.
+      overlayVisibility: { ...labStore.getState().overlayVisibility, momentum: false, forces: false, ...loaded.overlays },
+      probe: NO_PROBES,
       timescaleSeconds: loaded.timescaleSeconds,
       fieldGuide: null,
     });

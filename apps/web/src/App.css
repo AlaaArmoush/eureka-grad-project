@@ -435,6 +435,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .overlay-key-forces { display: inline-block; border-top-width: 3px; color: #354b53; }
 /* A half circle, flat side up. */
 .overlay-key-protractor { display: inline-block; height: 8px; border: 1.5px solid #7751b5; border-radius: 0 0 8px 8px; }
+.overlay-key-fieldArrows { display: inline-block; color: #354b53; opacity: .7; }
+.overlay-key-equipotentials { display: inline-block; width: 12px; height: 12px; border: 1.5px solid #354b53; border-radius: 50%; opacity: .55; }
 .overlay-key-events { display: inline-block; width: 8px; height: 8px; border: 1.5px solid #087c56; border-radius: 50%; }
 /* The "try it" bubble: shown once above its field, centred, then fades out on its own. */
 .tooltip { position: fixed; z-index: 1000; width: max-content; max-width: 240px; padding: 6px 10px; border-radius: var(--r-sm); background: var(--text); color: var(--bg-2); font-size: 12px; font-weight: 500; line-height: 1.4; box-shadow: var(--shadow-pop); pointer-events: none; }
@@ -1059,7 +1061,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .readout-card:is(.is-momentum, .is-size) { --card: var(--amber); }
 [data-theme="dark"] :is(.overlay-key-velocity, .overlay-key-components) { color: var(--blue); }
 [data-theme="dark"] .overlay-key-momentum { color: var(--amber); }
-[data-theme="dark"] .overlay-key-forces { color: var(--text-2); }
+[data-theme="dark"] :is(.overlay-key-forces, .overlay-key-fieldArrows) { color: var(--text-2); }
+[data-theme="dark"] .overlay-key-equipotentials { border-color: var(--text-2); }
 [data-theme="dark"] .overlay-key-events { border-color: var(--series-a); }
 /* The same pastel pictures as in light mode; a see-through tint turns muddy on a dark panel. */
 [data-theme="dark"] .object-icon { stroke: color-mix(in oklab, currentColor 62%, #b9b6a6); }

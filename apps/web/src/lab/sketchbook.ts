@@ -17,6 +17,14 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
   });
 }
 
+// Where a number stands on the canvas, in pixels.
+export interface LabelBox {
+  readonly x: number;
+  readonly y: number;
+  readonly width: number;
+  readonly height: number;
+}
+
 // Reuse text objects and redraw the page only when camera, size or visibility changes.
 export function createNotebookGrid() {
   // The page itself stays put; only `root` moves with the scene.
@@ -26,6 +34,7 @@ export function createNotebookGrid() {
   const labels: Text[] = [];
   root.addChild(lines);
   let previousKey = "";
+  let boxes: LabelBox[] = [];
 
   function update(worldViewport: ViewportTransform, visible: boolean, { unit, zeroMeters }: GridFrame): void {
     // Everything is measured from the grid's own zero, so lines and numbers stay exact far from the scene's.
@@ -38,6 +47,7 @@ export function createNotebookGrid() {
     lines.clear();
     paintPaper(page.clear(), width, height);
     let used = 0;
+    boxes = [];
     const label = (text: string, x: number, y: number, color: number = sceneColors.ink, size = 13) => {
       let item = labels[used];
       if (item === undefined) {
@@ -51,6 +61,7 @@ export function createNotebookGrid() {
       item.style.fontSize = size;
       item.position.set(x, y);
       item.visible = true;
+      boxes.push({ x, y: y + 2, width: item.width, height: item.height - 4 });
     };
     const line = (x1: number, y1: number, x2: number, y2: number, color: number, weight = 1, alpha = 1) => {
       lines.moveTo(x1, y1).lineTo(x2, y2).stroke({ color, width: weight, alpha });
@@ -127,5 +138,5 @@ export function createNotebookGrid() {
     }
   }
 
-  return { page, root, update };
+  return { page, root, update, labelBoxes: (): readonly LabelBox[] => boxes };
 }

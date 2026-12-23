@@ -87,6 +87,12 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
       pencilEllipse(selection, 0, 0, radius, radius - 1, color, 1);
     } else if (paint.kind === "hugeCircle") {
       if (paint.part.edge.length > 0) selection.poly([...paint.part.edge], false).stroke({ color: washColor, width: 12, alpha: .2 });
+    } else if (paint.kind === "box" && entity.kind === "region") {
+      // A region's own edge, firm instead of light, with a soft glow of its colour.
+      const { left, right, top, bottom } = paint.box.drawn;
+      const outline = () => selection.rect(left, top, right - left, bottom - top);
+      outline().stroke({ color: washColor, width: 9, alpha: .16 });
+      outline().stroke({ color, width: 2.2, alpha: .95 });
     } else if (paint.kind === "box") {
       const { left, right, top, bottom } = paint.box.drawn;
       const outline = () => selection.rect(left - 5, top - 5, right - left + 10, bottom - top + 10);
@@ -203,6 +209,10 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
       const halfHeight = scale * (Math.abs(Math.sin(angle)) * shape.widthMeters + Math.abs(Math.cos(angle)) * shape.heightMeters) / 2;
       x = -Math.min(shape.widthMeters * scale / 2, 55);
       y = isGround || isRamp ? -halfHeight - 40 : halfHeight + 10;
+      if (entity.kind === "region") {
+        x = -shape.widthMeters * scale / 2 + 8;
+        y = -halfHeight + 4;
+      }
       if (isGround) {
         x = 22 - position.x;
         y = -halfHeight - 64;

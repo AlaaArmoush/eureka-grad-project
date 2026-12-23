@@ -1,5 +1,6 @@
 import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
+import { NO_PROBES, type ProbeState } from "./field-readings.js";
 import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
 // Supplies a framework-independent editor store.
@@ -25,13 +26,17 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   trail: { label: "Recorded trail", description: "The projectile's recorded positions.", on: true },
   velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
   components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
-  momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: false },
-  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs and drive.", on: false },
+  momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: true },
+  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs, drive and fields.", on: true },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
+  fieldArrows: { label: "Field arrows", description: "Which way charges and planets push and pull, darker where the field is stronger.", on: true },
+  equipotentials: { label: "Equipotential lines", description: "Lines of equal potential around charges and planets.", on: true },
   grid: { label: "Coordinate grid", description: "World-space axes and metre divisions.", on: true },
   labels: { label: "Object labels", description: "Names and annotations in the scene.", on: false },
 };
+
+export const DEFAULT_OVERLAYS = Object.fromEntries(OVERLAY_KEYS.map((key) => [key, OVERLAY_OPTIONS[key].on])) as OverlayVisibility;
 
 // A target object used as a challenge zone, and where the current attempt stands with it: red until reached, green once reached, amber when too close to call.
 export interface ChallengeZoneView {
@@ -107,6 +112,8 @@ export interface LabEditorState {
   // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
   readonly measure: MeasureState;
   setMeasure(measure: MeasureState): void;
+  readonly probe: ProbeState;
+  setProbe(probe: ProbeState): void;
 
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
@@ -123,6 +130,7 @@ export type LabTool =
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
+  | { readonly kind: "probe" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
 export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
@@ -158,7 +166,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setFieldGuide: (fieldGuide) => {
     set({ fieldGuide });
   },
-  overlayVisibility: Object.fromEntries(OVERLAY_KEYS.map((key) => [key, OVERLAY_OPTIONS[key].on])) as OverlayVisibility,
+  overlayVisibility: DEFAULT_OVERLAYS,
 
   challengeOverlay: { zones: [], live: [], ghosts: [] },
   setChallengeOverlay: (challengeOverlay) => {
@@ -228,6 +236,11 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
     set({ activeTool, selectionNotice: null });
+  },
+
+  probe: NO_PROBES,
+  setProbe: (probe) => {
+    set({ probe });
   },
 
   measure: NO_MEASURE,

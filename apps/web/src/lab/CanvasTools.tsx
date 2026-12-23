@@ -14,6 +14,11 @@ function RulerIcon({ size }: { readonly size: number }) {
   return <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false"><path d="M3.5 15.5L15.5 3.5L20.5 8.5L8.500 20.5Z" stroke="currentColor" strokeWidth="2" strokeLinejoin="round" /><path d="M7.3 12L9.500 14.2M10.2 9L12 10.8M13.2 6.2L15.400 8.4" fill="none" stroke="var(--bg-2)" strokeWidth="1.8" strokeLinecap="round" /></svg>;
 }
 
+// A pin whose head shows a field arrow: a reading held at one point.
+function ProbeIcon({ size }: { readonly size: number }) {
+  return <svg viewBox="0 0 24 24" width={size} height={size} fill="currentColor" aria-hidden="true" focusable="false"><path d="M12 22C8.5 17.5 4.5 13.8 4.5 9.5A7.5 7.5 0 0 1 19.5 9.5C19.5 13.8 15.5 17.5 12 22Z" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round" /><path d="M9 12.5L14.8 6.7M10.6 6.5H15V10.9" fill="none" stroke="var(--bg-2)" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round" /></svg>;
+}
+
 // Camera and tool intent live in the editor store; these controls never edit physics.
 export const CanvasTools = memo(function CanvasTools() {
   const activeTool = useStore(labStore, (state) => state.activeTool);
@@ -28,6 +33,7 @@ export const CanvasTools = memo(function CanvasTools() {
     { kind: "pan", label: "Pan canvas", Icon: Hand },
     { kind: "delete", label: "Delete objects", Icon: Trash2 },
     { kind: "ruler", label: "Ruler", Icon: RulerIcon },
+    { kind: "probe", label: "Field probe", Icon: ProbeIcon },
   ] as const;
 
   return (

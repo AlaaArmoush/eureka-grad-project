@@ -32,6 +32,8 @@ import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
+import { createFieldOverlay } from "./field-overlay.js";
+import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 import { arrivalOf, arrivalView, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
@@ -55,6 +57,11 @@ export const VELOCITY_ARROW_SCALE = {
 // Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
 // so lengths compare within one body at any mass or zoom, and the labels give the sizes.
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
+// How far beside the velocity arrow the momentum arrow runs.
+const MOMENTUM_SHIFT_PIXELS = 11;
+const SMALL_BODY_PIXELS = 40;
+// How often a label moves on to find a free place.
+const LABEL_STEPS = 60;
 // Space between an arrow's tip (or the body's edge) and its label.
 const LABEL_GAP_PIXELS = 4;
 // Dash and gap lengths of a Curriculum question's setup A path.
@@ -528,6 +535,7 @@ export function mountLabRenderer(
     marquee = null;
     stopPan();
     measureOverlay.pointerUp();
+    fieldOverlay.pointerUp();
     cancelActiveDrag();
   }
 
@@ -619,12 +627,12 @@ export function mountLabRenderer(
 
     const state = labStore.getState();
 
-    if (event.key === "Escape" && measureOverlay.escape()) {
+    if (event.key === "Escape" && (measureOverlay.escape() || fieldOverlay.escape())) {
       event.preventDefault();
       return;
     }
 
-    if ((event.key === "Delete" || event.key === "Backspace") && measureOverlay.deleteSelected()) {
+    if ((event.key === "Delete" || event.key === "Backspace") && (measureOverlay.deleteSelected() || fieldOverlay.deleteSelected())) {
       event.preventDefault();
       return;
     }
@@ -869,10 +877,14 @@ export function mountLabRenderer(
     return { start, tip, speed };
   }
 
-  // An arrow starts at its body's centre, but outside a charge's sign and a satellite's wings, so it never covers them.
+  // Arrows start at the body's centre, but outside a charge's sign and a satellite's wings, so they never cover them.
+  function startsOutside(body: DynamicBody): boolean {
+    return (body.shape.kind === "circle" && (body.chargeCoulombs ?? 0) !== 0) || isPoint(body);
+  }
+
   function arrowStart(body: DynamicBody, positionMeters: Vector2, velocity: Vector2, viewport: ViewportTransform): Vector2 {
     const centre = worldToScreen(positionMeters, viewport);
-    const gap = !isPoint(body) && (body.chargeCoulombs ?? 0) === 0 ? 0 : bodyReachPixels(body.id, viewport) + 2;
+    const gap = startsOutside(body) ? bodyReachPixels(body.id, viewport) + 2 : 0;
     const speed = Math.hypot(velocity.x, velocity.y);
     return gap === 0 || speed === 0 ? centre : { x: centre.x + velocity.x / speed * gap, y: centre.y - velocity.y / speed * gap };
   }
@@ -895,8 +907,13 @@ export function mountLabRenderer(
     const arrow = state.overlayVisibility.components ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
-      drawVelocityArrow(componentsGraphic, arrow.start, { x: arrow.tip.x, y: arrow.start.y }, 1);
-      drawVelocityArrow(componentsGraphic, arrow.start, { x: arrow.start.x, y: arrow.tip.y }, 1);
+      // Tip to tail, so the vertical one stands clear of the forces that start at the body. A velocity along an axis is its own component.
+      const corner = { x: arrow.tip.x, y: arrow.start.y };
+
+      if (Math.abs(arrow.tip.x - arrow.start.x) > 4 && Math.abs(arrow.tip.y - arrow.start.y) > 4) {
+        drawVelocityArrow(componentsGraphic, arrow.start, corner, 1);
+        drawVelocityArrow(componentsGraphic, corner, arrow.tip, 1);
+      }
     }
   }
 
@@ -1176,6 +1193,7 @@ export function mountLabRenderer(
     const centre = worldToScreen(item.positionMeters, viewport);
     const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
     const bodyReach = bodyReachPixels(body.id, viewport);
+    const gap = startsOutside(body) ? bodyReach + 2 : 0;
 
     const largestNewtons = Math.max(...forces.map((force) => Math.hypot(force.forceNewtons.x, force.forceNewtons.y)));
     const pixelsPerNewton = largestNewtons > 0 ? FORCE_ARROW_SCALE.largestArrowPixels / largestNewtons : 0;
@@ -1189,14 +1207,12 @@ export function mountLabRenderer(
       }
 
       // Screen y points down, so the force's y is flipped.
-      const tip = {
-        x: centre.x + force.forceNewtons.x * pixelsPerNewton,
-        y: centre.y - force.forceNewtons.y * pixelsPerNewton,
-      };
-      drawVelocityArrow(forceGraphic, centre, tip, 2, sceneColors[force.kind]);
+      const start = { x: centre.x + force.forceNewtons.x / size * gap, y: centre.y - force.forceNewtons.y / size * gap };
+      const tip = { x: start.x + force.forceNewtons.x * pixelsPerNewton, y: start.y - force.forceNewtons.y * pixelsPerNewton };
+      drawVelocityArrow(forceGraphic, start, tip, 2, sceneColors[force.kind]);
       // The velocity and protractor labels are already drawn this frame, so the force labels make room for them too.
-      const others = [velocityLabel, ...Object.values(forceLabels), ...(protractorLayer.visible ? [protractorReading] : [])];
-      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${readoutText(size, 2, hasFields)} N`, centre, tip, bodyReach, forcePatches, others);
+      const others = [velocityLabel, momentumLabel, spinLabel, ...Object.values(forceLabels), ...(protractorLayer.visible ? [protractorReading] : [])];
+      showLabelPastTip(forceLabels[force.kind], `${FORCE_SYMBOLS[force.kind]} ${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, centre, tip, bodyReach, forcePatches, others);
     }
   }
 
@@ -1258,16 +1274,29 @@ export function mountLabRenderer(
     // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
     const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
     let distance = Math.max(length, bodyReach) + LABEL_GAP_PIXELS + halfSize;
-    const covers = (other: Text): boolean => other !== label && other.visible && Math.abs(other.x - label.x) < (other.width + label.width) / 2 + 6 && Math.abs(other.y - label.y) < (other.height + label.height) / 2;
     label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
 
-    while (others.some(covers)) {
+    for (let step = 0; step < LABEL_STEPS && (others.some((other) => labelsMeet(label, other)) || coversSmallBody(label)); step += 1) {
       distance += LABEL_GAP_PIXELS;
       label.position.set(start.x + direction.x * distance, start.y + direction.y * distance);
     }
 
     label.visible = true;
     patch.roundRect(label.x - label.width / 2 - 3, label.y - label.height / 2, label.width + 6, label.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
+  }
+
+  function labelsMeet(label: Text, other: Text): boolean {
+    return other !== label && other.visible && Math.abs(other.x - label.x) < (other.width + label.width) / 2 + 6 && Math.abs(other.y - label.y) < (other.height + label.height) / 2;
+  }
+
+  // Whether a label hides a dot or small ball; a large body may carry one.
+  function coversSmallBody(label: Text): boolean {
+    const viewport = getViewport();
+    return [...renderItems.values()].some((item) => {
+      const reach = item.kind === "body" ? bodyReachPixels(item.entityId, viewport) : 0;
+      const at = worldToScreen(item.positionMeters, viewport);
+      return reach > 0 && reach < SMALL_BODY_PIXELS && Math.abs(at.x - label.x) < label.width / 2 + reach && Math.abs(at.y - label.y) < label.height / 2 + reach;
+    });
   }
 
   function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact, grid }: LabEditorState): void {
@@ -1287,10 +1316,28 @@ export function mountLabRenderer(
       const size = Math.hypot(momentum.x, momentum.y);
 
       if (overlayVisibility.momentum && size >= selected.massKilograms * RESTING_SPEED_METERS_PER_SECOND) {
-        const length = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, size * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond));
-        const tip = { x: start.x + momentum.x / size * length, y: start.y - momentum.y / size * length };
-        drawVelocityArrow(vectorGraphic, start, tip, 4, sceneColors.momentum);
-        showLabel(momentumLabel, `p ${readoutText(size, 2, grid.hasFields)} kg·m/s`, tip, true);
+        // Among fields a momentum can be 10⁻²⁴ or 10⁶ kg·m/s, so there it is as long as the velocity beside it.
+        const length = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels, grid.hasFields ? Math.hypot(velocity.x, velocity.y) * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond : size * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond));
+        const along = { x: momentum.x / size, y: -momentum.y / size };
+        // It points where the velocity does, so it runs beside it, on the side away from the components.
+        const side = along.x * along.y <= 0 ? { x: along.y, y: -along.x } : { x: -along.y, y: along.x };
+        const shift = MOMENTUM_SHIFT_PIXELS;
+        const from = arrowStart(selected, motion.pose.positionMeters, velocity, viewport);
+        const beside = { x: from.x + side.x * shift, y: from.y + side.y * shift };
+        const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
+        drawVelocityArrow(vectorGraphic, beside, tip, 4, sceneColors.momentum);
+        momentumLabel.text = `p ${readoutText(size, 2, grid.hasFields)} kg·m/s`;
+        momentumLabel.anchor.set(0.5);
+        let reach = (Math.abs(side.x) * momentumLabel.width + Math.abs(side.y) * momentumLabel.height) / 2 + LABEL_GAP_PIXELS;
+        momentumLabel.position.set(tip.x + side.x * reach, tip.y + side.y * reach);
+
+        for (let step = 0; step < LABEL_STEPS && (labelsMeet(momentumLabel, velocityLabel) || coversSmallBody(momentumLabel)); step += 1) {
+          reach += LABEL_GAP_PIXELS;
+          momentumLabel.position.set(tip.x + side.x * reach, tip.y + side.y * reach);
+        }
+
+        vectorGraphic.roundRect(momentumLabel.x - momentumLabel.width / 2 - 3, momentumLabel.y - momentumLabel.height / 2, momentumLabel.width + 6, momentumLabel.height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
+        momentumLabel.visible = true;
       }
 
       const spin = motion.velocity.angularRadiansPerSecond;
@@ -1620,6 +1667,7 @@ export function mountLabRenderer(
     }
   }
 
+  const fieldOverlay = createFieldOverlay({ scene: placedScene, gridLabels: notebook.labelBoxes, requestRender });
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -1627,6 +1675,7 @@ export function mountLabRenderer(
 
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
+    { graphic: fieldOverlay.under, draw: fieldOverlay.drawUnder },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
     { graphic: launchGraphic, draw: redrawLaunchArrows },
@@ -1637,13 +1686,15 @@ export function mountLabRenderer(
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
-    { graphic: vectorOverlay, draw: redrawVectorOverlay },
+    // The other arrows' labels make room for the velocity's, so it is drawn first.
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
+    { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: pullGraphic, draw: redrawPull },
     { graphic: jointGraphic, draw: redrawJoints },
     { graphic: protractorLayer, draw: redrawProtractor },
     { graphic: forceLayer, draw: redrawForces },
     { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
+    { graphic: fieldOverlay.over, draw: fieldOverlay.drawOver },
     { graphic: marqueeGraphic, draw: redrawMarquee },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
@@ -1712,7 +1763,7 @@ export function mountLabRenderer(
         editorState.activeTool.kind === "move" ? "move" :
           editorState.activeTool.kind === "place" ? "copy" :
             editorState.activeTool.kind === "delete" ? DELETE_CURSOR :
-              editorState.activeTool.kind === "ruler" ? "crosshair" : "default";
+              editorState.activeTool.kind === "ruler" || editorState.activeTool.kind === "probe" ? "crosshair" : "default";
     background.cursor = toolCursor;
 
     const viewport = getViewport();
@@ -2636,6 +2687,11 @@ export function mountLabRenderer(
         return;
       }
 
+      if (event.button === 0 && fieldOverlay.pointerDown(event.global, event.pointerId, getViewport())) {
+        event.stopImmediatePropagation();
+        return;
+      }
+
       // The ruler's placing clicks and its dimensions come before anything under them.
       if (event.button === 0 && measureOverlay.pointerDown(event.global, event.pointerId, getViewport(), event.shiftKey)) {
         event.stopImmediatePropagation();
@@ -2673,6 +2729,7 @@ export function mountLabRenderer(
         requestRender();
       }
 
+      fieldOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport());
       measureOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport(), event.shiftKey);
 
       if (labStore.getState().activeTool.kind === "place") {
@@ -2710,7 +2767,10 @@ export function mountLabRenderer(
     application.stage.on("pointerupoutside", finishTrackHandleDrag);
     application.stage.on("pointercancel", cancelTrackHandleDrag);
     for (const type of ["pointerup", "pointerupoutside", "pointercancel"] as const) {
-      application.stage.on(type, (event) => measureOverlay.pointerUp(event.pointerId));
+      application.stage.on(type, (event) => {
+        measureOverlay.pointerUp(event.pointerId);
+        fieldOverlay.pointerUp(event.pointerId);
+      });
     }
     // This host is dedicated to Pixi, so replacing its children enforces
     // one-canvas ownership even across development remounts.
@@ -2722,6 +2782,7 @@ export function mountLabRenderer(
     host.addEventListener("keydown", handleCanvasKey);
     host.addEventListener("pointerleave", hidePlacementPreview);
     host.addEventListener("pointerleave", measureOverlay.pointerLeave);
+    host.addEventListener("pointerleave", fieldOverlay.pointerLeave);
     host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
@@ -2744,6 +2805,9 @@ export function mountLabRenderer(
       if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.measure.selectedId !== null) {
         state.setMeasure({ ...state.measure, selectedId: null });
       }
+      if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.probe.selectedId !== null) {
+        state.setProbe({ ...state.probe, selectedId: null });
+      }
       if (state.selectedEntityId !== previousState.selectedEntityId) {
         raiseSelected();
       }
@@ -2765,6 +2829,7 @@ export function mountLabRenderer(
         state.challengeOverlay !== previousState.challengeOverlay ||
         state.grid !== previousState.grid ||
         state.measure !== previousState.measure ||
+        state.probe !== previousState.probe ||
         state.inspectedContact !== previousState.inspectedContact
       ) {
         // The new tool's cursor must show immediately.
@@ -2806,6 +2871,7 @@ export function mountLabRenderer(
     host.removeEventListener("keydown", handleCanvasKey);
     host.removeEventListener("pointerleave", hidePlacementPreview);
     host.removeEventListener("pointerleave", measureOverlay.pointerLeave);
+    host.removeEventListener("pointerleave", fieldOverlay.pointerLeave);
     host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
     stopPan();
