@@ -54,6 +54,8 @@ const TICKS_PER_SCENE_TIME = 90;
 const EVERYDAY_SCENE_SECONDS = 2;
 // Closer than this share of the distance between centres, a body lies on the surface.
 const RESTING_GAP_SHARE = 1e-9;
+// The same for balls and boxes held by their charges, where the gap is measured as if a box were round.
+const TOUCHING_GAP_SHARE = 0.1;
 // The suggested scale shows the scene's own time in this many seconds.
 const WATCHED_SECONDS = 1.5;
 const SUGGEST_BEYOND_RATIO = 30;
@@ -81,8 +83,9 @@ function pairTimes(body: DynamicBody, other: Body): number[] {
   const speed = Math.hypot(velocity.x, velocity.y);
   const gap = distance - reachOf(body) - reachOf(other);
 
-  // Lying on a planet: still, or rolling along it at an everyday pace.
-  if (strength < 0 && gap <= RESTING_GAP_SHARE * distance) {
+  // Lying on a planet or against an opposite charge: still, or rolling along it at an everyday pace.
+  const isExact = isPoint(body) || isPoint(other) || gravityStrength(body, other) !== 0;
+  if (strength < 0 && gap <= (isExact ? RESTING_GAP_SHARE : TOUCHING_GAP_SHARE) * distance) {
     return speed === 0 || isPoint(body) ? [] : [EVERYDAY_SCENE_SECONDS];
   }
 
