@@ -227,9 +227,9 @@ interface Overlay {
   draw(viewport: ViewportTransform, state: LabEditorState): void;
 }
 
-function visualKey(entity: EditorObject, colourIndex: number, pulley: boolean): string {
+function visualKey(entity: EditorObject, colourIndex: number, pulley: boolean, held: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
+    ? [entity.kind, held, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
     : entity.kind === "static" ? [entity.kind, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.shape]);
 }
 
@@ -238,11 +238,11 @@ function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): boolean {
   return entity.kind !== "target" && entity.kind !== "region" && isPulley(scene, entity);
 }
 
-function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: boolean): RenderItem {
-  const visual = createEntityVisual(entity, colourIndex, pulley);
+function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: boolean, held: boolean): RenderItem {
+  const visual = createEntityVisual(entity, colourIndex, pulley, held);
   return {
     kind: entity.kind === "target" || entity.kind === "region" ? entity.kind : "body",
-    visualKey: visualKey(entity, colourIndex, pulley),
+    visualKey: visualKey(entity, colourIndex, pulley, held),
     graphic: visual.graphic,
     positionMeters: { ...pose.positionMeters },
     angleRadians: pose.angleRadians,
@@ -1289,12 +1289,12 @@ export function mountLabRenderer(
   }
 
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
-  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, grid: { hasFields } }: LabEditorState): void {
+  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, heldBodyIds, grid: { hasFields } }: LabEditorState): void {
     clearDrawing(forceGraphic);
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
     const body = selectedDynamic(selectedEntityId);
 
-    if (!overlayVisibility.forces || item === undefined || body === undefined || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
+    if (!overlayVisibility.forces || item === undefined || body === undefined || heldBodyIds.includes(body.id) || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
       return;
     }
 
@@ -2556,13 +2556,14 @@ export function mountLabRenderer(
       const existing = renderItems.get(entity.id);
       const colour = entity.kind === "dynamic" ? colourIndex(entity.id) : 0;
       const pulley = isPulleyEntity(shownScene(), entity);
+      const held = labStore.getState().heldBodyIds.includes(entity.id);
       const pose = shownPose(entity);
 
       if (pose === undefined) {
         throw new Error(`Snapshot omitted scene body "${entity.id}".`);
       }
 
-      if (existing !== undefined && existing.visualKey === visualKey(entity, colour, pulley)) {
+      if (existing !== undefined && existing.visualKey === visualKey(entity, colour, pulley, held)) {
         existing.positionMeters = { ...pose.positionMeters };
         existing.angleRadians = pose.angleRadians;
         continue;
@@ -2572,7 +2573,7 @@ export function mountLabRenderer(
         removeItem(existing);
       }
 
-      addItem(createRenderItem(entity, pose, colour, pulley));
+      addItem(createRenderItem(entity, pose, colour, pulley, held));
     }
 
     raiseSelected();

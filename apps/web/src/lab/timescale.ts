@@ -1,6 +1,7 @@
 // The timescale is what one mark of the timeline stands for; one mark passes each second. This file names the scales the student can
-// choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it and how long its tick should be.
-import type { Body, DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
+// choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it, how long its tick should be and
+// what is too fast for a scale.
+import type { Body, DynamicBody, SceneDefinition, StaticBody, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength, surfaceContactGeometry } from "@eureka/engine";
 import { jointBodyIds } from "./authoring.js";
 
@@ -62,6 +63,9 @@ const STACKED_GAP_SHARE = 0.01;
 // The suggested scale shows the scene's own time in this many seconds.
 const WATCHED_SECONDS = 1.5;
 const SUGGEST_BEYOND_RATIO = 30;
+// What needs more ticks for one mark than this, two minutes of everyday motion, is held still. Never a measured speed, so a run is
+// the same on every computer.
+const MOST_TICKS_PER_MARK = 7200;
 
 const NO_VELOCITY: Vector2 = { x: 0, y: 0 };
 const velocityOf = (body: Body): Vector2 => body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : NO_VELOCITY;
@@ -178,21 +182,82 @@ export function sceneTime(scene: SceneDefinition, viewWidthMeters = Infinity): n
   return shortest > 0 && Number.isFinite(shortest) ? shortest : undefined;
 }
 
+function fittingTickSeconds(seconds: number): number {
+  return seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
+}
+
+// The moving bodies in groups that are tied together or touch.
+function connectedGroups(scene: SceneDefinition): ReadonlySet<readonly DynamicBody[]> {
+  const moving = scene.bodies.filter(isMoving);
+  const groupOf = new Map<string, readonly DynamicBody[]>(moving.map((body) => [body.id, [body]]));
+  const connect = (ids: readonly string[]): void => {
+    const group = [...new Set(ids.flatMap((id) => groupOf.get(id) ?? []))];
+    group.forEach(({ id }) => groupOf.set(id, group));
+  };
+  scene.joints?.forEach((joint) => connect(jointBodyIds(joint)));
+  moving.forEach((body, index) => moving.slice(index + 1).filter((other) => isOrdinary(body) && isOrdinary(other) && touches(body, other)).forEach((other) => connect([body.id, other.id])));
+  return new Set(groupOf.values());
+}
+
+// The scene as the engine runs it: what is held is a fixed body without its joints and drives. A held particle or satellite is left out,
+// or it would stop a ball like a nail.
+export function withHeld(scene: SceneDefinition, heldIds: ReadonlySet<string>): SceneDefinition {
+  if (heldIds.size === 0) {
+    return scene;
+  }
+
+  const fixed = ({ id, shape, material, pose, color, chargeCoulombs }: DynamicBody): StaticBody =>
+    ({ id, kind: "static", shape, material, pose, ...(color === undefined ? {} : { color }), ...(chargeCoulombs === undefined ? {} : { chargeCoulombs }) }) as StaticBody;
+  return {
+    ...scene,
+    bodies: scene.bodies.flatMap((body) => !isMoving(body) || !heldIds.has(body.id) ? [body] : isPoint(body) ? [] : [fixed(body)]),
+    ...(scene.joints === undefined ? {} : { joints: scene.joints.filter((joint) => !jointBodyIds(joint).some((id) => heldIds.has(id))) }),
+    ...(scene.sinusoidalForces === undefined ? {} : { sinusoidalForces: scene.sinusoidalForces.filter(({ bodyId }) => !heldIds.has(bodyId)) }),
+  };
+}
+
+// The bodies a scale is too long for; undefined when they are all that moves.
+export function tooFastFor(scene: SceneDefinition, timescaleSeconds: number): ReadonlySet<string> | undefined {
+  const heldIds = new Set<string>();
+
+  // Again until nothing changes: a held group can be the fixed surface that quickens a body beside it.
+  for (;;) {
+    const rest = withHeld(scene, heldIds);
+    // A particle alone has no time of its own, so the view never decides.
+    const times = new Map(rest.bodies.filter(isMoving).map((body) => [body.id, bodyTime(body, rest, Infinity)]));
+    const fastIds = new Set([...times].filter(([, seconds]) => timescaleSeconds > MOST_TICKS_PER_MARK * fittingTickSeconds(seconds)).map(([id]) => id));
+
+    if (fastIds.size === 0) {
+      return heldIds.size === 0 || [...times.values()].some(Number.isFinite) ? heldIds : undefined;
+    }
+
+    [...connectedGroups(rest)].filter((group) => group.some(({ id }) => fastIds.has(id))).flat().forEach(({ id }) => heldIds.add(id));
+  }
+}
+
+// The time a scale should suit: that of what runs at the chosen one, or of the slowest body when all of them are too fast for it.
+export function watchedTime(scene: SceneDefinition, timescaleSeconds: number, viewWidthMeters?: number): number | undefined {
+  const heldIds = tooFastFor(scene, timescaleSeconds);
+  return heldIds === undefined
+    ? Math.max(...scene.bodies.filter(isMoving).map((body) => bodyTime(body, scene, Infinity)).filter(Number.isFinite))
+    : sceneTime(withHeld(scene, heldIds), viewWidthMeters);
+}
+
+export const suitedTimescale = (sceneSeconds: number): Timescale => timescaleOf(sceneSeconds / WATCHED_SECONDS);
+
 // The scale to offer beside the chosen one; undefined when the chosen one is near enough.
 export function suggestTimescale(sceneSeconds: number | undefined, timescaleSeconds: number): Timescale | undefined {
   if (sceneSeconds === undefined) {
     return undefined;
   }
 
-  const suited = timescaleOf(sceneSeconds / WATCHED_SECONDS);
+  const suited = suitedTimescale(sceneSeconds);
   return Math.abs(Math.log(suited.seconds / timescaleSeconds)) > Math.log(SUGGEST_BEYOND_RATIO) ? suited : undefined;
 }
 
 // The same scene with the tick its own time needs.
 export function withFittingTick<T extends SceneDefinition>(scene: T, viewWidthMeters?: number): T {
-  const seconds = sceneTime(scene, viewWidthMeters) ?? EVERYDAY_SCENE_SECONDS;
-  const everyday = seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest;
-  const fixedTimeStepSeconds = everyday ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
+  const fixedTimeStepSeconds = fittingTickSeconds(sceneTime(scene, viewWidthMeters) ?? EVERYDAY_SCENE_SECONDS);
   return fixedTimeStepSeconds === scene.numericalProfile.fixedTimeStepSeconds ? scene : { ...scene, numericalProfile: { ...scene.numericalProfile, fixedTimeStepSeconds } };
 }
 

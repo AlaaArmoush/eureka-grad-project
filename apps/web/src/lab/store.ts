@@ -128,6 +128,8 @@ export interface LabEditorState {
   // What one timeline mark stands for, and so the simulated time that passes each second.
   readonly timescaleSeconds: number;
   setTimescale(timescaleSeconds: number): void;
+  // The bodies the run holds still because they are too fast for the timescale.
+  readonly heldBodyIds: readonly string[];
 }
 
 export type LabTool =
@@ -264,6 +266,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setTimescale: (timescaleSeconds) => {
     set({ timescaleSeconds });
   },
+  heldBodyIds: [],
 }));
 
 // The timeline position in ticks, every frame of a run. It has a store of its own because only the ruler follows it, and everything

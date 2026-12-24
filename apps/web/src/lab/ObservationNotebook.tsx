@@ -98,6 +98,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const unit = useStore(labStore, (state) => timescaleOf(state.timescaleSeconds).unit);
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
+  const held = useStore(labStore, (state) => selectedEntityId !== null && state.heldBodyIds.includes(selectedEntityId));
   const target = targets.find((item) => item.id === selectedEntityId);
   const region = regions.find((item) => item.id === selectedEntityId);
   // A target or region is not in the snapshot; it never moves, so its scene pose is its position.
@@ -159,6 +160,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
+          {held && <span>Held</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
         <div className="readouts-clock">

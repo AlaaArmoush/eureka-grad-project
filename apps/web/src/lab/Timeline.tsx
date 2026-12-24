@@ -3,8 +3,8 @@ import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, u
 import { useStore } from "zustand";
 import type { SceneDefinition } from "@eureka/contracts";
 import { Select } from "./Select.js";
-import { labStore, playheadStore, viewWidthMeters } from "./store.js";
-import { sceneTime, suggestTimescale, TIME_UNITS, timescaleIndex, timescaleOf, TIMESCALES, timescaleText, timeText } from "./timescale.js";
+import { labStore, playheadStore, viewWidthMeters, type LabEditorState } from "./store.js";
+import { sceneTime, suggestTimescale, TIME_UNITS, timescaleIndex, timescaleOf, TIMESCALES, timescaleText, timeText, watchedTime, withHeld } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 import { useHoldRepeat } from "./use-hold-repeat.js";
 
@@ -183,13 +183,16 @@ export function TimelineProvider({ tickSeconds, disabled, onSeek, onSettle, chil
   return <TimelineContext.Provider value={input}>{children}</TimelineContext.Provider>;
 }
 
+// Only a particle alone is timed by the view, so zooming in on anything else works nothing out again.
+const watchedWidthOf = (scene: SceneDefinition) => (state: LabEditorState): number => scene.bodies.length === 1 ? viewWidthMeters(state) : Infinity;
+
 // What one mark of the timeline stands for: − and + step through the scales, the middle lists the units, and a scale that suits the
 // scene is offered beside them when the chosen one is far off. It is never changed for the student.
 export function TimescaleControl({ scene }: { scene: SceneDefinition }) {
   const seconds = useStore(labStore, (state) => state.timescaleSeconds);
   const setTimescale = useStore(labStore, (state) => state.setTimescale);
-  const viewWidth = useStore(labStore, viewWidthMeters);
-  const sceneSeconds = useMemo(() => sceneTime(scene, viewWidth), [scene, viewWidth]);
+  const viewWidth = useStore(labStore, watchedWidthOf(scene));
+  const sceneSeconds = useMemo(() => watchedTime(scene, seconds, viewWidth), [scene, seconds, viewWidth]);
   const index = timescaleIndex(seconds);
   const suggestion = suggestTimescale(sceneSeconds, seconds);
   const shorter = TIMESCALES[index - 1];
@@ -214,9 +217,10 @@ export function TimescaleControl({ scene }: { scene: SceneDefinition }) {
 // Shown while the run cannot keep up. At a scale far too long for the scene that is not the computer's fault, so it says so; the
 // timeline offers the scale that suits.
 export function SlowNotice({ scene, shown }: { scene: SceneDefinition; shown: boolean }) {
+  const heldBodyIds = useStore(labStore, (state) => state.heldBodyIds);
   const seconds = useStore(labStore, (state) => state.timescaleSeconds);
-  const viewWidth = useStore(labStore, viewWidthMeters);
-  const suggestion = useMemo(() => suggestTimescale(sceneTime(scene, viewWidth), seconds), [scene, viewWidth, seconds]);
+  const viewWidth = useStore(labStore, watchedWidthOf(scene));
+  const suggestion = useMemo(() => suggestTimescale(sceneTime(withHeld(scene, new Set(heldBodyIds)), viewWidth), seconds), [scene, heldBodyIds, viewWidth, seconds]);
   const tooLong = suggestion !== undefined && suggestion.seconds < seconds;
 
   return (

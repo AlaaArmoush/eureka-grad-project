@@ -171,7 +171,8 @@ export function PropertiesPanel(props: {
   // Fields change with these, so they can be moved while the run plays.
   const movesLive = selectedDefinition !== undefined && isFixedSource(selectedDefinition);
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
-  const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
+  const held = useStore(labStore, (state) => selectedEntityId !== null && state.heldBodyIds.includes(selectedEntityId));
+  const freeBody = selectedMoving === undefined || held ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
   const selectedMovingSpeed =
     selectedMoving === undefined

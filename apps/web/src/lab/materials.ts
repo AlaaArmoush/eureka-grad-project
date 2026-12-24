@@ -419,7 +419,7 @@ function wash(color: number, alpha: number, kind: WashKind): FillGradient {
   return gradient;
 }
 
-function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
+export function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
   for (const { shape, fill, wash: washKind, alpha = 1, stroke, width = 1 } of pieces) {
     if (shape.kind === "circle") g.circle(x + shape.x, y + shape.y, shape.radius);
     else g.poly(x === 0 && y === 0 ? [...shape.points] : shape.points.map((point) => ({ x: x + point.x, y: y + point.y })), shape.closed);

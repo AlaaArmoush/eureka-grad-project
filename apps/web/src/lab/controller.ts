@@ -17,6 +17,7 @@ import type {
 } from "@eureka/contracts";
 // Supplies the headless engine boundary and typed results.
 import {
+  surfaceContactGeometry,
   validateScene,
   type AdvanceReceipt,
   type Engine,
@@ -63,13 +64,16 @@ import {
   setBodyColorInScene
 } from "./authoring.js";
 import { editFieldObject, isFixedSource, isFreeBall, isPlanet, sceneObjects, type FieldEdit } from "./field-objects.js";
-import { PULL_NEEDS_RUN } from "./lab-messages.js";
-import { outgrowsTick, sceneTime, withFittingTick } from "./timescale.js";
+import { PULL_NEEDS_RUN, tooFastText } from "./lab-messages.js";
+import { outgrowsTick, sceneTime, suitedTimescale, timescaleOf, timescaleText, tooFastFor, watchedTime, withFittingTick, withHeld } from "./timescale.js";
 
 // Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
 export const RUN_EVENT_LIMIT = 100;
 
 const CONTINUING_CONTACT_GAP_TICKS = 6;
+
+// Each try moves a sunk body four times as far as the last, from a billionth of its size to about a sixtieth.
+const RAISE_TRIES = 13;
 
 // The pull is a spring scaled by mass (k = m·ω², c = 2·m·ω), so every ball settles in about half a second.
 const PULL_ANGULAR_FREQUENCY_RADIANS_PER_TICK = 1 / 6;
@@ -159,6 +163,8 @@ export interface LabSceneView {
   // Whether Undo and Redo have a starting scene to go back or forward to.
   readonly canUndo: boolean;
   readonly canRedo: boolean;
+  // The bodies the run holds still; the scenes above have them as they are when free.
+  readonly heldBodyIds: readonly string[];
 }
 
 export interface LabController {
@@ -395,6 +401,46 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
   return payloads;
 }
 
+// The scene as a start the engine accepts. In a run a body sinks a hair into what it rests on, which a start may not, so each such body
+// is moved back out, by the least that will do. Undefined when that is not what is wrong.
+function asStart(scene: SceneDefinition): SceneDefinition | undefined {
+  const triesOf = new Map<string, number>();
+  let raised = scene;
+
+  for (;;) {
+    const checked = validateScene(raised);
+
+    if (checked.ok) {
+      return raised;
+    }
+
+    const [problem] = checked.diagnostics;
+    const sunk = raised.bodies.find((body) => body.id === problem?.entityId);
+    const tries = triesOf.get(sunk?.id ?? "") ?? 0;
+
+    if (problem?.code !== "INVALID_INITIAL_OVERLAP" || sunk?.kind !== "dynamic" || tries === RAISE_TRIES) {
+      return undefined;
+    }
+
+    triesOf.set(sunk.id, tries + 1);
+    const { positionMeters } = sunk.pose;
+    const reach = sunk.shape.kind === "circle" ? sunk.shape.radiusMeters : Math.hypot(sunk.shape.widthMeters, sunk.shape.heightMeters) / 2;
+    const distance = reach * 1e-9 * 4 ** tries;
+    let { x, y } = positionMeters;
+
+    for (const surface of raised.bodies) {
+      const contact = surface.kind === "static" ? surfaceContactGeometry({ id: sunk.id, radiusMeters: reach, positionMeters }, surface) : undefined;
+
+      if (contact !== undefined && contact.clearanceMeters < 0 && !validateScene({ ...scene, bodies: [sunk, surface], joints: [], sinusoidalForces: [], triggers: [], regions: [] }).ok) {
+        x += distance * contact.normal.x;
+        y += distance * contact.normal.y;
+      }
+    }
+
+    raised = { ...raised, bodies: raised.bodies.map((body) => body.id === sunk.id ? { ...sunk, pose: { ...sunk.pose, positionMeters: { x, y } } } : body) };
+  }
+}
+
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
     engine, initialScene, consumeSnapshot, consumeBetween, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumePlayhead, consumeRunBranch, releaseView,
@@ -410,6 +456,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const runColors = new Map<string, string | undefined>();
   let preview: SceneDefinition | null = null;
   let queuedForTick: number | null = null;
+  // The bodies too fast for the timescale, which stay out of the run until Reset (see withHeld), and the timescale they were chosen for.
+  let heldIds: ReadonlySet<string> = new Set();
+  let heldForSeconds: number | null = null;
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -433,6 +482,46 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return [...runColors].reduce((painted, [bodyId, color]) => setBodyColorInScene(painted, bodyId, color).scene, scene);
   }
 
+  // The engine's snapshot, with the held particles it was not given.
+  function copySnapshot(): EngineResult<Snapshot> {
+    const result = currentEngine.getSnapshot();
+
+    if (!result.ok || heldIds.size === 0) {
+      return result;
+    }
+
+    const given = new Set(result.value.bodies.map((body) => body.id));
+    const left = start.bodies.filter(({ id }) => heldIds.has(id) && !given.has(id));
+    return { ok: true, value: { ...result.value, bodies: [...result.value.bodies, ...left.map(({ id, pose }) => ({ id, pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }))] } };
+  }
+
+  // The engine's scene as the lab shows it: with the held bodies as they are when free, their joints and drives, and the run's colours.
+  function copyWorld(): EngineResult<SceneDefinition> {
+    const result = currentEngine.copyScene();
+
+    if (!result.ok || heldIds.size === 0) {
+      return result.ok ? { ok: true, value: withRunColors(result.value) } : result;
+    }
+
+    const scene = result.value;
+    const running = new Map(scene.bodies.map((body) => [body.id, body]));
+    // In the order of the start, then what was added since.
+    const bodies = [...new Set([...start.bodies.map(({ id }) => id), ...running.keys()])].flatMap((id) => (heldIds.has(id) ? start.bodies.find((body) => body.id === id) : running.get(id)) ?? []);
+    const bodyIds = new Set(bodies.map((body) => body.id));
+    const isShown = (ids: readonly string[]): boolean => ids.some((id) => heldIds.has(id)) && ids.every((id) => bodyIds.has(id));
+    const joints = [...(scene.joints ?? []), ...(start.joints ?? []).filter((joint) => isShown(jointBodyIds(joint)))];
+    const sinusoidalForces = [...(scene.sinusoidalForces ?? []), ...(start.sinusoidalForces ?? []).filter(({ bodyId }) => isShown([bodyId]))];
+    return {
+      ok: true,
+      value: withRunColors({
+        ...scene,
+        bodies,
+        ...(joints.length === 0 ? {} : { joints }),
+        ...(sinusoidalForces.length === 0 ? {} : { sinusoidalForces }),
+      }),
+    };
+  }
+
   // Only the parts of a scene that edits change; poses and velocities come from the snapshot.
   function structureKey(scene: SceneDefinition): string {
     return JSON.stringify({ ...scene, revision: 0, bodies: scene.bodies.map((body) => ({ ...body, pose: undefined, velocity: undefined })) });
@@ -444,10 +533,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function sceneView(): LabSceneView {
-    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, canUndo: undoScenes.length > 0, canRedo: redoScenes.length > 0 });
+    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, canUndo: undoScenes.length > 0, canRedo: redoScenes.length > 0, heldBodyIds: [...heldIds] });
   }
 
-  const initialSnapshot = currentEngine.getSnapshot();
+  const initialSnapshot = copySnapshot();
   if (!initialSnapshot.ok) {
     return initialSnapshot;
   }
@@ -457,7 +546,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   showScene(initialSnapshot.value);
   consumeSnapshot(initialSnapshot.value);
 
-  const tickSeconds = (): number => start.numericalProfile.fixedTimeStepSeconds;
+  const tickSeconds = (): number => world.numericalProfile.fixedTimeStepSeconds;
   const maximumFrameElapsedSeconds = 0.25;
   // Ticks beyond the first stop once a frame has spent half the time since the last frame, between these limits, so a heavy
   // scene runs slower instead of freezing the page, and a slow frame still gets enough ticks to keep up.
@@ -665,10 +754,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function refreshWorld(): void {
-    const sceneResult = currentEngine.copyScene();
+    const sceneResult = copyWorld();
 
     if (sceneResult.ok) {
-      world = withRunColors(sceneResult.value);
+      world = sceneResult.value;
     }
   }
 
@@ -796,7 +885,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     drawnFrom = null;
-    const snapshot = currentEngine.getSnapshot();
+    const snapshot = copySnapshot();
 
     if (snapshot.ok) {
       consumeBetween?.(snapshot.value);
@@ -807,7 +896,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function shownSnapshot(): EngineResult<Snapshot> {
-    const result = currentEngine.getSnapshot();
+    const result = copySnapshot();
     return drawnFrom === null || !result.ok ? result : { ok: true, value: snapshotBetween(drawnFrom, result.value, Math.min(1, ticksOwed)) };
   }
 
@@ -844,6 +933,54 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
   }
 
+  // Decide what the run holds still: when it starts, and again when the timescale has changed since. A change to that ends the run as an
+  // edit that needs another tick does, with the scene as it stands for a new start.
+  function holdTooFast(): EngineStatus {
+    const timescale = timescaleSeconds();
+    const fresh = runTick === 0 && checkpoints.size === 0;
+
+    if (!fresh && timescale === heldForSeconds) {
+      return { ok: true };
+    }
+
+    const now = runTick === 0 ? { ok: true as const, value: start } : preview === null ? copyWorld() : { ok: true as const, value: preview };
+
+    if (!now.ok) {
+      return now;
+    }
+
+    const nextIds = tooFastFor(now.value, timescale);
+
+    if (nextIds === undefined) {
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "timescale", message: tooFastText(timescaleText(timescaleOf(timescale)), timescaleText(suitedTimescale(watchedTime(now.value, timescale) ?? 1))) }] };
+    }
+
+    heldForSeconds = timescale;
+
+    if (nextIds.size === heldIds.size && [...nextIds].every((id) => heldIds.has(id))) {
+      return { ok: true };
+    }
+
+    if (!fresh) {
+      const ended = runTick === 0 ? reset() : restartFrom(now.value);
+
+      if (ended === undefined || !ended.ok) {
+        return ended ?? { ok: true };
+      }
+    }
+
+    const running = withFittingTick(withHeld(start, nextIds), viewWidthMeters());
+    const result = currentEngine.setInitialScene(running);
+
+    if (result.ok) {
+      heldIds = nextIds;
+      world = { ...structuredClone(start), numericalProfile: running.numericalProfile };
+      scenePublishDue = true;
+    }
+
+    return result;
+  }
+
   function play(): EngineStatus {
     const status = activeStatus();
 
@@ -868,6 +1005,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
       };
     }
 
+    const held = holdTooFast();
+
+    if (!held.ok) {
+      return held;
+    }
+
     fitTickToView();
     ticksOwed = drawnFrom === null ? 0 : ticksOwed;
     lastFrameTimeMilliseconds = nowMilliseconds();
@@ -888,7 +1031,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   // record is false when the tick was already recorded, as at a restored restart state.
   function publishCurrentSnapshot(record = true): EngineStatus {
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       pause();
@@ -897,12 +1040,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     // Queued edits were applied at their boundary, so the authoritative world changed.
     if (queuedForTick !== null && snapshotResult.value.tick > queuedForTick) {
-      const sceneResult = currentEngine.copyScene();
-
-      if (sceneResult.ok) {
-        world = withRunColors(sceneResult.value);
-      }
-
+      refreshWorld();
       preview = null;
       queuedForTick = null;
       scenePublishDue = true;
@@ -1011,7 +1149,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: true, value: { lastValidTick: runTick } };
     }
 
-    fitTickToView();
+    if (runTick === 0 && checkpoints.size === 0) {
+      // One tick is never too fast, so a step also starts what Run would not.
+      holdTooFast();
+      fitTickToView();
+    }
 
     // A paused step must update HTML immediately, regardless of the running cadence.
     const result = advanceOneTick();
@@ -1034,6 +1176,16 @@ export function createLabController(options: LabControllerOptions): EngineResult
     if (playbackBrowser?.isHidden() === true) {
       pause();
       return { ok: true };
+    }
+
+    // A run already under way goes on, only slower, when all of it is too fast for the new scale.
+    if (timescaleSeconds() !== heldForSeconds) {
+      holdTooFast();
+      heldForSeconds = timescaleSeconds();
+
+      if (!playing) {
+        return play();
+      }
     }
 
     const startedMilliseconds = nowMilliseconds();
@@ -1070,7 +1222,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
         break;
       }
 
-      const before = drawsBetween ? currentEngine.getSnapshot() : undefined;
+      const before = drawsBetween ? copySnapshot() : undefined;
 
       const advanceResult = advanceOneTick();
 
@@ -1167,7 +1319,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     while (runTick < job.toTick) {
       const fed = feedRecordedCommands();
       const advanced = fed.ok ? currentEngine.advance(1) : fed;
-      const snapshot = advanced.ok ? currentEngine.getSnapshot() : advanced;
+      const snapshot = advanced.ok ? copySnapshot() : advanced;
 
       if (!snapshot.ok) {
         landSeek();
@@ -1273,6 +1425,17 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return resetResult;
     }
 
+    heldForSeconds = null;
+
+    if (heldIds.size > 0) {
+      heldIds = new Set();
+      const freed = currentEngine.setInitialScene(start);
+
+      if (!freed.ok) {
+        return freed;
+      }
+    }
+
     // The engine's reset also removed the pull, the run's edits and its queued commands.
     endRun();
     activePull = null;
@@ -1325,7 +1488,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   // Queue a command for the current tick; the engine applies it before the next step.
   function enqueueAtCurrentTick(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }> {
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       return snapshotResult;
@@ -1360,7 +1523,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       return snapshotResult;
@@ -1395,7 +1558,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: false, diagnostics: [{ code: "UNKNOWN_ENTITY_ID", path: "pull.bodyId", message: `Body "${bodyId}" does not exist.`, entityId: bodyId }] };
     }
 
-    if (ball.kind !== "dynamic") {
+    if (ball.kind !== "dynamic" || heldIds.has(bodyId)) {
       return { ok: false, diagnostics: [{ code: "INVALID_BODY_KIND", path: "pull.bodyId", message: "Only a ball can be pulled.", entityId: bodyId }] };
     }
 
@@ -1463,7 +1626,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       return snapshotResult;
@@ -1474,7 +1637,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     // Mid-run edits start from the paused state itself, or from the edits already queued at this pause.
     if (tick > 0) {
-      const sceneResult = preview === null ? currentEngine.copyScene() : { ok: true as const, value: preview };
+      const sceneResult = preview === null ? copyWorld() : { ok: true as const, value: preview };
 
       if (!sceneResult.ok) {
         return sceneResult;
@@ -1505,27 +1668,25 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     const nextScene = built.value.scene;
 
+    if (base.bodies.some((body) => heldIds.has(body.id) && !same(body, nextScene.bodies.find(({ id }) => id === body.id)))) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "bodies", message: "Press Reset to change or remove an object that is held." }] };
+    }
+
     // Atoms removed from a room, or added to one, need another tick, and a run keeps the one it began with. So the run ends here and
     // the scene as it stands, with the edit, becomes the new start; Undo brings the old start back.
-    if (outgrowsTick(base, nextScene, viewWidthMeters())) {
+    if (outgrowsTick(withHeld(base, heldIds), withHeld(nextScene, heldIds), viewWidthMeters())) {
       const velocities = new Map(base.bodies.flatMap((body) => body.kind === "dynamic" && body.id !== relaunchBodyId ? [[body.id, body.velocity]] : []));
       const bodies = nextScene.bodies.map((body) => body.kind === "dynamic" ? { ...body, velocity: velocities.get(body.id) ?? body.velocity } : body);
-      // A drive's times count from the new zero. One under way starts its swing again, because a drive cannot start before zero.
-      const sinusoidalForces = nextScene.sinusoidalForces?.map((force) => ({ ...force, startTimeSeconds: Math.max(0, force.startTimeSeconds - snapshotResult.value.simulationTimeSeconds), endTimeSeconds: force.endTimeSeconds - snapshotResult.value.simulationTimeSeconds })).filter((force) => force.endTimeSeconds > 0);
-      const newStart = withFittingTick({ ...nextScene, bodies, ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }) }, viewWidthMeters());
+      const wasPlaying = playing;
+      const replaced = restartFrom({ ...nextScene, bodies });
 
-      // Checked before the run is given up; a scene the engine would refuse goes on as an ordinary edit of the run.
-      if (validateScene(newStart).ok) {
-        const wasPlaying = playing;
-        const oldStart = start;
-        const ended = reset();
-        const replaced = ended.ok ? replaceStart(newStart, () => rememberForUndo(oldStart)) : ended;
+      if (replaced?.ok === true && wasPlaying) {
+        play();
+      }
 
-        if (replaced.ok && wasPlaying) {
-          play();
-        }
-
-        return replaced.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(newStart) } } : replaced;
+      // A scene the engine would refuse as a start goes on as an ordinary edit of the run.
+      if (replaced !== undefined) {
+        return replaced.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(start) } } : replaced;
       }
     }
 
@@ -1572,6 +1733,29 @@ export function createLabController(options: LabControllerOptions): EngineResult
     redoScenes.length = 0;
   }
 
+  // End the run and make the scene as it stands the new start; Undo brings the old one back. Undefined, with the run left as it is, when
+  // the engine would refuse that start.
+  function restartFrom(scene: SceneDefinition): EngineStatus | undefined {
+    const snapshotResult = copySnapshot();
+
+    if (!snapshotResult.ok) {
+      return snapshotResult;
+    }
+
+    // A drive's times count from the new zero. One under way starts its swing again, because a drive cannot start before zero.
+    const { simulationTimeSeconds } = snapshotResult.value;
+    const sinusoidalForces = scene.sinusoidalForces?.map((force) => ({ ...force, startTimeSeconds: Math.max(0, force.startTimeSeconds - simulationTimeSeconds), endTimeSeconds: force.endTimeSeconds - simulationTimeSeconds })).filter((force) => force.endTimeSeconds > 0);
+    const newStart = asStart(withFittingTick({ ...scene, ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }) }, viewWidthMeters()));
+
+    if (newStart === undefined) {
+      return undefined;
+    }
+
+    const oldStart = start;
+    const ended = reset();
+    return ended.ok ? replaceStart(newStart, () => rememberForUndo(oldStart)) : ended;
+  }
+
   // Make nextScene the start at tick 0; recordHistory runs once the engine has accepted it, before the scene is published.
   function replaceStart(nextScene: SceneDefinition, recordHistory: () => void): EngineStatus {
     const result = currentEngine.setInitialScene(nextScene);
@@ -1582,6 +1766,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     recordHistory();
     endRun();
+    heldIds = new Set();
+    heldForSeconds = null;
     runColors.clear();
     start = structuredClone(nextScene);
     world = structuredClone(nextScene);
@@ -1606,7 +1792,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       return snapshotResult;
@@ -1639,7 +1825,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (snapshotResult.ok && snapshotResult.value.tick > 0) {
       const resetStatus = reset();
@@ -1820,7 +2006,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     showRealTick();
-    const snapshotResult = currentEngine.getSnapshot();
+    const snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       return snapshotResult;
@@ -1901,7 +2087,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       seek,
       settleSeek,
       currentRun: runRecord,
-      copySnapshot: () => engine.copySnapshot(),
+      copySnapshot,
       reset,
       dispose,
       copyScene: () => structuredClone(world),

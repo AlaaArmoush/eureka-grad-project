@@ -4,9 +4,9 @@ import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel, sameValues } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
-import { ionLabel, satelliteOutline } from "./field-art.js";
+import { ionLabel, pinArt, satelliteOutline } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, type EditorObject } from "./field-objects.js";
-import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
+import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintArt, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
@@ -55,8 +55,9 @@ function fieldObjectName(entity: EditorObject): string | undefined {
   return particle !== undefined ? PARTICLE_NAMES[particle] : isPoint(entity) ? "Satellite" : isPlanet(entity) ? "Planet" : isFixedBall(entity) ? "Ball" : entity.kind !== "region" ? undefined : entity.region.electricFieldNewtonsPerCoulomb === undefined ? "Magnetic field" : "Electric field";
 }
 
-// ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
-export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley = false) {
+// ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre. What the
+// run holds still wears a drawing pin.
+export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley = false, held = false) {
   const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
@@ -69,7 +70,8 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
   const name = fieldObjectName(entity) ?? (entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform");
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
-  graphic.addChild(selection, geometry, spin, caption);
+  const pin = new Graphics({ eventMode: "none" });
+  graphic.addChild(selection, geometry, spin, pin, caption);
   // An ion's symbol and charge, as Na with a raised +.
   const ion = entity.kind === "dynamic" && particleOf(entity) === "ion" ? ionLabel(entity.massKilograms, entity.chargeCoulombs ?? 0) : undefined;
   const ionText = ion === undefined ? undefined : new Container({ eventMode: "none" });
@@ -188,9 +190,12 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
     const look = [scale, selected, entered, zone?.state, moveMode, ...place];
     const selectionColor = moveMode ? sceneColors.velocity : color;
     const selectionWash = selectionColor;
-    geometry.visible = spin.visible = selection.visible = paint !== undefined;
+    geometry.visible = spin.visible = pin.visible = selection.visible = paint !== undefined;
     if (paint !== undefined && !sameValues(look, paintedFor)) {
       paintEntity(geometry, entity, paint, targetPaint, pigment, pulley, spin, ballShape);
+      pin.clear();
+      if (held && paint.kind === "circle") paintArt(pin, pinArt(paint.radius));
+      if (held && paint.kind === "box" && paint.box.drawn === paint.box.edges) paintArt(pin, pinArt(Math.min(paint.box.edges.right, paint.box.edges.bottom)));
       selection.clear();
       if (selected) paintSelection(paint, selectionWash, selectionColor, moveMode ? selectionColor : sceneColors.ink);
     }
