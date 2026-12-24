@@ -15,11 +15,12 @@ import type { SwingRecord } from "./oscillation-readings.js";
 // The scale of an ordinary scene, and the closest one a fit of it chooses.
 export const CAMERA_ZOOM = { basePixelsPerMeter: 48 } as const;
 
-// A camera move for the renderer to make: back to the whole scene, to one object, or to a view whose grid squares have this size (`near`: one step from here, so without a jump).
+// A camera move for the renderer to make: back to the whole scene, to one object, to a view whose grid squares have this size, or a few wheel notches closer (negative: farther).
 export type CameraRequest =
   | { readonly kind: "fit" }
   | { readonly kind: "object"; readonly entityId: string }
-  | { readonly kind: "square"; readonly stepMeters: number; readonly near?: true };
+  | { readonly kind: "square"; readonly stepMeters: number }
+  | { readonly kind: "zoom"; readonly notches: number };
 
 export type OverlayVisibility = OverlaySwitches;
 

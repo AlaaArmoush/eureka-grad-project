@@ -1,5 +1,6 @@
-// Moves the camera by itself, in two ways. A jump swaps one view for another far away in size: the old one fades as it grows or
+// Moves the camera by itself, in three ways. A jump swaps one view for another far away in size: the old one fades as it grows or
 // shrinks a little and the new one settles, with no size in between. A travel is a real camera move to an object and back.
+// A glide eases the zoom to a nearby scale about the canvas centre, and takes on further steps without stopping.
 // The renderer advances it once per drawn frame and stops it when the learner takes over.
 import type { Vector2 } from "@eureka/contracts";
 
@@ -7,6 +8,8 @@ const JUMP_OUT_MILLISECONDS = 170;
 const JUMP_IN_MILLISECONDS = 250;
 const TRAVEL_MILLISECONDS = 500;
 const LONG_TRAVEL_MILLISECONDS = 750;
+// A glide closes about two thirds of what is left in each such time.
+const GLIDE_MILLISECONDS = 50;
 // A travel shows at most this much growth and this many canvas diagonals of distance; it skips what lies between.
 const SHOWN_GROWTH = 200;
 const SHOWN_DIAGONALS = 3;
@@ -118,6 +121,35 @@ export function createCameraMotion(host: CameraMotionHost) {
     });
   }
 
+  let glideScale = 0;
+  let glideElapsed = 0;
+
+  function glideStep(elapsed: number): boolean {
+    const share = 1 - Math.exp(-(elapsed - glideElapsed) / GLIDE_MILLISECONDS);
+    glideElapsed = elapsed;
+    const { center, pixelsPerMeter } = host.camera();
+    const left = Math.log(glideScale / pixelsPerMeter) * (1 - share);
+    const arrived = Math.abs(left) < 0.003;
+    host.setCamera({ center, pixelsPerMeter: arrived ? glideScale : glideScale * Math.exp(-left) });
+    return !arrived;
+  }
+
+  // `aim` turns the scale the camera is heading for into the new one.
+  function glide(aim: (pixelsPerMeter: number) => number): void {
+    const gliding = motion?.show === glideStep;
+
+    if (!gliding) {
+      stop();
+    }
+
+    glideScale = aim(gliding ? glideScale : host.camera().pixelsPerMeter);
+
+    if (!gliding) {
+      glideElapsed = 0;
+      start({ center: host.camera().center, pixelsPerMeter: glideScale }, false, glideStep);
+    }
+  }
+
   // Called before each frame is drawn; true while another frame is needed.
   function advance(nowMilliseconds: number): boolean {
     const current = motion;
@@ -135,5 +167,5 @@ export function createCameraMotion(host: CameraMotionHost) {
     return motion !== null;
   }
 
-  return { jump, travel, stop, advance };
+  return { jump, travel, glide, stop, advance };
 }
