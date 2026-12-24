@@ -582,7 +582,6 @@ export function mountLabRenderer(
     marquee = null;
     stopPan();
     measureOverlay.pointerUp();
-    fieldOverlay.pointerUp();
     cancelActiveDrag();
   }
 
@@ -674,12 +673,12 @@ export function mountLabRenderer(
 
     const state = labStore.getState();
 
-    if (event.key === "Escape" && (measureOverlay.escape() || fieldOverlay.escape())) {
+    if (event.key === "Escape" && measureOverlay.escape()) {
       event.preventDefault();
       return;
     }
 
-    if ((event.key === "Delete" || event.key === "Backspace") && (measureOverlay.deleteSelected() || fieldOverlay.deleteSelected())) {
+    if ((event.key === "Delete" || event.key === "Backspace") && measureOverlay.deleteSelected()) {
       event.preventDefault();
       return;
     }
@@ -1778,7 +1777,7 @@ export function mountLabRenderer(
     }
   }
 
-  const fieldOverlay = createFieldOverlay({ shown: shownScene, scene: placedScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes, requestRender });
+  const fieldOverlay = createFieldOverlay({ shown: shownScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes });
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -1786,7 +1785,7 @@ export function mountLabRenderer(
 
   // Drawn in this order: paths below the scene objects, arrows above them.
   const pathOverlays: readonly Overlay[] = [
-    { graphic: fieldOverlay.under, draw: fieldOverlay.drawUnder },
+    { graphic: fieldOverlay.graphic, draw: fieldOverlay.draw },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
     { graphic: launchGraphic, draw: redrawLaunchArrows },
@@ -1805,7 +1804,6 @@ export function mountLabRenderer(
     { graphic: forceGraphic, draw: redrawForces },
     { graphic: arrowLabels.layer, draw: placeArrowLabels },
     { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
-    { graphic: fieldOverlay.over, draw: fieldOverlay.drawOver },
     { graphic: marqueeGraphic, draw: redrawMarquee },
   ];
   const overlays = [...pathOverlays, ...arrowOverlays];
@@ -1872,7 +1870,7 @@ export function mountLabRenderer(
         editorState.activeTool.kind === "move" ? "move" :
           editorState.activeTool.kind === "place" ? "copy" :
             editorState.activeTool.kind === "delete" ? DELETE_CURSOR :
-              editorState.activeTool.kind === "ruler" || editorState.activeTool.kind === "probe" ? "crosshair" : "default";
+              editorState.activeTool.kind === "ruler" ? "crosshair" : "default";
     background.cursor = toolCursor;
 
     const viewport = getViewport();
@@ -2867,11 +2865,6 @@ export function mountLabRenderer(
         return;
       }
 
-      if (event.button === 0 && fieldOverlay.pointerDown(event.global, event.pointerId, getViewport())) {
-        event.stopImmediatePropagation();
-        return;
-      }
-
       // The ruler's placing clicks and its dimensions come before anything under them.
       if (event.button === 0 && measureOverlay.pointerDown(event.global, event.pointerId, getViewport(), event.shiftKey)) {
         event.stopImmediatePropagation();
@@ -2909,7 +2902,6 @@ export function mountLabRenderer(
         requestRender();
       }
 
-      fieldOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport());
       measureOverlay.pointerMove(event.global, event.pointerId, event.buttons, getViewport(), event.shiftKey);
 
       if (labStore.getState().activeTool.kind === "place") {
@@ -2949,7 +2941,6 @@ export function mountLabRenderer(
     for (const type of ["pointerup", "pointerupoutside", "pointercancel"] as const) {
       application.stage.on(type, (event) => {
         measureOverlay.pointerUp(event.pointerId);
-        fieldOverlay.pointerUp(event.pointerId);
       });
     }
     // This host is dedicated to Pixi, so replacing its children enforces
@@ -2962,7 +2953,6 @@ export function mountLabRenderer(
     host.addEventListener("keydown", handleCanvasKey);
     host.addEventListener("pointerleave", hidePlacementPreview);
     host.addEventListener("pointerleave", measureOverlay.pointerLeave);
-    host.addEventListener("pointerleave", fieldOverlay.pointerLeave);
     host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
@@ -2985,9 +2975,6 @@ export function mountLabRenderer(
       if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.measure.selectedId !== null) {
         state.setMeasure({ ...state.measure, selectedId: null });
       }
-      if (state.selectedEntityId !== null && state.selectedEntityId !== previousState.selectedEntityId && state.probe.selectedId !== null) {
-        state.setProbe({ ...state.probe, selectedId: null });
-      }
       if (state.selectedEntityId !== previousState.selectedEntityId) {
         raiseSelected();
       }
@@ -3009,7 +2996,6 @@ export function mountLabRenderer(
         state.challengeOverlay !== previousState.challengeOverlay ||
         state.grid !== previousState.grid ||
         state.measure !== previousState.measure ||
-        state.probe !== previousState.probe ||
         state.inspectedContact !== previousState.inspectedContact
       ) {
         // The new tool's cursor must show immediately.
@@ -3052,7 +3038,6 @@ export function mountLabRenderer(
     host.removeEventListener("keydown", handleCanvasKey);
     host.removeEventListener("pointerleave", hidePlacementPreview);
     host.removeEventListener("pointerleave", measureOverlay.pointerLeave);
-    host.removeEventListener("pointerleave", fieldOverlay.pointerLeave);
     host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
     stopPan();

@@ -1,6 +1,5 @@
 import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type SnapshotEvent, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
-import { NO_PROBES, type ProbeState } from "./field-readings.js";
 import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
 // Supplies a framework-independent editor store.
@@ -121,8 +120,6 @@ export interface LabEditorState {
   // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
   readonly measure: MeasureState;
   setMeasure(measure: MeasureState): void;
-  readonly probe: ProbeState;
-  setProbe(probe: ProbeState): void;
 
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
@@ -139,7 +136,6 @@ export type LabTool =
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
-  | { readonly kind: "probe" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
 export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
@@ -252,11 +248,6 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
     set({ activeTool, selectionNotice: null });
-  },
-
-  probe: NO_PROBES,
-  setProbe: (probe) => {
-    set({ probe });
   },
 
   measure: NO_MEASURE,

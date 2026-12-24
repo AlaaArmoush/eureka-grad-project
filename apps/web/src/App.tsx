@@ -55,7 +55,6 @@ import { SceneOutline } from "./lab/SceneOutline.js";
 import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
 import { openToolWindow } from "./lab/browser-window.js";
 import { SwingWindow } from "./lab/SwingWindow.js";
-import { NO_PROBES } from "./lab/field-readings.js";
 import { NO_MEASURE } from "./lab/measure-readings.js";
 import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
@@ -432,7 +431,6 @@ export function App() {
       editor.setActiveTool({ kind: "select" });
       editor.setFieldGuide(null);
       editor.setMeasure(NO_MEASURE);
-      editor.setProbe(NO_PROBES);
       editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
       // A question's own display choices end with it.
       labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1, ...(activeDemonstration === null ? {} : { overlayVisibility: DEFAULT_OVERLAYS }) });
@@ -478,7 +476,6 @@ export function App() {
       maximumFitPixelsPerMeter: Math.max(CAMERA_ZOOM.basePixelsPerMeter, loaded.camera.pixelsPerMeter),
       // A question or challenge that says nothing about these two was made with them off.
       overlayVisibility: { ...labStore.getState().overlayVisibility, momentum: false, forces: false, ...loaded.overlays },
-      probe: NO_PROBES,
       timescaleSeconds: loaded.timescaleSeconds,
       fieldGuide: null,
     });
