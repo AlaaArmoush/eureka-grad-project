@@ -667,12 +667,62 @@ function paintHugePlanet(g: Graphics, part: HugeCirclePaint, pigment: BallPigmen
   if (share > 0) paintPlanetGround(g, part, pigment, isEarth, share);
 }
 
-// A soft tint and one pencil edge in the field's own colour. Its dots, crosses and arrows belong to the field overlay, which
-// places them clear of everything else.
+// A soft tint and one pencil edge in the field's own colour. A magnetic field's dots and crosses belong to the field overlay.
 function paintRegion(g: Graphics, box: BoxPaint, region: FieldRegion): void {
   const color = regionColor(region);
   drawnRect(g, box).fill({ color, alpha: .1 });
   drawnRect(g, box).stroke({ color, width: 1.3, alpha: .6 });
+  const field = region.electricFieldNewtonsPerCoulomb;
+  if (field !== undefined && (field.x !== 0 || field.y !== 0)) paintElectricField(g, box, field, color);
+}
+
+// Even places along one side of a region, at least one however small it is, and only those on the canvas.
+function placesAlong(from: number, to: number, spacing: number, visibleFrom: number, visibleTo: number): number[] {
+  const count = Math.max(1, Math.round((to - from) / spacing));
+  const step = (to - from) / count;
+  const first = Math.max(0, Math.floor((visibleFrom - from) / step));
+  const last = Math.min(count - 1, Math.ceil((visibleTo - from) / step));
+  return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => from + (first + index + 0.5) * step);
+}
+
+// Charges just inside the sides the field runs between, + where it starts and − where it ends, and its own arrows between them.
+function paintElectricField(g: Graphics, { edges, visible }: BoxPaint, field: Vector2, color: number): void {
+  const size = Math.hypot(field.x, field.y);
+  // Down is positive on the canvas.
+  const [ux, uy] = [field.x / size, -field.y / size];
+  const shortest = Math.min(edges.right - edges.left, edges.bottom - edges.top);
+  const radius = Math.max(4, Math.min(8, shortest * .1));
+  const edge = radius + 2;
+  const sign = (x: number, y: number, positive: boolean) => {
+    g.circle(x, y, radius).fill({ color: positive ? sceneColors.positive : sceneColors.negative });
+    g.moveTo(x - radius * .5, y).lineTo(x + radius * .5, y);
+    if (positive) g.moveTo(x, y - radius * .5).lineTo(x, y + radius * .5);
+    g.stroke({ color: 0xffffff, width: Math.max(1.3, radius * .26), cap: "round" });
+  };
+  if (Math.abs(ux) > .5) {
+    for (const y of placesAlong(edges.top, edges.bottom, 4 * radius, visible.top, visible.bottom)) {
+      sign(edges.left + edge, y, ux > 0);
+      sign(edges.right - edge, y, ux < 0);
+    }
+  }
+  if (Math.abs(uy) > .5) {
+    for (const x of placesAlong(edges.left, edges.right, 4 * radius, visible.left, visible.right)) {
+      sign(x, edges.top + edge, uy > 0);
+      sign(x, edges.bottom - edge, uy < 0);
+    }
+  }
+
+  const half = Math.max(5, Math.min(17, shortest * .2));
+  const head = half * .55;
+  const inset = 2 * edge;
+  for (const x of placesAlong(edges.left + inset, edges.right - inset, 80, visible.left, visible.right)) {
+    for (const y of placesAlong(edges.top + inset, edges.bottom - inset, 64, visible.top, visible.bottom)) {
+      const [tipX, tipY] = [x + half * ux, y + half * uy];
+      g.moveTo(x - half * ux, y - half * uy).lineTo(tipX, tipY);
+      g.moveTo(tipX - head * (ux - .6 * uy), tipY - head * (uy + .6 * ux)).lineTo(tipX, tipY).lineTo(tipX - head * (ux + .6 * uy), tipY - head * (uy - .6 * ux));
+    }
+  }
+  g.stroke({ color, width: 1.9, alpha: .9, cap: "round", join: "round" });
 }
 
 // `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.

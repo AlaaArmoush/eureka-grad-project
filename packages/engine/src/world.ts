@@ -6,7 +6,7 @@ import { cloneBodies, createMutableBody, type MutableBodyState } from "./body-st
 import type { WarmStartImpulse } from "./tick-context.js";
 import { collectInsideTargetPairs } from "./targets.js";
 import type { ForceInteraction } from "./mechanics.js";
-import { createJointStates, type JointState, type WeldCluster } from "./constraints.js";
+import { copyJointState, createJointStates, type JointState, type WeldCluster } from "./constraints.js";
 
 type Environment = SceneDefinition["environment"];
 
@@ -77,7 +77,7 @@ export function copyWorld(world: WorldState): WorldState {
     warmStarts: new Map(world.warmStarts),
     weldClusters: world.weldClusters.length === 0 ? [] : structuredClone(world.weldClusters),
     sinusoidalForces: [...world.sinusoidalForces],
-    joints: world.joints.length === 0 ? [] : structuredClone(world.joints),
+    joints: world.joints.map(copyJointState),
     regions: world.regions,
   };
 }

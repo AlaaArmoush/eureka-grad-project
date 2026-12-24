@@ -268,7 +268,7 @@ export function solveAndRecordContacts(
   }));
 
   // Sticky hits join first; they never bounce, so they are left out of the solve below.
-  const bouncing: SolverContact[] = [];
+  const loose: SolverContact[] = [];
   for (const entry of entries) {
     const contact = followWelds(entry.contact, context);
     entry.contact = contact;
@@ -295,9 +295,11 @@ export function solveAndRecordContacts(
       if (context.pressedPairs.size > 0) {
         contact.aimed = context.pressedPairs.get(bodyPairKey(bodyA.id, bodyB.id))?.get(contact.feature);
       }
-      bouncing.push(contact);
+      loose.push(contact);
     }
   }
+  // A sticky hit further down the list may have held a body of an earlier contact, which then has nothing left to move.
+  const bouncing = loose.filter(({ bodyA, bodyB }) => !cannotMove(bodyA) || !cannotMove(bodyB));
 
   // A box only bounces if it was already approaching when the substep began; gravity's own push into a support is not an impact.
   const impacts = bouncing.map((contact) => isImpact(contact, context));
@@ -332,7 +334,8 @@ export function solveAndRecordContacts(
     context.ropeLossJoules += ropeSnapLossJoules(jointRows);
     context.restitutionLossJoules += losses.restitutionJoules;
     context.frictionLossJoules += losses.frictionJoules;
-    solveContactPositions(bouncing, joints.length === 0 ? undefined : () => solveJointPositions(joints, context.jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
+    const jointBodies = new Map(joints.length === 0 ? [] : context.jointBodies.map((body) => [body.id, body]));
+    solveContactPositions(bouncing, joints.length === 0 ? undefined : () => solveJointPositions(joints, jointBodies), short ? HIT_POSITION_ITERATIONS : undefined);
   }
   afterSolve?.();
 

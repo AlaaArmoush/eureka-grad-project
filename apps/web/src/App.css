@@ -109,7 +109,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 @keyframes slide-in-left { from { opacity: 0; transform: translateX(-14px); } }
 
 /* Section label: the one small heading style used inside every panel. */
-.outline-heading h3, .property-group legend, .property-group-title, .display-panel h3, .joined-group h3, .shared-title, .challenge-panel h3, .readout-card h4, .energy-bars h4 {
+.outline-heading h3, .property-group legend, .property-group-title, .display-panel h3, .joined-group h3, .shared-title, .challenge-panel h3, .readout-card h4 {
   margin: 0; font-weight: 600; color: var(--text); font-size: 14px; letter-spacing: -.005em; line-height: 20px; text-transform: none;
 }
 
@@ -319,7 +319,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .canvas-toolbar .tool-btn { width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-2); }
 .canvas-toolbar .tool-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .toolbar-divider { height: 16px; margin: 0 4px; border-left: 1px solid var(--line); }
-.canvas-toolbar .grid-size { width: 68px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+.canvas-toolbar .grid-size { width: auto; min-width: 68px; font-size: 12px; font-weight: 500; white-space: nowrap; }
 /* Pixi fills the page box exactly; its resize observer redraws at every new size. */
 [data-pixi-host] { position: absolute; inset: 0; overflow: hidden; }
 [data-pixi-host] canvas { display: block; touch-action: none; }
@@ -509,10 +509,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
 /* Swing: displacement against time, in the Readouts' position colour. */
-.swing-graph, .measurement-drawer { --kinetic: #2466da; --potential: #c26a12; }
+.measurement-drawer { --kinetic: #2466da; --potential: #c26a12; }
 .measurement-drawer { --spring: #b3387f; --electric: #0b7f91; --bg-2: var(--results); background: var(--results); border-top-color: var(--line); }
-.swing-graph { --swing: #7751b5; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) 12px min(var(--energy-width), 60%); height: 100%; }
-.swing-graph > .readouts-head { grid-column: 1 / -1; }
+.swing-graph { --swing: #7751b5; display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; }
 /* The name, the stopwatch and the clock share one row, which leaves the plot the height. */
 .swing-head { justify-content: flex-start; gap: 4px 24px; }
 .swing-head .readouts-clock { margin-left: auto; }
@@ -523,6 +522,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .swing-stopwatch dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); }
 .swing-stopwatch dd { margin: 0; color: var(--text); font-weight: 600; font-size: 15px; }
 .swing-stopwatch dd span { color: var(--text-3); font-weight: 400; }
+.swing-stopwatch dd.swing-equation { color: var(--text-3); font-weight: 400; font-size: 12.5px; }
 .swing-plot { min-width: 0; min-height: 0; overflow: hidden; }
 .swing-plot svg { display: block; touch-action: pan-y; }
 .swing-plot svg:focus-visible { outline-offset: -3px; }
@@ -540,31 +540,12 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .swing-value { fill: var(--text); font-size: 13px; font-weight: 600; paint-order: stroke; stroke: var(--bg-2); stroke-width: 4px; }
 
 /* Energy: KE and PE on one scale, then end to end as the total. The track is the most the run has had. */
-.energy-bars { min-width: 0; overflow-y: auto; margin: 0 14px 14px 4px; padding: 10px 16px; border-radius: 16px; background: var(--block); }
 /* A hairline with a grip; the accent line shows on hover, focus and while dragging, as on the lab's other dividers. */
-.energy-divider { position: relative; cursor: ew-resize; touch-action: none; }
-.energy-divider::before { content: ""; position: absolute; top: 0; bottom: 0; left: 5px; width: 1px; transition: background 150ms; background: transparent; }
-.energy-divider::after { content: ""; position: absolute; top: calc(50% - 14px); left: 3px; width: 5px; height: 28px; border-radius: 3px; background: var(--line-3); transition: background 150ms; }
-.energy-divider:is(:hover, :active, :focus-visible)::before, .energy-divider:is(:hover, :active, :focus-visible)::after { background: var(--accent); }
-.energy-bars h4 { margin-bottom: 6px; }
-.energy-bars h4 span { text-transform: none; }
-.energy-bars dl { display: grid; gap: 7px; margin: 0; }
-.energy-bars dl > div { display: grid; grid-template-columns: 1fr auto; row-gap: 4px; }
-.energy-bars dt { color: var(--text-2); font-size: 13px; }
-.energy-bars dd { margin: 0; color: var(--text); font-weight: 600; font-size: 14px; }
-.energy-bars .energy-track { grid-column: 1 / -1; display: flex; gap: 2px; height: 10px; overflow: hidden; border-radius: 99px; background: var(--bg-4); }
-.energy-track i { flex: none; border-radius: 99px; }
-.energy-track .is-kinetic { background: var(--kinetic); }
-.energy-track .is-potential { background: var(--potential); }
 /* The same graph alone in its own browser window. */
 .swing-window { height: 100vh; background: var(--bg-2); container-type: inline-size; }
 /* Several can be open, and the browser colours the window's own title, so the name inside must stand out. */
 .swing-window .readouts-head strong { font-size: 18px; }
 @container (max-width: 620px) {
-  .swing-graph { grid-template: auto minmax(0, 1fr) auto / minmax(0, 1fr); }
-  .energy-divider { display: none; }
-  .energy-bars { padding: 8px 16px; border-top: 1px solid var(--line); }
-  .energy-bars dl { grid-template-columns: repeat(3, 1fr); }
 }
 
 /* Energy: one graph over the run, with the energy now as vertical bars beside it. */
@@ -575,7 +556,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .energy-line.is-total { stroke-width: 3.5; }
 .energy-columns { display: flex; align-items: stretch; gap: 4px; min-width: 0; margin: 0 14px 14px 0; padding: 14px 14px 10px; border-left: 0; border-radius: 16px; background: var(--block); }
-.energy-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1 1 0; justify-items: center; gap: 6px; min-width: 0; border-radius: var(--r-sm); }
+.energy-column { display: grid; grid-template-rows: auto minmax(0, 1fr) auto; flex: 1 1 0; justify-items: center; gap: 6px; min-width: 0; padding: 0; border: 0; border-radius: var(--r-sm); background: transparent; }
+.energy-column[aria-pressed="false"] > :is(b, .energy-name) { opacity: .45; }
 .energy-column b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; white-space: nowrap; font-size: 14px; }
 .energy-column b small { display: block; font-size: 11px; font-weight: 500; }
 .energy-well { position: relative; width: 100%; max-width: 22px; border-radius: 99px; background: var(--bg-4); }
@@ -1044,7 +1026,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .feedback.is-incorrect .feedback-verdict { color: var(--red); }
 [data-theme="dark"] .prediction-choices:has(.is-answer) .prediction-choice.is-chosen:not(.is-answer) { border-color: var(--wrong-line); background: var(--wrong); color: var(--red); }
 [data-theme="dark"] .drawer-tabs .is-alert .count-badge { background: var(--wrong); }
-[data-theme="dark"] :is(.swing-graph, .measurement-drawer) { --kinetic: var(--blue); --potential: var(--amber); }
+[data-theme="dark"] .measurement-drawer { --kinetic: var(--blue); --potential: var(--amber); }
 [data-theme="dark"] .measurement-drawer { --spring: #e6b0cd; --electric: #86cfda; }
 [data-theme="dark"] .swing-graph { --swing: var(--violet); }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: var(--bg-0); fill: var(--bg-0); }

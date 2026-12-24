@@ -1,4 +1,4 @@
-// Draws what can be seen of the fields: arrows on an even lattice, the marks inside field regions, lines of equal potential, and
+// Draws what can be seen of the fields: arrows around each charge and planet, the marks inside field regions, lines of equal potential, and
 // the probe with its pinned readings. It redraws only when the view or something that makes a field changed. Pins live in the
 // editor store in world metres, so they follow pan and zoom and never touch the scene.
 import { Container, Graphics, GraphicsContext, type Text } from "pixi.js";
@@ -17,6 +17,11 @@ const MARK_SPACING_PIXELS = 46;
 const ARROW_HALF_PIXELS = 13;
 // Room kept between a dot or cross and its region's edge or an axis.
 const MARK_GAP_PIXELS = 9;
+// Arrows around a charge or planet are whole up to the first distance from its edge and gone at the second, so the rest of the paper stays clear.
+const ARROWS_FULL_PIXELS = 30;
+const ARROWS_GONE_PIXELS = 95;
+// Lines of equal potential that reach farther than this from every charge or planet are left out whole, so none is cut open.
+const LINES_REACH_PIXELS = 85;
 const REGION_NAME_PIXELS = 118;
 const PIN_GRAB_PIXELS = 10;
 const SMALLEST_RING_PIXELS = 18;
@@ -82,14 +87,14 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     item.alpha = alpha;
   }
 
-  // Arrows whose length and darkness follow the strength by its power of ten, measured from the middle strength on the canvas.
-  function drawArrows(arrows: readonly { readonly x: number; readonly y: number; readonly field: Vector2; readonly color: number }[]): void {
+  // Arrows whose length and darkness follow the strength by its power of ten, measured from the middle strength of those drawn.
+  function drawArrows(arrows: readonly { readonly x: number; readonly y: number; readonly field: Vector2; readonly color: number; readonly shown: number }[]): void {
     const sizes = arrows.map(({ field }) => Math.hypot(field.x, field.y)).sort((a, b) => a - b);
     const middle = sizes[Math.floor(sizes.length / 2)] ?? 1;
 
-    for (const { x, y, field, color } of arrows) {
+    for (const { x, y, field, color, shown } of arrows) {
       const share = Math.max(0, Math.min(1, 0.6 + 0.4 * Math.log10(Math.hypot(field.x, field.y) / middle)));
-      mark(ARROW, x, y, color, 0.28 + 0.6 * share, Math.atan2(-field.y, field.x), 0.62 + 0.45 * share);
+      mark(ARROW, x, y, color, shown * (0.28 + 0.6 * share), Math.atan2(-field.y, field.x), 0.62 + 0.45 * share);
     }
   }
 
@@ -120,33 +125,44 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     const isFree = (x: number, y: number, reach: number): boolean => circles.every((circle) => Math.hypot(circle.x - x, circle.y - y) > circle.reach) &&
       numbers.every((number) => x < number.x - reach || x > number.x + number.width + reach || y < number.y - reach || y > number.y + number.height + reach) &&
       findBodyAt(others, screenToWorld({ x, y }, viewport)) === undefined;
-    const eachPlace = (shiftX: number, shiftY: number, reach: number, visit: (x: number, y: number, field: Extract<FieldSample, { kind: "field" }>, pointMeters: Vector2) => void): void => {
+    const aroundSources = (of: readonly SceneDefinition["bodies"][number][]) => {
+      const edges = of.map((body) => ({ ...worldToScreen(body.pose.positionMeters, viewport), radius: body.shape.kind === "circle" ? circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter) : 0 }));
+      return (x: number, y: number): number => {
+        const nearest = Math.min(...edges.map((edge) => Math.hypot(edge.x - x, edge.y - y) - edge.radius));
+        return Math.max(0, Math.min(1, (ARROWS_GONE_PIXELS - nearest) / (ARROWS_GONE_PIXELS - ARROWS_FULL_PIXELS)));
+      };
+    };
+    // `shownAt` says how strongly a mark shows at a place, 0 for none.
+    const eachPlace = (shiftX: number, shiftY: number, reach: number, shownAt: (x: number, y: number, pointMeters: Vector2) => number, visit: (x: number, y: number, field: Extract<FieldSample, { kind: "field" }>, pointMeters: Vector2, shown: number) => void): void => {
       const firstX = ((zero.x + shiftX * spacing) % spacing + spacing) % spacing;
       const firstY = ((zero.y + shiftY * spacing) % spacing + spacing) % spacing;
 
       for (let x = firstX; x < widthPixels; x += spacing) {
         for (let y = firstY; y < heightPixels; y += spacing) {
           const pointMeters = screenToWorld({ x, y }, viewport);
-          const field = isFree(x, y, reach) ? sampleField(sampled, placed, pointMeters) : undefined;
+          const shown = shownAt(x, y, pointMeters);
+          const field = shown > 0 && isFree(x, y, reach) ? sampleField(sampled, placed, pointMeters) : undefined;
 
           if (field?.kind === "field") {
-            visit(x, y, field, pointMeters);
+            visit(x, y, field, pointMeters, shown);
           }
         }
       }
     };
     const inRegion = (point: Vector2, electric: boolean, gap: number): boolean => regions.some((region) => (electric ? region.electricFieldNewtonsPerCoulomb : region.magneticFieldTeslas) !== undefined &&
       Math.abs(point.x - region.centerMeters.x) * pixelsPerMeter <= region.widthMeters * pixelsPerMeter / 2 - gap && Math.abs(point.y - region.centerMeters.y) * pixelsPerMeter <= region.heightMeters * pixelsPerMeter / 2 - gap);
-    const hasCharge = sources.some((body) => (body.chargeCoulombs ?? 0) !== 0);
-    const hasElectric = hasCharge || regions.some((region) => region.electricFieldNewtonsPerCoulomb !== undefined);
-    const hasPlanet = gravitySources(sources).length > 0;
+    const charges = sources.filter((body) => (body.chargeCoulombs ?? 0) !== 0);
+    const hasElectric = charges.length > 0 || regions.some((region) => region.electricFieldNewtonsPerCoulomb !== undefined);
+    const planets = sources.filter((body) => "attractingMassKilograms" in body);
+    const hasPlanet = planets.length > 0;
 
     if (hasElectric) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
-      eachPlace(0.5, 0.5, 8, (x, y, { electricFieldNewtonsPerCoulomb: field }, point) => {
-        // None across a region's edge, where the field changes at once.
-        if ((field.x !== 0 || field.y !== 0) && inRegion(point, true, ARROW_HALF_PIXELS) === inRegion(point, true, -ARROW_HALF_PIXELS)) {
-          arrows.push({ x, y, field, color: inRegion(point, true, 0) ? sceneColors.electricRegion : sceneColors.ink });
+      const nearCharges = aroundSources(charges);
+      // An electric region draws its own field with itself; a charge passing through would drown it.
+      eachPlace(0.5, 0.5, 8, (x, y, point) => inRegion(point, true, -ARROW_HALF_PIXELS) ? 0 : nearCharges(x, y), (x, y, { electricFieldNewtonsPerCoulomb: field }, _point, shown) => {
+        if (field.x !== 0 || field.y !== 0) {
+          arrows.push({ x, y, field, color: sceneColors.ink, shown });
         }
       });
       drawArrows(arrows);
@@ -154,15 +170,15 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
     if (hasPlanet) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
-      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, (x, y, { gravityMetersPerSecondSquared: field }) => arrows.push({ x, y, field, color: sceneColors.planet }));
+      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, aroundSources(planets), (x, y, { gravityMetersPerSecondSquared: field }, _point, shown) => arrows.push({ x, y, field, color: sceneColors.planet, shown }));
       drawArrows(arrows);
     }
 
     if (regions.some((region) => region.magneticFieldTeslas !== undefined)) {
       // Between the arrows where there are any.
-      eachPlace(0.5, hasElectric || hasPlanet ? 0 : 0.5, 4, (x, y, { magneticFieldTeslas: field }, point) => {
+      eachPlace(0.5, hasElectric || hasPlanet ? 0 : 0.5, 4, (_x, _y, point) => inRegion(point, false, MARK_GAP_PIXELS) ? 1 : 0, (x, y, { magneticFieldTeslas: field }) => {
         // Not on an axis, where it would read as a mark of the grid.
-        if (field !== 0 && inRegion(point, false, MARK_GAP_PIXELS) && Math.abs(x - zero.x) > MARK_GAP_PIXELS && Math.abs(y - zero.y) > MARK_GAP_PIXELS) {
+        if (field !== 0 && Math.abs(x - zero.x) > MARK_GAP_PIXELS && Math.abs(y - zero.y) > MARK_GAP_PIXELS) {
           mark(field > 0 ? OUT_OF_PAGE : INTO_PAGE, x, y, sceneColors.magneticRegion, 0.72);
         }
       });
@@ -195,9 +211,25 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
       if (shown.length > 0) {
         const grid = gridOf(shown, viewport);
+        const edges = shown.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), radius: radiusMeters * viewport.pixelsPerMeter }));
+        const staysNear = (contour: readonly number[]): boolean => {
+          for (let index = 0; index + 1 < contour.length; index += 2) {
+            const [x, y] = [contour[index] as number, contour[index + 1] as number];
+
+            if (edges.every((edge) => Math.hypot(edge.x - x, edge.y - y) - edge.radius > LINES_REACH_PIXELS)) {
+              return false;
+            }
+          }
+
+          return true;
+        };
 
         for (const level of contourLevels(grid.lowest, grid.highest)) {
-          strokeContour(lines, grid.contour(level), { color, width: 1, alpha: 0.3 });
+          const contour = grid.contour(level);
+
+          if (staysNear(contour)) {
+            strokeContour(lines, contour, { color, width: 1, alpha: 0.3 });
+          }
         }
       }
 

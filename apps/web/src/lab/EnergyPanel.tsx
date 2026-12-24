@@ -1,7 +1,7 @@
-import type { CSSProperties, ReactNode } from "react";
+import { Fragment, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
-import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
+import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannelId, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
 import { measureText, powerText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { niceCeiling } from "./graph-axis.js";
@@ -16,10 +16,8 @@ const SHORTEST_SPAN_TICKS = 600;
 // The empty graph's value axis.
 const EMPTY_AXIS = { min: 0, max: 4, step: 1 };
 
-type ChannelId = "kinetic" | "gravitational" | "spring" | "electric" | "thermal" | "work" | "total";
-
 interface Channel {
-  readonly id: ChannelId;
+  readonly id: EnergyChannelId;
   readonly name: string;
   readonly label: ReactNode;
   readonly read: (channels: EnergyChannels) => number | undefined;
@@ -35,20 +33,20 @@ const CHANNELS: readonly Channel[] = [
   { id: "total", name: "Total", label: "Total", read: totalJoules },
 ];
 
-const GRAVITY_TIP = "Height from y = 0, or from the lowest point if the body went lower";
-const PLANET_TIP = "Counted from infinitely far away, so it is below zero near a planet";
+const GRAVITY_TIP = "Ug = mgh, with h from y = 0, or from the lowest point if the body went lower";
+const PLANET_TIP = "Ug = −GMm/r for a planet, counted from infinitely far away, so below zero. Uniform gravity adds mgh.";
 
 function breakdown(readings: readonly EnergyReading[], none: string, hasFields: boolean): string {
   const parts = readings.filter(({ joules }) => joules !== 0).map(({ label, joules }) => `${label} ${formatJoules(joules, hasFields)} J`);
   return parts.length === 0 ? none : parts.join(", ");
 }
 
-function tipOf(id: ChannelId, snapshot: Snapshot, body: boolean, planet: boolean, electric: boolean, spring: boolean, hasFields: boolean): string {
+function tipOf(id: EnergyChannelId, snapshot: Snapshot, body: boolean, planet: boolean, electric: boolean, spring: boolean, hasFields: boolean): string {
   switch (id) {
-    case "kinetic": return "Kinetic energy, ½mv² + ½Iω²";
+    case "kinetic": return body ? "Kinetic energy, K = ½mv² + ½Iω²" : "Kinetic energy, K = ½mv² + ½Iω² of every moving body";
     case "gravitational": return planet ? PLANET_TIP : GRAVITY_TIP;
-    case "spring": return body ? "Energy of the springs attached to it" : "Energy stored in the springs";
-    case "electric": return body ? "Energy of its charge near the others; two moving charges share theirs equally" : "Energy of the charges near each other, below zero when they attract";
+    case "spring": return `Us = ½kx² ${body ? "for each spring attached to it" : "over every spring"}, with x the stretch from its natural length`;
+    case "electric": return body ? "Ue = kq₁q₂/r with each other charge; two moving charges share it equally" : "Ue = kq₁q₂/r over pairs of charges, below zero when they attract";
     case "thermal": return breakdown(lossReadings(snapshot), "Nothing lost yet", hasFields);
     case "work": return breakdown(workReadings(snapshot), "Nothing put in", hasFields);
     case "total": return `K + Ug${spring ? " + Us" : ""}${electric ? " + Ue" : ""}${body ? "" : " + Thermal"}`;
@@ -101,7 +99,11 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const spring = hasSprings || !hasFields;
   const shown = CHANNELS.filter(({ id }) => id === "electric" ? electric : id === "spring" ? spring : bodyId === undefined ? id !== "work" || worked || hasFields : id !== "thermal" && id !== "work");
 
-  const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => shown.map(({ read }) => read(channels) ?? 0)), hasFields);
+  const hidden = useStore(labStore, (state) => state.hiddenEnergies);
+  const toggleEnergy = useStore(labStore, (state) => state.toggleEnergy);
+  // With everything here switched off, as after selecting another body, all of them show again.
+  const visible = shown.some(({ id }) => !hidden.includes(id)) ? shown.filter(({ id }) => !hidden.includes(id)) : shown;
+  const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => visible.map(({ read }) => read(channels) ?? 0)), hasFields);
   const range = axis.max - axis.min;
   const tickSeconds = waiting ? timescale / 60 : snapshot.simulationTimeSeconds / snapshot.tick;
   // The time axis, in the chosen unit.
@@ -118,7 +120,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const timeStep = niceCeiling(span / 10);
   const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
   // Total is drawn last, over the others.
-  const lines = [...shown.filter(({ id }) => id !== "total"), ...shown.filter(({ id }) => id === "total")];
+  const lines = [...visible.filter(({ id }) => id !== "total"), ...visible.filter(({ id }) => id === "total")];
 
   return (
     <div className="energy-tab">
@@ -126,6 +128,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
         <div>
           {swatch !== undefined && <span className="readouts-swatch" style={{ background: swatch }} aria-hidden="true" />}
           <strong>{bodyId === undefined ? "Scene" : objectName(bodyId)}</strong>
+          <span>Total = {shown.filter(({ id }) => id !== "total" && id !== "work").map(({ id, label }, index) => <Fragment key={id}>{index > 0 && " + "}{label}</Fragment>)}</span>
         </div>
         <div className="readouts-clock">
           <span>Time <b>{waiting ? "—" : measureText(now.timeSeconds / timeUnit.seconds, 2, hasFields)}</b> {timeUnit.symbol}</span>
@@ -165,14 +168,17 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
           const from = Math.min(0, joules ?? 0);
           const text = formatJoules(joules, hasFields);
           const [mantissa, tenPower] = text.split(" × ");
+          const on = visible.some((channel) => channel.id === id);
           return (
-            <div key={id} className={`energy-column is-${id}`} tabIndex={0} aria-label={`${name} ${text} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined, planet, electric, spring, hasFields)}>
+            <button key={id} type="button" className={`energy-column is-${id}`} aria-pressed={on} aria-label={`${name} ${text} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined, planet, electric, spring, hasFields)}
+              // The last one shown stays.
+              onClick={() => { if (!on || visible.length > 1) toggleEnergy(id); }}>
               <b>{mantissa}{tenPower !== undefined && <small>× {tenPower}</small>}</b>
               <span className="energy-well" aria-hidden="true">
-                <i style={{ bottom: `${(from - axis.min) / range * 100}%`, height: `${Math.abs(joules ?? 0) / range * 100}%` }} />
+                {on && <i style={{ bottom: `${(from - axis.min) / range * 100}%`, height: `${Math.abs(joules ?? 0) / range * 100}%` }} />}
               </span>
               <span className="energy-name">{label}</span>
-            </div>
+            </button>
           );
         })}
       </div>

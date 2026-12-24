@@ -41,6 +41,39 @@ function createPlaybackBrowser(
   };
 }
 
+const WARM_UP_TICKS = 240;
+let warmedUp = false;
+
+// Browsers run code slowly the first few hundred times, which made a big scene stumble right after Run. A copy of the first scene
+// runs unseen while the page is idle, so the engine is up to speed by then. Returns what stops it.
+function warmUpEngine(scene: SceneDefinition, isPlaying: () => boolean): () => void {
+  const copy = warmedUp || !("requestIdleCallback" in window) ? undefined : createEngine(scene);
+
+  if (copy?.ok !== true) {
+    return () => {};
+  }
+
+  let ticks = 0;
+  const step = (deadline: IdleDeadline) => {
+    do {
+      ticks += copy.value.advance(1).ok ? 1 : WARM_UP_TICKS;
+    } while (ticks < WARM_UP_TICKS && deadline.timeRemaining() > 4);
+
+    if (ticks < WARM_UP_TICKS && !isPlaying()) {
+      handle = window.requestIdleCallback(step);
+    } else {
+      warmedUp = true;
+      copy.value.dispose();
+    }
+  };
+  let handle = window.requestIdleCallback(step);
+
+  return () => {
+    window.cancelIdleCallback(handle);
+    copy.value.dispose();
+  };
+}
+
 interface LabCanvasProps {
   // The simulation source. Only a new source (opening a question or challenge) creates a new engine.
   source: SceneDefinition;
@@ -204,8 +237,10 @@ export function LabCanvas(props: LabCanvasProps) {
     const setActiveController = latest.current.setActiveController;
     controllerRef.current = controller;
     setActiveController(controller);
+    const stopWarmUp = warmUpEngine(source, () => controller.getPlaybackState().playing);
 
     return () => {
+      stopWarmUp();
       // Dispose first so any final playback report precedes clearing the toolbar.
       controller.dispose({ preserveView: true });
       controllerRef.current = null;

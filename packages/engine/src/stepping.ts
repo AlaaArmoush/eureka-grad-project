@@ -6,7 +6,7 @@
 import type { CollisionEnergyLosses, ContactObservation, RodJoint, RopeJoint, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import { cannotMove, type MutableBodyState, type MutableDynamicBody, type MutableStaticBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
-import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
+import { aimLengths, applySprings, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, jointBodyIds, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type WarmStartImpulse, type TickContext, type SelectedStaticContact, type MotionSegment, recordedVelocity, bodyPairKey, electricPullOn, fieldPullOn, gravityOn, pullOn, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
@@ -653,6 +653,14 @@ function advanceWorldSubstep(
     });
   }
 
+  // Balls are swept and hit in this loop, and joints pass a hit on. A loose box takes no part, so it is not stopped at every
+  // hit: it moves once, after the loop, along the path planned here.
+  const jointedIds = new Set(context.joints.flatMap((state) => jointBodyIds(state.joint)));
+  const looseBoxes = cards.filter(({ body, forces }) => body.shape.kind === "box" && !jointedIds.has(body.id) && forces.interactions.length === 0 && forces.region === undefined);
+  if (looseBoxes.length > 0) {
+    cards.splice(0, cards.length, ...cards.filter((card) => !looseBoxes.includes(card)));
+  }
+
   let nearbyBalls = startNearbyBalls(cards);
   let settleTogether = false;
   while (remainingTimeSeconds > EVENT_TIME_TOLERANCE_SECONDS) {
@@ -772,6 +780,13 @@ function advanceWorldSubstep(
         return plan;
       }
       card.plan = plan.value;
+    }
+  }
+
+  for (const card of looseBoxes) {
+    const moveFailure = advanceBodySegment(card, { segmentDurationSeconds: internalTimeStepSeconds, segmentStartTimeSeconds: substepStartSeconds, positionAtTime: card.plan.positionAtTime, maximumSpeedMetersPerSecond: card.plan.maximumSpeedMetersPerSecond }, card.plan.fullMotion, undefined, context);
+    if (moveFailure !== undefined) {
+      return moveFailure;
     }
   }
 

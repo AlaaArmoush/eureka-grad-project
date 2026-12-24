@@ -36,7 +36,7 @@ import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
-import { arrivalOf, arrivalView, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
+import { arrivalOf, arrivalView, gridZeroMeters, LARGEST_SQUARE_METERS, objectView, SMALLEST_SQUARE_METERS, spanView, squareScale, squareView } from "./view-targets.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -85,8 +85,6 @@ const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 
 // A body's whole trail stays while it flies; this long after it first touches a surface or rests on a body that does, the trail starts erasing from its start.
 const TRAIL_AFTER_CONTACT_TICKS = 180;
-// Wheel zoom goes this many times in or out from the scene.
-const WHEEL_REACH = 200;
 // One notch of the wheel zooms by 30%.
 const ZOOM_PER_NOTCH = 1.3;
 const NOTCH_PIXELS = 100;
@@ -412,8 +410,6 @@ export function mountLabRenderer(
   let fitPending = false;
   // The camera the last fit chose; while it is unchanged, the view refits when the canvas changes size.
   let fittedCamera: CameraPose | null = null;
-  // The scale the camera last went to by itself; the wheel reaches from there as it does from the whole scene.
-  let arrivedScale: number | null = null;
   let movingCamera = false;
   // This run's events, so a target stays coloured after the tick it was entered.
   let runEvents: readonly SnapshotEvent[] = [];
@@ -468,13 +464,11 @@ export function mountLabRenderer(
   }
 
   function travelTo(target: CameraPose): void {
-    arrivedScale = target.pixelsPerMeter;
     cameraMotion.travel(target, Math.hypot(application.screen.width, application.screen.height));
     requestRender();
   }
 
   function jumpTo(target: CameraPose): void {
-    arrivedScale = target.pixelsPerMeter;
     cameraMotion.jump(target);
     requestRender();
   }
@@ -1751,7 +1745,6 @@ export function mountLabRenderer(
     if (!editorState.cameraInitialized || fitPending || (resized && stillFitted)) {
       fitPending = false;
       cameraMotion.stop();
-      arrivedScale = null;
       fitScene();
     }
 
@@ -2551,11 +2544,7 @@ export function mountLabRenderer(
     const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const world = screenToWorld(pointer, viewport);
     const notches = event.deltaMode === 1 ? event.deltaY / NOTCH_LINES : event.deltaMode === 2 ? event.deltaY : event.deltaY / NOTCH_PIXELS;
-    // From the whole scene and from where the camera last went by itself; a view beyond that may still come back.
-    const homes = [sceneView().pixelsPerMeter, arrivedScale ?? viewport.pixelsPerMeter];
-    const minimumScale = Math.min(viewport.pixelsPerMeter, Math.min(...homes) / WHEEL_REACH);
-    const maximumScale = Math.max(viewport.pixelsPerMeter, Math.max(...homes) * WHEEL_REACH);
-    const scale = Math.max(minimumScale, Math.min(maximumScale, viewport.pixelsPerMeter * ZOOM_PER_NOTCH ** -notches));
+    const scale = Math.max(squareScale(LARGEST_SQUARE_METERS), Math.min(squareScale(SMALLEST_SQUARE_METERS), viewport.pixelsPerMeter * ZOOM_PER_NOTCH ** -notches));
     labStore.getState().setCamera({
       x: world.x - (pointer.x - viewport.widthPixels / 2) / scale,
       y: world.y + (pointer.y - viewport.heightPixels / 2) / scale,
@@ -2573,8 +2562,7 @@ export function mountLabRenderer(
       case "square":
         if (request.near === true) {
           cameraMotion.stop();
-          arrivedScale = squareScale(request.stepMeters);
-          labStore.getState().setCamera(labStore.getState().cameraCenterWorldMeters, arrivedScale);
+          labStore.getState().setCamera(labStore.getState().cameraCenterWorldMeters, squareScale(request.stepMeters));
         } else {
           jumpToSize(request.stepMeters);
         }

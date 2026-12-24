@@ -12,6 +12,7 @@ const METERS: LengthUnit = { symbol: "m", meters: 1 };
 const KILOMETERS: LengthUnit = { symbol: "km", meters: 1000 };
 // Largest first.
 const LENGTH_UNITS: readonly LengthUnit[] = [
+  { symbol: "million km", meters: 1e9 },
   KILOMETERS,
   METERS,
   { symbol: "cm", meters: 1e-2 },

@@ -363,6 +363,20 @@ export interface SpringState {
 
 export type JointState = PinState | RopeState | RodState | SpringState;
 
+// The parts that never change are shared.
+export function copyJointState(state: JointState): JointState {
+  switch (state.kind) {
+    case "pin":
+      return { ...state, impulse: { ...state.impulse } };
+    case "rope":
+      return { ...state, pieceImpulses: [...state.pieceImpulses], hitImpulses: [...state.hitImpulses], slackAtStart: [...state.slackAtStart] };
+    case "rod":
+      return { ...state, pieceImpulses: [...state.pieceImpulses], hitImpulses: [...state.hitImpulses] };
+    case "spring":
+      return state;
+  }
+}
+
 type BodyLookup = ReadonlyMap<string, MutableBodyState>;
 
 // A straight run of rope that pulls point1 and point2 together once longer than restMeters.
@@ -496,7 +510,7 @@ export function createJointStates(joints: readonly Joint[], bodies: readonly Mut
   return joints.flatMap((joint) => createJointState(joint, lookup) ?? []);
 }
 
-function jointBodyIds(joint: Joint): string[] {
+export function jointBodyIds(joint: Joint): string[] {
   if (joint.kind === "pin") {
     return [joint.bodyId];
   }
@@ -632,7 +646,7 @@ export function jointsAroundHit(states: readonly JointState[], bodies: readonly 
     }
   }
   const fresh = chosen.map((state): JointState => {
-    const copy = structuredClone(state);
+    const copy = copyJointState(state);
     if (copy.kind === "pin") {
       copy.impulse = { x: 0, y: 0 };
     } else if (copy.kind !== "spring") {
@@ -710,8 +724,7 @@ export function solveJointVelocities(rows: readonly JointRow[]): void {
 }
 
 // One pass: move pinned points back onto their anchors, and stretched ropes and stretched or squeezed rods back to length.
-export function solveJointPositions(states: readonly JointState[], bodies: readonly MutableBodyState[]): void {
-  const lookup = new Map(bodies.map((body) => [body.id, body]));
+export function solveJointPositions(states: readonly JointState[], lookup: BodyLookup): void {
   for (const state of states) {
     if (state.kind === "pin") {
       const body = lookup.get(state.joint.bodyId);
@@ -806,12 +819,16 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
     if (line === undefined) {
       return [];
     }
-    return [{ state, line, targetMeters: state.kind === "rope" ? Math.max(line.lengthMeters, line.restMeters) : line.lengthMeters, total: 0 }];
+    const one = impulseBodyOf(line.body1, line.point1);
+    const two = impulseBodyOf(line.body2, line.point2);
+    // A pull on a welded member moves and turns its whole group, so every member's end moves with it.
+    const mates = bodies.filter((body) => body.kind === "dynamic" && body.weldGroup !== undefined && (body.weldGroup === groupOfBody(line.body1) || body.weldGroup === groupOfBody(line.body2)));
+    return [{ state, line, mates, inverse1: one.inverseMassPerKilogram, inverse2: two.inverseMassPerKilogram, denominator: denominatorAlong(one, two, line.direction), targetMeters: state.kind === "rope" ? Math.max(line.lengthMeters, line.restMeters) : line.lengthMeters, total: 0 }];
   });
 
   for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
     for (const row of lines) {
-      const { state, line } = row;
+      const { state, line, mates } = row;
       const end1 = endPositions.get(line.body1.id) ?? line.point1;
       const end2 = endPositions.get(line.body2.id) ?? line.point2;
       const offset = subtract(end2, end1);
@@ -821,14 +838,10 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
       if (along < 0.5) {
         continue;
       }
-      const one = impulseBodyOf(line.body1, line.point1);
-      const two = impulseBodyOf(line.body2, line.point2);
-      const wanted = row.total + (endLength - row.targetMeters) / (seconds * along * denominatorAlong(one, two, line.direction));
+      const wanted = row.total + (endLength - row.targetMeters) / (seconds * along * row.denominator);
       const total = state.kind === "rope" ? Math.max(wanted, 0) : wanted;
       const impulse = total - row.total;
       row.total = total;
-      // A pull on a welded member moves and turns its whole group, so every member's end moves with it.
-      const mates = bodies.filter((body) => body.kind === "dynamic" && body.weldGroup !== undefined && (body.weldGroup === groupOfBody(line.body1) || body.weldGroup === groupOfBody(line.body2)));
       const before = mates.map((mate) => mate.velocity.linearMetersPerSecond);
       pullPiece(line, impulse);
       mates.forEach((mate, index) => {
@@ -837,11 +850,11 @@ export function aimLengths(states: readonly (RopeState | RodState)[], bodies: re
         endPositions.set(mate.id, { x: from.x + (now.x - was.x) * seconds, y: from.y + (now.y - was.y) * seconds });
       });
       if (!mates.includes(line.body1)) {
-        const move1 = scale(line.direction, impulse * one.inverseMassPerKilogram * seconds);
+        const move1 = scale(line.direction, impulse * row.inverse1 * seconds);
         endPositions.set(line.body1.id, { x: end1.x + move1.x, y: end1.y + move1.y });
       }
       if (!mates.includes(line.body2)) {
-        const move2 = scale(line.direction, -impulse * two.inverseMassPerKilogram * seconds);
+        const move2 = scale(line.direction, -impulse * row.inverse2 * seconds);
         endPositions.set(line.body2.id, { x: end2.x + move2.x, y: end2.y + move2.y });
       }
     }

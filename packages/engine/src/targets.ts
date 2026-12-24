@@ -79,17 +79,15 @@ export function recordTargetEntries(
   const targets = context.settings.targets;
 
   for (const target of targets) {
-    const pairKey = targetPairKey(body.id, target.id);
+    // Almost always no ball is in a target, and then there is no pair to look up.
+    if (nextInsideTargetPairs.size > 0) {
+      const pairKey = targetPairKey(body.id, target.id);
 
-    if (
-      nextInsideTargetPairs.has(pairKey) &&
-      !isCircleInsideTarget(circle, target)
-    ) {
+      if (nextInsideTargetPairs.has(pairKey) && isCircleInsideTarget(circle, target)) {
+        continue;
+      }
+
       nextInsideTargetPairs.delete(pairKey);
-    }
-
-    if (nextInsideTargetPairs.has(pairKey)) {
-      continue;
     }
 
     const candidate = findTargetEntryCandidate(
@@ -126,7 +124,7 @@ export function recordTargetEntries(
       bodyId: candidate.bodyId,
       targetId: candidate.targetId,
     });
-    nextInsideTargetPairs.add(pairKey);
+    nextInsideTargetPairs.add(targetPairKey(body.id, target.id));
   }
 }
 
@@ -140,12 +138,10 @@ export function updateTargetMembership(
   const updatedCircle = movingCircleState(body);
 
   for (const target of targets) {
-    const pairKey = targetPairKey(body.id, target.id);
-
     if (isCircleInsideTarget(updatedCircle, target)) {
-      nextInsideTargetPairs.add(pairKey);
-    } else {
-      nextInsideTargetPairs.delete(pairKey);
+      nextInsideTargetPairs.add(targetPairKey(body.id, target.id));
+    } else if (nextInsideTargetPairs.size > 0) {
+      nextInsideTargetPairs.delete(targetPairKey(body.id, target.id));
     }
   }
 }

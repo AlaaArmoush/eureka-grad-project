@@ -8,6 +8,7 @@ import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
 import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
+import type { EnergyChannelId } from "./energy-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 
 // The scale of an ordinary scene, and the closest one a fit of it chooses.
@@ -105,6 +106,9 @@ export interface LabEditorState {
 
   setCamera(centerWorldMeters: Vector2, pixelsPerMeter: number): void;
   setOverlayVisible(overlay: OverlayKey, visible: boolean): void;
+  // The energies switched off in the Energy graph.
+  readonly hiddenEnergies: readonly EnergyChannelId[];
+  toggleEnergy(id: EnergyChannelId): void;
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
@@ -177,6 +181,13 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setOverlayVisible: (overlay, visible) => {
     set((state) => ({
       overlayVisibility: { ...state.overlayVisibility, [overlay]: visible },
+    }));
+  },
+
+  hiddenEnergies: [],
+  toggleEnergy: (id) => {
+    set((state) => ({
+      hiddenEnergies: state.hiddenEnergies.includes(id) ? state.hiddenEnergies.filter((hidden) => hidden !== id) : [...state.hiddenEnergies, id],
     }));
   },
 

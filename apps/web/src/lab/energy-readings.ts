@@ -6,6 +6,8 @@ import { electricStrength, gravityStrength } from "@eureka/engine";
 import { momentOfInertia } from "./collision-readings.js";
 import { measureText } from "./length-units.js";
 
+export type EnergyChannelId = "kinetic" | "gravitational" | "spring" | "electric" | "thermal" | "work" | "total";
+
 export interface EnergyChannels {
   readonly kinetic: number;
   readonly gravitational: number;
