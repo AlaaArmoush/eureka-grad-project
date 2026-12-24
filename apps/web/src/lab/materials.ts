@@ -290,7 +290,7 @@ export const BALL_PIGMENTS: readonly BallPigment[] = [
 
 const COLOR_TEXT = /^#[0-9a-f]{6}$/i;
 
-function mixColors(from: number, to: number, amount: number): number {
+export function mixColors(from: number, to: number, amount: number): number {
   const channel = (shift: number) => Math.round((from >> shift & 255) * (1 - amount) + (to >> shift & 255) * amount) << shift;
   return channel(16) | channel(8) | channel(0);
 }

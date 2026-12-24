@@ -5,10 +5,7 @@
 import { Buffer, BufferUsage, buildLine, Container, Geometry, Mesh, Texture } from "pixi.js";
 import type { Vector2 } from "@eureka/contracts";
 
-const TRAIL_ALPHA = 0.86;
 const CHUNK_VERTICES = 2048;
-// Joins stop here, which leaves room for the two ends.
-const CHUNK_JOIN_VERTICES = CHUNK_VERTICES - 256;
 // Pixi's line builder skips triangles thinner than this.
 const MINIMUM_TRIANGLE = 1e-4 * 1e-4;
 // A pair of vertices, one on each side of the line, as four numbers.
@@ -21,11 +18,12 @@ export interface TrailPoint {
 
 // The line through points[from] up to, not including, points[to]. Fewer than two points draw nothing.
 export interface Trail {
-  readonly bodyId: string;
+  readonly id: string;
   readonly points: readonly TrailPoint[];
   readonly from: number;
   readonly to: number;
   readonly color: number;
+  readonly alpha: number;
 }
 
 // The coordinates a trail is built in, whose size suits the view: the line builder and the GPU's numbers have fixed tolerances.
@@ -72,6 +70,7 @@ interface TrailChunk {
 interface TrailLine {
   readonly root: Container;
   draw(trail: Trail, pen: TrailPen): void;
+  clear(): void;
   destroy(): void;
 }
 
@@ -143,7 +142,7 @@ function createChunk(color: number, uvBuffer: Buffer): TrailChunk {
   const positionBuffer = new Buffer({ data: positions, usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
   const indexBuffer = new Buffer({ data: indices, usage: BufferUsage.INDEX | BufferUsage.COPY_DST });
   const geometry = new Geometry({ attributes: { aPosition: { buffer: positionBuffer, format: "float32x2" }, aUV: { buffer: uvBuffer, format: "float32x2" } }, indexBuffer });
-  const mesh = new Mesh({ geometry, texture: Texture.WHITE, tint: color, alpha: TRAIL_ALPHA, eventMode: "none" });
+  const mesh = new Mesh({ geometry, texture: Texture.WHITE, tint: color, eventMode: "none" });
   return { mesh, positions, indices, positionBuffer, indexBuffer, joins: [], erasedJoins: 0, erasedIndices: 0, vertexCount: 0, indexCount: 0, changedVertex: 0, changedIndexStart: Infinity, changedIndexEnd: 0 };
 }
 
@@ -224,6 +223,8 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
   const spareChunks: TrailChunk[] = [];
   let drawnColor = 0;
   let drawnPen: TrailPen = { unitMeters: 1, zeroMeters: { x: 0, y: 0 }, width: 0 };
+  // Room each chunk keeps for the two ends, which are rounder the wider the line is in the pen's unit.
+  let endVertices = 0;
   let drawnStart: TrailPoint | undefined;
   let drawnEnd: TrailPoint | undefined;
   // The newest join's last two vertices, not yet rounded to the GPU's precision.
@@ -265,7 +266,7 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
     const vertices = joinVertices(points, index, drawnPen);
     const joinEnd = vertices.length - PAIR;
     const newest = chunks.at(-1);
-    const chunk = newest === undefined || newest.vertexCount + vertices.length / 2 > CHUNK_JOIN_VERTICES ? startChunk() : newest;
+    const chunk = newest === undefined || newest.vertexCount + vertices.length / 2 + endVertices > CHUNK_VERTICES ? startChunk() : newest;
     replacePair(vertices, 0, endPair, 0);
     addStrip(chunk, vertices, PAIR, 2 * PAIR);
     chunk.joins.push({ tick: (points[index] as TrailPoint).tick, joinStart: chunk.indexCount });
@@ -292,19 +293,13 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
     addStrip(chunk, start, 0, secondPair + PAIR);
   }
 
-  function draw({ points, from, to, color }: Trail, pen: TrailPen): void {
+  function draw({ points, from, to, color, alpha }: Trail, pen: TrailPen): void {
+    root.alpha = alpha;
     const start = points[from];
     const end = points[to - 1];
 
     if (start === undefined || end === undefined || to - from < 2) {
-      const isNew = chunks.length + spareChunks.length === 0;
       clear();
-
-      // An empty chunk, so the GPU has the shader and this line's buffers before the first tick needs them.
-      if (isNew) {
-        startChunk();
-      }
-
       return;
     }
 
@@ -325,6 +320,8 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
       clear();
       drawnPen = pen;
       const first = segmentVertices(points, from, pen);
+      // A segment with both ends, and the pairs that join them to the line.
+      endVertices = first.length / 2 + 2 * PAIR;
       replacePair(endPair, 0, first, startPairOffset(first));
     }
 
@@ -361,7 +358,10 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
     root.destroy();
   }
 
-  return { root, draw, destroy };
+  // An empty chunk, so the GPU has the shader and the first buffers before a run needs them.
+  startChunk();
+
+  return { root, draw, clear, destroy };
 }
 
 export function createTrailLayer(): TrailLayer {
@@ -369,20 +369,24 @@ export function createTrailLayer(): TrailLayer {
   const lines = new Map<string, TrailLine>();
   // Trails are plain colour, so every vertex reads the same corner of a white texture.
   const uvBuffer = new Buffer({ data: new Float32Array(2 * CHUNK_VERTICES), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
+  // Lines whose trail is gone, for the next ones.
+  const spareLines = [createTrailLine(uvBuffer)];
+  graphic.addChild(...spareLines.map((line) => line.root));
 
   function draw(trails: readonly Trail[], pen: TrailPen): void {
-    const shownIds = new Set(trails.map((trail) => trail.bodyId));
+    const shownIds = new Set(trails.map((trail) => trail.id));
 
     for (const [id, line] of lines) {
       if (!shownIds.has(id)) {
-        line.destroy();
+        line.clear();
+        spareLines.push(line);
         lines.delete(id);
       }
     }
 
     trails.forEach((trail, index) => {
-      const line = lines.get(trail.bodyId) ?? createTrailLine(uvBuffer);
-      lines.set(trail.bodyId, line);
+      const line = lines.get(trail.id) ?? spareLines.pop() ?? createTrailLine(uvBuffer);
+      lines.set(trail.id, line);
 
       if (graphic.children[index] !== line.root) {
         graphic.addChildAt(line.root, index);
@@ -393,7 +397,7 @@ export function createTrailLayer(): TrailLayer {
   }
 
   function destroy(): void {
-    lines.forEach((line) => line.destroy());
+    [...lines.values(), ...spareLines].forEach((line) => line.destroy());
     lines.clear();
     uvBuffer.destroy();
   }

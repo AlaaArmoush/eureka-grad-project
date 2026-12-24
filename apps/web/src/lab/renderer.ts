@@ -21,11 +21,11 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
-import { entitiesInRect, findBodyAt, isPulley, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
+import { entitiesInRect, findBodyAt, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isHeldBy, isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
 import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
-import { bodyPigment, circleReachPixels, createPaperTexture, sceneColors } from "./materials.js";
+import { bodyPigment, circleReachPixels, createPaperTexture, mixColors, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
@@ -83,8 +83,13 @@ export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
 const RESTING_SPEED_METERS_PER_SECOND = 0.01;
 const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 
-// A body's whole trail stays while it flies; this long after it first touches a surface or rests on a body that does, the trail starts erasing from its start.
-const TRAIL_AFTER_CONTACT_TICKS = 180;
+// A flight's trail stays whole this long after it has ended, then fades out over the second number.
+const TRAIL_AFTER_FLIGHT_TICKS = 180;
+const TRAIL_FADE_TICKS = 90;
+// After a flight the trail follows a touch this long, so a bounce or a short ride joins it to the next flight.
+const TRAIL_TOUCH_TICKS = 90;
+// A trail is its body's colour lightened, not see-through, so a path run over again gets no darker.
+const TRAIL_PAPER_SHARE = 0.3;
 // One notch of the wheel zooms by 30%.
 const ZOOM_PER_NOTCH = 1.3;
 const NOTCH_PIXELS = 100;
@@ -101,7 +106,8 @@ const MAXIMUM_TRAIL_SAMPLES = 3600;
 const RETAINED_TRAIL_TICKS = 4 * MAXIMUM_TRAIL_SAMPLES;
 // A body adds a trail point once it has moved this far, or a thousandth of its radius when that is less.
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
-// A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
+// A body on a joint keeps only a tail, a short one on a pulley's rope: its swinging paths soon tangle into loops.
+const SWINGING_TRAIL_TICKS = 300;
 const PULLEY_TRAIL_TICKS = 90;
 // During a run the numbers beside the arrows change as often as those in the panels: each new text is a new picture to make.
 const READING_MILLISECONDS = 100;
@@ -123,6 +129,21 @@ interface RenderItem {
   readonly entityId: string;
   readonly updateAppearance: ReturnType<typeof createEntityVisual>["update"];
 }
+
+// The path of a body through the air, and on along what it lands on until it takes off again or has touched too long. What
+// slides, rolls or rests without having flown leaves none.
+interface Flight {
+  readonly startTick: number;
+  readonly points: TrailPoint[];
+  // The tick the body was first farther from the start than it is wide; until then it hides the path itself.
+  seenTick: number;
+  // When it landed, and when it last left what it landed on; Infinity until then.
+  landTick: number;
+  leaveTick: number;
+  // Infinity while it goes on.
+  endTick: number;
+}
+
 interface DragState {
   readonly entityId: string;
   readonly pointerId: number; //prevent another pointer from finishing the drag
@@ -337,17 +358,13 @@ export function mountLabRenderer(
   //                          id(for renderer), item
   const renderItems = new Map<string, RenderItem>();
   let unsubscribeFromStore: (() => void) | undefined;
-  // Each ball's simulated trail, recorded from the ticks this renderer is given to draw.
-  let trails = new Map<string, TrailPoint[]>();
+  // Each moving body's flights, recorded from the ticks this renderer is given to draw. The last one goes on.
+  let trails = new Map<string, Flight[]>();
   let trailStartTick = 0;
   // The furthest tick recorded, and the tick being shown: a rewind lowers the second and keeps the first, so running on repeats the path.
   let latestTrailTick: number | null = null;
   let shownTrailTick: number | null = null;
   let trailSeeking = false;
-  // The tick each body first touched a fixed surface or rested on others that do; its trail starts erasing a few seconds later.
-  let firstContactTicks = new Map<string, number>();
-  // The bodies held up by a fixed one in the last recorded tick.
-  let lastHeldIds: ReadonlySet<string> = new Set();
   // Trails are rebuilt only when the run or the zoom changes.
   let trailsDirty = true;
   let trailScale = 0;
@@ -742,7 +759,7 @@ export function mountLabRenderer(
     return previewScene !== null || entity.kind === "target" || entity.kind === "region" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
-  // Every ball draws its own trail in its own colour, selected or not.
+  // Every body draws its own trail in its own colour, selected or not.
   function redrawTrails(viewport: ViewportTransform, state: LabEditorState): void {
     trailGraphic.visible = state.overlayVisibility.trail;
     const { unit, zeroMeters } = state.grid;
@@ -764,25 +781,21 @@ export function mountLabRenderer(
     trailsDirty = false;
     trailScale = scale;
     trailZero = zeroMeters;
-    const firstTick = firstKeptTick();
-    const { onPulleyRope } = trailFactsOf(currentScene);
+    const { tick } = currentSnapshot;
+    const { tailTicks } = trailFactsOf(currentScene);
 
-    trailLayer.draw(currentScene.bodies.flatMap((ball): Trail[] => {
-      const points = trails.get(ball.id);
+    trailLayer.draw(currentScene.bodies.flatMap((body) => (trails.get(body.id) ?? []).flatMap(({ startTick, points, seenTick, endTick }): Trail[] => {
+      const alpha = Math.min(1, 1 - (tick - endTick - TRAIL_AFTER_FLIGHT_TICKS) / TRAIL_FADE_TICKS);
 
-      if (ball.kind !== "dynamic" || points === undefined) {
+      if (body.kind !== "dynamic" || tick < seenTick || alpha <= 0) {
         return [];
       }
 
-      // Erasing starts a few seconds after the first touch, at the body's own first point, and moves forward one tick per tick.
-      const contactTick = firstContactTicks.get(ball.id);
-      const startTick = Math.max(firstTick, points[0]?.tick ?? firstTick);
-      const erasedTick = contactTick === undefined ? firstTick : startTick + Math.max(0, currentSnapshot.tick - contactTick - TRAIL_AFTER_CONTACT_TICKS);
-      const oldestTick = onPulleyRope.has(ball.id) ? Math.max(erasedTick, currentSnapshot.tick - PULLEY_TRAIL_TICKS) : erasedTick;
-      // Start at the ball's position at oldestTick: its last point at or before that tick.
-      const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, currentSnapshot.tick)) - 1);
-      return [{ bodyId: ball.id, points, from, to: firstPointAfter(points, currentSnapshot.tick), color: bodyPigment(ball, colourIndex(ball.id)).edge }];
-    }), { unitMeters: unit.meters, zeroMeters, width: 1.7 / scale });
+      // Start at the body's position at oldestTick: its last point at or before that tick.
+      const oldestTick = Math.max(firstKeptTick(), tick - (tailTicks.get(body.id) ?? Infinity));
+      const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, tick)) - 1);
+      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: mixColors(bodyPigment(body, colourIndex(body.id)).edge, sceneColors.paper, TRAIL_PAPER_SHARE), alpha }];
+    })), { unitMeters: unit.meters, zeroMeters, width: 1.5 / scale });
   }
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
@@ -1910,23 +1923,22 @@ export function mountLabRenderer(
   }
 
   // What recording and drawing trails needs of a scene.
-  const trailFactsOf = oncePerScene((scene) => ({
-    // Every moving body, with the shortest move that adds a point.
-    stepMeters: new Map(scene.bodies.flatMap(({ id, kind, shape }) => kind === "dynamic" ? [[id, Math.min(TRAIL_MINIMUM_STEP_METERS, (shape.kind === "circle" ? shape.radiusMeters : Infinity) / 1000)]] : [])),
-    fixedIds: new Set(scene.bodies.filter((body) => body.kind === "static").map((body) => body.id)),
-    // Bodies tied by a rope that runs over a pulley or ends at one.
-    onPulleyRope: new Set((scene.joints ?? []).flatMap((joint) => {
-      if (joint.kind !== "rope") {
-        return [];
-      }
-
-      const pulleyEnd = [joint.bodyAId, joint.bodyBId].some((id) => {
-        const body = scene.bodies.find((candidate) => candidate.id === id);
-        return body !== undefined && isPulley(scene, body);
-      });
-      return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
-    })),
-  }));
+  const trailFactsOf = oncePerScene((scene) => {
+    const joints = scene.joints ?? [];
+    const rods = joints.filter((joint) => joint.kind === "rod");
+    const pulleyIds = new Set(scene.bodies.filter((body) => isPulley(scene, body)).map((body) => body.id));
+    return {
+      movingBodies: new Map(scene.bodies.flatMap((body) => body.kind === "dynamic" ? [[body.id, { massKilograms: body.massKilograms, widthMeters: body.shape.kind === "circle" ? 2 * body.shape.radiusMeters : Math.max(body.shape.widthMeters, body.shape.heightMeters) }]] : [])),
+      fixedIds: new Set(scene.bodies.filter((body) => body.kind === "static").map((body) => body.id)),
+      // The bodies at the other ends of each body's rods.
+      rodEnds: new Map(scene.bodies.map(({ id }) => [id, rods.flatMap(({ bodyAId, bodyBId }) => bodyAId === id ? [bodyBId] : bodyBId === id ? [bodyAId] : [])])),
+      tailTicks: new Map(joints.flatMap((joint) => {
+        const ids = jointBodyIds(joint);
+        const onPulley = joint.kind === "rope" && (joint.pulley !== undefined || ids.some((id) => pulleyIds.has(id)));
+        return ids.map((id): [string, number] => [id, onPulley ? PULLEY_TRAIL_TICKS : SWINGING_TRAIL_TICKS]);
+      })),
+    };
+  });
 
   // Record one drawn tick; a tick that does not move forward, unless it lands a seek, is a Reset or a new run, so the old path is cleared.
   function recordTrailSample(snapshot: Snapshot): void {
@@ -1935,7 +1947,6 @@ export function mountLabRenderer(
 
     if (shownTrailTick !== null && snapshot.tick <= shownTrailTick && !seeking) {
       trails = new Map();
-      firstContactTicks = new Map();
       latestTrailTick = null;
       // Reset also removed the engine's pull.
       pullState = null;
@@ -1954,63 +1965,101 @@ export function mountLabRenderer(
     }
 
     latestTrailTick = snapshot.tick;
-    const firstTick = (latestTrailTick ?? 0) - RETAINED_TRAIL_TICKS + 1;
-    const { stepMeters, fixedIds } = trailFactsOf(currentScene);
-    // A ball's touch is a ground-contact event; a box's is a contact with a fixed body.
-    const touches = [
-      ...snapshot.events.flatMap((event) => event.kind === "groundContact" ? [event.bodyId] : []),
-      ...(snapshot.contacts ?? []).flatMap((contact) => fixedIds.has(contact.bodyAId) ? [contact.bodyBId] : fixedIds.has(contact.bodyBId) ? [contact.bodyAId] : []),
-    ];
-    // Bodies held up by a fixed one through a stack, or welded to one that is. Each pass climbs at least one body further up.
-    const heldIds = new Set([...fixedIds, ...touches]);
-    const touching = [...(snapshot.contacts ?? []).map((contact) => [contact.bodyAId, contact.bodyBId]), ...(snapshot.weldClusters ?? []).map((cluster) => cluster.bodyIds)];
+    const firstTick = snapshot.tick - RETAINED_TRAIL_TICKS + 1;
+    const { movingBodies, fixedIds, rodEnds } = trailFactsOf(currentScene);
+    const contacts = (snapshot.contacts ?? []).map((contact) => [contact.bodyAId, contact.bodyBId]);
+    // Welded bodies, with those that two rods or more hold to them: they move as one.
+    const groups = (snapshot.weldClusters ?? []).map(({ bodyIds }) => [...bodyIds, ...[...rodEnds].flatMap(([id, ends]) => !bodyIds.includes(id) && ends.filter((end) => bodyIds.includes(end)).length > 1 ? [id] : [])]);
+    // Bodies on a fixed one, straight or through others. Each pass climbs at least one body further up. A ball's touch can be an event alone.
+    const heldIds = new Set([...fixedIds, ...snapshot.events.flatMap((event) => event.kind === "groundContact" ? [event.bodyId] : [])]);
     let heldCount = 0;
 
     while (heldCount < heldIds.size) {
       heldCount = heldIds.size;
 
-      for (const ids of touching) {
+      for (const ids of [...contacts, ...groups]) {
         if (ids.some((id) => heldIds.has(id))) {
           ids.forEach((id) => heldIds.add(id));
         }
       }
     }
 
-    // Resting on others lasts for ticks in a row, unlike being hit by a body that touches a wall at that moment.
-    const resting = [...stepMeters.keys()].filter((id) => heldIds.has(id) && lastHeldIds.has(id));
-    lastHeldIds = heldIds;
+    // The heaviest of a group leaves the trail for all of it.
+    const followers = new Set(groups.flatMap((ids) => {
+      const heaviest = ids.reduce((a, b) => (movingBodies.get(b)?.massKilograms ?? 0) > (movingBodies.get(a)?.massKilograms ?? 0) ? b : a);
+      return ids.filter((id) => id !== heaviest);
+    }));
 
-    for (const id of [...touches, ...resting]) {
-      if (!firstContactTicks.has(id)) {
-        firstContactTicks.set(id, snapshot.tick);
-      }
-    }
+    for (const { id, pose: { positionMeters } } of snapshot.bodies) {
+      const body = movingBodies.get(id);
 
-    for (const body of snapshot.bodies) {
-      const leastStep = stepMeters.get(body.id);
-
-      if (leastStep === undefined) {
+      if (body === undefined) {
         continue;
       }
 
-      let points = trails.get(body.id);
+      const flights = trails.get(id) ?? [];
+      trails.set(id, flights);
+      const flight = flights.at(-1);
+      const point = { tick: snapshot.tick, positionMeters };
 
-      if (points === undefined) {
-        points = [];
-        trails.set(body.id, points);
+      if (flight !== undefined && flight.endTick === Infinity) {
+        const { points } = flight;
+        const last = points.at(-1)?.positionMeters ?? positionMeters;
+        const start = points[0]?.positionMeters ?? positionMeters;
+
+        // A body at rest adds no points.
+        if (Math.hypot(positionMeters.x - last.x, positionMeters.y - last.y) > Math.min(TRAIL_MINIMUM_STEP_METERS, body.widthMeters / 2000)) {
+          points.push(point);
+        }
+
+        if (flight.seenTick === Infinity && Math.hypot(positionMeters.x - start.x, positionMeters.y - start.y) > body.widthMeters) {
+          flight.seenTick = snapshot.tick;
+        }
+
+        // Keep the last point at or before firstTick: the body was there at that tick.
+        while ((points[1]?.tick ?? Infinity) <= firstTick) {
+          points.shift();
+        }
+
+        if (!followers.has(id)) {
+          if (heldIds.has(id)) {
+            flight.landTick = Math.min(flight.landTick, snapshot.tick);
+            flight.leaveTick = Infinity;
+
+            if (flight.seenTick !== Infinity && snapshot.tick - flight.landTick < TRAIL_TOUCH_TICKS) {
+              continue;
+            }
+          } else if (flight.landTick === Infinity) {
+            continue;
+          } else {
+            flight.leaveTick = Math.min(flight.leaveTick, snapshot.tick);
+            const leaveIndex = Math.max(0, firstPointAfter(points, flight.leaveTick) - 1);
+            const left = points[leaveIndex]?.positionMeters ?? positionMeters;
+
+            // A hop shorter than the body is still part of the touch; a longer one is the next flight, from where it left.
+            if (Math.hypot(positionMeters.x - left.x, positionMeters.y - left.y) > body.widthMeters) {
+              flight.endTick = flight.leaveTick;
+              flights.push({ startTick: flight.leaveTick, points: points.splice(leaveIndex, Infinity, points[leaveIndex] ?? point), seenTick: snapshot.tick, landTick: Infinity, leaveTick: Infinity, endTick: Infinity });
+            }
+
+            continue;
+          }
+        }
+
+        flight.endTick = snapshot.tick;
+
+        // Nobody saw this one.
+        if (flight.seenTick === Infinity) {
+          flights.pop();
+        }
       }
 
-      const last = points.at(-1);
-      const position = body.pose.positionMeters;
-
-      // A resting ball adds no points.
-      if (last === undefined || Math.hypot(position.x - last.positionMeters.x, position.y - last.positionMeters.y) > leastStep) {
-        points.push({ tick: snapshot.tick, positionMeters: position });
+      if (!followers.has(id)) {
+        flights.push({ startTick: snapshot.tick, points: [point], seenTick: Infinity, landTick: Infinity, leaveTick: Infinity, endTick: Infinity });
       }
 
-      // Keep the last point at or before firstTick: the ball was there at that tick.
-      while ((points[1]?.tick ?? Infinity) <= firstTick) {
-        points.shift();
+      while ((flights[0]?.endTick ?? Infinity) < firstTick) {
+        flights.shift();
       }
     }
   }
@@ -2027,7 +2076,6 @@ export function mountLabRenderer(
     labStore.setState({ ballColours: new Map() });
     currentSnapshot = structuredClone(nextSnapshot);
     trails = new Map();
-    firstContactTicks = new Map();
     latestTrailTick = null;
     shownTrailTick = null;
     trailSeeking = false;
@@ -2135,16 +2183,17 @@ export function mountLabRenderer(
       return;
     }
 
-    for (const points of trails.values()) {
-      while ((points.at(-1)?.tick ?? 0) > (shownTrailTick ?? 0)) {
-        points.pop();
-      }
-    }
+    const shownTick = shownTrailTick ?? 0;
 
-    for (const [id, tick] of firstContactTicks) {
-      if (tick > (shownTrailTick ?? 0)) {
-        firstContactTicks.delete(id);
-      }
+    for (const [id, flights] of trails) {
+      trails.set(id, flights.filter(({ startTick }) => startTick <= shownTick).map((flight) => ({
+        ...flight,
+        points: flight.points.slice(0, firstPointAfter(flight.points, shownTick)),
+        seenTick: flight.seenTick > shownTick ? Infinity : flight.seenTick,
+        landTick: flight.landTick > shownTick ? Infinity : flight.landTick,
+        leaveTick: flight.leaveTick > shownTick ? Infinity : flight.leaveTick,
+        endTick: flight.endTick > shownTick ? Infinity : flight.endTick,
+      })));
     }
 
     latestTrailTick = shownTrailTick;
@@ -2585,8 +2634,8 @@ export function mountLabRenderer(
         include(entity.pose.positionMeters.x, entity.pose.positionMeters.y);
       }
     }
-    for (const points of trails.values()) {
-      for (const point of points) {
+    for (const flights of trails.values()) {
+      for (const point of flights.flatMap(({ points }) => points)) {
         include(point.positionMeters.x, point.positionMeters.y);
       }
     }
