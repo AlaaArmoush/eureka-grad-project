@@ -2,7 +2,7 @@
 // and the edits only they have. Everything here turns one scene into another; the controller sends the difference to the engine.
 import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
-import { PROJECTILE_LAB_MOCK } from "./mocks.js";
+import { SHOWCASE_SCENE } from "./showcase-scene.js";
 
 export const ELEMENTARY_CHARGE_COULOMBS = 1.602176634e-19;
 // Points smaller than this are particles; larger ones are satellites.
@@ -206,7 +206,7 @@ function newRegion(kind: "electric-region" | "magnetic-region", id: string, cent
 // The opening scene's ground with its top at the grid's zero, or at a whole metre at least one below something lower.
 function groundUnder(y: number): Body[] {
   const top = Math.min(0, Math.floor(y - CHARGED_BALL_RADIUS_METERS - 1));
-  return PROJECTILE_LAB_MOCK.scene.bodies.flatMap((body) => body.id === "default-ground" && body.kind === "static" && body.shape.kind === "box" ? [{ ...body, pose: { positionMeters: { x: 0, y: top - body.shape.heightMeters / 2 }, angleRadians: 0 } }] : []);
+  return SHOWCASE_SCENE.bodies.flatMap((body) => body.id === "default-ground" && body.kind === "static" && body.shape.kind === "box" ? [{ ...body, pose: { positionMeters: { x: 0, y: top - body.shape.heightMeters / 2 }, angleRadians: 0 } }] : []);
 }
 
 // The scene with one new object at a point. `view` is what the canvas shows, which sizes a region.

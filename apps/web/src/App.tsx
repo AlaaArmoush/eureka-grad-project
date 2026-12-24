@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
-import { PROJECTILE_LAB_MOCK } from "./lab/mocks.js";
+import { SHOWCASE_SCENE } from "./lab/showcase-scene.js";
 import { copyEntities, groupCentre, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
 import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
 import { trackLengthMeters } from "./lab/tracks";
@@ -137,7 +137,7 @@ export function App() {
 
   // The first readout is the engine's own tick-zero state of the starting scene.
   const [readoutStore] = useState(() => {
-    const result = copyInitialSnapshot(PROJECTILE_LAB_MOCK.scene);
+    const result = copyInitialSnapshot(SHOWCASE_SCENE);
 
     if (!result.ok) {
       throw new Error("The starting projectile scene must be accepted by the engine.");
@@ -147,16 +147,17 @@ export function App() {
   });
   const atStart = useStore(readoutStore, (state) => state.snapshot.tick === 0);
   // The simulation source: only loading a question or challenge replaces it, and with it the engine.
-  const [labSource, setLabSource] = useState<SceneDefinition>(() => structuredClone(PROJECTILE_LAB_MOCK.scene));
+  const [labSource, setLabSource] = useState<SceneDefinition>(() => structuredClone(SHOWCASE_SCENE));
   // What the editor shows: queued edits when there are any, otherwise the authoritative world.
   const [editableScene, setEditableScene] = useState<SceneDefinition>(labSource);
   const [queuedForTick, setQueuedForTick] = useState<number | null>(null);
   // Open on the starting ball, so its arrows and readouts show before anything is clicked.
   useEffect(() => {
     if (labStore.getState().selectedEntityId === null) {
-      labStore.getState().selectEntity(PROJECTILE_LAB_MOCK.scene.bodies[0].id);
+      labStore.getState().selectEntity(SHOWCASE_SCENE.bodies[0].id);
     }
   }, []);
+  const openingSelectionRef = useRef(true);
   const [navigation] = useState(() => createWorkspaceNavigation(window));
   const activePage = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
 
@@ -421,7 +422,7 @@ export function App() {
 
     controller.pause();
     const { id, seed, numericalProfile, schemaVersion, revision } = editableScene;
-    const result = controller.setStartingScene({ schemaVersion, id, seed, numericalProfile, revision: revision + 1, environment: PROJECTILE_LAB_MOCK.scene.environment, bodies: [], triggers: [] });
+    const result = controller.setStartingScene({ schemaVersion, id, seed, numericalProfile, revision: revision + 1, environment: SHOWCASE_SCENE.environment, bodies: [], triggers: [] });
     reportLabResult("Couldn't make a new scene", result);
 
     if (result.ok) {
@@ -563,6 +564,14 @@ export function App() {
 
     if (challengeActive && action === "reset") {
       challenge.resetAttempt();
+    }
+
+    // The first run of the untouched opening scene lets go of its ball, so the ball's arrows don't stand there to the end.
+    if (action === "play") {
+      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id) {
+        labStore.getState().selectEntity(null);
+      }
+      openingSelectionRef.current = false;
     }
 
     reportLabResult(context, controller[action]());
