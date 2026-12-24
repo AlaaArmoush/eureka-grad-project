@@ -1,23 +1,10 @@
-// What the field overlay and the probe work out from a scene: how strong the pull or push of charges and planets is at a point,
+// What the field overlay works out from a scene: how strong the pull or push of charges and planets is at a point,
 // and the lines of equal potential through the canvas. The laws are the engine's; nothing here draws or changes a run.
 import type { Body, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
 import type { ViewportTransform } from "./coordinates.js";
 import { isPlanet, particleOf } from "./field-objects.js";
 import { powerText } from "./length-units.js";
-
-export interface ProbePin {
-  readonly id: string;
-  readonly pointMeters: Vector2;
-}
-
-// Pinned probes are editor state like the ruler's dimensions: never part of the scene, its commands or Undo.
-export interface ProbeState {
-  readonly pins: readonly ProbePin[];
-  readonly selectedId: string | null;
-}
-
-export const NO_PROBES: ProbeState = { pins: [], selectedId: null };
 
 // One charge or planet as its potential needs it: strength/r, constant inside the body.
 export interface PotentialSource {
@@ -47,7 +34,7 @@ export function gravitySources(bodies: readonly Body[]): PotentialSource[] {
   return bodies.filter(isPlanet).map((planet) => ({ position: planet.pose.positionMeters, strength: gravityStrength(planet, UNIT_MASS), radiusMeters: planet.shape.radiusMeters }));
 }
 
-export function potentialAt(sources: readonly PotentialSource[], x: number, y: number): number {
+function potentialAt(sources: readonly PotentialSource[], x: number, y: number): number {
   let total = 0;
 
   for (const { position, strength, radiusMeters } of sources) {
