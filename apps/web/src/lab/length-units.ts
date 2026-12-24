@@ -71,14 +71,6 @@ export function familiarStepMeters(stepMeters: number): number {
   return FAMILIAR_SIZES.reduce<number>((best, size) => distance(size.stepMeters) < distance(best) ? size.stepMeters : best, FAMILIAR_SIZES[0].stepMeters);
 }
 
-// The next smaller or larger square in the 1, 2, 5 row.
-export function neighbourStepMeters(stepMeters: number, direction: 1 | -1): number {
-  const exponent = Math.floor(Math.log10(stepMeters) + 1e-9);
-  const digit = Math.round(stepMeters / 10 ** exponent);
-  const row = [0.5, 1, 2, 5, 10];
-  return (row[row.indexOf(digit) + direction] ?? digit) * 10 ** exponent;
-}
-
 function unitUpTo(meters: number): LengthUnit {
   return LENGTH_UNITS.find((unit) => unit.meters <= meters * (1 + 1e-9)) ?? SMALLEST_UNIT;
 }

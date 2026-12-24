@@ -37,7 +37,7 @@ import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
-import { arrivalOf, arrivalView, gridZeroMeters, LARGEST_SQUARE_METERS, objectView, SMALLEST_SQUARE_METERS, spanView, squareScale, squareView } from "./view-targets.js";
+import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
 
 const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
   '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
@@ -101,6 +101,8 @@ const TRAIL_TOUCH_TICKS = 90;
 const TRAIL_PAPER_SHARE = 0.3;
 // One notch of the wheel zooms by 30%.
 const ZOOM_PER_NOTCH = 1.3;
+// A trackpad pinch sends ctrl with small pixel steps; these many make the view grow as the fingers spread.
+const PINCH_NOTCH_PIXELS = 100 * Math.log(ZOOM_PER_NOTCH);
 const NOTCH_PIXELS = 100;
 const NOTCH_LINES = 3;
 // An ordinary scene smaller than this is a dot at its usual scale, so a fit goes closer.
@@ -2720,8 +2722,9 @@ export function mountLabRenderer(
     const rect = application.canvas.getBoundingClientRect();
     const pointer = { x: event.clientX - rect.left, y: event.clientY - rect.top };
     const world = screenToWorld(pointer, viewport);
-    const notches = event.deltaMode === 1 ? event.deltaY / NOTCH_LINES : event.deltaMode === 2 ? event.deltaY : event.deltaY / NOTCH_PIXELS;
-    const scale = Math.max(squareScale(LARGEST_SQUARE_METERS), Math.min(squareScale(SMALLEST_SQUARE_METERS), viewport.pixelsPerMeter * ZOOM_PER_NOTCH ** -notches));
+    const pinch = event.ctrlKey && Math.abs(event.deltaY) < NOTCH_PIXELS / 2;
+    const notches = event.deltaMode === 1 ? event.deltaY / NOTCH_LINES : event.deltaMode === 2 ? event.deltaY : event.deltaY / (pinch ? PINCH_NOTCH_PIXELS : NOTCH_PIXELS);
+    const scale = clampScale(viewport.pixelsPerMeter * ZOOM_PER_NOTCH ** -notches);
     labStore.getState().setCamera({
       x: world.x - (pointer.x - viewport.widthPixels / 2) / scale,
       y: world.y + (pointer.y - viewport.heightPixels / 2) / scale,
@@ -2737,12 +2740,11 @@ export function mountLabRenderer(
         travelToObject(request.entityId);
         break;
       case "square":
-        if (request.near === true) {
-          cameraMotion.stop();
-          labStore.getState().setCamera(labStore.getState().cameraCenterWorldMeters, squareScale(request.stepMeters));
-        } else {
-          jumpToSize(request.stepMeters);
-        }
+        jumpToSize(request.stepMeters);
+        break;
+      case "zoom":
+        cameraMotion.glide((scale) => clampScale(scale * ZOOM_PER_NOTCH ** request.notches));
+        requestRender();
         break;
     }
   }

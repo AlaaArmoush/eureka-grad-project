@@ -10,7 +10,7 @@ import { SCENE_ZERO } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
-// A grid square asked for by name or by the − and + buttons is drawn this wide.
+// A grid square asked for by name is drawn this wide.
 const SQUARE_PIXELS = 80;
 // The wheel and the − and + buttons zoom between these two.
 export const LARGEST_SQUARE_METERS = 1e11;
@@ -34,6 +34,10 @@ const ARRIVAL_WIDTHS: Readonly<Record<ArrivalKind, { readonly from: number; read
 
 export function squareScale(stepMeters: number): number {
   return SQUARE_PIXELS / stepMeters;
+}
+
+export function clampScale(pixelsPerMeter: number): number {
+  return Math.max(squareScale(LARGEST_SQUARE_METERS), Math.min(squareScale(SMALLEST_SQUARE_METERS), pixelsPerMeter));
 }
 
 const isParticle = (object: EditorObject): boolean => particleOf(object) !== undefined;
