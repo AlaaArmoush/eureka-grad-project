@@ -6,8 +6,9 @@ import type { CollisionEnergyLosses, ContactObservation, RestartValue, SnapshotE
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import type { EnergyTotals } from "./energy.js";
 import type { ForceInteraction } from "./mechanics.js";
-import type { WarmStartImpulse } from "./tick-context.js";
-import type { WorldState } from "./world.js";
+import type { SavedPush } from "./tick-context.js";
+import type { MutableBodyState } from "./body-state.js";
+import { rebuildBodies, type WorldState } from "./world.js";
 
 // Everything a run keeps between ticks besides its scene, queue and clock.
 export interface RunState {
@@ -39,16 +40,22 @@ function plain(value: unknown): RestartValue {
   return value as RestartValue;
 }
 
+// Values a tick sets before it reads them, or works out from the others, are left out of a body's record.
+const WORKED_OUT_KEYS: ReadonlySet<string> = new Set(["startVelocityX", "startVelocityY", "startSpin", "wasHit", "hitPlace", "inverseMassPerKilogram", "inverseInertia"]);
+
+function bodyRecord(body: MutableBodyState): RestartValue {
+  return plain(Object.fromEntries(Object.entries(body).filter(([key]) => !WORKED_OUT_KEYS.has(key))));
+}
+
 export function exportRunState(state: RunState): JsonObject {
   const { world } = state;
   return plain({
-    bodies: world.bodies,
+    bodies: world.bodies.map(bodyRecord),
     targets: world.targets,
     environment: world.environment,
     interactions: [...world.interactions],
-    insideTargetPairs: [...world.insideTargetPairs],
-    warmStarts: [...world.warmStarts],
-    weldClusters: world.weldClusters,
+    warmStarts: world.warmStarts,
+    weldClusters: world.weldClusters.map((cluster) => ({ ...cluster, body: bodyRecord(cluster.body) })),
     sinusoidalForces: world.sinusoidalForces,
     joints: world.joints,
     regions: world.regions,
@@ -78,7 +85,7 @@ export function firstNonfinitePath(value: RestartValue, path: string): string | 
   return undefined;
 }
 
-const LIST_KEYS = ["bodies", "targets", "interactions", "insideTargetPairs", "warmStarts", "weldClusters", "sinusoidalForces", "joints", "regions", "events", "contacts", "welds"] as const;
+const LIST_KEYS = ["bodies", "targets", "interactions", "warmStarts", "weldClusters", "sinusoidalForces", "joints", "regions", "events", "contacts", "welds"] as const;
 const RECORD_KEYS = ["environment", "collisionEnergyLosses", "energyTotals"] as const;
 const NUMBER_KEYS = ["userInteractionWorkJoules", "sinusoidalForceWorkJoules"] as const;
 
@@ -105,10 +112,10 @@ export function parseRunState(world: JsonObject): EngineResult<RunState> {
 
   const copy = structuredClone(world) as unknown as Record<string, never>;
   const pairs = (key: string) => (copy[key] as unknown as [string, unknown][]);
-  const bodies = copy.bodies as unknown as WorldState["bodies"];
+  const bodies = rebuildBodies(copy.bodies as unknown as WorldState["bodies"]);
   const bodyIds = new Set(bodies.map((body) => body.id));
   const joints = copy.joints as unknown as WorldState["joints"];
-  const clusters = copy.weldClusters as unknown as WorldState["weldClusters"];
+  const clusters = (copy.weldClusters as unknown as WorldState["weldClusters"]).map((cluster) => ({ ...cluster, body: rebuildBodies([cluster.body])[0] as typeof cluster.body }));
   const interactions = new Map(pairs("interactions") as [string, ForceInteraction][]);
 
   const missing = (path: string, id: string): EngineFailure => failure("UNKNOWN_ENTITY_ID", path, `Body "${id}" does not exist.`, id);
@@ -139,12 +146,13 @@ export function parseRunState(world: JsonObject): EngineResult<RunState> {
         targets: copy.targets as unknown as WorldState["targets"],
         environment: copy.environment as unknown as WorldState["environment"],
         interactions,
-        insideTargetPairs: new Set(copy.insideTargetPairs as unknown as string[]),
-        warmStarts: new Map(pairs("warmStarts") as [string, WarmStartImpulse][]),
+        warmStarts: copy.warmStarts as unknown as SavedPush[],
         weldClusters: clusters,
         sinusoidalForces: copy.sinusoidalForces as unknown as WorldState["sinusoidalForces"],
         joints,
         regions: copy.regions as unknown as WorldState["regions"],
+        layout: undefined,
+        neighbours: undefined,
       },
       userInteractionWorkJoules: copy.userInteractionWorkJoules as unknown as number,
       sinusoidalForceWorkJoules: copy.sinusoidalForceWorkJoules as unknown as number,

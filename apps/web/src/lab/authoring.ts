@@ -25,6 +25,19 @@ import { surfaceContactGeometry } from "@eureka/engine";
 // A gap this small (1 micrometre) still counts as resting on a surface when resizing.
 const SUPPORT_CONTACT_TOLERANCE_METERS = 1e-6;
 
+// Works something out of a scene once and keeps it until another scene is asked about. Scenes are replaced, never changed in place.
+export function oncePerScene<T>(workOut: (scene: SceneDefinition) => T): (scene: SceneDefinition) => T {
+  let kept: { readonly scene: SceneDefinition; readonly result: T } | undefined;
+
+  return (scene) => {
+    if (kept?.scene !== scene) {
+      kept = { scene, result: workOut(scene) };
+    }
+
+    return kept.result;
+  };
+}
+
 // Build starting conditions without changing any scene object's identity.
 export function updateEnvironmentInScene(
   scene: SceneDefinition,

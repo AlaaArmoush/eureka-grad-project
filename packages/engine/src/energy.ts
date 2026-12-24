@@ -66,15 +66,18 @@ function electricEnergy(world: WorldState): number {
 // Σ ½k(d − L0)² over springs, d the distance between the two centres, with the stiffness the run actually uses: a
 // spring too stiff for even the finest substep is run softer (see springStiffnessScale).
 function springEnergy(world: WorldState, finestSubstepSeconds: number): number {
-  const positions = new Map(world.bodies.map((body) => [body.id, body.pose.positionMeters]));
+  if (!world.joints.some((state) => state.kind === "spring")) {
+    return 0;
+  }
+  const positionOf = (id: string) => world.bodies.find((body) => body.id === id)?.pose.positionMeters;
   const scale = springStiffnessScale(world.joints.flatMap((state) => (state.kind === "spring" ? [state.joint] : [])), withGroupViews(world.bodies, world.weldClusters), finestSubstepSeconds);
   let total = 0;
   for (const state of world.joints) {
     if (state.kind !== "spring") {
       continue;
     }
-    const a = positions.get(state.joint.bodyAId);
-    const b = positions.get(state.joint.bodyBId);
+    const a = positionOf(state.joint.bodyAId);
+    const b = positionOf(state.joint.bodyBId);
     if (a !== undefined && b !== undefined) {
       total += 0.5 * scale * state.joint.stiffnessNewtonsPerMeter * (Math.hypot(b.x - a.x, b.y - a.y) - state.joint.restLengthMeters) ** 2;
     }

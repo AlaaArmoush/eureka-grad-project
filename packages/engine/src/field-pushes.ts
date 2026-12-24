@@ -169,8 +169,7 @@ export function finishFieldPushes(context: TickContext, seconds: number, turnedG
       turn(mover, cross(armOf(body, mover), rest));
     }
   }
-  const dynamicBodies = context.bodies.filter((body): body is MutableDynamicBody => body.kind === "dynamic");
   for (const cluster of context.weldClusters) {
-    placeWeldMembers(cluster, dynamicBodies);
+    placeWeldMembers(cluster, context.dynamicBodies);
   }
 }

@@ -2,6 +2,7 @@
 // and the lines of equal potential through the canvas. The laws are the engine's; nothing here draws or changes a run.
 import type { Body, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
+import type { ViewportTransform } from "./coordinates.js";
 import { isPlanet, particleOf } from "./field-objects.js";
 import { powerText } from "./length-units.js";
 
@@ -79,60 +80,77 @@ const MAXIMUM_EVALUATIONS = 60_000;
 export interface PotentialGrid {
   readonly lowest: number;
   readonly highest: number;
-  // Short lines where the potential has this value, as x, y, x, y in pixels.
-  contour(level: number): number[];
+  // For each value, short lines where the potential has it, as x, y, x, y in pixels. One with a point that `keeps` refuses is left out whole.
+  contours(levels: readonly number[], keeps?: (x: number, y: number) => boolean): Map<number, number[]>;
 }
 
-// The potential over the whole canvas on small square cells. `at` gives it at a screen point.
-export function potentialGrid(at: (x: number, y: number) => number, widthPixels: number, heightPixels: number, sourceCount: number): PotentialGrid {
-  const cell = Math.max(CELL_PIXELS, Math.sqrt(widthPixels * heightPixels * sourceCount / MAXIMUM_EVALUATIONS));
+// The potential over the whole canvas on small square cells.
+export function potentialGrid(sources: readonly PotentialSource[], viewport: ViewportTransform): PotentialGrid {
+  const { widthPixels, heightPixels, pixelsPerMeter, centerWorldMeters } = viewport;
+  const cell = Math.max(CELL_PIXELS, Math.sqrt(widthPixels * heightPixels * sources.length / MAXIMUM_EVALUATIONS));
   const columns = Math.ceil(widthPixels / cell) + 1;
   const rows = Math.ceil(heightPixels / cell) + 1;
   const values = new Float64Array(columns * rows);
-  let lowest = Infinity;
-  let highest = -Infinity;
 
-  for (let row = 0; row < rows; row += 1) {
-    for (let column = 0; column < columns; column += 1) {
-      const value = at(column * cell, row * cell);
-      values[row * columns + column] = value;
-      lowest = Math.min(lowest, value);
-      highest = Math.max(highest, value);
+  // Plain sums over the rows, source by source: this runs again on every frame while a charge moves.
+  for (const { position, strength, radiusMeters } of sources) {
+    const nearest = Math.max(radiusMeters, Number.MIN_VALUE);
+
+    for (let row = 0; row < rows; row += 1) {
+      const dy = centerWorldMeters.y - (row * cell - heightPixels / 2) / pixelsPerMeter - position.y;
+
+      for (let column = 0; column < columns; column += 1) {
+        const dx = centerWorldMeters.x + (column * cell - widthPixels / 2) / pixelsPerMeter - position.x;
+        const index = row * columns + column;
+        values[index] = (values[index] as number) + strength / Math.max(Math.sqrt(dx * dx + dy * dy), nearest);
+      }
     }
   }
 
-  function contour(level: number): number[] {
-    const lines: number[] = [];
+  let lowest = Infinity;
+  let highest = -Infinity;
+
+  for (const value of values) {
+    lowest = value < lowest ? value : lowest;
+    highest = value > highest ? value : highest;
+  }
+
+  const at = (x: number, y: number): number => potentialAt(sources, centerWorldMeters.x + (x - widthPixels / 2) / pixelsPerMeter, centerWorldMeters.y - (y - heightPixels / 2) / pixelsPerMeter);
+
+  // Where a level crosses the side of a cell: a straight guess, corrected twice, so a ring round a charge is round.
+  function cross(level: number, x1: number, y1: number, v1: number, x2: number, y2: number, v2: number, crossings: number[]): void {
+    if (v1 < level === v2 < level) {
+      return;
+    }
+
+    let low = 0;
+    let high = 1;
+    let lowValue = v1 - level;
+    let highValue = v2 - level;
+    let share = lowValue / (lowValue - highValue);
+
+    for (let pass = 0; pass < 2; pass += 1) {
+      const value = at(x1 + (x2 - x1) * share, y1 + (y2 - y1) * share) - level;
+
+      if (value < 0 === lowValue < 0) {
+        low = share;
+        lowValue = value;
+      } else {
+        high = share;
+        highValue = value;
+      }
+
+      share = lowValue === highValue ? share : low + (high - low) * lowValue / (lowValue - highValue);
+    }
+
+    crossings.push(x1 + (x2 - x1) * share, y1 + (y2 - y1) * share);
+  }
+
+  function contours(levels: readonly number[], keeps: (x: number, y: number) => boolean = () => true): Map<number, number[]> {
+    const found = new Map(levels.map((level) => [level, [] as number[]]));
+    // From the lowest up, and shorter each time a line is left out.
+    let wanted = [...found.keys()].sort((a, b) => a - b);
     const crossings: number[] = [];
-
-    // Where the level crosses one side of a cell: a straight guess, corrected twice, so a ring round a charge is round.
-    const cross = (x1: number, y1: number, v1: number, x2: number, y2: number, v2: number): void => {
-      if (v1 < level === v2 < level) {
-        return;
-      }
-
-      let low = 0;
-      let high = 1;
-      let lowValue = v1 - level;
-      let highValue = v2 - level;
-      let share = lowValue / (lowValue - highValue);
-
-      for (let pass = 0; pass < 2; pass += 1) {
-        const value = at(x1 + (x2 - x1) * share, y1 + (y2 - y1) * share) - level;
-
-        if (value < 0 === lowValue < 0) {
-          low = share;
-          lowValue = value;
-        } else {
-          high = share;
-          highValue = value;
-        }
-
-        share = lowValue === highValue ? share : low + (high - low) * lowValue / (lowValue - highValue);
-      }
-
-      crossings.push(x1 + (x2 - x1) * share, y1 + (y2 - y1) * share);
-    };
 
     for (let row = 0; row + 1 < rows; row += 1) {
       for (let column = 0; column + 1 < columns; column += 1) {
@@ -141,33 +159,50 @@ export function potentialGrid(at: (x: number, y: number) => number, widthPixels:
         const b = values[index + 1] as number;
         const c = values[index + columns + 1] as number;
         const d = values[index + columns] as number;
-        const below = a < level;
+        const least = Math.min(a, b, c, d);
+        const most = Math.max(a, b, c, d);
+        let dropped = false;
 
-        if (b < level === below && c < level === below && d < level === below) {
-          continue;
+        for (let next = 0; next < wanted.length && (wanted[next] as number) <= most; next += 1) {
+          const level = wanted[next] as number;
+
+          if (level <= least) {
+            continue;
+          }
+
+          const x = column * cell;
+          const y = row * cell;
+          crossings.length = 0;
+          cross(level, x, y, a, x + cell, y, b, crossings);
+          cross(level, x + cell, y, b, x + cell, y + cell, c, crossings);
+          cross(level, x + cell, y + cell, c, x, y + cell, d, crossings);
+          cross(level, x, y + cell, d, x, y, a, crossings);
+
+          for (let point = 0; point < crossings.length; point += 2) {
+            if (found.has(level) && !keeps(crossings[point] as number, crossings[point + 1] as number)) {
+              found.delete(level);
+              dropped = true;
+            }
+          }
+
+          // Four crossings make two lines; the cell's middle says which two corners they cut off.
+          if (crossings.length === 8 && at(x + cell / 2, y + cell / 2) < level !== a < level) {
+            crossings.push(crossings.shift() as number, crossings.shift() as number);
+          }
+
+          found.get(level)?.push(...crossings);
         }
 
-        const x = column * cell;
-        const y = row * cell;
-        crossings.length = 0;
-        cross(x, y, a, x + cell, y, b);
-        cross(x + cell, y, b, x + cell, y + cell, c);
-        cross(x + cell, y + cell, c, x, y + cell, d);
-        cross(x, y + cell, d, x, y, a);
-
-        // Four crossings make two lines; the cell's middle says which two corners they cut off.
-        if (crossings.length === 8 && at(x + cell / 2, y + cell / 2) < level !== below) {
-          crossings.push(crossings.shift() as number, crossings.shift() as number);
+        if (dropped) {
+          wanted = wanted.filter((level) => found.has(level));
         }
-
-        lines.push(...crossings);
       }
     }
 
-    return lines;
+    return found;
   }
 
-  return { lowest, highest, contour };
+  return { lowest, highest, contours };
 }
 
 // Four digits, or every one before the point, and a power of ten when they would not fit.

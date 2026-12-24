@@ -17,6 +17,18 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
   });
 }
 
+// Whether a drawing made for one list of values also serves for the other.
+export function sameValues(a: readonly unknown[], b: readonly unknown[]): boolean {
+  return a.length === b.length && a.every((value, index) => value === b[index]);
+}
+
+// Pixi works a cleared graphic out again even if it was empty.
+export function clearDrawing(graphic: Graphics): void {
+  if (graphic.context.instructions.length > 0) {
+    graphic.clear();
+  }
+}
+
 // Where a number stands on the canvas, in pixels.
 export interface LabelBox {
   readonly x: number;
@@ -33,7 +45,7 @@ export function createNotebookGrid() {
   const lines = new Graphics();
   const labels: Text[] = [];
   root.addChild(lines);
-  let previousKey = "";
+  let drawnFor: readonly unknown[] = [];
   let boxes: LabelBox[] = [];
 
   function update(worldViewport: ViewportTransform, visible: boolean, { unit, zeroMeters }: GridFrame): void {
@@ -41,9 +53,9 @@ export function createNotebookGrid() {
     const center = { x: worldViewport.centerWorldMeters.x - zeroMeters.x, y: worldViewport.centerWorldMeters.y - zeroMeters.y };
     const viewport = { ...worldViewport, centerWorldMeters: center };
     const { widthPixels: width, heightPixels: height, pixelsPerMeter: scale } = viewport;
-    const key = [width, height, scale, center.x, center.y, visible].join(":");
-    if (key === previousKey) return;
-    previousKey = key;
+    const inputs = [width, height, scale, center.x, center.y, visible];
+    if (sameValues(inputs, drawnFor)) return;
+    drawnFor = inputs;
     lines.clear();
     paintPaper(page.clear(), width, height);
     let used = 0;

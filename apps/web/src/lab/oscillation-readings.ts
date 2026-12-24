@@ -1,7 +1,7 @@
 // What the oscillation tools measure: a ball or box held by exactly one joint, a spring, rod or plain rope, to a fixed
 // body. Pure readings from copied scenes and snapshots; no React, Pixi or engine.
 import type { SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
-import { jointBodyIds } from "./authoring.js";
+import { jointBodyIds, oncePerScene } from "./authoring.js";
 
 interface HeldBody {
   readonly bodyId: string;
@@ -164,14 +164,15 @@ const copyRecords = (records: SwingRecorderState): Map<string, LiveRecord> => ne
 
 export function createSwingRecorder(): SwingRecorder {
   let records = new Map<string, LiveRecord>();
+  const oscillatorsOf = oncePerScene(findOscillators);
 
   return {
     observe(scene, snapshot) {
       const previous: typeof records = snapshot.tick === 0 ? new Map() : records;
-      records = new Map(findOscillators(scene).map((oscillator) => {
+      records = new Map(oscillatorsOf(scene).map((oscillator) => {
         const kept = previous.get(oscillator.bodyId);
         const timing = { passTimesSeconds: [], fullSwings: 0, below: false, largestDisplacement: 0 };
-        const retimed = kept !== undefined && swingSettings(kept.oscillator) !== swingSettings(oscillator);
+        const retimed = kept !== undefined && kept.oscillator !== oscillator && swingSettings(kept.oscillator) !== swingSettings(oscillator);
         return [oscillator.bodyId, { samples: [], ...timing, ...kept, ...(retimed ? timing : {}), oscillator, tickSeconds: scene.numericalProfile.fixedTimeStepSeconds }];
       }));
 

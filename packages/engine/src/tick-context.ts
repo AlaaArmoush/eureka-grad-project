@@ -4,11 +4,11 @@
 // each other.
 import type { ContactObservation, FieldRegion, SnapshotEvent, TargetTrigger, SinusoidalForceDefinition, Velocity, Vector2, WeldObservation } from "@eureka/contracts";
 import type { MutableBodyState, MutableDynamicBody, MutableStaticBody } from "./body-state.js";
-import { withGroupViews, type JointState, type WeldCluster } from "./constraints.js";
-import { type Bounds, type MovingCircleState, type StaticContactCandidate } from "./geometry.js";
+import { linkJoints, withGroupViews, type JointState, type LinkedJoint, type WeldCluster } from "./constraints.js";
+import { type MovingCircleState, type PlacedSurface, type StaticContactCandidate } from "./geometry.js";
+import type { Neighbours } from "./neighbours.js";
 import type { FieldForce } from "./field-pushes.js";
 import type { AimedPush } from "./solver.js";
-import type { PlacedTrack } from "./track.js";
 import { type ForceInteraction, type RegionPush, type SmoothMotionStepResult } from "./mechanics.js";
 
 export const EVENT_TIME_TOLERANCE_SECONDS = 1e-12;
@@ -27,30 +27,46 @@ export interface StepSettings {
 }
 
 // The pushes one contact gave in the last substep.
-export interface WarmStartImpulse {
+export interface SavedPush {
   readonly bodyAId: string;
   readonly bodyBId: string;
-  readonly normalImpulse: number;
-  readonly tangentImpulse: number;
+  readonly feature: string;
+  normalImpulse: number;
+  tangentImpulse: number;
+}
+
+// Contacts keep nearly the same order from one substep to the next, so a search starts just after the last one found.
+export interface PushList {
+  readonly pushes: readonly SavedPush[];
+  next: number;
+}
+
+export function findPush(list: PushList, bodyAId: string, bodyBId: string, feature: string): SavedPush | undefined {
+  const { pushes } = list;
+  for (let step = 0; step < pushes.length; step += 1) {
+    const place = (list.next + step) % pushes.length;
+    const push = pushes[place]!;
+    if (push.bodyBId === bodyBId && push.bodyAId === bodyAId && push.feature === feature) {
+      list.next = place + 1;
+      return push;
+    }
+  }
+  return undefined;
 }
 
 export interface TickContext {
   readonly tick: number;
   readonly settings: StepSettings;
+  readonly uniformPull: number; // m/s², the size of the scene's uniform gravity
   internalTimeStepSeconds: number; // the length of the step being run, shorter than the substep while a fast box is followed
   readonly staticSurfaces: readonly MutableStaticBody[];
-  // Static surfaces never move during a tick, so these are worked out once.
-  readonly staticBounds: readonly Bounds[]; // one per static surface
-  readonly placedTracks: ReadonlyMap<string, PlacedTrack>; // by body ID
-  readonly nextInsideTargetPairs: Set<string>;
+  readonly placedSurfaces: readonly PlacedSurface[]; // one per static surface
   readonly tickEvents: SnapshotEvent[];
   readonly tickContacts: ContactObservation[];
   readonly interactions: readonly ForceInteraction[];
   userInteractionWorkJoules: number;
-  warmStarts: ReadonlyMap<string, WarmStartImpulse>; // saved last substep
-  nextWarmStarts: Map<string, WarmStartImpulse>; // saved this substep
-  substepStartVelocities: Map<string, Velocity>; // tells a real hit from a resting touch
-  hitBodyIds: Set<string>; // bodies a hit moved earlier in this substep, so what stops them at its end is a hit too
+  warmStarts: PushList; // saved last substep
+  nextWarmStarts: PushList & { readonly pushes: SavedPush[] }; // saved this substep
   restitutionLossJoules: number;
   frictionLossJoules: number;
   readonly weldClusters: WeldCluster[];
@@ -59,10 +75,15 @@ export interface TickContext {
   sinusoidalForceWorkJoules: number; // running work total by scheduled pushes
   dragLossJoules: number;
   springDampingLossJoules: number;
+  hitPlaces: number; // how many bodies have a hitPlace so far
   springStiffnessScale: number; // below 1 when a spring is stiffer than this substep can follow
   ropeLossJoules: number;
   joints: readonly JointState[]; // the joints with awake bodies
+  links: readonly LinkedJoint[]; // the same joints with their bodies among jointBodies
+  jointedIds: ReadonlySet<string>; // the bodies those joints hold
+  neighbours: Neighbours; // among sortedBodies
   bodies: readonly MutableBodyState[]; // the bodies awake now; sleepers are left out
+  dynamicBodies: readonly MutableDynamicBody[]; // the moving ones of them
   sortedBodies: readonly MutableBodyState[]; // the same bodies, sorted by name
   jointBodies: readonly MutableBodyState[]; // the same bodies, welded members seen as their group (see refreshGroupViews)
   readonly points: readonly MutableDynamicBody[]; // moved by points.ts; no other list here holds them
@@ -85,11 +106,14 @@ export interface TickContext {
 // Read the bodies again for joints and pushes after the welded groups changed.
 export function refreshGroupViews(context: TickContext): void {
   context.jointBodies = withGroupViews(context.bodies, context.weldClusters);
+  context.links = linkJoints(context.joints, context.jointBodies);
+  context.jointedIds = new Set(context.links.flatMap(({ bodyIds }) => bodyIds));
 }
 
 export interface SelectedStaticContact {
   readonly candidate: StaticContactCandidate;
   readonly surface: MutableStaticBody;
+  readonly place: number; // of the surface among the fixed ones
 }
 
 export interface MotionSegment {
@@ -127,28 +151,27 @@ export function gravityOn(body: MutableBodyState, context: TickContext): Vector2
   return { x: uniform.x + pull.x - (given?.x ?? 0), y: uniform.y + pull.y - (given?.y ?? 0) };
 }
 
-// The most that charges and planets can bring these bodies together by (m/s²), a hair wide so that a pair they press
+// The most that charges and planets can bring one or two bodies together by (m/s²), a hair wide so that a pair they press
 // together never counts as hitting.
-export function fieldPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
-  let total = 0;
-  if (context.fieldAccelerations.size > 0) {
-    for (const body of bodies) {
-      const pull = context.fieldAccelerations.get(body.id);
-      total += pull === undefined ? 0 : Math.hypot(pull.x, pull.y) * (1 + 1e-6);
-    }
+export function fieldPullOn(context: TickContext, body: MutableBodyState, other?: MutableBodyState): number {
+  if (context.fieldAccelerations.size === 0) {
+    return 0;
   }
-  return total;
+  const pull = context.fieldAccelerations.get(body.id);
+  return (pull === undefined ? 0 : Math.hypot(pull.x, pull.y) * (1 + 1e-6)) + (other === undefined ? 0 : fieldPullOn(context, other));
 }
 
 // The most that electric regions can do the same. A magnetic force only turns, so it counts in none of these.
-export function electricPullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
-  return context.electricPulls.size === 0 ? 0 : bodies.reduce((total, body) => total + (context.electricPulls.get(body.id) ?? 0) * (1 + 1e-6), 0);
+export function electricPullOn(context: TickContext, body: MutableBodyState, other?: MutableBodyState): number {
+  if (context.electricPulls.size === 0) {
+    return 0;
+  }
+  return (context.electricPulls.get(body.id) ?? 0) * (1 + 1e-6) + (other === undefined ? 0 : electricPullOn(context, other));
 }
 
 // All of it, with uniform gravity.
-export function pullOn(context: TickContext, ...bodies: readonly MutableBodyState[]): number {
-  const { x, y } = context.settings.gravityMetersPerSecondSquared;
-  return Math.hypot(x, y) + fieldPullOn(context, ...bodies) + electricPullOn(context, ...bodies);
+export function pullOn(context: TickContext, body: MutableBodyState, other?: MutableBodyState): number {
+  return context.uniformPull + fieldPullOn(context, body, other) + electricPullOn(context, body, other);
 }
 
 // Below this speed a touch is a body settling on its support, not a hit: what the pull on it adds in this time, or what
@@ -204,10 +227,11 @@ export function bodyPairKey(firstId: string, secondId: string): string {
 
 // The user forces that push one body during this substep, collected once.
 export interface BodyForces {
-  readonly interactions: ForceInteraction[];
+  readonly interactions: readonly ForceInteraction[];
   // A box at rest on something takes its gravity after the drift, so the contact answers before it moves; a held body takes none.
   readonly gravityAfterDrift: boolean;
   readonly gravityMetersPerSecondSquared: Vector2; // see gravityOn
+  readonly gravityPull: number; // its size
   readonly region: RegionPush | undefined; // read halfway through the time left
   readonly maximumInteractionAcceleration: number;
   readonly interactionDampingRate: number;
@@ -216,10 +240,10 @@ export interface BodyForces {
 // How one body would move over the remaining time if nothing hit it.
 export interface BodyMotionPlan {
   //WHERE it ends up (and its speed there) at the END of the remaining time
-  // (undefined after a hit when gravity alone moves it: most such plans are replaced before they are used)
+  // (undefined when gravity alone moves it: then the path is one formula, worked out where it is needed)
   readonly fullMotion: SmoothMotionStepResult | undefined;
   readonly positionAtTime: (timeSeconds: number) => Vector2;
-  readonly maximumSpeedMetersPerSecond: number;
+  maximumSpeedMetersPerSecond: number;
   // Set when only gravity moves the body, so x(t) = x + (v + a·t/2)·t exactly.
-  readonly constantAcceleration?: Vector2;
+  readonly constantAcceleration: Vector2 | undefined;
 }

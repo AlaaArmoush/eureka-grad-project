@@ -5,9 +5,9 @@
 // pin, and the members of a weld group, belong to one island, so they sleep and wake together. A body that a charge or
 // planet acts on stays awake, and its island with it.
 import type { ContactObservation } from "@eureka/contracts";
-import { cannotMove, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
+import { cannotMove, noteStartVelocity, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
 import type { JointState, WeldCluster } from "./constraints.js";
-import { boundsApart, boundsOf } from "./geometry.js";
+import { boundsApart, boundsOf, type Bounds } from "./geometry.js";
 import { kineticEnergy } from "./solver.js";
 import { contactId, STILL_VELOCITY } from "./tick-context.js";
 
@@ -56,11 +56,17 @@ export function awakeJoints(joints: readonly JointState[], bodies: readonly Muta
 
 // Weld groups whose members sleep are taken out of the list while they sleep, so stepping never meets them.
 export function takeSleepingGroups(weldClusters: WeldCluster[], bodies: readonly MutableBodyState[]): WeldCluster[] {
+  if (weldClusters.length === 0) {
+    return [];
+  }
   const asleep = new Set<string>();
   for (const body of bodies) {
     if (body.kind === "dynamic" && body.asleep) {
       asleep.add(body.id);
     }
+  }
+  if (asleep.size === 0) {
+    return [];
   }
   const taken = weldClusters.filter((cluster) => cluster.members.every((member) => asleep.has(member.bodyId)));
   for (const cluster of taken) {
@@ -72,6 +78,9 @@ export function takeSleepingGroups(weldClusters: WeldCluster[], bodies: readonly
 // Put groups back into the list, in the order it had. With bodies given, only the groups that have woken go back, and
 // the ones still asleep are returned.
 export function returnGroups(weldClusters: WeldCluster[], groups: readonly WeldCluster[], order: readonly string[], bodies?: readonly MutableBodyState[]): WeldCluster[] {
+  if (groups.length === 0) {
+    return [];
+  }
   const asleep = new Set(bodies?.flatMap((body) => (body.kind === "dynamic" && body.asleep ? [body.id] : [])));
   const waking = bodies === undefined ? groups : groups.filter((group) => !group.members.every((member) => asleep.has(member.bodyId)));
   weldClusters.push(...waking);
@@ -94,52 +103,58 @@ export function awakeBodies(bodies: readonly MutableBodyState[]): readonly Mutab
   return bodies.some((body) => body.kind === "dynamic" && body.asleep) ? bodies.filter((body) => body.kind !== "dynamic" || !body.asleep) : bodies;
 }
 
-function reachMeters(body: MutableDynamicBody): number {
-  return body.shape.kind === "circle" ? body.shape.radiusMeters : Math.hypot(body.shape.widthMeters, body.shape.heightMeters) / 2;
+// The bodies asleep, each with its bounds, which stay the same until it wakes.
+export interface Sleeper {
+  readonly body: MutableDynamicBody;
+  readonly bounds: Bounds;
+}
+
+export function findSleepers(bodies: readonly MutableBodyState[]): Sleeper[] {
+  return bodies.flatMap((body) => (body.kind === "dynamic" && body.asleep ? [{ body, bounds: boundsOf(body) }] : []));
+}
+
+function isNearAny(bounds: Bounds, others: readonly Bounds[], extraMeters: number): boolean {
+  for (const other of others) {
+    if (!boundsApart(other, bounds, extraMeters)) {
+      return true;
+    }
+  }
+  return false;
 }
 
 // Wake every sleeper an awake body could reach in this step, and then whatever touches a woken body. An awake body
 // can leave at twice the fastest awake speed (a hit passes motion on), and gravity adds a little. Returns whether any woke.
-export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSeconds: number, gravityMetersPerSecondSquared: number, links: SleepLinks): boolean {
-  const sleepers: MutableDynamicBody[] = [];
-  const awake: MutableDynamicBody[] = [];
-  let fastest = 0;
-  for (const body of bodies) {
-    if (body.kind !== "dynamic") {
-      continue;
-    }
-    if (body.asleep) {
-      sleepers.push(body);
-    } else {
-      awake.push(body);
-      fastest = Math.max(fastest, Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y) + Math.abs(body.velocity.angularRadiansPerSecond) * reachMeters(body));
-    }
-  }
+export function wakeSleepersNear(sleepers: readonly Sleeper[], awake: readonly MutableDynamicBody[], durationSeconds: number, gravityMetersPerSecondSquared: number, links: SleepLinks): boolean {
   if (sleepers.length === 0 || awake.length === 0) {
     return false;
   }
 
+  let fastest = 0;
+  for (const { velocity, shape } of awake) {
+    const reachMeters = shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2;
+    fastest = Math.max(fastest, Math.hypot(velocity.linearMetersPerSecond.x, velocity.linearMetersPerSecond.y) + Math.abs(velocity.angularRadiansPerSecond) * reachMeters);
+  }
   let extraMeters = 2 * fastest * durationSeconds + gravityMetersPerSecondSquared * durationSeconds * durationSeconds;
   let frontier = awake.map(boundsOf);
   let waiting = sleepers;
   let woke = false;
   const wokenIds = new Set<string>();
   while (frontier.length > 0 && waiting.length > 0) {
-    const next: MutableDynamicBody[] = [];
-    const rest: MutableDynamicBody[] = [];
+    const next: Bounds[] = [];
+    const rest: Sleeper[] = [];
     for (const sleeper of waiting) {
-      const bounds = boundsOf(sleeper);
-      if (frontier.some((other) => !boundsApart(other, bounds, extraMeters)) || (links.get(sleeper.id) ?? []).some((id) => wokenIds.has(id))) {
-        sleeper.asleep = false;
-        sleeper.sleepSeconds = 0;
-        wokenIds.add(sleeper.id);
-        next.push(sleeper);
+      const { body, bounds } = sleeper;
+      if (isNearAny(bounds, frontier, extraMeters) || (wokenIds.size > 0 && (links.get(body.id) ?? []).some((id) => wokenIds.has(id)))) {
+        body.asleep = false;
+        body.sleepSeconds = 0;
+        wokenIds.add(body.id);
+        next.push(bounds);
       } else {
         rest.push(sleeper);
       }
     }
     woke = woke || next.length > 0;
-    frontier = next.map(boundsOf);
+    frontier = next;
     waiting = rest;
     extraMeters = 0;
   }
@@ -149,14 +164,15 @@ export function wakeSleepersNear(bodies: readonly MutableBodyState[], durationSe
 // After a tick (before is the world as the tick started): count each awake body's calm time and put every island whose bodies are all ready to sleep. Returns
 // the kinetic energy the sleepers lose by coming to rest, for the energy ledger.
 export function updateSleep(bodies: readonly MutableBodyState[], before: readonly MutableBodyState[], contacts: readonly ContactObservation[], links: SleepLinks, weldClusters: readonly WeldCluster[], durationSeconds: number, pulledBodyIds: ReadonlySet<string>): number {
-  const poseBefore = new Map(before.map((body) => [body.id, body.pose]));
+  // The list keeps its order unless a command added or removed a body.
+  const poseBefore = (id: string, index: number) => (before[index]?.id === id ? before[index] : before.find((body) => body.id === id))?.pose;
   const movers: MutableDynamicBody[] = [];
   const indexOf = new Map<string, number>();
-  for (const body of bodies) {
+  for (const [index, body] of bodies.entries()) {
     if (body.kind !== "dynamic" || body.asleep || body.point) {
       continue;
     }
-    const was = poseBefore.get(body.id);
+    const was = poseBefore(body.id, index);
     const calm = !pulledBodyIds.has(body.id) && was !== undefined && Math.hypot(body.pose.positionMeters.x - was.positionMeters.x, body.pose.positionMeters.y - was.positionMeters.y) < SLEEP_LINEAR_METERS_PER_SECOND * durationSeconds && Math.abs(body.pose.angleRadians - was.angleRadians) < SLEEP_ANGULAR_RADIANS_PER_SECOND * durationSeconds;
     body.sleepSeconds = calm ? body.sleepSeconds + durationSeconds : 0;
     indexOf.set(body.id, movers.length);
@@ -215,6 +231,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
       lostJoules += kineticEnergy([body]);
       body.velocity.linearMetersPerSecond = { x: 0, y: 0 };
       body.velocity.angularRadiansPerSecond = 0;
+      noteStartVelocity(body);
       body.asleep = true;
     }
   });
@@ -224,6 +241,7 @@ export function updateSleep(bodies: readonly MutableBodyState[], before: readonl
     if (member !== undefined && islandReady[root(member)]) {
       cluster.body.velocity.linearMetersPerSecond = { x: 0, y: 0 };
       cluster.body.velocity.angularRadiansPerSecond = 0;
+      noteStartVelocity(cluster.body);
     }
   }
   return lostJoules;
@@ -237,7 +255,8 @@ export function repeatedSleepingContacts(previous: readonly ContactObservation[]
     const aAsleep = asleepById.get(contact.bodyAId);
     const bAsleep = asleepById.get(contact.bodyBId);
     if (aAsleep !== false && bAsleep !== false && (aAsleep === true || bAsleep === true)) {
-      repeated.push({ ...contact, id: contactId(tick, firstIndex + repeated.length, contact.bodyAId, contact.bodyBId), tick, timeSeconds: contact.timeSeconds + tickSeconds, bodyAVelocityBefore: STILL_VELOCITY, bodyBVelocityBefore: STILL_VELOCITY, bodyAVelocityAfter: STILL_VELOCITY, bodyBVelocityAfter: STILL_VELOCITY });
+      const { bodyAId, bodyBId, pointMeters, normal, normalImpulseNewtonSeconds, tangentImpulseNewtonSeconds } = contact;
+      repeated.push({ id: contactId(tick, firstIndex + repeated.length, bodyAId, bodyBId), tick, timeSeconds: contact.timeSeconds + tickSeconds, bodyAId, bodyBId, pointMeters, normal, normalImpulseNewtonSeconds, tangentImpulseNewtonSeconds, bodyAVelocityBefore: STILL_VELOCITY, bodyBVelocityBefore: STILL_VELOCITY, bodyAVelocityAfter: STILL_VELOCITY, bodyBVelocityAfter: STILL_VELOCITY });
     }
   }
   return repeated;

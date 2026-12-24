@@ -1,4 +1,4 @@
-import type { Body, DynamicBody, DynamicCircleBody, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
+import type { Body, DynamicBody, DynamicCircleBody, Joint, RopeJoint, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
 
 import {
   Application,
@@ -21,7 +21,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
-import { entitiesInRect, findBodyAt, isPulley, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
+import { entitiesInRect, findBodyAt, isPulley, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isHeldBy, isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
 import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
@@ -29,7 +29,7 @@ import { bodyPigment, circleReachPixels, createPaperTexture, sceneColors } from 
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
-import { createNotebookGrid, notebookLabel } from "./sketchbook.js";
+import { clearDrawing, createNotebookGrid, notebookLabel } from "./sketchbook.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
@@ -103,6 +103,12 @@ const RETAINED_TRAIL_TICKS = 4 * MAXIMUM_TRAIL_SAMPLES;
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
 // A body on a pulley's rope keeps only a short tail: its swinging paths soon tangle into loops.
 const PULLEY_TRAIL_TICKS = 90;
+// During a run the numbers beside the arrows change as often as those in the panels: each new text is a new picture to make.
+const READING_MILLISECONDS = 100;
+
+// A joint whose ends moved less than this since it was drawn looks the same.
+const SEEN_MOVE_PIXELS = 0.01;
+
 // Also frees each child's drawing data and caption style.
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
@@ -111,6 +117,7 @@ interface RenderItem {
   // Changes only when the object must be redrawn from scratch.
   readonly visualKey: string;
   readonly graphic: Container;
+  // Replaced, never changed in place: it may be a snapshot's own.
   positionMeters: Vector2;
   angleRadians: number;
   readonly entityId: string;
@@ -319,6 +326,8 @@ export function mountLabRenderer(
   let currentScene = structuredClone(scene);
   // The world once queued edits apply; while paused it is drawn in place of the run's world.
   let previewScene: SceneDefinition | null = null;
+  const bodiesOf = oncePerScene((scene) => new Map(scene.bodies.map((body) => [body.id, body])));
+  const oscillatorsOf = oncePerScene(findOscillators);
   let currentSnapshot = structuredClone(snapshot);
   // A ball keeps its colour for the whole source, even when other balls are removed.
   labStore.setState({ ballColours: new Map() });
@@ -363,7 +372,10 @@ export function mountLabRenderer(
   const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
   const marqueeGraphic = new Graphics({ label: "selection-rectangle", eventMode: "none" });
-  const jointGraphic = new Graphics({ label: "joints", eventMode: "none" });
+  const jointLayer = new Container({ label: "joints", eventMode: "none" });
+  // Each joint in drawing order, with what its drawing was last made for.
+  let jointDrawings: { readonly joint: Joint; readonly graphic: Graphics; place: readonly number[] }[] = [];
+  let drawnJoints: SceneDefinition["joints"];
   const protractorGraphic = new Graphics();
   const protractorReading = notebookLabel("", sceneColors.trail, 18);
   protractorReading.anchor.set(0.5);
@@ -391,7 +403,7 @@ export function mountLabRenderer(
   const velocityPatch = new Graphics();
   const forceLayer = new Container({ eventMode: "none", children: [forceGraphic, forcePatches, velocityPatch, ...Object.values(forceLabels), velocityLabel] });
   // Scene objects sit between the paths below them and the arrows above them.
-  const bodyLayer = new Container();
+  const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
   const regionLayer = new Container();
   // One handle per point of the selected track, reused between selections.
@@ -411,8 +423,13 @@ export function mountLabRenderer(
   // The camera the last fit chose; while it is unchanged, the view refits when the canvas changes size.
   let fittedCamera: CameraPose | null = null;
   let movingCamera = false;
-  // This run's events, so a target stays coloured after the tick it was entered.
-  let runEvents: readonly SnapshotEvent[] = [];
+  // When each reading last changed and whose it was; one held back is written by a later frame, at the latest the first after a pause.
+  const lastReadings = new Map<Text, { readonly of: string | null; readonly at: number }>();
+  let readingDue = false;
+  // The bodies a label must not hide, found once a frame, when a label first asks.
+  let smallBodies: ReturnType<typeof findSmallBodies> | null = null;
+  // The targets entered in this run, so they stay coloured after that tick.
+  let enteredTargetIds: ReadonlySet<string> = new Set();
   const background = new Graphics();
   background.eventMode = "static";
   let backgroundWidth = 0;
@@ -439,7 +456,16 @@ export function mountLabRenderer(
   let paperTexture: Texture | undefined;
   let paper: TilingSprite | undefined;
   // Draw before paint so a resized canvas is never shown blank.
-  const resizeObserver = new ResizeObserver(() => drawFrame());
+  const resizeObserver = new ResizeObserver(() => {
+    measureHost();
+    drawFrame();
+  });
+  // Kept, because asking for it during a frame makes the browser lay the page out there and then.
+  let hostSize = { width: 0, height: 0 };
+
+  function measureHost(): void {
+    hostSize = { width: host.clientWidth, height: host.clientHeight };
+  }
 
   function getViewport(): ViewportTransform {
     const editorState = labStore.getState();
@@ -700,6 +726,17 @@ export function mountLabRenderer(
     return trackDragScene ?? previewScene ?? currentScene;
   }
 
+  // A body of the shown scene by its ID.
+  function shownBody(entityId: string | null): Body | undefined {
+    return entityId === null ? undefined : bodiesOf(shownScene()).get(entityId);
+  }
+
+  // The selected body, when it is one that moves.
+  function selectedDynamic(entityId: string | null): DynamicBody | undefined {
+    const body = shownBody(entityId);
+    return body?.kind === "dynamic" ? body : undefined;
+  }
+
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: EditorObject): Body["pose"] | undefined {
     return previewScene !== null || entity.kind === "target" || entity.kind === "region" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
@@ -728,18 +765,7 @@ export function mountLabRenderer(
     trailScale = scale;
     trailZero = zeroMeters;
     const firstTick = firstKeptTick();
-    // Bodies tied by a rope that runs over a pulley or ends at one.
-    const onPulleyRope = new Set((currentScene.joints ?? []).flatMap((joint) => {
-      if (joint.kind !== "rope") {
-        return [];
-      }
-
-      const pulleyEnd = [joint.bodyAId, joint.bodyBId].some((id) => {
-        const body = currentScene.bodies.find((candidate) => candidate.id === id);
-        return body !== undefined && isPulley(currentScene, body);
-      });
-      return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
-    }));
+    const { onPulleyRope } = trailFactsOf(currentScene);
 
     trailLayer.draw(currentScene.bodies.flatMap((ball): Trail[] => {
       const points = trails.get(ball.id);
@@ -761,7 +787,7 @@ export function mountLabRenderer(
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
-    challengePathGraphic.clear();
+    clearDrawing(challengePathGraphic);
     challengePathGraphic.visible = state.overlayVisibility.trail;
     const { live, ghosts, references = [] } = state.challengeOverlay;
     referenceLabel.visible = false;
@@ -847,7 +873,7 @@ export function mountLabRenderer(
 
   // The selected ball's or box's velocity arrow on screen, from its authoritative snapshot; undefined when it has none.
   function selectedVelocityArrow(viewport: ViewportTransform, state: LabEditorState): { start: Vector2; tip: Vector2; label: string } | undefined {
-    const selectedBody = shownScene().bodies.find((body): body is DynamicBody => body.id === state.selectedEntityId && body.kind === "dynamic");
+    const selectedBody = selectedDynamic(state.selectedEntityId);
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
     if (selectedBody === undefined || snapshotBody === undefined) {
@@ -885,8 +911,8 @@ export function mountLabRenderer(
   }
 
   function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
-    velocityGraphic.clear();
-    velocityPatch.clear();
+    clearDrawing(velocityGraphic);
+    clearDrawing(velocityPatch);
     velocityLabel.visible = false;
     const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
@@ -898,7 +924,7 @@ export function mountLabRenderer(
 
   // The horizontal and vertical parts of the displayed velocity arrow.
   function redrawVelocityComponents(viewport: ViewportTransform, state: LabEditorState): void {
-    componentsGraphic.clear();
+    clearDrawing(componentsGraphic);
     const arrow = state.overlayVisibility.components ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
@@ -914,7 +940,7 @@ export function mountLabRenderer(
 
   // A line from the grab point on the ball to the pointer while a pull is held.
   function redrawPull(viewport: ViewportTransform): void {
-    pullGraphic.clear();
+    clearDrawing(pullGraphic);
     const pull = pullState;
     const item = pull === null ? undefined : renderItems.get(pull.entityId);
 
@@ -938,7 +964,7 @@ export function mountLabRenderer(
   // Before the first tick, each ball shows a faint arrow along its launch velocity in its own colour,
   // so the scene says what will happen. The selected ball already has its full velocity arrow.
   function redrawLaunchArrows(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
-    launchGraphic.clear();
+    clearDrawing(launchGraphic);
 
     if (currentSnapshot.tick !== 0 || !overlayVisibility.velocity) {
       return;
@@ -965,78 +991,127 @@ export function mountLabRenderer(
   // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
   // straight while taut, sagging while shorter than its length. A spring is a zigzag, a rod a thick bar.
   function redrawJoints(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
-    jointGraphic.clear();
+    const { joints } = shownScene();
 
-    const joints = shownScene().joints ?? [];
+    if (joints !== drawnJoints) {
+      drawnJoints = joints;
+      jointDrawings.forEach(({ graphic }) => graphic.destroy());
+      // Pins go on top of what they hold.
+      jointDrawings = [...(joints ?? []).filter(({ kind }) => kind !== "pin"), ...(joints ?? []).filter(({ kind }) => kind === "pin")].map((joint) => ({ joint, graphic: new Graphics(), place: [] }));
 
-    // Pins go on top of what they hold.
-    for (const joint of [...joints.filter(({ kind }) => kind !== "pin"), ...joints.filter(({ kind }) => kind === "pin")]) {
-      if (joint.kind === "rope") {
-        const bodyA = renderItems.get(joint.bodyAId);
-        const bodyB = renderItems.get(joint.bodyBId);
-
-        if (bodyA === undefined || bodyB === undefined) {
-          continue;
-        }
-
-        const a = worldToScreen(bodyA.positionMeters, viewport);
-        const b = worldToScreen(bodyB.positionMeters, viewport);
-
-        if (joint.pulley !== undefined) {
-          strokeRopeOverPulley(jointGraphic, bodyA.positionMeters, bodyB.positionMeters, joint.pulley.bodyId, joint.pulley.wrap, viewport);
-          continue;
-        }
-
-        const distanceMeters = Math.hypot(bodyB.positionMeters.x - bodyA.positionMeters.x, bodyB.positionMeters.y - bodyA.positionMeters.y);
-        // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
-        const sagPixels = distanceMeters < joint.lengthMeters ? Math.sqrt(joint.lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
-        // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
-        if (Math.hypot(b.x - a.x, b.y - a.y) + 2 * sagPixels > LONG_LINE_PIXELS) {
-          const hanging = Array.from({ length: 65 }, (_, index) => {
-            const share = index / 64;
-            return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share + 4 * sagPixels * share * (1 - share) };
-          });
-          strokeClipped(jointGraphic, hanging, viewport, { color: sceneColors.ink, width: 2 });
-          continue;
-        }
-
-        jointGraphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
-        continue;
+      if (jointDrawings.length > 0) {
+        jointLayer.addChild(...jointDrawings.map(({ graphic }) => graphic));
       }
+    }
 
-      if (joint.kind === "spring" || joint.kind === "rod") {
-        const bodyA = renderItems.get(joint.bodyAId);
-        const bodyB = renderItems.get(joint.bodyBId);
+    for (const drawing of jointDrawings) {
+      const { joint, graphic } = drawing;
+      const place = jointPlace(joint, viewport, joint.id === selectedEntityId);
 
-        if (bodyA !== undefined && bodyB !== undefined) {
-          const stroke = joint.kind === "spring" ? strokeSpring : strokeRod;
-          const a = worldToScreen(bodyA.positionMeters, viewport);
-          const b = worldToScreen(bodyB.positionMeters, viewport);
-
-          if (joint.id === selectedEntityId) {
-            strokeClipped(jointGraphic, [a, b], viewport, { color: sceneColors.velocity, width: 24, alpha: 0.22 });
-          }
-          stroke(jointGraphic, a, b, viewport);
-        }
-        continue;
+      // Most joints hang still most of the time.
+      if (place.length !== drawing.place.length || place.some((value, index) => Math.abs(value - (drawing.place[index] ?? 0)) > SEEN_MOVE_PIXELS)) {
+        drawing.place = place;
+        clearDrawing(graphic);
+        drawJoint(graphic, joint, viewport, joint.id === selectedEntityId);
       }
+    }
+  }
 
+  // Everything a joint's drawing depends on, in pixels; shorter when a body it holds is gone.
+  function jointPlace(joint: Joint, viewport: ViewportTransform, selected: boolean): number[] {
+    const held = joint.kind === "pin" ? [joint.bodyId] : [joint.bodyAId, joint.bodyBId, ...(joint.kind === "rope" && joint.pulley !== undefined ? [joint.pulley.bodyId] : [])];
+    const place = [viewport.widthPixels, viewport.heightPixels, viewport.pixelsPerMeter, Number(selected)];
+
+    if (joint.kind === "pin") {
+      const pivot = worldToScreen(pinAnchor(joint), viewport);
+      place.push(pivot.x, pivot.y);
+    }
+
+    for (const id of held) {
+      const item = renderItems.get(id);
+
+      if (item !== undefined) {
+        const at = worldToScreen(item.positionMeters, viewport);
+        place.push(at.x, at.y);
+      }
+    }
+
+    // A nearly taut rope dips visibly for a move too small to see, and an edited pulley can be larger where it stands.
+    if (joint.kind === "rope") {
+      const pulley = joint.pulley === undefined ? undefined : shownBody(joint.pulley.bodyId);
+      place.push(ropeSagPixels(joint, viewport), pulley?.shape.kind === "circle" ? pulley.shape.radiusMeters * viewport.pixelsPerMeter : 0);
+    }
+
+    return place;
+  }
+
+  // A rope of length L hung between points d apart dips about ½√(L² − d²) in the middle.
+  function ropeSagPixels({ bodyAId, bodyBId, lengthMeters }: RopeJoint, viewport: ViewportTransform): number {
+    const a = renderItems.get(bodyAId)?.positionMeters;
+    const b = renderItems.get(bodyBId)?.positionMeters;
+    const distanceMeters = a === undefined || b === undefined ? Infinity : Math.hypot(b.x - a.x, b.y - a.y);
+    return distanceMeters < lengthMeters ? Math.sqrt(lengthMeters ** 2 - distanceMeters ** 2) / 2 * viewport.pixelsPerMeter : 0;
+  }
+
+  // While its body is dragged, the pin moves with the preview; the scene catches up on release.
+  function pinAnchor(joint: Extract<Joint, { kind: "pin" }>): Vector2 {
+    const body = renderItems.get(joint.bodyId);
+    return dragState !== null && dragState.entityId === joint.bodyId && body !== undefined ? {
+      x: joint.anchorMeters.x + body.positionMeters.x - dragState.acceptedPositionMeters.x,
+      y: joint.anchorMeters.y + body.positionMeters.y - dragState.acceptedPositionMeters.y,
+    } : joint.anchorMeters;
+  }
+
+  function drawJoint(graphic: Graphics, joint: Joint, viewport: ViewportTransform, selected: boolean): void {
+    if (joint.kind === "pin") {
       const body = renderItems.get(joint.bodyId);
-      // While its body is dragged, the pin moves with the preview; the scene catches up on release.
-      const drag = dragState;
-      const anchor = drag !== null && drag.entityId === joint.bodyId && body !== undefined ? {
-        x: joint.anchorMeters.x + body.positionMeters.x - drag.acceptedPositionMeters.x,
-        y: joint.anchorMeters.y + body.positionMeters.y - drag.acceptedPositionMeters.y,
-      } : joint.anchorMeters;
-      const pivot = worldToScreen(anchor, viewport);
+      const pivot = worldToScreen(pinAnchor(joint), viewport);
 
       if (body !== undefined) {
         const centre = worldToScreen(body.positionMeters, viewport);
-        strokeClipped(jointGraphic, [pivot, centre], viewport, { color: sceneColors.ink, width: 1.5, alpha: 0.6 });
+        strokeClipped(graphic, [pivot, centre], viewport, { color: sceneColors.ink, width: 1.5, alpha: 0.6 });
       }
 
-      drawPinRing(jointGraphic, pivot);
+      drawPinRing(graphic, pivot);
+      return;
     }
+
+    const bodyA = renderItems.get(joint.bodyAId);
+    const bodyB = renderItems.get(joint.bodyBId);
+
+    if (bodyA === undefined || bodyB === undefined) {
+      return;
+    }
+
+    const a = worldToScreen(bodyA.positionMeters, viewport);
+    const b = worldToScreen(bodyB.positionMeters, viewport);
+
+    if (joint.kind !== "rope") {
+      if (selected) {
+        strokeClipped(graphic, [a, b], viewport, { color: sceneColors.velocity, width: 24, alpha: 0.22 });
+      }
+
+      (joint.kind === "spring" ? strokeSpring : strokeRod)(graphic, a, b, viewport);
+      return;
+    }
+
+    if (joint.pulley !== undefined) {
+      strokeRopeOverPulley(graphic, bodyA.positionMeters, bodyB.positionMeters, joint.pulley.bodyId, joint.pulley.wrap, viewport);
+      return;
+    }
+
+    const sagPixels = ropeSagPixels(joint, viewport);
+    // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
+    if (Math.hypot(b.x - a.x, b.y - a.y) + 2 * sagPixels > LONG_LINE_PIXELS) {
+      const hanging = Array.from({ length: 65 }, (_, index) => {
+        const share = index / 64;
+        return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share + 4 * sagPixels * share * (1 - share) };
+      });
+      strokeClipped(graphic, hanging, viewport, { color: sceneColors.ink, width: 2 });
+      return;
+    }
+
+    graphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
   }
 
   function strokeClipped(graphic: Graphics, points: readonly Vector2[], viewport: ViewportTransform, style: { readonly color: number; readonly width: number; readonly alpha?: number }): void {
@@ -1062,7 +1137,7 @@ export function mountLabRenderer(
   // A rope from A up to the pulley, round its rim and down to B; nothing when the pulley is gone or a point is inside it.
   function strokeRopeOverPulley(graphic: Graphics, aMeters: Vector2, bMeters: Vector2, pulleyId: string, wrap: "clockwise" | "counterclockwise", viewport: ViewportTransform): void {
     const pulleyItem = renderItems.get(pulleyId);
-    const pulleyBody = shownScene().bodies.find((body) => body.id === pulleyId);
+    const pulleyBody = shownBody(pulleyId);
 
     if (pulleyItem === undefined || pulleyBody?.shape.kind !== "circle") {
       return;
@@ -1104,11 +1179,11 @@ export function mountLabRenderer(
   // A protractor at the fixed end of the selected pendulum (or of its rod), 0° where it hangs at rest. It follows a drag,
   // so a starting angle can be set by eye. A faint half-circle scale, the swept angle in colour, and its value.
   function redrawProtractor(viewport: ViewportTransform, { selectedEntityId, overlayVisibility }: LabEditorState): void {
-    protractorGraphic.clear();
+    clearDrawing(protractorGraphic);
     protractorLayer.visible = false;
 
     const oscillator = overlayVisibility.protractor && selectedEntityId !== null
-      ? findOscillators(shownScene()).find((candidate) => candidate.bodyId === selectedEntityId || candidate.jointId === selectedEntityId)
+      ? oscillatorsOf(shownScene()).find((candidate) => candidate.bodyId === selectedEntityId || candidate.jointId === selectedEntityId)
       : undefined;
     const body = renderItems.get(oscillator?.bodyId ?? "");
     const anchor = oscillator === undefined ? undefined : renderItems.get(oscillator.anchorBodyId);
@@ -1158,8 +1233,8 @@ export function mountLabRenderer(
     protractorGraphic.poly(arc(0, degrees, radius), false).stroke({ color: sceneColors.trail, width: 3, cap: "round", join: "round" });
 
     const shown = degrees.toFixed(1);
-    protractorReading.text = `θ ${Number(shown) === 0 ? "0.0" : shown.replace("-", "−")}°`;
-    const holder = shownScene().bodies.find((candidate) => candidate.id === oscillator.anchorBodyId);
+    setReading(protractorReading, `θ ${Number(shown) === 0 ? "0.0" : shown.replace("-", "−")}°`);
+    const holder = shownBody(oscillator.anchorBodyId);
     const halfHeightMeters = holder?.shape.kind === "box" ? (Math.abs(holder.shape.widthMeters * Math.sin(anchor.angleRadians)) + Math.abs(holder.shape.heightMeters * Math.cos(anchor.angleRadians))) / 2 : 0;
     // On the side the rod is not: above the fixed body, or below the scale once the ball is higher than the pivot.
     const below = at(0, radius + 30);
@@ -1171,15 +1246,15 @@ export function mountLabRenderer(
 
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
   function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, grid: { hasFields } }: LabEditorState): void {
-    forceGraphic.clear();
-    forcePatches.clear();
+    clearDrawing(forceGraphic);
+    clearDrawing(forcePatches);
 
     for (const label of Object.values(forceLabels)) {
       label.visible = false;
     }
 
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
-    const body = shownScene().bodies.find((candidate): candidate is DynamicBody => candidate.id === selectedEntityId && candidate.kind === "dynamic");
+    const body = selectedDynamic(selectedEntityId);
 
     if (!overlayVisibility.forces || item === undefined || body === undefined) {
       return;
@@ -1240,15 +1315,33 @@ export function mountLabRenderer(
     return undefined;
   }
 
-  function showLabel(label: Text, text: string, at: Vector2, below = false): void {
+  function setReading(label: Text, text: string): void {
+    if (label.text === text) {
+      return;
+    }
+
+    const { selectedEntityId } = labStore.getState();
+    const now = performance.now();
+    const last = lastReadings.get(label);
+
+    if (last !== undefined && last.of === selectedEntityId && now - last.at < READING_MILLISECONDS && pullHandlers.isPlaying()) {
+      readingDue = true;
+      return;
+    }
+
+    lastReadings.set(label, { of: selectedEntityId, at: now });
     label.text = text;
+  }
+
+  function showLabel(label: Text, text: string, at: Vector2, below = false): void {
+    setReading(label, text);
     label.position.set(at.x + 6, below ? at.y + 4 : at.y - 22);
     label.visible = true;
   }
 
   // How far a body reaches from its centre, in pixels: its radius, or half a box's diagonal.
   function bodyReachPixels(entityId: string | null, viewport: ViewportTransform): number {
-    const body = shownScene().bodies.find((candidate) => candidate.id === entityId);
+    const body = shownBody(entityId);
 
     if (body === undefined) {
       return 0;
@@ -1264,7 +1357,7 @@ export function mountLabRenderer(
   function showLabelPastTip(label: Text, text: string, start: Vector2, tip: Vector2, bodyReach: number, patch: Graphics, others: readonly Text[] = []): void {
     const length = Math.hypot(tip.x - start.x, tip.y - start.y);
     const direction = length === 0 ? { x: 0, y: -1 } : { x: (tip.x - start.x) / length, y: (tip.y - start.y) / length };
-    label.text = text;
+    setReading(label, text);
     label.anchor.set(0.5);
     // Half the label's size along the arrow, so its nearest edge, not its middle, sits past the tip.
     const halfSize = (Math.abs(direction.x) * label.width + Math.abs(direction.y) * label.height) / 2;
@@ -1286,22 +1379,27 @@ export function mountLabRenderer(
 
   // Whether a label hides a dot or small ball; a large body may carry one.
   function coversSmallBody(label: Text): boolean {
-    const viewport = getViewport();
-    return [...renderItems.values()].some((item) => {
+    smallBodies ??= findSmallBodies(getViewport());
+    const halfWidth = label.width / 2;
+    const halfHeight = label.height / 2;
+    return smallBodies.some(({ x, y, reach }) => Math.abs(x - label.x) < halfWidth + reach && Math.abs(y - label.y) < halfHeight + reach);
+  }
+
+  function findSmallBodies(viewport: ViewportTransform): { readonly x: number; readonly y: number; readonly reach: number }[] {
+    return [...renderItems.values()].flatMap((item) => {
       const reach = item.kind === "body" ? bodyReachPixels(item.entityId, viewport) : 0;
-      const at = worldToScreen(item.positionMeters, viewport);
-      return reach > 0 && reach < SMALL_BODY_PIXELS && Math.abs(at.x - label.x) < label.width / 2 + reach && Math.abs(at.y - label.y) < label.height / 2 + reach;
+      return reach > 0 && reach < SMALL_BODY_PIXELS ? [{ ...worldToScreen(item.positionMeters, viewport), reach }] : [];
     });
   }
 
   function redrawVectorOverlay(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, inspectedContact, grid }: LabEditorState): void {
-    vectorGraphic.clear();
+    clearDrawing(vectorGraphic);
 
     for (const label of [momentumLabel, spinLabel, normalLabel]) {
       label.visible = false;
     }
 
-    const selected = shownScene().bodies.find((body): body is DynamicBody => body.id === selectedEntityId && body.kind === "dynamic");
+    const selected = selectedDynamic(selectedEntityId);
     const motion = previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selectedEntityId);
 
     if (selected !== undefined && motion !== undefined) {
@@ -1321,7 +1419,7 @@ export function mountLabRenderer(
         const beside = { x: from.x + side.x * shift, y: from.y + side.y * shift };
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
         drawVelocityArrow(vectorGraphic, beside, tip, 4, sceneColors.momentum);
-        momentumLabel.text = `p ${readoutText(size, 2, grid.hasFields)} kg·m/s`;
+        setReading(momentumLabel, `p ${readoutText(size, 2, grid.hasFields)} kg·m/s`);
         momentumLabel.anchor.set(0.5);
         let reach = (Math.abs(side.x) * momentumLabel.width + Math.abs(side.y) * momentumLabel.height) / 2 + LABEL_GAP_PIXELS;
         momentumLabel.position.set(tip.x + side.x * reach, tip.y + side.y * reach);
@@ -1415,7 +1513,7 @@ export function mountLabRenderer(
   const ropePreview = new Graphics({ label: "rope-preview", alpha: 0.45, eventMode: "none" });
 
   function redrawRopePreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
-    ropePreview.clear();
+    clearDrawing(ropePreview);
 
     if (activeTool.kind !== "place" || !("firstBodyId" in activeTool) || activeTool.firstBodyId === null || previewPointerPixels === null || panState !== null) {
       return;
@@ -1469,7 +1567,7 @@ export function mountLabRenderer(
 
   // The selected track as its editable polyline, in world metres; undefined for anything else.
   function editableTrack(entityId: string | null): { readonly body: Body; readonly geometry: TrackPoints } | undefined {
-    const body = shownScene().bodies.find((candidate) => candidate.id === entityId);
+    const body = shownBody(entityId);
     const geometry = body?.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
     return body === undefined || geometry === undefined ? undefined : { body, geometry };
   }
@@ -1581,7 +1679,7 @@ export function mountLabRenderer(
   }
   // Left to right selects what the rectangle fully holds (blue, solid); right to left, what it touches (green, dashed).
   function redrawMarquee(): void {
-    marqueeGraphic.clear();
+    clearDrawing(marqueeGraphic);
 
     if (marquee === null || Math.hypot(marquee.currentPixels.x - marquee.startPixels.x, marquee.currentPixels.y - marquee.startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
       return;
@@ -1662,7 +1760,7 @@ export function mountLabRenderer(
     }
   }
 
-  const fieldOverlay = createFieldOverlay({ scene: placedScene, gridLabels: notebook.labelBoxes, requestRender });
+  const fieldOverlay = createFieldOverlay({ shown: shownScene, scene: placedScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes, requestRender });
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -1685,7 +1783,7 @@ export function mountLabRenderer(
     { graphic: velocityLayer, draw: redrawSelectedVelocity },
     { graphic: vectorOverlay, draw: redrawVectorOverlay },
     { graphic: pullGraphic, draw: redrawPull },
-    { graphic: jointGraphic, draw: redrawJoints },
+    { graphic: jointLayer, draw: redrawJoints },
     { graphic: protractorLayer, draw: redrawProtractor },
     { graphic: forceLayer, draw: redrawForces },
     { graphic: measureOverlay.graphic, draw: measureOverlay.draw },
@@ -1707,12 +1805,11 @@ export function mountLabRenderer(
 
   const drawFrame = (): void => {
     // Hidden pages retain their view instead of resizing it to a one-pixel canvas.
-    if (!initialized || disposed || host.clientWidth === 0 || host.clientHeight === 0) {
+    const { width, height } = hostSize;
+
+    if (!initialized || disposed || width === 0 || height === 0) {
       return;
     }
-
-    const width = host.clientWidth;
-    const height = host.clientHeight;
 
     // Resize the canvas only when its actual display dimensions change.
     const resized = application.screen.width !== width || application.screen.height !== height;
@@ -1761,6 +1858,7 @@ export function mountLabRenderer(
     background.cursor = toolCursor;
 
     const viewport = getViewport();
+    smallBodies = null;
     if (paper !== undefined) {
       paper.width = width;
       paper.height = height;
@@ -1774,9 +1872,7 @@ export function mountLabRenderer(
     for (const item of renderItems.values()) {
       item.graphic.cursor = editorState.activeTool.kind === "select" && panState === null ? "pointer" : toolCursor;
       // Once a ball enters a target, the target changes colour until Reset.
-      const entered = editorState.overlayVisibility.events && runEvents.some(
-        (event) => event.kind === "targetEntered" && event.targetId === item.entityId,
-      );
+      const entered = editorState.overlayVisibility.events && enteredTargetIds.has(item.entityId);
       // A target used as a challenge zone shows the attempt's state instead.
       const zone = editorState.challengeOverlay.zones.find((view) => view.zone.targetId === item.entityId);
       item.updateAppearance(
@@ -1794,7 +1890,8 @@ export function mountLabRenderer(
 
     application.render();
 
-    if (cameraStillMoving) {
+    if (cameraStillMoving || readingDue) {
+      readingDue = false;
       requestRender();
     }
   };
@@ -1811,6 +1908,25 @@ export function mountLabRenderer(
       labStore.setState({ grid: { unit, zeroMeters, hasFields } });
     }
   }
+
+  // What recording and drawing trails needs of a scene.
+  const trailFactsOf = oncePerScene((scene) => ({
+    // Every moving body, with the shortest move that adds a point.
+    stepMeters: new Map(scene.bodies.flatMap(({ id, kind, shape }) => kind === "dynamic" ? [[id, Math.min(TRAIL_MINIMUM_STEP_METERS, (shape.kind === "circle" ? shape.radiusMeters : Infinity) / 1000)]] : [])),
+    fixedIds: new Set(scene.bodies.filter((body) => body.kind === "static").map((body) => body.id)),
+    // Bodies tied by a rope that runs over a pulley or ends at one.
+    onPulleyRope: new Set((scene.joints ?? []).flatMap((joint) => {
+      if (joint.kind !== "rope") {
+        return [];
+      }
+
+      const pulleyEnd = [joint.bodyAId, joint.bodyBId].some((id) => {
+        const body = scene.bodies.find((candidate) => candidate.id === id);
+        return body !== undefined && isPulley(scene, body);
+      });
+      return joint.pulley !== undefined || pulleyEnd ? [joint.bodyAId, joint.bodyBId] : [];
+    })),
+  }));
 
   // Record one drawn tick; a tick that does not move forward, unless it lands a seek, is a Reset or a new run, so the old path is cleared.
   function recordTrailSample(snapshot: Snapshot): void {
@@ -1839,9 +1955,7 @@ export function mountLabRenderer(
 
     latestTrailTick = snapshot.tick;
     const firstTick = (latestTrailTick ?? 0) - RETAINED_TRAIL_TICKS + 1;
-    const ballIds = new Set(currentScene.bodies.filter((body) => body.kind === "dynamic").map((body) => body.id));
-    const radii = new Map(currentScene.bodies.map(({ id, shape }) => [id, shape.kind === "circle" ? shape.radiusMeters : Infinity]));
-    const fixedIds = new Set(currentScene.bodies.filter((body) => body.kind === "static").map((body) => body.id));
+    const { stepMeters, fixedIds } = trailFactsOf(currentScene);
     // A ball's touch is a ground-contact event; a box's is a contact with a fixed body.
     const touches = [
       ...snapshot.events.flatMap((event) => event.kind === "groundContact" ? [event.bodyId] : []),
@@ -1863,7 +1977,7 @@ export function mountLabRenderer(
     }
 
     // Resting on others lasts for ticks in a row, unlike being hit by a body that touches a wall at that moment.
-    const resting = [...ballIds].filter((id) => heldIds.has(id) && lastHeldIds.has(id));
+    const resting = [...stepMeters.keys()].filter((id) => heldIds.has(id) && lastHeldIds.has(id));
     lastHeldIds = heldIds;
 
     for (const id of [...touches, ...resting]) {
@@ -1873,18 +1987,25 @@ export function mountLabRenderer(
     }
 
     for (const body of snapshot.bodies) {
-      if (!ballIds.has(body.id)) {
+      const leastStep = stepMeters.get(body.id);
+
+      if (leastStep === undefined) {
         continue;
       }
 
-      const points = trails.get(body.id) ?? [];
-      trails.set(body.id, points);
+      let points = trails.get(body.id);
+
+      if (points === undefined) {
+        points = [];
+        trails.set(body.id, points);
+      }
+
       const last = points.at(-1);
       const position = body.pose.positionMeters;
 
       // A resting ball adds no points.
-      if (last === undefined || Math.hypot(position.x - last.positionMeters.x, position.y - last.positionMeters.y) > Math.min(TRAIL_MINIMUM_STEP_METERS, (radii.get(body.id) ?? Infinity) / 1000)) {
-        points.push({ tick: snapshot.tick, positionMeters: { ...position } });
+      if (last === undefined || Math.hypot(position.x - last.positionMeters.x, position.y - last.positionMeters.y) > leastStep) {
+        points.push({ tick: snapshot.tick, positionMeters: position });
       }
 
       // Keep the last point at or before firstTick: the ball was there at that tick.
@@ -1917,7 +2038,7 @@ export function mountLabRenderer(
     trackHandleDrag = null;
     trackDragScene = null;
     pullState = null;
-    runEvents = [];
+    enteredTargetIds = new Set();
     stopPan();
 
     if (!initialized) {
@@ -1983,19 +2104,23 @@ export function mountLabRenderer(
       return;
     }
 
-    const bodies = new Map(nextSnapshot.bodies.map((body) => [body.id, body]));
+    // Items and bodies are nearly always in the same order, so each body is looked for after the last one found.
+    const { bodies } = nextSnapshot;
+    let next = 0;
 
     // Paused edits stay where the learner put them until their tick runs.
     // So does one being dragged during a run.
     for (const item of previewScene === null ? renderItems.values() : []) {
       if (item.kind === "body" && item.entityId !== dragState?.entityId) {
-        const body = bodies.get(item.entityId);
+        const found = bodies[next]?.id === item.entityId ? next : bodies.findIndex((body) => body.id === item.entityId);
+        const body = bodies[found];
+        next = found + 1;
 
         if (body === undefined) {
           throw new Error(`Snapshot omitted scene body "${item.entityId}".`);
         }
 
-        item.positionMeters = { ...body.pose.positionMeters };
+        item.positionMeters = body.pose.positionMeters;
         item.angleRadians = body.pose.angleRadians;
       }
     }
@@ -2031,7 +2156,7 @@ export function mountLabRenderer(
       return;
     }
 
-    runEvents = events;
+    enteredTargetIds = new Set(events.flatMap((event) => event.kind === "targetEntered" ? [event.targetId] : []));
     trailsDirty = true;
 
     if (initialized) {
@@ -2625,7 +2750,10 @@ export function mountLabRenderer(
 
     paperTexture = createPaperTexture();
     paper = new TilingSprite({ texture: paperTexture, width: host.clientWidth, height: host.clientHeight, eventMode: "none" });
-    view.addChild(notebook.root, regionLayer, ...pathOverlays.map((overlay) => overlay.graphic), bodyLayer, ...arrowOverlays.map((overlay) => overlay.graphic));
+    // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
+    const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
+    const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
+    view.addChild(notebook.root, regionLayer, paths, bodyLayer, arrows);
     application.stage.addChild(paper, notebook.page, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -2840,6 +2968,7 @@ export function mountLabRenderer(
       }
     });
     updateSnapshot(currentSnapshot);
+    measureHost();
     drawFrame();
   };
 

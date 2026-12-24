@@ -1,14 +1,16 @@
 // The engine's own working copy of each body. Scene bodies are read-only public data; these records are what the
 // simulation changes. They are copied at the start of every tick so a failed tick can be thrown away, and turned
 // back into scene bodies when the scene is saved.
+// Every record of a kind has the same fields in the same order, unused ones undefined, which keeps reading them fast.
 import type { Body, Material, BoxShape, CircleShape, TrackShape, Vector2 } from "@eureka/contracts";
+import { momentOfInertia } from "./mechanics.js";
 
 interface MutableBodyBase {
   readonly id: string;
   material: Material;
   // Display only; carried so a saved scene keeps it.
-  readonly color?: string;
-  chargeCoulombs?: number;
+  readonly color: string | undefined;
+  chargeCoulombs: number | undefined;
   pose: {
     positionMeters: { x: number; y: number };
     angleRadians: number;
@@ -17,6 +19,14 @@ interface MutableBodyBase {
     linearMetersPerSecond: { x: number; y: number };
     angularRadiansPerSecond: number;
   };
+  // How it moved when the substep began, which tells a real hit from a resting touch.
+  startVelocityX: number;
+  startVelocityY: number;
+  startSpin: number;
+  // A hit moved it earlier in this substep, so what stops it at the end is a hit too.
+  wasHit: boolean;
+  // A number of its own in this tick, given when a hit first asks for it; −1 until then.
+  hitPlace: number;
 }
 
 // Where a point is, as a shift from its own start, so one far from the scene's zero loses no digits; pose is their sum.
@@ -24,9 +34,9 @@ export interface PointPath {
   readonly startMeters: Vector2;
   readonly shiftMeters: { x: number; y: number };
   // What the point stuck to; the offset is in the frame of an ordinary body.
-  hold?: { readonly byId: string; readonly offsetMeters: Vector2 };
+  hold?: { readonly byId: string; readonly offsetMeters: Vector2 } | undefined;
   // The fixed surface the point lies on without sticking.
-  restingOnId?: string;
+  restingOnId?: string | undefined;
 }
 
 export function startPath({ x, y }: Vector2): PointPath {
@@ -38,9 +48,13 @@ export interface MutableDynamicBody extends MutableBodyBase {
   readonly kind: "dynamic";
   shape: BoxShape | CircleShape;
   massKilograms: number;
-  readonly point?: true;
-  path?: PointPath; // on every point
+  // 1/m and 1/I, worked out again whenever the mass, shape or declared inertia changes (see refreshInverses).
+  inverseMassPerKilogram: number;
+  inverseInertia: number;
+  readonly point: true | undefined;
+  path: PointPath | undefined; // on every point
   declaredMomentOfInertiaKilogramMetersSquared: number | undefined;
+  // Replaced as a whole, never changed in place.
   flight: {
     readonly launchTick: number;
     readonly launchPositionXMeters: number;
@@ -49,17 +63,19 @@ export interface MutableDynamicBody extends MutableBodyBase {
   // Time spent below the sleep speeds, and whether the body's island has gone to sleep (see sleeping.ts).
   sleepSeconds: number;
   asleep: boolean;
+  // The targets this ball is inside now, so that entering one is reported once; replaced, never changed in place.
+  insideTargetIds: readonly string[];
   // Only on a welded member as joints and pushes see it: the group body that takes every push on it.
-  readonly weldGroup?: MutableDynamicBody;
+  readonly weldGroup: MutableDynamicBody | undefined;
   // What a sticky hit fixed this body to: a surface, or a body that is itself held. Held bodies do not move.
-  heldById?: string;
+  heldById: string | undefined;
 }
 
 export interface MutableStaticBody extends MutableBodyBase {
   readonly kind: "static";
   shape: BoxShape | TrackShape | CircleShape;
   // Only on a fixed circle: a planet.
-  attractingMassKilograms?: number;
+  attractingMassKilograms: number | undefined;
 }
 
 export type MutableBodyState = MutableDynamicBody | MutableStaticBody;
@@ -69,74 +85,138 @@ export function cannotMove(body: MutableBodyState): boolean {
   return body.kind === "static" || body.heldById !== undefined;
 }
 
-// Create engine-owned body data without retaining scene references.
-export function createMutableBody(
-  body: Body,
-  launchTick = 0,
-): MutableBodyState {
-  const sharedState = {
-    id: body.id,
-    material: { ...body.material },
-    ...(body.color === undefined ? {} : { color: body.color }),
-    ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
-    pose: {
-      positionMeters: { ...body.pose.positionMeters },
-      angleRadians: body.pose.angleRadians,
-    },
-  };
+const IN_NO_TARGET: readonly string[] = [];
 
+// A new moving body's record; whatever a run adds to it starts empty.
+export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "material" | "shape" | "massKilograms" | "declaredMomentOfInertiaKilogramMetersSquared"> & { readonly color?: string | undefined; readonly chargeCoulombs?: number | undefined; readonly point?: true | undefined; readonly launchTick: number }, position: Vector2, angleRadians: number, velocity: Vector2, spin: number): MutableDynamicBody {
+  const record: MutableDynamicBody = {
+    id: body.id,
+    kind: "dynamic",
+    material: body.material,
+    color: body.color,
+    chargeCoulombs: body.chargeCoulombs,
+    pose: { positionMeters: { x: position.x, y: position.y }, angleRadians },
+    velocity: { linearMetersPerSecond: { x: velocity.x, y: velocity.y }, angularRadiansPerSecond: spin },
+    startVelocityX: 0,
+    startVelocityY: 0,
+    startSpin: 0,
+    wasHit: false,
+    hitPlace: -1,
+    shape: body.shape,
+    massKilograms: body.massKilograms,
+    inverseMassPerKilogram: 0,
+    inverseInertia: 0,
+    point: body.point,
+    path: body.point ? startPath(position) : undefined,
+    declaredMomentOfInertiaKilogramMetersSquared: body.declaredMomentOfInertiaKilogramMetersSquared,
+    flight: { launchTick: body.launchTick, launchPositionXMeters: position.x, firstContactTimeSeconds: undefined },
+    sleepSeconds: 0,
+    asleep: false,
+    insideTargetIds: IN_NO_TARGET,
+    weldGroup: undefined,
+    heldById: undefined,
+  };
+  refreshInverses(record);
+  return record;
+}
+
+// Call after changing what a body's 1/m or 1/I depends on.
+export function refreshInverses(body: MutableDynamicBody): void {
+  body.inverseMassPerKilogram = 1 / body.massKilograms;
+  body.inverseInertia = 1 / momentOfInertia(body.massKilograms, body.shape, body.declaredMomentOfInertiaKilogramMetersSquared);
+}
+
+// Create engine-owned body data without retaining scene references.
+export function createMutableBody(body: Body, launchTick = 0): MutableBodyState {
+  const { id, material, color, chargeCoulombs, pose } = body;
   if (body.kind === "dynamic") {
-    return {
-      ...sharedState,
-      kind: "dynamic",
-      shape: { ...body.shape },
-      massKilograms: body.massKilograms,
-      ...("point" in body && body.point ? { point: body.point, path: startPath(body.pose.positionMeters) } : {}),
-      declaredMomentOfInertiaKilogramMetersSquared:
-        body.momentOfInertiaKilogramMetersSquared,
-      flight: {
-        launchTick,
-        launchPositionXMeters: body.pose.positionMeters.x,
-        firstContactTimeSeconds: undefined,
-      },
-      sleepSeconds: 0,
-      asleep: false,
-      velocity: {
-        linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
-        angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
-      },
-    };
+    const { shape, massKilograms, momentOfInertiaKilogramMetersSquared, velocity } = body;
+    const point = "point" in body && body.point ? body.point : undefined;
+    return createDynamicRecord({ id, material: { ...material }, color, chargeCoulombs, shape: { ...shape }, massKilograms, declaredMomentOfInertiaKilogramMetersSquared: momentOfInertiaKilogramMetersSquared, point, launchTick }, pose.positionMeters, pose.angleRadians, velocity.linearMetersPerSecond, velocity.angularRadiansPerSecond);
   }
 
   return {
-    ...sharedState,
+    id,
     kind: "static",
+    material: { ...material },
+    color,
+    chargeCoulombs,
+    pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
+    velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
+    startVelocityX: 0,
+    startVelocityY: 0,
+    startSpin: 0,
+    wasHit: false,
+    hitPlace: -1,
     shape: { ...body.shape },
-    ...("attractingMassKilograms" in body && body.attractingMassKilograms !== undefined ? { attractingMassKilograms: body.attractingMassKilograms } : {}),
-    velocity: {
-      linearMetersPerSecond: { x: 0, y: 0 },
-      angularRadiansPerSecond: 0,
-    },
+    attractingMassKilograms: "attractingMassKilograms" in body ? body.attractingMassKilograms : undefined,
   };
 }
 
-// Copy each body so a tick can change it freely and throw it away if something fails.
-export function cloneBodies(
-  bodies: readonly MutableBodyState[],
-): MutableBodyState[] {
-  return bodies.map((body) => {
-    const material = { ...body.material };
-    const pose = { positionMeters: { ...body.pose.positionMeters }, angleRadians: body.pose.angleRadians };
-    const velocity = { linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond }, angularRadiansPerSecond: body.velocity.angularRadiansPerSecond };
-    if (body.kind === "static") {
-      return { ...body, material, pose, velocity, shape: { ...body.shape } };
-    }
-    const copy: MutableDynamicBody = { ...body, material, pose, velocity, shape: { ...body.shape }, flight: { ...body.flight } };
-    if (body.path !== undefined) {
-      copy.path = { ...body.path, shiftMeters: { ...body.path.shiftMeters } };
-    }
-    return copy;
-  });
+// Copy a body so a tick can change it freely and throw it away if something fails. Material, shape and flight are only
+// ever replaced, never changed in place, so the copy shares them.
+export function copyDynamicBody(body: MutableDynamicBody): MutableDynamicBody {
+  const { pose, velocity, path } = body;
+  return {
+    id: body.id,
+    kind: "dynamic",
+    material: body.material,
+    color: body.color,
+    chargeCoulombs: body.chargeCoulombs,
+    pose: { positionMeters: { x: pose.positionMeters.x, y: pose.positionMeters.y }, angleRadians: pose.angleRadians },
+    velocity: { linearMetersPerSecond: { x: velocity.linearMetersPerSecond.x, y: velocity.linearMetersPerSecond.y }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
+    startVelocityX: body.startVelocityX,
+    startVelocityY: body.startVelocityY,
+    startSpin: body.startSpin,
+    wasHit: false,
+    hitPlace: -1,
+    shape: body.shape,
+    massKilograms: body.massKilograms,
+    inverseMassPerKilogram: body.inverseMassPerKilogram,
+    inverseInertia: body.inverseInertia,
+    point: body.point,
+    path: path === undefined ? undefined : { ...path, shiftMeters: { ...path.shiftMeters } },
+    declaredMomentOfInertiaKilogramMetersSquared: body.declaredMomentOfInertiaKilogramMetersSquared,
+    flight: body.flight,
+    sleepSeconds: body.sleepSeconds,
+    asleep: body.asleep,
+    insideTargetIds: body.insideTargetIds,
+    weldGroup: undefined,
+    heldById: body.heldById,
+  };
+}
+
+export function copyStaticBody(body: MutableStaticBody): MutableStaticBody {
+  const { pose, velocity } = body;
+  return {
+    id: body.id,
+    kind: "static",
+    material: body.material,
+    color: body.color,
+    chargeCoulombs: body.chargeCoulombs,
+    pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
+    velocity: { linearMetersPerSecond: { ...velocity.linearMetersPerSecond }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
+    startVelocityX: 0,
+    startVelocityY: 0,
+    startSpin: 0,
+    wasHit: false,
+    hitPlace: -1,
+    shape: body.shape,
+    attractingMassKilograms: body.attractingMassKilograms,
+  };
+}
+
+// Note how a body moves as a substep begins, or as it changes so much inside one that it counts as beginning again.
+export function noteStartVelocity(body: MutableBodyState): void {
+  const { linearMetersPerSecond, angularRadiansPerSecond } = body.velocity;
+  body.startVelocityX = linearMetersPerSecond.x;
+  body.startVelocityY = linearMetersPerSecond.y;
+  body.startSpin = angularRadiansPerSecond;
+}
+
+export function startSubstep(body: MutableBodyState): void {
+  noteStartVelocity(body);
+  body.wasHit = false;
 }
 
 // The way from one centre to another, keeping the digits of points that are close together far from zero.
@@ -150,8 +230,8 @@ export function separationMeters(from: MutableBodyState, to: MutableBodyState): 
 export function releasePoints(bodies: readonly MutableBodyState[], id: string): void {
   for (const body of bodies) {
     if (body.kind === "dynamic" && body.path !== undefined && (body.id === id || body.path.hold?.byId === id || body.path.restingOnId === id)) {
-      delete body.path.hold;
-      delete body.path.restingOnId;
+      body.path.hold = undefined;
+      body.path.restingOnId = undefined;
     }
   }
 }

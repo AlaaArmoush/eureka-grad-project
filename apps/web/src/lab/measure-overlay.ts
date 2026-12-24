@@ -5,7 +5,7 @@ import { clipLine, screenToWorld, worldToScreen, type ViewportTransform } from "
 import { dimensionNormal, endPosition, formatLength, lengthDecimals, rulerReading, snapPoint, type Dimension, type MeasureEnd, type SnapBody, type SnapKind } from "./measure-readings.js";
 import { sceneColors } from "./materials.js";
 import { gridStepMeters } from "./length-units.js";
-import { notebookLabel } from "./sketchbook.js";
+import { clearDrawing, notebookLabel } from "./sketchbook.js";
 import { labStore, type LabEditorState } from "./store.js";
 
 const SNAP_PIXELS = 10;
@@ -234,11 +234,11 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   return {
     graphic,
     draw(viewport, editor) {
-      lines.clear();
+      const { dimensions, selectedId } = editor.measure;
+      clearDrawing(lines);
       usedLabels = 0;
       geometry.clear();
-      const bodies = host.bodies();
-      const { dimensions, selectedId } = editor.measure;
+      const bodies = dimensions.length === 0 && toolKind() !== "ruler" ? [] : host.bodies();
       // An end whose body is gone is detached where it was last seen.
       let detached = dimensions;
 

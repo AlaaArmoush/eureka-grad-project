@@ -240,6 +240,39 @@ const FOLLOW_SHARE = 0.75;
 // Marks drawn past the right edge, so the ruler can scroll this far before they are drawn again.
 const SPARE_MARKS = 10;
 
+// Moves one part of the ruler along it. While the run plays, the browser slides the part by itself: moving it from here on every frame
+// would make the browser paint the page again each time.
+interface Slider {
+  // To this place now, going on from it at this many pixels a second.
+  to(x: number, speed: number): void;
+}
+
+// A part this far from where it should be is put right, as when the run falls behind.
+const SLIDE_ERROR_PIXELS = 1;
+const SLIDE_SECONDS = 3600;
+
+function createSlider(element: HTMLElement | SVGElement): Slider {
+  let sliding: { readonly animation: Animation; readonly from: number; readonly speed: number } | null = null;
+
+  return {
+    to(x, speed) {
+      if (sliding !== null && sliding.speed === speed && Math.abs(sliding.from + speed * Number(sliding.animation.currentTime) / 1000 - x) < SLIDE_ERROR_PIXELS) {
+        return;
+      }
+
+      sliding?.animation.cancel();
+      sliding = null;
+      element.style.transform = `translateX(${x}px)`;
+
+      if (speed !== 0) {
+        const animation = element.animate({ transform: [`translateX(${x}px)`, `translateX(${x + speed * SLIDE_SECONDS}px)`] }, SLIDE_SECONDS * 1000);
+        animation.startTime = document.timeline.currentTime;
+        sliding = { animation, from: x, speed };
+      }
+    },
+  };
+}
+
 // The marks from one on, laid out from the first. Only the zero names the unit; the clock beside the ruler always does.
 const RulerMarks = memo(function RulerMarks({ first, length, count, symbol }: { first: number; length: number; count: number; symbol: string }) {
   return Array.from({ length }, (_, index) => (
@@ -255,7 +288,7 @@ const RulerMarks = memo(function RulerMarks({ first, length, count, symbol }: { 
 
 // The time ruler: a labelled mark for each step of the timescale, a thin line under the part already run, a playhead to drag, and a
 // click anywhere jumps there. It scrolls with the playhead and the wheel. Hovering shows a faint line and the time under the pointer.
-// It is a slider for keyboards and screen readers too. React draws the marks; the scrolling and the playhead move outside it, every frame.
+// It is a slider for keyboards and screen readers too. React draws the marks; the scrolling and the playhead move outside it.
 export function TimelineRuler({ playing }: { playing: boolean }) {
   const { shown, target, lastTick, tickSeconds, off, replayTick, slide, trackShift, keys, settle } = useTimeline();
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
@@ -263,9 +296,11 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
   const [hover, setHover] = useState<{ readonly tick: number; readonly x: number } | null>(null);
   const [dragging, setDragging] = useState(false);
   const [first, setFirst] = useState(0);
-  const scrolled = useRef<SVGGElement>(null);
-  const head = useRef<SVGGElement>(null);
-  const run = useRef<SVGLineElement>(null);
+  const scrolled = useRef<SVGSVGElement>(null);
+  const head = useRef<SVGSVGElement>(null);
+  const run = useRef<HTMLDivElement>(null);
+  const runTrack = useRef<HTMLDivElement>(null);
+  const sliders = useRef<{ readonly marks: Slider; readonly head: Slider; readonly run: Slider } | null>(null);
   // The left edge in marks, with what it was last fitted to.
   const view = useRef({ left: 0, headMarks: 0, timescale, room: 0, playing });
   const width = size.width;
@@ -275,6 +310,12 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
   const { count, unit } = timescaleOf(timescale);
 
   useLayoutEffect(() => {
+    if (scrolled.current === null || head.current === null || run.current === null) {
+      return;
+    }
+
+    const parts = sliders.current ??= { marks: createSlider(scrolled.current), head: createSlider(head.current), run: createSlider(run.current) };
+
     function place(): void {
       const { position } = playheadStore.getState();
       const last = view.current;
@@ -299,10 +340,20 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
       const px = (marks: number): number => (marks - left) * MARK_PIXELS + RULER_INSET;
       // Slow playback has run one tick more than the picture shows.
       const runTicks = playing && lastTick <= position + 1 ? position : Math.max(lastTick, position);
-      scrolled.current?.setAttribute("transform", `translate(${px(first)} 0)`);
-      head.current?.setAttribute("transform", `translate(${px(headMarks)} 0)`);
-      run.current?.setAttribute("x1", String(Math.max(0, px(0))));
-      run.current?.setAttribute("x2", String(Math.max(0, Math.min(width, px((replayTick ?? runTicks) * marksPerTick)))));
+      const runEnd = Math.max(0, Math.min(width, px((replayTick ?? runTicks) * marksPerTick)));
+      // One mark is one second of watching. The playhead moves until it reaches its share of the width; from there the marks do.
+      const moves = playing && target === null && !dragging;
+      const follows = moves && left > 0 && headMarks - left >= FOLLOW_SHARE * room - 1e-6;
+      const speed = moves && !follows ? MARK_PIXELS : 0;
+      parts.marks.to(follows ? px(first) : Math.round(px(first)), follows ? -MARK_PIXELS : 0);
+      parts.head.to(px(headMarks), speed);
+      // A bar as long as the ruler, pushed out of it on the left; while running it ends at the playhead. It starts at the zero, which
+      // stands a little in from the edge until the ruler scrolls.
+      if (runTrack.current !== null) {
+        runTrack.current.style.clipPath = `inset(0 0 0 ${Math.max(0, px(0))}px)`;
+      }
+
+      parts.run.to(runEnd - width, runTicks === position ? speed : 0);
     }
 
     function scroll(event: WheelEvent): void {
@@ -377,16 +428,16 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
       }}
       onPointerLeave={() => setHover(null)}
     >
-      <svg width={width} height={RULER_HEIGHT} aria-hidden="true">
-        <line className="ruler-baseline" x1={0} x2={width} y1={RULER_HEIGHT - 0.5} y2={RULER_HEIGHT - 0.5} />
-        <g ref={scrolled}>{width > 0 && <RulerMarks first={first} length={length} count={count} symbol={unit.symbol} />}</g>
-        <line ref={run} className="ruler-run" y1={RULER_HEIGHT - 1} y2={RULER_HEIGHT - 1} />
-        {hover !== null && !off && <line className="ruler-hover" x1={hover.x} x2={hover.x} y1={0} y2={RULER_HEIGHT} />}
-        <g ref={head}>
+      <div className="ruler-window" aria-hidden="true">
+        <svg width={width} height={RULER_HEIGHT}><line className="ruler-baseline" x1={0} x2={width} y1={RULER_HEIGHT - 0.5} y2={RULER_HEIGHT - 0.5} /></svg>
+        <svg ref={scrolled} width={length * MARK_PIXELS} height={RULER_HEIGHT}>{width > 0 && <RulerMarks first={first} length={length} count={count} symbol={unit.symbol} />}</svg>
+        <div className="ruler-run" ref={runTrack}><div ref={run} style={{ width }} /></div>
+        {hover !== null && !off && <svg width={width} height={RULER_HEIGHT}><line className="ruler-hover" x1={hover.x} x2={hover.x} y1={0} y2={RULER_HEIGHT} /></svg>}
+        <svg ref={head} className="ruler-head" width={16} height={RULER_HEIGHT} viewBox={`-8 0 16 ${RULER_HEIGHT}`}>
           <line className="ruler-playhead" x1={0} x2={0} y1={6} y2={RULER_HEIGHT} />
           <path className="ruler-handle" d="M-5.5 0.5 h11 v6 l-5.5 5 l-5.5 -5 z" />
-        </g>
-      </svg>
+        </svg>
+      </div>
       {hover !== null && !off && <span className="ruler-bubble" style={{ left: hover.x }}>{timeText(hover.tick * tickSeconds, timescale, 2)}</span>}
     </div>
   );
