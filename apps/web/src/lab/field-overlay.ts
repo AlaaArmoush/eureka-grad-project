@@ -8,6 +8,7 @@ import { findBodyAt, oncePerScene } from "./authoring.js";
 import { LONG_LINE_PIXELS, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { contourLevels, drawnSources, electricSources, gravitySources, potentialAt, potentialGrid, readingText, type PotentialSource, type ProbePin } from "./field-readings.js";
 import { gridStepMeters } from "./length-units.js";
+import { isPoint } from "./field-objects.js";
 import { objectName } from "./lab-messages.js";
 import { circleReachPixels, sceneColors } from "./materials.js";
 import { clearDrawing, notebookLabel, sameValues, type LabelBox } from "./sketchbook.js";
@@ -22,6 +23,8 @@ const ARROWS_FULL_PIXELS = 30;
 const ARROWS_GONE_PIXELS = 95;
 // Lines of equal potential that reach farther than this from every charge or planet are left out whole, so none is cut open.
 const LINES_REACH_PIXELS = 85;
+// A charged ball drawn smaller than this has neither, or they would outgrow the scene as it is zoomed out.
+const SMALLEST_SOURCE_PIXELS = 6;
 const REGION_NAME_PIXELS = 118;
 const PIN_GRAB_PIXELS = 10;
 const SMALLEST_RING_PIXELS = 18;
@@ -371,7 +374,8 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     over,
     drawUnder(viewport: ViewportTransform, editor: LabEditorState): void {
       const scene = host.shown();
-      const { makers, sources } = fieldMakers(scene);
+      const { makers, sources: everySource } = fieldMakers(scene);
+      const sources = everySource.filter((body) => isPoint(body) || body.shape.kind !== "circle" || "attractingMassKilograms" in body || body.shape.radiusMeters * viewport.pixelsPerMeter >= SMALLEST_SOURCE_PIXELS);
       const { fieldArrows, equipotentials, labels } = editor.overlayVisibility;
       const view = [scene, viewport.widthPixels, viewport.heightPixels, viewport.pixelsPerMeter, viewport.centerWorldMeters.x, viewport.centerWorldMeters.y];
       const placesOf = (bodies: readonly Body[]): unknown[] => bodies.flatMap((body) => {
