@@ -1,7 +1,8 @@
 // The timescale is what one mark of the timeline stands for; one mark passes each second. This file names the scales the student can
 // choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it and how long its tick should be.
 import type { Body, DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
-import { electricStrength, gravityStrength } from "@eureka/engine";
+import { electricStrength, gravityStrength, surfaceContactGeometry } from "@eureka/engine";
+import { jointBodyIds } from "./authoring.js";
 
 const SMALL_COUNTS = [1, 2, 5, 10, 20, 50, 100, 200, 500];
 const CLOCK_COUNTS = [1, 2, 5, 10, 20, 30];
@@ -56,6 +57,8 @@ const EVERYDAY_SCENE_SECONDS = 2;
 const RESTING_GAP_SHARE = 1e-9;
 // The same for balls and boxes held by their charges, where the gap is measured as if a box were round.
 const TOUCHING_GAP_SHARE = 0.1;
+// Ordinary objects closer than this share of the smaller one's size touch: a box put on another stands a hair above it.
+const STACKED_GAP_SHARE = 0.01;
 // The suggested scale shows the scene's own time in this many seconds.
 const WATCHED_SECONDS = 1.5;
 const SUGGEST_BEYOND_RATIO = 30;
@@ -64,6 +67,24 @@ const NO_VELOCITY: Vector2 = { x: 0, y: 0 };
 const velocityOf = (body: Body): Vector2 => body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : NO_VELOCITY;
 const reachOf = ({ shape }: Body): number => shape.kind === "circle" ? shape.radiusMeters : shape.kind === "box" ? Math.min(shape.widthMeters, shape.heightMeters) / 2 : 0;
 const isPoint = (body: Body): boolean => body.kind === "dynamic" && body.shape.kind === "circle" && "point" in body && body.point === true;
+
+// Neither a particle, a satellite nor a planet.
+const isOrdinary = (body: Body): boolean => !isPoint(body) && !("attractingMassKilograms" in body);
+
+function touches(a: Body, b: Body): boolean {
+  const room = STACKED_GAP_SHARE * Math.min(...[a, b].map(reachOf).filter((reach) => reach > 0));
+  // A box touches with a corner, or with the middle of a side.
+  const isOn = ({ shape, pose: { positionMeters: { x, y }, angleRadians } }: Body, reach: number, other: Body): boolean => {
+    const [cosine, sine] = [Math.cos(angleRadians) / 2, Math.sin(angleRadians) / 2];
+    const corners = shape.kind !== "box" ? [] : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([right = 0, up = 0]) => ({
+      x: x + right * shape.widthMeters * cosine - up * shape.heightMeters * sine,
+      y: y + right * shape.widthMeters * sine + up * shape.heightMeters * cosine,
+    }));
+    const clearance = (positionMeters: Vector2, radiusMeters: number): number => surfaceContactGeometry({ id: "", radiusMeters, positionMeters }, other).clearanceMeters;
+    return shape.kind !== "track" && (clearance({ x, y }, reach) <= room || corners.some((corner) => clearance(corner, 0) <= room));
+  };
+  return isOn(a, reachOf(a), b) || isOn(b, reachOf(b), a);
+}
 
 function hasFields(scene: SceneDefinition): boolean {
   return (scene.regions ?? []).length > 0 || scene.bodies.some((body) => isPoint(body) || (body.chargeCoulombs ?? 0) !== 0 || ("attractingMassKilograms" in body && (body.attractingMassKilograms ?? 0) !== 0));
@@ -106,34 +127,54 @@ function regionTimes(body: DynamicBody, regions: NonNullable<SceneDefinition["re
   ]);
 }
 
-// How long the quickest moving body takes to do something worth watching; undefined when nothing in the scene says. A particle alone
-// crosses the view, when its width is given.
+// Tied, driven, or touching another ordinary object, a body swings, slides or falls over at an everyday pace whatever pulls it.
+function isInEverydayCompany(body: DynamicBody, others: readonly Body[], scene: SceneDefinition): boolean {
+  return (scene.joints ?? []).some((joint) => jointBodyIds(joint).includes(body.id)) ||
+    (scene.sinusoidalForces ?? []).some(({ bodyId }) => bodyId === body.id) ||
+    (isOrdinary(body) && others.some((other) => isOrdinary(other) && touches(body, other)));
+}
+
+// The time in which an ordinary body that a planet pulls would reach the nearest fixed surface, everyday at the quickest.
+function surfaceTime(body: DynamicBody, others: readonly Body[]): number {
+  const { x, y } = body.pose.positionMeters;
+  const distanceTo = ({ pose: { positionMeters } }: Body): number => Math.hypot(positionMeters.x - x, positionMeters.y - y);
+  const pull = Math.max(0, ...others.map((other) => -gravityStrength(body, other) / distanceTo(other) ** 2 / body.massKilograms));
+  const speed = Math.hypot(velocityOf(body).x, velocityOf(body).y);
+  const distance = isOrdinary(body) ? Math.min(...others.filter((other) => other.kind === "static" && isOrdinary(other)).map(distanceTo)) : Infinity;
+  return pull === 0 ? Infinity : Math.max(EVERYDAY_SCENE_SECONDS, Math.min(distance / speed, Math.sqrt(2 * distance / pull)));
+}
+
+// How long one moving body takes to do something worth watching; Infinity when nothing in the scene says.
+function bodyTime(body: DynamicBody, scene: SceneDefinition, viewWidthMeters: number): number {
+  const { x: gravityX, y: gravityY } = scene.environment.gravityMetersPerSecondSquared;
+  const falling = gravityX !== 0 || gravityY !== 0;
+  const others = scene.bodies.filter((other) => other !== body);
+  const times = [...others.flatMap((other) => pairTimes(body, other)), ...regionTimes(body, scene.regions ?? [])];
+
+  // An ordinary body falls and collides at an everyday pace, however weak the fields on it are; only a planet's own gravity sets another.
+  if ((!isPoint(body) && (falling || (!times.some(Number.isFinite) && !others.some((other) => gravityStrength(body, other) !== 0)))) || isInEverydayCompany(body, others, scene)) {
+    return Math.min(...times, EVERYDAY_SCENE_SECONDS);
+  }
+
+  if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
+    return Math.min(...times, surfaceTime(body, others));
+  }
+
+  // A particle nothing acts on crosses the scene to the nearest other object, or the view when it is alone.
+  const { x, y } = body.pose.positionMeters;
+  const distance = others.length === 0 ? viewWidthMeters : Math.min(...others.map((other) => Math.hypot(other.pose.positionMeters.x - x, other.pose.positionMeters.y - y)));
+  return distance / Math.hypot(velocityOf(body).x, velocityOf(body).y);
+}
+
+const isMoving = (body: Body): body is DynamicBody => body.kind === "dynamic";
+
+// The time of the quickest moving body; undefined when nothing in the scene says. A particle alone crosses the view, when its width is given.
 export function sceneTime(scene: SceneDefinition, viewWidthMeters = Infinity): number | undefined {
   if (!hasFields(scene)) {
     return EVERYDAY_SCENE_SECONDS;
   }
 
-  const { x: gravityX, y: gravityY } = scene.environment.gravityMetersPerSecondSquared;
-  const falling = gravityX !== 0 || gravityY !== 0;
-  const shortest = Math.min(...scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic").map((body) => {
-    const others = scene.bodies.filter((other) => other !== body);
-    const times = [...others.flatMap((other) => pairTimes(body, other)), ...regionTimes(body, scene.regions ?? [])];
-
-    // An ordinary body falls and collides at an everyday pace, however weak the fields on it are; only a planet's own gravity sets another.
-    if (!isPoint(body) && (falling || (!times.some(Number.isFinite) && !others.some((other) => gravityStrength(body, other) !== 0)))) {
-      return Math.min(...times, EVERYDAY_SCENE_SECONDS);
-    }
-
-    if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
-      return Math.min(...times);
-    }
-
-    // A particle nothing acts on crosses the scene to the nearest other object, or the view when it is alone.
-    const { x, y } = body.pose.positionMeters;
-    const distance = others.length === 0 ? viewWidthMeters : Math.min(...others.map((other) => Math.hypot(other.pose.positionMeters.x - x, other.pose.positionMeters.y - y)));
-    return distance / Math.hypot(velocityOf(body).x, velocityOf(body).y);
-  }));
-
+  const shortest = Math.min(...scene.bodies.filter(isMoving).map((body) => bodyTime(body, scene, viewWidthMeters)));
   return shortest > 0 && Number.isFinite(shortest) ? shortest : undefined;
 }
 
