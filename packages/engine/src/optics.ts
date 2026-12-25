@@ -20,13 +20,17 @@ interface LineShape {
   readonly halfMeters: number;
 }
 
-// Also seen from both sides. The middle is the unit vector from the circle's centre to the middle of the arc.
+// Also seen from both sides. Kept by the middle of the arc itself, because the circle's centre is far away when the arc is
+// nearly flat and would take the digits with it.
 interface ArcShape {
   readonly kind: "arc";
   readonly centre: Vector2;
+  // Unit vector from there to the circle's centre.
+  readonly inward: Vector2;
   readonly radiusMeters: number;
-  readonly middle: Vector2;
   readonly halfSweepRadians: number;
+  // The largest length it was worked out from.
+  readonly sizeMeters: number;
 }
 
 // Discs and boxes are opaque all through, so light only ever meets them from outside.
@@ -59,6 +63,8 @@ interface Surface {
   readonly reflectivity: number;
   // Only on a sensor.
   readonly reading: SensorReading | undefined;
+  // Only on a lens, which lets all light through.
+  readonly focalLengthMeters: number | undefined;
 }
 
 // Where a ray is now and where it is going.
@@ -71,6 +77,7 @@ interface RayState {
   arrivalX: number;
   arrivalY: number;
   left: Surface | GlassPiece | undefined; // what it has just met here
+  readonly crossed: Surface[]; // the lenses that touch this point and that it is now on the other side of
   glass: GlassPiece | undefined; // the piece it is inside; none is air
   largestMeters: number; // the largest number met on the way
 }
@@ -94,21 +101,29 @@ interface Tally {
   complete: boolean;
 }
 
-function makeSurface(objectId: string, shape: Surface["shape"], reflectivity: number, reading?: SensorReading): Surface {
-  const sizeMeters = shape.kind === "line" ? shape.halfMeters : shape.kind === "box" ? Math.max(shape.halfWidth, shape.halfHeight) : shape.radiusMeters;
-  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reflectivity, reading };
+function makeSurface(objectId: string, shape: Surface["shape"], reflectivity: number, reading?: SensorReading, focalLengthMeters?: number): Surface {
+  const sizeMeters = shape.kind === "line" ? shape.halfMeters : shape.kind === "box" ? Math.max(shape.halfWidth, shape.halfHeight) : shape.kind === "disc" ? shape.radiusMeters : shape.sizeMeters;
+  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reflectivity, reading, focalLengthMeters };
 }
 
-// Optical elements come first, so a mirror or sensor lying on a body's face is met before the body.
+// Lenses come first, so light goes through one before it meets what the lens lies on, and through it again on the way back.
+// The other elements come before the bodies, so a mirror or sensor lying on a body's face is met before the body.
 function layOutSurfaces(scene: SceneDefinition, bodies: readonly SnapshotBody[], readings: SensorReading[]): Surface[] {
+  const lenses: Surface[] = [];
   const surfaces: Surface[] = [];
   for (const element of scene.optics ?? []) {
-    if (element.kind !== "mirror" && element.kind !== "sensor") {
+    if (element.kind === "light" || element.kind === "glass") {
       continue;
     }
-    const line: LineShape = { kind: "line", centre: element.centerMeters, axis: { x: Math.cos(element.angleRadians), y: Math.sin(element.angleRadians) }, halfMeters: element.lengthMeters / 2 };
-    if (element.kind === "mirror") {
-      surfaces.push(makeSurface(element.id, line, element.reflectivity ?? 1));
+    const centre = element.centerMeters;
+    const axis = { x: Math.cos(element.angleRadians), y: Math.sin(element.angleRadians) };
+    const halfMeters = (element.kind === "lens" ? element.heightMeters : element.lengthMeters) / 2;
+    const line: LineShape = { kind: "line", centre, axis, halfMeters };
+    if (element.kind === "lens") {
+      lenses.push(makeSurface(element.id, line, 1, undefined, element.focalLengthMeters));
+    } else if (element.kind === "mirror") {
+      const { radiusMeters } = element;
+      surfaces.push(makeSurface(element.id, radiusMeters === undefined ? line : { kind: "arc", centre, inward: axis, radiusMeters, halfSweepRadians: Math.asin(halfMeters / radiusMeters), sizeMeters: halfMeters }, element.reflectivity ?? 1));
     } else {
       const reading = { sensorId: element.id, power: 0 };
       readings.push(reading);
@@ -133,7 +148,7 @@ function layOutSurfaces(scene: SceneDefinition, bodies: readonly SnapshotBody[],
       ? { kind: "disc", centre, radiusMeters: shape.radiusMeters }
       : { kind: "box", centre, cosine: Math.cos(pose.angleRadians), sine: Math.sin(pose.angleRadians), halfWidth: shape.widthMeters / 2, halfHeight: shape.heightMeters / 2 }, reflectivity));
   }
-  return surfaces;
+  return [...lenses, ...surfaces];
 }
 
 function trackShapes(pieces: ReturnType<typeof placeTrack>["pieces"]): (LineShape | ArcShape)[] {
@@ -141,14 +156,23 @@ function trackShapes(pieces: ReturnType<typeof placeTrack>["pieces"]): (LineShap
     if (arc === undefined) {
       return { kind: "line", centre: { x: (start.x + end.x) / 2, y: (start.y + end.y) / 2 }, axis: { x: -startDirection.y, y: startDirection.x }, halfMeters: lengthMeters / 2 };
     }
-    const { centre, radiusMeters, turnSign } = arc;
+    const { radiusMeters, turnSign } = arc;
     const halfSweepRadians = lengthMeters / radiusMeters / 2;
     const cosine = Math.cos(halfSweepRadians);
-    const sine = turnSign * Math.sin(halfSweepRadians);
-    // From the centre to the arc's start, then turned by half the sweep.
-    const startX = turnSign * startDirection.y;
-    const startY = -turnSign * startDirection.x;
-    return { kind: "arc", centre, radiusMeters, middle: { x: startX * cosine - startY * sine, y: startX * sine + startY * cosine }, halfSweepRadians };
+    const sine = Math.sin(halfSweepRadians);
+    // From the arc's start towards the circle's centre.
+    const inwardX = -turnSign * startDirection.y;
+    const inwardY = turnSign * startDirection.x;
+    const alongMeters = radiusMeters * sine;
+    const inwardMeters = 2 * radiusMeters * Math.sin(halfSweepRadians / 2) ** 2;
+    return {
+      kind: "arc",
+      centre: { x: start.x + alongMeters * startDirection.x + inwardMeters * inwardX, y: start.y + alongMeters * startDirection.y + inwardMeters * inwardY },
+      inward: { x: cosine * inwardX - sine * startDirection.x, y: cosine * inwardY - sine * startDirection.y },
+      radiusMeters,
+      halfSweepRadians,
+      sizeMeters: radiusMeters,
+    };
   });
 }
 
@@ -165,8 +189,9 @@ function holdsPoint({ shape, largestMeters }: Surface, { x, y }: Vector2): boole
 
 // Corners and ends: the end of a line or arc belongs to it and a box includes its edges, so nothing slips between
 // touching pieces. Where two objects are met at the same place, the earlier in the layout counts, and glass comes last:
-// a mirror, sensor or body lying on a glass face is met from both sides. At a corner of a box or of glass it is the face
-// the ray meets more squarely, and if that is equal too, a box's left or right one or the glass's first.
+// a mirror, sensor or body lying on a glass face is met from both sides. A lens there stands in the air, so light coming
+// out leaves the glass first. At a corner of a box or of glass it is the face the ray meets more squarely, and if that is
+// equal too, a box's left or right one or the glass's first.
 function findNearest(ray: RayState, surfaces: readonly Surface[], pieces: readonly GlassPiece[], nearest: Meeting): void {
   nearest.surface = undefined;
   nearest.glass = undefined;
@@ -222,7 +247,8 @@ function meetLine(ray: RayState, surface: Surface, { centre, axis, halfMeters }:
   let meters = -offMeters / facing;
   if (Math.abs(offMeters) <= slack) {
     // It touches the point the ray is at: met only if the ray goes on to the other side of it, and never if it came along it.
-    if (Math.sign(facing) * (ray.arrivalX * axis.x + ray.arrivalY * axis.y) <= ROUNDING) {
+    const side = ray.crossed.includes(surface) ? -1 : 1;
+    if (side * Math.sign(facing) * (ray.arrivalX * axis.x + ray.arrivalY * axis.y) <= ROUNDING) {
       return;
     }
     meters = 0;
@@ -236,20 +262,20 @@ function meetLine(ray: RayState, surface: Surface, { centre, axis, halfMeters }:
   }
 }
 
+// Everything is measured from the arc's middle and divided by the radius, so a nearly flat arc is as exact as a line.
 function meetArc(ray: RayState, surface: Surface, arc: ArcShape, slack: number, nearest: Meeting): void {
-  const { centre, radiusMeters } = arc;
+  const { centre, inward, radiusMeters } = arc;
   const fromX = ray.x - centre.x;
   const fromY = ray.y - centre.y;
-  const passMeters = Math.abs(fromX * ray.directionY - fromY * ray.directionX);
-  if (passMeters > radiusMeters + slack) {
-    return;
-  }
-  const outward = fromX * ray.directionX + fromY * ray.directionY;
-  const centreMeters = Math.hypot(fromX, fromY);
-  if (surface === ray.left || Math.abs(centreMeters - radiusMeters) <= slack) {
+  const facing = ray.directionX * inward.x + ray.directionY * inward.y;
+  const along = fromX * ray.directionX + fromY * ray.directionY;
+  // From the circle's centre to the ray, in radii.
+  const radialX = fromX / radiusMeters - inward.x;
+  const radialY = fromY / radiusMeters - inward.y;
+  if (surface === ray.left || Math.abs(metersOffCircle(arc, fromX, fromY)) <= slack) {
     // The ray is on the circle, so one crossing is here and the other exactly this far on.
-    const otherMeters = -2 * outward;
-    if (surface !== ray.left && outward * (ray.arrivalX * fromX + ray.arrivalY * fromY) > 0) {
+    const otherMeters = 2 * (radiusMeters * facing - along);
+    if (surface !== ray.left && (along / radiusMeters - facing) * (ray.arrivalX * radialX + ray.arrivalY * radialY) > 0) {
       meetArcAt(0, ray, surface, arc, slack, nearest);
     }
     if (otherMeters > slack) {
@@ -257,25 +283,45 @@ function meetArc(ray: RayState, surface: Surface, arc: ArcShape, slack: number, 
     }
     return;
   }
-  const halfChord = Math.sqrt(Math.max(0, (radiusMeters - passMeters) * (radiusMeters + passMeters)));
+
+  // Where the ray's line passes the arc's middle, and the crossings from there.
+  const passMeters = fromX * ray.directionY - fromY * ray.directionX;
+  const turn = inward.x * ray.directionY - inward.y * ray.directionX;
+  const bend = passMeters / radiusMeters - 2 * turn;
+  const rootSquared = facing * facing - passMeters / radiusMeters * bend;
+  if (rootSquared < -2 * slack / radiusMeters) {
+    return;
+  }
   // The crossing that loses no digits, then the other from their known product.
-  const crossing = outward < 0 ? halfChord - outward : -halfChord - outward;
-  meetArcAt(crossing, ray, surface, arc, slack, nearest);
-  meetArcAt((centreMeters - radiusMeters) * (centreMeters + radiusMeters) / crossing, ray, surface, arc, slack, nearest);
+  const root = Math.sqrt(Math.max(0, rootSquared));
+  const crossing = facing < 0 ? facing - root : facing + root;
+  meetArcAt(crossing * radiusMeters - along, ray, surface, arc, slack, nearest);
+  if (crossing !== 0) {
+    meetArcAt(passMeters * bend / crossing - along, ray, surface, arc, slack, nearest);
+  }
 }
 
-function meetArcAt(meters: number, ray: RayState, surface: Surface, { centre, radiusMeters, middle, halfSweepRadians }: ArcShape, slack: number, nearest: Meeting): void {
+// How far a point, given from the arc's middle, is outside the circle; negative inside.
+function metersOffCircle({ inward, radiusMeters }: ArcShape, x: number, y: number): number {
+  return (x * (x / radiusMeters - 2 * inward.x) + y * (y / radiusMeters - 2 * inward.y)) / (1 + Math.hypot(x / radiusMeters - inward.x, y / radiusMeters - inward.y));
+}
+
+function meetArcAt(meters: number, ray: RayState, surface: Surface, arc: ArcShape, slack: number, nearest: Meeting): void {
   if (meters < 0 || meters >= nearest.meters - slack) {
     return;
   }
+  const { centre, inward, radiusMeters, halfSweepRadians } = arc;
   const offsetX = ray.x - centre.x + meters * ray.directionX;
   const offsetY = ray.y - centre.y + meters * ray.directionY;
-  const centreMeters = Math.hypot(offsetX, offsetY);
-  const normalX = offsetX / centreMeters;
-  const normalY = offsetY / centreMeters;
-  const fromMiddle = Math.abs(Math.atan2(middle.x * normalY - middle.y * normalX, middle.x * normalX + middle.y * normalY));
+  const fromMiddle = Math.atan2(Math.abs(inward.x * offsetY - inward.y * offsetX) / radiusMeters, 1 - (inward.x * offsetX + inward.y * offsetY) / radiusMeters);
   if ((fromMiddle - halfSweepRadians) * radiusMeters <= slack) {
-    keep(nearest, surface, undefined, meters, centre.x + radiusMeters * normalX, centre.y + radiusMeters * normalY, normalX, normalY);
+    const radialX = offsetX / radiusMeters - inward.x;
+    const radialY = offsetY / radiusMeters - inward.y;
+    const radii = Math.hypot(radialX, radialY);
+    const normalX = radialX / radii;
+    const normalY = radialY / radii;
+    const off = metersOffCircle(arc, offsetX, offsetY);
+    keep(nearest, surface, undefined, meters, centre.x + offsetX - off * normalX, centre.y + offsetY - off * normalY, normalX, normalY);
   }
 }
 
@@ -356,8 +402,10 @@ function leaveGlass(ray: RayState, piece: GlassPiece, nearest: Meeting): void {
   let normal: Vector2 | undefined;
   let meters = Infinity;
   let speed = Infinity;
-  // Until here anything else is met before the glass.
-  let surelyOut = Infinity;
+  // Until here anything else is met before the glass; a lens on the face is not.
+  const lensAhead = nearest.surface?.focalLengthMeters !== undefined;
+  const reachMeters = lensAhead ? -slack : slack;
+  let glassFrom = Infinity;
   for (const face of piece.faces) {
     const facing = ray.directionX * face.normal.x + ray.directionY * face.normal.y;
     if (facing <= ROUNDING) {
@@ -365,14 +413,14 @@ function leaveGlass(ray: RayState, piece: GlassPiece, nearest: Meeting): void {
     }
     const outside = metersOutside(piece, face, ray.x, ray.y);
     const faceMeters = Math.max(0, -outside / facing);
-    surelyOut = Math.min(surelyOut, (slack - outside) / facing);
+    glassFrom = Math.min(glassFrom, (reachMeters - outside) / facing);
     if (normal === undefined || isMetInstead(faceMeters, facing, meters, speed, slack, false)) {
       normal = face.normal;
       meters = faceMeters;
       speed = facing;
     }
   }
-  if (normal !== undefined && Math.max(surelyOut, meters) < nearest.meters) {
+  if (normal !== undefined && (lensAhead ? glassFrom : Math.max(glassFrom, meters)) < nearest.meters) {
     keep(nearest, undefined, piece, meters, ray.x + meters * ray.directionX, ray.y + meters * ray.directionY, normal.x, normal.y);
   }
 }
@@ -416,7 +464,7 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
   const segments: RaySegment[] = [];
   const hits: RayHit[] = [];
   const finish = (ended: TracedRay["ended"]): TracedRay => ({ lightId: light.id, segments, hits, ended });
-  const ray: RayState = { x: start.x, y: start.y, directionX: Math.cos(angleRadians), directionY: Math.sin(angleRadians), arrivalX: 0, arrivalY: 0, left: undefined, glass: undefined, largestMeters: Math.max(Math.abs(start.x), Math.abs(start.y)) };
+  const ray: RayState = { x: start.x, y: start.y, directionX: Math.cos(angleRadians), directionY: Math.sin(angleRadians), arrivalX: 0, arrivalY: 0, left: undefined, crossed: [], glass: undefined, largestMeters: Math.max(Math.abs(start.x), Math.abs(start.y)) };
   let power = 1 / light.rayCount;
 
   // A body lets nothing out, mirrored or not: light that starts inside one stops where it starts.
@@ -478,6 +526,17 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
         ray.glass = next;
         hits.push({ kind: "refracted", objectId: met.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: Math.atan2(across, through) });
       }
+    } else if (surface.focalLengthMeters !== undefined) {
+      // The slope along the axis changes by −y/f; both parts of the direction are multiplied by |f|, so a tiny f stays finite.
+      const { centre } = surface.shape;
+      const focalMeters = surface.focalLengthMeters;
+      const heightMeters = (pointMeters.y - centre.y) * normalX - (pointMeters.x - centre.x) * normalY;
+      const alongAxis = facing * Math.abs(focalMeters);
+      const alongLens = Math.sign(focalMeters) * ((direction.y * normalX - direction.x * normalY) * focalMeters - Math.abs(facing) * heightMeters);
+      const length = Math.hypot(alongAxis, alongLens);
+      ray.directionX = (alongAxis * normalX - alongLens * normalY) / length;
+      ray.directionY = (alongAxis * normalY + alongLens * normalX) / length;
+      hits.push({ kind: "focused", objectId: surface.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: Math.atan2(Math.abs(alongLens), Math.abs(alongAxis)) });
     } else if (surface.reflectivity === 0) {
       hits.push({ kind: "absorbed", objectId: surface.objectId, pointMeters, incomingAngleRadians });
       if (surface.reading === undefined) {
@@ -501,6 +560,15 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
     if (nearest.meters > ROUNDING * ray.largestMeters || ray.left === undefined) {
       ray.arrivalX = direction.x;
       ray.arrivalY = direction.y;
+      ray.crossed.length = 0;
+    }
+    if (surface?.focalLengthMeters !== undefined) {
+      const place = ray.crossed.indexOf(surface);
+      if (place < 0) {
+        ray.crossed.push(surface);
+      } else {
+        ray.crossed.splice(place, 1);
+      }
     }
     ray.x = pointMeters.x;
     ray.y = pointMeters.y;

@@ -198,7 +198,8 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
       return checkPositive(element.lengthMeters, `${path}.lengthMeters`) ??
         checkFinite(reflectivity, `${path}.reflectivity`) ??
         (reflectivity < 0 || reflectivity > 1 ? failure("OUT_OF_RANGE", `${path}.reflectivity`, "Reflectivity must be between zero and one.", element.id) : undefined) ??
-        (element.radiusMeters === undefined ? undefined : failure("UNSUPPORTED_SCENE_FEATURE", path, "Curved mirrors are not supported yet.", element.id));
+        (element.radiusMeters === undefined ? undefined : checkPositive(element.radiusMeters, `${path}.radiusMeters`) ??
+          (element.lengthMeters > 2 * element.radiusMeters ? failure("OUT_OF_RANGE", `${path}.lengthMeters`, "A curved mirror cannot be longer than its circle is wide.", element.id) : undefined));
     }
 
     case "sensor":
@@ -216,7 +217,9 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
     }
 
     case "lens":
-      return failure("UNSUPPORTED_SCENE_FEATURE", path, "Lenses are not supported yet.", element.id);
+      return checkPositive(element.heightMeters, `${path}.heightMeters`) ??
+        checkFinite(element.focalLengthMeters, `${path}.focalLengthMeters`) ??
+        (element.focalLengthMeters === 0 ? failure("OUT_OF_RANGE", `${path}.focalLengthMeters`, "A focal length cannot be zero.", element.id) : undefined);
   }
 }
 
