@@ -4,6 +4,7 @@
 import type { Body, BoxShape, CircleShape, Command, FieldRegion, Joint, Material, OpticalElement, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
+import { glassOverlaps, placeGlass, type GlassPiece } from "./glass.js";
 
 function checkId(value: string, path: string): EngineFailure | undefined {
   if (value.trim().length === 0) {
@@ -203,14 +204,25 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
     case "sensor":
       return checkPositive(element.lengthMeters, `${path}.lengthMeters`);
 
+    case "glass": {
+      const { shape, refractiveIndex } = element;
+      const shapeFailure = shape.kind === "block"
+        ? checkPositive(shape.widthMeters, `${path}.shape.widthMeters`) ?? checkPositive(shape.heightMeters, `${path}.shape.heightMeters`)
+        : checkPositive(shape.sideMeters, `${path}.shape.sideMeters`) ?? checkPositive(shape.apexRadians, `${path}.shape.apexRadians`) ??
+          (shape.apexRadians >= Math.PI ? failure("OUT_OF_RANGE", `${path}.shape.apexRadians`, "An apex angle must be less than half a turn.", element.id) : undefined);
+      return shapeFailure ??
+        checkFinite(refractiveIndex, `${path}.refractiveIndex`) ??
+        (refractiveIndex < 1 ? failure("OUT_OF_RANGE", `${path}.refractiveIndex`, "A refractive index must be at least one.", element.id) : undefined);
+    }
+
     case "lens":
-    case "glass":
-      return failure("UNSUPPORTED_SCENE_FEATURE", path, "Lenses and glass are not supported yet.", element.id);
+      return failure("UNSUPPORTED_SCENE_FEATURE", path, "Lenses are not supported yet.", element.id);
   }
 }
 
 // Adds each element's ID to the ones already taken.
 function validateOptics(optics: readonly OpticalElement[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+  const pieces: GlassPiece[] = [];
   for (const [index, element] of optics.entries()) {
     const elementPath = `${path}[${index}]`;
     const elementFailure =
@@ -220,6 +232,15 @@ function validateOptics(optics: readonly OpticalElement[], path: string, entityI
 
     if (elementFailure !== undefined) {
       return elementFailure;
+    }
+
+    if (element.kind === "glass") {
+      const piece = placeGlass(element);
+      const overlapped = pieces.find((earlier) => glassOverlaps(earlier, piece));
+      if (overlapped !== undefined) {
+        return failure("INVALID_INITIAL_OVERLAP", elementPath, `Glass "${element.id}" overlaps glass "${overlapped.objectId}".`, element.id);
+      }
+      pieces.push(piece);
     }
 
     entityIds.add(element.id);

@@ -1,16 +1,16 @@
 // Follows the light of a scene's lamps through its mirrors, lenses, glass, sensors and bodies, for drawing rays and
 // reading sensors. Light arrives at once, so the app asks with the bodies' current positions; it never changes a run.
 // Everything light can meet is laid out once as lines, arcs, discs and boxes; each ray then goes from one nearest
-// meeting to the next, found exactly, until it is stopped, escapes or reaches a limit.
+// meeting to the next, found exactly, until it is stopped, escapes or reaches a limit. A ray always knows which glass
+// piece it is in, so a face is only ever crossed from the side the ray is on.
 import type { LightElement, OpticalTrace, RayHit, RaySegment, SceneDefinition, SnapshotBody, TracedRay, Vector2 } from "@eureka/contracts";
+import { ROUNDING, goesOnInside, metersOutside, placeGlass, type GlassPiece } from "./glass.js";
 import { placeTrack } from "./track.js";
 
 const MAXIMUM_HITS_PER_RAY = 32;
 const MAXIMUM_SEGMENTS_PER_TRACE = 4096;
 // Of its light's power, which is 1.
 const WEAKEST_RAY_POWER = 1e-4;
-// Relative, never a length of its own: two places closer than this times the largest number behind them are the same place.
-const ROUNDING = 16 * Number.EPSILON;
 
 // Seen from both sides and without thickness; the axis is its normal.
 interface LineShape {
@@ -70,13 +70,15 @@ interface RayState {
   // How it was going when it came to this point, which tells its side of anything else that touches here; zero at the light.
   arrivalX: number;
   arrivalY: number;
-  left: Surface | undefined; // the surface it has just left
+  left: Surface | GlassPiece | undefined; // what it has just met here
+  glass: GlassPiece | undefined; // the piece it is inside; none is air
   largestMeters: number; // the largest number met on the way
 }
 
-// The nearest meeting found so far; one record serves the whole trace.
+// The nearest meeting found so far, with a surface or with a face of a glass piece; one record serves the whole trace.
 interface Meeting {
   surface: Surface | undefined;
+  glass: GlassPiece | undefined;
   meters: number;
   x: number;
   y: number;
@@ -162,10 +164,12 @@ function holdsPoint({ shape, largestMeters }: Surface, { x, y }: Vector2): boole
 }
 
 // Corners and ends: the end of a line or arc belongs to it and a box includes its edges, so nothing slips between
-// touching pieces. Where two objects are met at the same place, the earlier in the layout counts. At a box's corner it
-// is the face the ray meets more squarely, and the left or right one if that is equal too.
-function findNearest(ray: RayState, surfaces: readonly Surface[], nearest: Meeting): void {
+// touching pieces. Where two objects are met at the same place, the earlier in the layout counts, and glass comes last:
+// a mirror, sensor or body lying on a glass face is met from both sides. At a corner of a box or of glass it is the face
+// the ray meets more squarely, and if that is equal too, a box's left or right one or the glass's first.
+function findNearest(ray: RayState, surfaces: readonly Surface[], pieces: readonly GlassPiece[], nearest: Meeting): void {
   nearest.surface = undefined;
+  nearest.glass = undefined;
   nearest.meters = Infinity;
   for (const surface of surfaces) {
     const { shape } = surface;
@@ -183,10 +187,22 @@ function findNearest(ray: RayState, surfaces: readonly Surface[], nearest: Meeti
       meetBox(ray, surface, shape, slack, nearest);
     }
   }
+
+  if (ray.glass !== undefined) {
+    leaveGlass(ray, ray.glass, nearest);
+    return;
+  }
+  for (const piece of pieces) {
+    // Light that has just come out of a piece cannot run straight back into it.
+    if (piece !== ray.left) {
+      enterGlass(ray, piece, nearest);
+    }
+  }
 }
 
-function keep(nearest: Meeting, surface: Surface, meters: number, x: number, y: number, normalX: number, normalY: number): void {
+function keep(nearest: Meeting, surface: Surface | undefined, glass: GlassPiece | undefined, meters: number, x: number, y: number, normalX: number, normalY: number): void {
   nearest.surface = surface;
+  nearest.glass = glass;
   nearest.meters = meters;
   nearest.x = x;
   nearest.y = y;
@@ -205,8 +221,8 @@ function meetLine(ray: RayState, surface: Surface, { centre, axis, halfMeters }:
   const offMeters = fromX * axis.x + fromY * axis.y;
   let meters = -offMeters / facing;
   if (Math.abs(offMeters) <= slack) {
-    // It touches the point the ray is at: met only if the ray goes on to the other side of it.
-    if (facing * (ray.arrivalX * axis.x + ray.arrivalY * axis.y) <= 0) {
+    // It touches the point the ray is at: met only if the ray goes on to the other side of it, and never if it came along it.
+    if (Math.sign(facing) * (ray.arrivalX * axis.x + ray.arrivalY * axis.y) <= ROUNDING) {
       return;
     }
     meters = 0;
@@ -216,7 +232,7 @@ function meetLine(ray: RayState, surface: Surface, { centre, axis, halfMeters }:
   }
   const along = fromY * axis.x - fromX * axis.y + meters * (ray.directionY * axis.x - ray.directionX * axis.y);
   if (Math.abs(along) <= halfMeters + slack) {
-    keep(nearest, surface, meters, centre.x - along * axis.y, centre.y + along * axis.x, axis.x, axis.y);
+    keep(nearest, surface, undefined, meters, centre.x - along * axis.y, centre.y + along * axis.x, axis.x, axis.y);
   }
 }
 
@@ -259,7 +275,7 @@ function meetArcAt(meters: number, ray: RayState, surface: Surface, { centre, ra
   const normalY = offsetY / centreMeters;
   const fromMiddle = Math.abs(Math.atan2(middle.x * normalY - middle.y * normalX, middle.x * normalX + middle.y * normalY));
   if ((fromMiddle - halfSweepRadians) * radiusMeters <= slack) {
-    keep(nearest, surface, meters, centre.x + radiusMeters * normalX, centre.y + radiusMeters * normalY, normalX, normalY);
+    keep(nearest, surface, undefined, meters, centre.x + radiusMeters * normalX, centre.y + radiusMeters * normalY, normalX, normalY);
   }
 }
 
@@ -282,7 +298,7 @@ function meetDisc(ray: RayState, surface: Surface, { centre, radiusMeters }: Dis
   const hitMeters = Math.hypot(offsetX, offsetY);
   const normalX = offsetX / hitMeters;
   const normalY = offsetY / hitMeters;
-  keep(nearest, surface, meters, centre.x + radiusMeters * normalX, centre.y + radiusMeters * normalY, normalX, normalY);
+  keep(nearest, surface, undefined, meters, centre.x + radiusMeters * normalX, centre.y + radiusMeters * normalY, normalX, normalY);
 }
 
 function meetBox(ray: RayState, surface: Surface, { centre, cosine, sine, halfWidth, halfHeight }: BoxShape, slack: number, nearest: Meeting): void {
@@ -322,14 +338,85 @@ function meetBox(ray: RayState, surface: Surface, { centre, cosine, sine, halfWi
   const normalY = throughSide ? 0 : -Math.sign(directionY);
   const hitX = throughSide ? normalX * halfWidth : localX + meters * directionX;
   const hitY = throughSide ? localY + meters * directionY : normalY * halfHeight;
-  keep(nearest, surface, meters, centre.x + cosine * hitX - sine * hitY, centre.y + sine * hitX + cosine * hitY, cosine * normalX - sine * normalY, sine * normalX + cosine * normalY);
+  keep(nearest, surface, undefined, meters, centre.x + cosine * hitX - sine * hitY, centre.y + sine * hitX + cosine * hitY, cosine * normalX - sine * normalY, sine * normalX + cosine * normalY);
 }
 
-function traceRay(light: LightElement, start: Vector2, angleRadians: number, surfaces: readonly Surface[], nearest: Meeting, tally: Tally): TracedRay {
+// Whether a face replaces the one found so far as the one that is met: the later when entering, the earlier when leaving.
+function isMetInstead(meters: number, speed: number, bestMeters: number, bestSpeed: number, slack: number, entering: boolean): boolean {
+  if (Math.abs(meters - bestMeters) <= slack / Math.min(speed, bestSpeed)) {
+    return speed > bestSpeed + ROUNDING;
+  }
+  return entering ? meters > bestMeters : meters < bestMeters;
+}
+
+// From inside. Only faces the ray heads out of count, so the one it has just left does not, and one next to it at a
+// corner can be met at once.
+function leaveGlass(ray: RayState, piece: GlassPiece, nearest: Meeting): void {
+  const slack = ROUNDING * Math.max(ray.largestMeters, piece.largestMeters);
+  let normal: Vector2 | undefined;
+  let meters = Infinity;
+  let speed = Infinity;
+  // Until here anything else is met before the glass.
+  let surelyOut = Infinity;
+  for (const face of piece.faces) {
+    const facing = ray.directionX * face.normal.x + ray.directionY * face.normal.y;
+    if (facing <= ROUNDING) {
+      continue;
+    }
+    const outside = metersOutside(piece, face, ray.x, ray.y);
+    const faceMeters = Math.max(0, -outside / facing);
+    surelyOut = Math.min(surelyOut, (slack - outside) / facing);
+    if (normal === undefined || isMetInstead(faceMeters, facing, meters, speed, slack, false)) {
+      normal = face.normal;
+      meters = faceMeters;
+      speed = facing;
+    }
+  }
+  if (normal !== undefined && Math.max(surelyOut, meters) < nearest.meters) {
+    keep(nearest, undefined, piece, meters, ray.x + meters * ray.directionX, ray.y + meters * ray.directionY, normal.x, normal.y);
+  }
+}
+
+// From air. A ray that only touches a corner, or runs along a face, goes by; so does one along the join of two pieces.
+function enterGlass(ray: RayState, piece: GlassPiece, nearest: Meeting): void {
+  const slack = ROUNDING * Math.max(ray.largestMeters, piece.largestMeters);
+  let normal: Vector2 | undefined;
+  let meters = 0;
+  let speed = 0;
+  // The stretch that is deeper inside than rounding.
+  let surelyIn = -Infinity;
+  let surelyInUntil = Infinity;
+  for (const face of piece.faces) {
+    const facing = ray.directionX * face.normal.x + ray.directionY * face.normal.y;
+    const outside = metersOutside(piece, face, ray.x, ray.y);
+    if (Math.abs(facing) <= ROUNDING) {
+      if (outside >= -slack) {
+        return;
+      }
+    } else if (facing > 0) {
+      surelyInUntil = Math.min(surelyInUntil, (-outside - slack) / facing);
+    } else {
+      const faceMeters = -outside / facing;
+      surelyIn = Math.max(surelyIn, -(outside + slack) / facing);
+      if (normal === undefined || isMetInstead(faceMeters, -facing, meters, speed, slack, true)) {
+        normal = face.normal;
+        meters = faceMeters;
+        speed = -facing;
+      }
+    }
+  }
+  if (normal === undefined || surelyIn >= surelyInUntil || surelyInUntil <= 0 || surelyIn >= nearest.meters) {
+    return;
+  }
+  meters = Math.max(0, meters);
+  keep(nearest, undefined, piece, meters, ray.x + meters * ray.directionX, ray.y + meters * ray.directionY, normal.x, normal.y);
+}
+
+function traceRay(light: LightElement, start: Vector2, angleRadians: number, surfaces: readonly Surface[], pieces: readonly GlassPiece[], nearest: Meeting, tally: Tally): TracedRay {
   const segments: RaySegment[] = [];
   const hits: RayHit[] = [];
   const finish = (ended: TracedRay["ended"]): TracedRay => ({ lightId: light.id, segments, hits, ended });
-  const ray: RayState = { x: start.x, y: start.y, directionX: Math.cos(angleRadians), directionY: Math.sin(angleRadians), arrivalX: 0, arrivalY: 0, left: undefined, largestMeters: Math.max(Math.abs(start.x), Math.abs(start.y)) };
+  const ray: RayState = { x: start.x, y: start.y, directionX: Math.cos(angleRadians), directionY: Math.sin(angleRadians), arrivalX: 0, arrivalY: 0, left: undefined, glass: undefined, largestMeters: Math.max(Math.abs(start.x), Math.abs(start.y)) };
   let power = 1 / light.rayCount;
 
   // A body lets nothing out, mirrored or not: light that starts inside one stops where it starts.
@@ -342,6 +429,9 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
     return finish("absorbed");
   }
 
+  // A light on a glass face starts in the piece it shines into, or in air when it shines out or along the face.
+  ray.glass = pieces.find((piece) => goesOnInside(piece, start, { x: ray.directionX, y: ray.directionY }, ROUNDING * Math.max(ray.largestMeters, piece.largestMeters), -ROUNDING));
+
   let startMeters = start;
   for (;;) {
     if (hits.length === MAXIMUM_HITS_PER_RAY || tally.segments === MAXIMUM_SEGMENTS_PER_TRACE) {
@@ -351,10 +441,11 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
     }
 
     const direction = { x: ray.directionX, y: ray.directionY };
-    findNearest(ray, surfaces, nearest);
+    findNearest(ray, surfaces, pieces, nearest);
     tally.segments += 1;
-    const { surface, normalX, normalY } = nearest;
-    if (surface === undefined) {
+    const { surface, glass, normalX, normalY } = nearest;
+    const met = surface ?? glass;
+    if (met === undefined) {
       segments.push({ startMeters, direction, power });
       tally.escaped += power;
       return finish("escaped");
@@ -363,9 +454,31 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
     const pointMeters = { x: nearest.x, y: nearest.y };
     segments.push({ startMeters, direction, endMeters: pointMeters, power });
     const facing = direction.x * normalX + direction.y * normalY;
-    const incomingAngleRadians = Math.atan2(Math.abs(direction.x * normalY - direction.y * normalX), Math.abs(facing));
+    const across = Math.abs(direction.x * normalY - direction.y * normalX);
+    const incomingAngleRadians = Math.atan2(across, Math.abs(facing));
+    ray.directionX = direction.x - 2 * facing * normalX;
+    ray.directionY = direction.y - 2 * facing * normalY;
 
-    if (surface.reflectivity === 0) {
+    if (surface === undefined) {
+      // Out of a piece the light goes straight into one that touches it here, without air in between. Such a shared face is
+      // one hit, on the piece the light was in.
+      const next = ray.glass === undefined ? glass : pieces.find((piece) => piece !== glass && goesOnInside(piece, pointMeters, direction, ROUNDING * Math.max(ray.largestMeters, met.largestMeters, piece.largestMeters), ROUNDING));
+      // Snell with both sides divided by the first index: the part along the face stays, the part through it becomes this root.
+      const indexRatio = (next?.refractiveIndex ?? 1) / (ray.glass?.refractiveIndex ?? 1);
+      const throughSquared = facing * facing - (1 - indexRatio) * (1 + indexRatio);
+      if (indexRatio < 1 && throughSquared <= ROUNDING) {
+        // Exactly at the critical angle too.
+        hits.push({ kind: "totallyReflected", objectId: met.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: incomingAngleRadians });
+      } else {
+        const through = Math.sqrt(throughSquared);
+        const added = Math.sign(facing) * through - facing;
+        const length = Math.hypot(across, through);
+        ray.directionX = (direction.x + added * normalX) / length;
+        ray.directionY = (direction.y + added * normalY) / length;
+        ray.glass = next;
+        hits.push({ kind: "refracted", objectId: met.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: Math.atan2(across, through) });
+      }
+    } else if (surface.reflectivity === 0) {
       hits.push({ kind: "absorbed", objectId: surface.objectId, pointMeters, incomingAngleRadians });
       if (surface.reading === undefined) {
         tally.absorbed += power;
@@ -373,16 +486,16 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
       }
       surface.reading.power += power;
       return finish("sensor");
-    }
-
-    hits.push({ kind: "reflected", objectId: surface.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: incomingAngleRadians });
-    const reflectedPower = power * surface.reflectivity;
-    tally.absorbed += power - reflectedPower;
-    power = reflectedPower;
-    // Only a loss makes a ray too weak, however many rays share the light.
-    if (surface.reflectivity < 1 && power < WEAKEST_RAY_POWER) {
-      tally.untraced += power;
-      return finish("tooWeak");
+    } else {
+      hits.push({ kind: "reflected", objectId: surface.objectId, pointMeters, incomingAngleRadians, outgoingAngleRadians: incomingAngleRadians });
+      const reflectedPower = power * surface.reflectivity;
+      tally.absorbed += power - reflectedPower;
+      power = reflectedPower;
+      // Only a loss makes a ray too weak, however many rays share the light.
+      if (surface.reflectivity < 1 && power < WEAKEST_RAY_POWER) {
+        tally.untraced += power;
+        return finish("tooWeak");
+      }
     }
 
     if (nearest.meters > ROUNDING * ray.largestMeters || ray.left === undefined) {
@@ -391,9 +504,7 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
     }
     ray.x = pointMeters.x;
     ray.y = pointMeters.y;
-    ray.directionX = direction.x - 2 * facing * normalX;
-    ray.directionY = direction.y - 2 * facing * normalY;
-    ray.left = surface;
+    ray.left = met;
     ray.largestMeters = Math.max(ray.largestMeters, Math.abs(ray.x), Math.abs(ray.y));
     startMeters = pointMeters;
   }
@@ -403,7 +514,8 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
 export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBody[]): OpticalTrace {
   const sensors: SensorReading[] = [];
   const surfaces = layOutSurfaces(scene, bodies, sensors);
-  const nearest: Meeting = { surface: undefined, meters: Infinity, x: 0, y: 0, normalX: 0, normalY: 0 };
+  const pieces = (scene.optics ?? []).filter((element) => element.kind === "glass").map(placeGlass);
+  const nearest: Meeting = { surface: undefined, glass: undefined, meters: Infinity, x: 0, y: 0, normalX: 0, normalY: 0 };
   const tally: Tally = { segments: 0, absorbed: 0, escaped: 0, untraced: 0, complete: true };
   const rays: TracedRay[] = [];
 
@@ -423,7 +535,7 @@ export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBod
       const place = rayCount === 1 ? 0 : index / (rayCount - 1) - 0.5;
       const acrossMeters = place * beamWidthMeters;
       const start = { x: centerMeters.x - acrossMeters * Math.sin(angleRadians), y: centerMeters.y + acrossMeters * Math.cos(angleRadians) };
-      rays.push(traceRay(light, start, angleRadians + place * spreadRadians, surfaces, nearest, tally));
+      rays.push(traceRay(light, start, angleRadians + place * spreadRadians, surfaces, pieces, nearest, tally));
     }
   }
 
