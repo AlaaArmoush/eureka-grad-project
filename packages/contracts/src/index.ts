@@ -547,6 +547,8 @@ export interface EditBodyCommand {
     readonly chargeCoulombs?: number;
     // Only for a fixed circle.
     readonly attractingMassKilograms?: number;
+    // Only for a ball or box: true gives it a mirror surface, false takes it away.
+    readonly mirrored?: boolean;
   };
 }
 

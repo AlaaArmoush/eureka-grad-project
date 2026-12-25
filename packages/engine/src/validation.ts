@@ -1,7 +1,7 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import type { Body, BoxShape, CircleShape, Command, FieldRegion, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
+import type { Body, BoxShape, CircleShape, Command, FieldRegion, Joint, Material, OpticalElement, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
 
@@ -113,11 +113,11 @@ function validateBodyCommon(body: Body, path: string): EngineFailure | undefined
 }
 
 function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
-  if ("mirrored" in body && body.mirrored !== undefined) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.mirrored`, "Mirrored bodies are not supported yet.", body.id);
-  }
-
   const isCircle = body.shape.kind === "circle";
+  const isTrack = body.shape.kind === "track";
+  if ("mirrored" in body && body.mirrored !== undefined && isTrack) {
+    return failure("INVALID_BODY_KIND", `${path}.mirrored`, "Only a ball or box can have a mirror surface.", body.id);
+  }
   if ("point" in body && body.point !== undefined && !(isCircle && body.kind === "dynamic")) {
     return failure("INVALID_BODY_KIND", `${path}.point`, "Only a moving circle can be a point.", body.id);
   }
@@ -174,6 +174,55 @@ function validateRegions(regions: readonly FieldRegion[], path: string, entityId
     }
 
     entityIds.add(region.id);
+  }
+
+  return undefined;
+}
+
+function validateOpticalElement(element: OpticalElement, path: string): EngineFailure | undefined {
+  const placeFailure = validateVector(element.centerMeters, `${path}.centerMeters`) ?? checkFinite(element.angleRadians, `${path}.angleRadians`);
+  if (placeFailure !== undefined) {
+    return placeFailure;
+  }
+
+  switch (element.kind) {
+    case "light":
+      return checkSafeInteger(element.rayCount, `${path}.rayCount`, 1) ??
+        checkNonnegative(element.beamWidthMeters, `${path}.beamWidthMeters`) ??
+        checkNonnegative(element.spreadRadians, `${path}.spreadRadians`) ??
+        (element.spreadRadians > 2 * Math.PI ? failure("OUT_OF_RANGE", `${path}.spreadRadians`, "A light cannot spread over more than a full circle.", element.id) : undefined);
+
+    case "mirror": {
+      const reflectivity = element.reflectivity ?? 1;
+      return checkPositive(element.lengthMeters, `${path}.lengthMeters`) ??
+        checkFinite(reflectivity, `${path}.reflectivity`) ??
+        (reflectivity < 0 || reflectivity > 1 ? failure("OUT_OF_RANGE", `${path}.reflectivity`, "Reflectivity must be between zero and one.", element.id) : undefined) ??
+        (element.radiusMeters === undefined ? undefined : failure("UNSUPPORTED_SCENE_FEATURE", path, "Curved mirrors are not supported yet.", element.id));
+    }
+
+    case "sensor":
+      return checkPositive(element.lengthMeters, `${path}.lengthMeters`);
+
+    case "lens":
+    case "glass":
+      return failure("UNSUPPORTED_SCENE_FEATURE", path, "Lenses and glass are not supported yet.", element.id);
+  }
+}
+
+// Adds each element's ID to the ones already taken.
+function validateOptics(optics: readonly OpticalElement[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+  for (const [index, element] of optics.entries()) {
+    const elementPath = `${path}[${index}]`;
+    const elementFailure =
+      checkId(element.id, `${elementPath}.id`) ??
+      (entityIds.has(element.id) ? failure("DUPLICATE_ENTITY_ID", `${elementPath}.id`, `Entity ID "${element.id}" is duplicated.`, element.id) : undefined) ??
+      validateOpticalElement(element, elementPath);
+
+    if (elementFailure !== undefined) {
+      return elementFailure;
+    }
+
+    entityIds.add(element.id);
   }
 
   return undefined;
@@ -411,11 +460,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  if (scene.optics !== undefined) {
-    return failure("UNSUPPORTED_SCENE_FEATURE", "optics", "Optical elements are not supported yet.");
-  }
-
-  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds) ?? validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
@@ -585,6 +630,6 @@ export function validateCommand(command: Command): EngineFailure | undefined {
       return validateRegions(payload.regions, "payload.regions", new Set());
 
     case "setOptics":
-      return failure("UNSUPPORTED_COMMAND", "payload.kind", "Optical elements are not supported yet.");
+      return validateOptics(payload.optics, "payload.optics", new Set());
   }
 }
