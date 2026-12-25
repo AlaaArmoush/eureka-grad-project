@@ -1,6 +1,6 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
-import type { Diagnostic, RodJoint, SceneDefinition, SpringJoint, Vector2 } from "@eureka/contracts";
+import type { Diagnostic, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
 import { chargeMeasure, lengthText, measureText, positionText, positionUnit, type GridFrame } from "./length-units.js";
 import type { LabTool } from "./store.js";
@@ -99,14 +99,18 @@ export function shortened(value: number): number {
   return Number(value.toPrecision(6));
 }
 
-// One line for the scene list: what an object is and the numbers that matter most for it.
-export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): string {
+// One line for the scene list: what an object is and the numbers that matter most for it. A speed is that of the start, so a run has none.
+export function objectSummary(entity: EditorObject | Joint, hasBegun: boolean): string {
   if (entity.kind === "spring") {
     return `Spring · ${shortNumber(entity.stiffnessNewtonsPerMeter)} N/m`;
   }
 
-  if (entity.kind === "rod") {
-    return `Rod · ${shortLength(entity.lengthMeters)}`;
+  if (entity.kind === "rod" || entity.kind === "rope") {
+    return `${entity.kind === "rod" ? "Rod" : "Rope"} · ${shortLength(entity.lengthMeters)}`;
+  }
+
+  if (entity.kind === "pin") {
+    return `Pin · ${objectName(entity.bodyId)}`;
   }
 
   if (entity.kind === "region") {
@@ -123,10 +127,11 @@ export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): st
     const speed = Math.hypot(x, y);
 
     if (particleOf(entity) === undefined) {
-      return `Satellite · ${speed === 0 ? "at rest" : `${shortNumber(speed / 1000)} km/s`}`;
+      return hasBegun ? "Satellite" : `Satellite · ${speed === 0 ? "at rest" : `${shortNumber(speed / 1000)} km/s`}`;
     }
 
-    return `${chargeText(entity.chargeCoulombs ?? 0, true)} · ${speed === 0 ? "at rest" : `${shortMeasure(speed)} m/s`}`;
+    const charge = chargeText(entity.chargeCoulombs ?? 0, true);
+    return hasBegun ? charge : `${charge} · ${speed === 0 ? "at rest" : `${shortMeasure(speed)} m/s`}`;
   }
 
   if (isFixedBall(entity)) {
@@ -137,7 +142,7 @@ export function objectSummary(entity: EditorObject | SpringJoint | RodJoint): st
     const { x, y } = entity.velocity.linearMetersPerSecond;
     const speed = Math.hypot(x, y);
     const noun = (entity.chargeCoulombs ?? 0) !== 0 ? chargeText(entity.chargeCoulombs ?? 0, false) : entity.shape.kind === "box" ? "Box" : "Ball";
-    return shortNumber(speed) === "0" ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
+    return hasBegun ? noun : shortNumber(speed) === "0" ? `${noun} · at rest` : `${noun} · ${shortNumber(speed)} m/s at ${shortNumber(Math.atan2(y, x) * 180 / Math.PI)}°`;
   }
 
   if (entity.kind === "target") {
@@ -160,6 +165,12 @@ export const FIELD_GUIDE = "Try changing this, then press Run.";
 // Shown when the run has more events than the lab keeps.
 export function eventLimitNote(limit: number): string {
   return `Only the first ${limit} events of this run are listed.`;
+}
+
+// Rounded up, so that a rope of the length named does reach.
+export function ropeTooShort(shortestMeters: number): string {
+  const step = 10 ** (Math.floor(Math.log10(shortestMeters)) - 2);
+  return `Too short to reach. It needs at least ${shortLength(Number((Math.ceil(shortestMeters / step - 1e-6) * step).toPrecision(6)))}.`;
 }
 
 // Plain names for the scene fields a diagnostic path can point at.
@@ -189,7 +200,7 @@ export function describeDiagnostic(diagnostic: Diagnostic): string {
 
   switch (diagnostic.code) {
     case "INVALID_INITIAL_OVERLAP":
-      return "A ball or box can't start inside a solid object. Move it to an empty spot.";
+      return "A ball or box can't be inside a solid object. Move it to an empty spot.";
     case "NONFINITE_NUMBER":
       return `${field ?? "Each value"} must be a number.`;
     case "OUT_OF_RANGE":
@@ -214,7 +225,8 @@ export function describeDiagnostic(diagnostic: Diagnostic): string {
     case "DUPLICATE_ENTITY_ID":
       return "Two objects ended up with the same name. Undo the last change and try again.";
     case "RUN_IN_PROGRESS":
-      return "The run has started. Press Reset to change the starting scene.";
+      // Written by the controller for learners.
+      return diagnostic.message;
     case "SOURCE_CHANGED":
       return "That setup belongs to a different scene. Open it from Curriculum or Challenges instead.";
     case "DISPOSED_ENGINE":

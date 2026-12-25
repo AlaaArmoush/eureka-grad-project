@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, RotateCcw, Search } from "../icons.js";
+import { Search } from "../icons.js";
 import { useStore } from "zustand";
 import {
   DEFAULT_MOVING_BOX_PROPERTIES,
@@ -20,7 +20,7 @@ import { NumberField } from "./NumberField.js";
 import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
 
-const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", sensors: "Targets", connectors: "Joints", fields: "Fields" } as const;
+const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields" } as const;
 type Group = keyof typeof GROUP_NAMES;
 const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 interface LibraryObject {
@@ -44,7 +44,7 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "trackSlope", name: "Slope track", group: "surfaces", icon: "trackSlope", tip: "A smooth slope that curves into a flat; a ball rides it from either side.", words: "ramp incline curve rail path", tool: { kind: "place", entityKind: "track", preset: "slope" } },
   { id: "trackValley", name: "Valley track", group: "surfaces", icon: "trackValley", tip: "A smooth dip between two slopes.", words: "bowl dip curve rail path swing", tool: { kind: "place", entityKind: "track", preset: "valley" } },
   { id: "trackHill", name: "Hill track", group: "surfaces", icon: "trackHill", tip: "A smooth bump between two slopes.", words: "bump crest curve rail path", tool: { kind: "place", entityKind: "track", preset: "hill" } },
-  { id: "target", name: "Target zone", group: "sensors", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish" },
+  { id: "target", name: "Target zone", group: "surfaces", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish" },
   { id: "pin", name: "Pin", group: "connectors", icon: "pin", tip: "Click a ball or box: that point stays fixed, the body can still turn.", words: "hinge pivot joint axis nail anchor peg hook", tool: { kind: "place", entityKind: "pin" } },
   { id: "rope", name: "Rope", group: "connectors", icon: "rope", tip: "Click two bodies to tie their centres; click a pulley between them to run it over the pulley.", words: "string cord cable thread wire chain line tension joint", tool: { kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null } },
   { id: "spring", name: "Spring", group: "connectors", icon: "spring", tip: "Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.", words: "coil elastic bungee stretch stiffness oscillation joint", tool: { kind: "place", entityKind: "spring", firstBodyId: null } },
@@ -100,7 +100,6 @@ export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: 
   const activeTool = useStore(labStore, (state) => state.activeTool);
   const listId = useId();
   const [search, setSearch] = useState("");
-  const [folded, setFolded] = useState<readonly Group[]>([]);
   // The row Enter chooses; -1 when none is highlighted.
   const [highlight, setHighlight] = useState(-1);
   // Only one placement form is open at a time, and it takes the library's place.
@@ -128,9 +127,7 @@ export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: 
     shown.sort((a, b) => (a.rows[0]?.score ?? 0) - (b.rows[0]?.score ?? 0));
   }
 
-  // A folded group hides its rows, except while searching.
-  const isFolded = (group: Group) => typed.length === 0 && folded.includes(group);
-  const results = shown.flatMap(({ group, rows }) => isFolded(group) ? [] : rows.map(({ object }) => object));
+  const results = shown.flatMap(({ rows }) => rows.map(({ object }) => object));
   const active = results[highlight];
   const optionId = (object: LibraryObject) => `${listId}-${object.id}`;
 
@@ -682,13 +679,8 @@ export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: 
       >
         {shown.map(({ group, rows }) => (
           <Fragment key={group}>
-            <li className="catalog-group" role="presentation">
-              <button type="button" aria-expanded={!isFolded(group)} onClick={() => { setFolded((current) => current.includes(group) ? current.filter((other) => other !== group) : [...current, group]); setHighlight(-1); }}>
-                <ChevronDown size={14} aria-hidden="true" />
-                {GROUP_NAMES[group]}
-              </button>
-            </li>
-            {!isFolded(group) && rows.map(({ object }) => (
+            <li className="catalog-group" role="presentation">{GROUP_NAMES[group]}</li>
+            {rows.map(({ object }) => (
               <li key={object.id} role="presentation">
                 <Tooltip text={object.tip}>
                   {(tip) => (
@@ -710,7 +702,7 @@ export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: 
                 </Tooltip>
 
                 {forms[object.id]}
-                {resetFor === object.id && <button className="reset-to-add" type="button" ref={scrollToButton} onClick={() => { onReset(); choose(object); }}><RotateCcw size={13} />Reset to add</button>}
+                {resetFor === object.id && <button className="reset-to-add" type="button" ref={scrollToButton} onClick={() => { onReset(); choose(object); }}>Reset to add</button>}
               </li>
             ))}
           </Fragment>

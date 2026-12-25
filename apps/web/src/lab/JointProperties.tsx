@@ -1,24 +1,27 @@
 import { useState, type FocusEvent, type RefObject } from "react";
-import type { RodJoint, SpringJoint } from "@eureka/contracts";
-import { useStore } from "zustand";
+import type { Joint } from "@eureka/contracts";
 import type { LabController } from "./controller.js";
-import { fieldText, sizeText } from "./length-units.js";
+import { fieldText } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
-import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
-import { labStore } from "./store.js";
+import { describeProblem, LAB_NOT_READY, objectName, shortened } from "./lab-messages.js";
 
-// A selected spring's or rod's values. They change only before a run. The caller keys it by joint and scene revision,
-// so an accepted edit starts it fresh.
-export function JointProperties({ joint, controllerRef, started, lengthNowMeters, commitOnBlur }: {
-  joint: SpringJoint | RodJoint;
+function Fact({ name, children }: { readonly name: string; readonly children: string }) {
+  return <div className="property-readout"><span>{name}</span><output>{children}</output></div>;
+}
+
+// A selected rope's, spring's, rod's or pin's values; a pin's position is the panel's own. They change only before a run. The caller
+// keys it by joint and scene revision, so an accepted edit starts it fresh.
+export function JointProperties({ joint, controllerRef, started, commitOnBlur }: {
+  joint: Joint;
   controllerRef: RefObject<LabController | null>;
   started: boolean;
-  // The distance between the two centres on the canvas.
-  lengthNowMeters: number | undefined;
   commitOnBlur(event: FocusEvent<HTMLFormElement>): void;
 }) {
   const [error, setError] = useState<string | null>(null);
-  const grid = useStore(labStore, (state) => state.grid);
+
+  if (joint.kind === "pin") {
+    return <div className="property-editor-inline"><div className="property-group"><Fact name="Holds">{objectName(joint.bodyId)}</Fact></div></div>;
+  }
 
   return (
     <form
@@ -46,7 +49,7 @@ export function JointProperties({ joint, controllerRef, started, lengthNowMeters
             restLengthMeters: read("edit-spring-rest-length", joint.restLengthMeters),
             dampingNewtonSecondsPerMeter: read("edit-spring-damping", joint.dampingNewtonSecondsPerMeter),
           })
-          : controller.updateRodLength(joint.id, read("edit-rod-length", joint.lengthMeters));
+          : controller.updateJointLength(joint.id, read("edit-joint-length", joint.lengthMeters));
 
         if (!result.ok) {
           setError(describeProblem(result.diagnostics, "That change couldn't be made."));
@@ -58,22 +61,22 @@ export function JointProperties({ joint, controllerRef, started, lengthNowMeters
       }}
     >
       <fieldset className="property-group" disabled={started}>
-        <legend>{joint.kind === "spring" ? "Spring" : "Rod"}</legend>
         {joint.kind === "spring" ? (
           <>
-            <NumberField label="Stiffness k" unit="N/m" name="edit-spring-stiffness" defaultValue={shortened(joint.stiffnessNewtonsPerMeter)} rule="positive" />
+            <NumberField label="Stiffness" unit="N/m" name="edit-spring-stiffness" defaultValue={shortened(joint.stiffnessNewtonsPerMeter)} rule="positive" />
             <NumberField label="Natural length" quantity="size" name="edit-spring-rest-length" defaultValue={shortened(joint.restLengthMeters)} rule="positive" />
-            <NumberField label="Damping c" unit="N·s/m" name="edit-spring-damping" defaultValue={shortened(joint.dampingNewtonSecondsPerMeter)} rule="nonnegative" />
-            <div className="property-readout">
-              <span>Length now</span>
-              <output>{lengthNowMeters === undefined ? "—" : sizeText(lengthNowMeters, grid)}</output>
-            </div>
+            <NumberField label="Damping" unit="N·s/m" name="edit-spring-damping" defaultValue={shortened(joint.dampingNewtonSecondsPerMeter)} rule="nonnegative" />
           </>
         ) : (
-          <NumberField label="Length" quantity="size" name="edit-rod-length" defaultValue={shortened(joint.lengthMeters)} rule="positive" />
+          <NumberField label="Length" quantity="size" name="edit-joint-length" defaultValue={shortened(joint.lengthMeters)} rule="positive" />
         )}
       </fieldset>
       {error !== null && <p role="alert">{error}</p>}
+      <div className="property-group">
+        {/* The names break only after the comma. */}
+        <Fact name="Ends">{[joint.bodyAId, joint.bodyBId].map((id) => objectName(id).replaceAll(" ", "\u00a0")).join(", ")}</Fact>
+        {joint.kind === "rope" && joint.pulley !== undefined && <Fact name="Over">{objectName(joint.pulley.bodyId)}</Fact>}
+      </div>
     </form>
   );
 }

@@ -287,18 +287,16 @@ export interface BallPigment {
   readonly shade: number;
   readonly light: number;
   readonly edge: number;
-  // The nearest coloured circle, for places that show only text, such as a window's title.
-  readonly emoji: string;
 }
 
-const ORANGE_PIGMENT: BallPigment = { fill: 0xf36b3f, shade: 0xb13b2b, light: 0xffc76d, edge: 0xbe432b, emoji: "🟠" };
+const ORANGE_PIGMENT: BallPigment = { fill: 0xf36b3f, shade: 0xb13b2b, light: 0xffc76d, edge: 0xbe432b };
 
 export const BALL_PIGMENTS: readonly BallPigment[] = [
   ORANGE_PIGMENT,
-  { fill: 0x8a63d2, shade: 0x4e2d91, light: 0xd2bfff, edge: 0x5d3aa6, emoji: "🟣" },
-  { fill: 0x1fa79a, shade: 0x0e5d55, light: 0x9ff0e4, edge: 0x137a70, emoji: "🟢" },
-  { fill: 0xd9478f, shade: 0x8f2156, light: 0xffb3d6, edge: 0xa52a66, emoji: "🔴" },
-  { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a, emoji: "🟡" },
+  { fill: 0x8a63d2, shade: 0x4e2d91, light: 0xd2bfff, edge: 0x5d3aa6 },
+  { fill: 0x1fa79a, shade: 0x0e5d55, light: 0x9ff0e4, edge: 0x137a70 },
+  { fill: 0xd9478f, shade: 0x8f2156, light: 0xffb3d6, edge: 0xa52a66 },
+  { fill: 0xe0a21a, shade: 0x8a5c05, light: 0xffe597, edge: 0xa8720a },
 ];
 
 const COLOR_TEXT = /^#[0-9a-f]{6}$/i;
@@ -312,20 +310,10 @@ function lightness(color: number): number {
   return ((color >> 16 & 255) * .2126 + (color >> 8 & 255) * .7152 + (color & 255) * .0722) / 255;
 }
 
-// The nearest coloured circle by hue.
-function colorEmoji(color: number): string {
-  const [red = 0, green = 0, blue = 0] = [color >> 16 & 255, color >> 8 & 255, color & 255].map((value) => value / 255);
-  const high = Math.max(red, green, blue);
-  const spread = high - Math.min(red, green, blue);
-  if (spread < .12) return high < .45 ? "⚫" : "⚪";
-  const hue = (high === red ? (green - blue) / spread + (green < blue ? 6 : 0) : high === green ? (blue - red) / spread + 2 : (red - green) / spread + 4) * 60;
-  return hue < 15 || hue >= 330 ? "🔴" : hue < 45 ? "🟠" : hue < 70 ? "🟡" : hue < 170 ? "🟢" : hue < 260 ? "🔵" : "🟣";
-}
-
 // A chosen colour gives the same shade, highlight and pencil edge as the built-in pigments; the edge stays dark enough to read on paper.
 export function colorPigment(text: string): BallPigment {
   const fill = parseInt(text.slice(1), 16);
-  return { fill, shade: mixColors(fill, 0x1a0f10, .45), light: mixColors(fill, 0xffffff, .6), edge: mixColors(fill, 0, Math.max(.26, 1 - .45 / Math.max(lightness(fill), .01))), emoji: colorEmoji(fill) };
+  return { fill, shade: mixColors(fill, 0x1a0f10, .45), light: mixColors(fill, 0xffffff, .6), edge: mixColors(fill, 0, Math.max(.26, 1 - .45 / Math.max(lightness(fill), .01))) };
 }
 
 // The colour that says what a body is: which particle, a planet, or the sign of a charged ball. Undefined for the rest.

@@ -1,4 +1,3 @@
-import { ChevronDown } from "../icons.js";
 import { useState, type PointerEvent } from "react";
 
 const SWATCHES = [
@@ -52,19 +51,14 @@ export function ColorField({ color, original, onChange }: { color: string | unde
   }
 
   return (
-    <fieldset className="property-group color-field">
-      <legend>Colour</legend>
+    <fieldset className="property-group color-field" aria-label="Colour">
       <div className="color-swatches">
         <button type="button" className="color-swatch" style={{ background: original }} aria-label="Original colour" aria-pressed={color === undefined} data-tip="Original colour" onClick={() => { onChange(undefined); setHexText(original); setHsv(hexToHsv(original)); }} />
         {SWATCHES.filter((swatch) => swatch.color !== original).map((swatch) => (
           <button key={swatch.color} type="button" className="color-swatch" style={{ background: swatch.color }} aria-label={swatch.name} aria-pressed={color === swatch.color} data-tip={swatch.name} onClick={() => { onChange(swatch.color); setHexText(swatch.color); setHsv(hexToHsv(swatch.color)); }} />
         ))}
+        <button type="button" className="color-swatch is-custom" aria-label="Any colour" aria-expanded={open} data-tip="Any colour" onClick={() => setOpen(!open)} />
       </div>
-      <button type="button" className="color-more" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <i className="color-swatch is-custom" aria-hidden="true" />
-        Any colour
-        <ChevronDown size={14} aria-hidden="true" />
-      </button>
       {open && (
         <div className="color-picker">
           <div

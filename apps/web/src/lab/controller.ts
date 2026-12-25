@@ -1,5 +1,6 @@
 // Supplies commands and portable renderer snapshots.
 import type {
+  Body,
   BoxShape,
   CircleShape,
   CommandPayload,
@@ -37,7 +38,7 @@ import {
   transformEntityInScene,
   placementProblem,
   jointBodyIds,
-  type CopiedEntity,
+  type CopiedGroup,
   type EntityTransform,
   type MoveEntityRequest,
   type PlacementRequest,
@@ -54,8 +55,11 @@ import {
   updateDriveInScene,
   updateSpringInScene,
   updateRodLengthInScene,
+  updateRopeLengthInScene,
+  ropeLengthMeters,
   updateProjectileInScene,
   updateMovingBoxInScene,
+  liftedOut,
   updateStaticBodyInScene,
   reshapeTrackInScene,
   updateTrackInScene,
@@ -65,8 +69,8 @@ import {
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
-import { editFieldObject, holds, isFixedSource, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
-import { PULL_NEEDS_RUN } from "./lab-messages.js";
+import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
+import { PULL_NEEDS_RUN, ropeTooShort } from "./lab-messages.js";
 import { isSeen, runSceneOf, sizeInView, sizeOfFixed, sizesIn, sortBySize, type LabSize, type SizeOf, type ViewFrame } from "./sizes.js";
 import type { CameraRequest } from "./store.js";
 import { isTooLong, MOST_TICK_SPLITS, outgrowsTick, sceneTime, withFittingTick } from "./timescale.js";
@@ -191,6 +195,13 @@ export interface LabSceneView {
   readonly running: SceneDefinition;
 }
 
+// Mid-run only: launch the body from where it is with the new velocity, or turn it to the new angle. Without them it goes on as it was,
+// and the edit also reaches a playing run.
+export interface MotionEdit {
+  readonly relaunch?: boolean;
+  readonly turn?: boolean;
+}
+
 export interface LabController {
   queueRunEdit(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }>;
   // Pull a ball toward the pointer with a spring while the run plays.
@@ -226,16 +237,15 @@ export interface LabController {
 
   placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange>;
   // Add copies of one or more objects with their centre at positionMeters, each with a new ID, as one edit.
-  pasteEntities(copies: readonly CopiedEntity[], positionMeters: Vector2): EngineResult<SceneGroupChange>;
+  pasteEntities(copies: CopiedGroup, positionMeters: Vector2): EngineResult<SceneGroupChange>;
   // Rotate a body a quarter turn, level it, or mirror it left-right.
   transformEntity(entityId: string, transform: EntityTransform): EngineResult<SceneDraftChange>;
   updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
-    // Mid-run only: also relaunch the ball from where it is with the new launch velocity.
-    options?: { readonly relaunch?: boolean },
+    options?: MotionEdit,
   ): EngineResult<SceneDraftChange>;
-  updateMovingBoxProperties(boxId: string, properties: MovingBoxPlacementProperties, options?: { readonly relaunch?: boolean }): EngineResult<SceneDraftChange>;
+  updateMovingBoxProperties(boxId: string, properties: MovingBoxPlacementProperties, options?: MotionEdit): EngineResult<SceneDraftChange>;
   updateStaticBodyProperties(
     bodyId: string,
     properties: RampPlacementProperties,
@@ -250,10 +260,11 @@ export interface LabController {
   // Joints and drives change only in the starting scene; null removes the drive.
   updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
-  updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
+  // A new rod length moves its second body; a rope can only be as long as the way between its ends, or longer.
+  updateJointLength(jointId: string, lengthMeters: number): EngineResult<SceneDraftChange>;
   // Display colour only: at the start it is an undoable setup edit; during a run it also applies while playing and sends no engine command.
   // The edits only charges, particles, planets and field regions have. Except for a point's launch and holding a ball, they also reach a playing run.
-  editField(objectId: string, edit: FieldEdit, options?: { readonly relaunch?: boolean }): EngineResult<SceneDraftChange>;
+  editField(objectId: string, edit: FieldEdit, options?: MotionEdit): EngineResult<SceneDraftChange>;
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
   // Several objects move, or are deleted, as one edit and one Undo step.
   moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange>;
@@ -344,10 +355,11 @@ function withObject(scene: SceneDefinition, object: EditorObject): SceneDefiniti
 }
 
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
-function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined): CommandPayload[] {
+// `first` are the bodies lifted off a changed surface: each command is checked as it is queued, so they go before it.
+function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined, first: ReadonlySet<string> = new Set()): CommandPayload[] {
   const payloads: CommandPayload[] = [];
   const previousEntities = new Map([...before.bodies, ...before.triggers].map((entity) => [entity.id, entity]));
-  const nextEntities = [...after.bodies, ...after.triggers];
+  const nextEntities = [...after.bodies, ...after.triggers].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
   const nextIds = new Set(nextEntities.map((entity) => entity.id));
 
   if (!same(before.environment, after.environment)) {
@@ -435,6 +447,33 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
   }
 
   return payloads;
+}
+
+// Lift out of the surfaces, by the hair a run leaves it inside them, whatever an edit places and whatever touches a surface it changes.
+function withLifts(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined): { readonly scene: SceneDefinition; readonly lifted: ReadonlySet<string> } {
+  const old = new Map(before.bodies.map((body) => [body.id, body]));
+  const isPlaced = (body: Body): boolean => body.id === relaunchBodyId || !same([old.get(body.id)?.pose, old.get(body.id)?.shape], [body.pose, body.shape]);
+  const surfaces = after.bodies.filter((body) => body.kind === "static");
+  const changed = surfaces.filter(isPlaced);
+  const lifted = new Set<string>();
+  const bodies = after.bodies.map((body) => {
+    if (body.kind !== "dynamic") {
+      return body;
+    }
+
+    const was = old.get(body.id);
+
+    if (!isPlaced(body)) {
+      if (liftedOut(changed, body, body) === body) {
+        return body;
+      }
+
+      lifted.add(body.id);
+    }
+
+    return liftedOut(surfaces, was?.kind === "dynamic" ? was : body, body);
+  });
+  return { scene: { ...after, bodies }, lifted };
 }
 
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
@@ -1873,7 +1912,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     if (coversRoom(base, built.value.scene)) {
-      return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "bodies", message: "A planet can't cover other objects." }] };
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "bodies", message: "A planet can't cover other objects." }] };
     }
 
     if (!begun) {
@@ -1891,7 +1930,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return result.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(nextScene) } } : result;
     }
 
-    const nextScene = built.value.scene;
+    const { scene: nextScene, lifted } = withLifts(base, built.value.scene, relaunchBodyId);
     const nextSizeOf: SizeOf = new Map([...sizeOf, ...sortBySize(nextScene, { scene: base, sizeOf })]);
     const nextSizes = sizesIn(nextScene, nextSizeOf);
     const isWhole = !isSplit(base, sizeOf) && nextSizes.length === 1;
@@ -1980,7 +2019,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       publishTimeline();
     }
 
-    const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), relaunchBodyId);
+    const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), relaunchBodyId, lifted);
 
     for (const payload of payloads) {
       const result = enqueueAtCurrentTick(payload);
@@ -2007,7 +2046,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     showScene(shown.ok ? shown.value : snapshotResult.value);
     publishReadout(true);
     followView(addedSize(base, nextScene));
-    return { ok: true, value: structuredClone(built.value) };
+    return { ok: true, value: structuredClone({ ...built.value, scene: nextScene }) };
   }
 
   function addedSize(before: SceneDefinition, after: SceneDefinition): LabSize | undefined {
@@ -2223,7 +2262,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     });
   }
 
-  function pasteEntities(copies: readonly CopiedEntity[], positionMeters: Vector2): EngineResult<SceneGroupChange> {
+  function pasteEntities(copies: CopiedGroup, positionMeters: Vector2): EngineResult<SceneGroupChange> {
     return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }));
   }
 
@@ -2234,10 +2273,30 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("entityId", entityId), transform === "flipHorizontal" ? entityId : undefined);
   }
 
+  // The form may hold the angle and velocity from before the run, so during one they count only when they were changed.
+  function keepMotion(base: SceneDefinition, change: SceneDraftChange, { relaunch = false, turn = false }: MotionEdit): SceneDraftChange {
+    const before = base.bodies.find((body) => body.id === change.entityId);
+
+    if (!hasBegun() || before?.kind !== "dynamic") {
+      return change;
+    }
+
+    const bodies = change.scene.bodies.map((body) => {
+      if (body.id !== before.id || body.kind !== "dynamic") {
+        return body;
+      }
+
+      return { ...body, pose: turn ? body.pose : { ...body.pose, angleRadians: before.pose.angleRadians }, velocity: relaunch ? body.velocity : before.velocity };
+    });
+    return { ...change, scene: { ...change.scene, bodies } };
+  }
+
+  const goesOn = ({ relaunch = false, turn = false }: MotionEdit): boolean => !relaunch && !turn;
+
   function updateProjectileProperties(
     projectileId: string,
     properties: ProjectilePlacementProperties,
-    options: { readonly relaunch?: boolean } = {},
+    options: MotionEdit = {},
   ): EngineResult<SceneDraftChange> {
     if (!Number.isFinite(properties.launchSpeedMetersPerSecond) || properties.launchSpeedMetersPerSecond < 0) {
       return {
@@ -2257,14 +2316,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return wrongKind("projectileId", projectileId, "These settings only apply to a ball.");
       }
 
-      return { ok: true, value: updateProjectileInScene(base, projectileId, properties) };
-    }, options.relaunch === true ? projectileId : undefined);
+      return { ok: true, value: keepMotion(base, updateProjectileInScene(base, projectileId, properties), options) };
+    }, options.relaunch === true ? projectileId : undefined, goesOn(options));
   }
 
   function updateMovingBoxProperties(
     boxId: string,
     properties: MovingBoxPlacementProperties,
-    options: { readonly relaunch?: boolean } = {},
+    options: MotionEdit = {},
   ): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => {
       const selectedBody = base.bodies.find((body) => body.id === boxId);
@@ -2277,8 +2336,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return wrongKind("boxId", boxId, "These settings only apply to a moving box.");
       }
 
-      return { ok: true, value: updateMovingBoxInScene(base, boxId, properties) };
-    }, options.relaunch === true ? boxId : undefined);
+      return { ok: true, value: keepMotion(base, updateMovingBoxInScene(base, boxId, properties), options) };
+    }, options.relaunch === true ? boxId : undefined, goesOn(options));
   }
 
   function updateStaticBodyProperties(bodyId: string, properties: RampPlacementProperties): EngineResult<SceneDraftChange> {
@@ -2294,13 +2353,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       return { ok: true, value: updateStaticBodyInScene(base, bodyId, properties) };
-    });
+    }, undefined, true);
   }
 
   function updateTrackProperties(trackId: string, properties: TrackProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === trackId && body.shape.kind === "track")
       ? { ok: true, value: updateTrackInScene(base, trackId, properties) }
-      : missingEntity("trackId", trackId));
+      : missingEntity("trackId", trackId), undefined, true);
   }
 
   function reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange> {
@@ -2313,7 +2372,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function updateTargetProperties(targetId: string, properties: TargetPlacementProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.triggers.some((trigger) => trigger.id === targetId)
       ? { ok: true, value: updateTargetInScene(base, targetId, properties) }
-      : missingEntity("targetId", targetId));
+      : missingEntity("targetId", targetId), undefined, true);
   }
 
   function updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange> {
@@ -2328,17 +2387,30 @@ export function createLabController(options: LabControllerOptions): EngineResult
       : missingEntity("springId", springId));
   }
 
-  function updateRodLength(rodId: string, lengthMeters: number): EngineResult<SceneDraftChange> {
+  function updateJointLength(jointId: string, lengthMeters: number): EngineResult<SceneDraftChange> {
+    const refused = (message: string): EngineResult<never> => ({ ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "lengthMeters", message, entityId: jointId }] });
+
     if (!Number.isFinite(lengthMeters) || lengthMeters <= 0) {
-      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "lengthMeters", message: "Length must be more than 0.", entityId: rodId }] };
+      return refused("Length must be more than 0.");
     }
 
-    return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === rodId && joint.kind === "rod")
-      ? { ok: true, value: updateRodLengthInScene(base, rodId, lengthMeters) }
-      : missingEntity("rodId", rodId));
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const joint = base.joints?.find((candidate) => candidate.id === jointId);
+
+      if (joint?.kind === "rod") {
+        return { ok: true, value: updateRodLengthInScene(base, jointId, lengthMeters) };
+      }
+
+      if (joint?.kind !== "rope") {
+        return missingEntity("jointId", jointId);
+      }
+
+      const shortest = ropeLengthMeters(base.bodies, joint) ?? 0;
+      return lengthMeters < shortest * (1 - 1e-9) ? refused(ropeTooShort(shortest)) : { ok: true, value: updateRopeLengthInScene(base, jointId, lengthMeters) };
+    });
   }
 
-  function editField(objectId: string, edit: FieldEdit, options: { readonly relaunch?: boolean } = {}): EngineResult<SceneDraftChange> {
+  function editField(objectId: string, edit: FieldEdit, options: MotionEdit = {}): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => {
       const object = sceneObjects(base).find((candidate) => candidate.id === objectId);
 
@@ -2357,8 +2429,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
         }
       }
 
-      return { ok: true, value: { scene: editFieldObject(base, objectId, edit.kind === "held" ? { ...edit, free: heldBalls.get(objectId) } : edit), entityId: objectId } };
-    }, options.relaunch === true ? objectId : undefined, edit.kind !== "point" && edit.kind !== "held");
+      const change = { scene: editFieldObject(base, objectId, edit.kind === "held" ? { ...edit, free: heldBalls.get(objectId) } : edit), entityId: objectId };
+      return { ok: true, value: edit.kind === "held" ? change : keepMotion(base, change, options) };
+    }, options.relaunch === true ? objectId : undefined, goesOn(options) && edit.kind !== "held");
   }
 
   function setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange> {
@@ -2411,11 +2484,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
       // Centre on centre, a rope or rod re-fits to no length; report the overlap behind it, not the length.
       if (change.scene.joints?.some((joint) => (joint.kind === "rope" || joint.kind === "rod") && joint.lengthMeters === 0)) {
-        return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "joints", message: "Joined objects can't share one centre." }] };
+        return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "joints", message: "Joined objects can't share one centre." }] };
       }
 
       return { ok: true, value: change };
-    }, undefined, moves.every((move) => sceneObjects(world).some((object) => object.id === move.entityId && isFixedSource(object))));
+    });
   }
 
   function deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange> {
@@ -2471,7 +2544,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateTargetProperties,
       updateDrive,
       updateSpringProperties,
-      updateRodLength,
+      updateJointLength,
       editField,
       setBodyColor,
       moveEntitiesWhilePaused,

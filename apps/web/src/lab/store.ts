@@ -123,6 +123,10 @@ export interface LabEditorState {
   readonly measure: MeasureState;
   setMeasure(measure: MeasureState): void;
 
+  // What the learner wrote in the Notes tab; it lasts as long as the page is open.
+  readonly notes: string;
+  setNotes(notes: string): void;
+
   // Where the run's timeline stands; only the Timeline control reads it, so it updates without a page render.
   readonly timeline: TimelineState;
   setTimeline(timeline: TimelineState): void;
@@ -269,6 +273,11 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   measure: NO_MEASURE,
   setMeasure: (measure) => {
     set({ measure });
+  },
+
+  notes: "",
+  setNotes: (notes) => {
+    set({ notes });
   },
 
   timeline: { tick: 0, lastTick: 0, position: 0, seek: null },

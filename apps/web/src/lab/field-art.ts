@@ -126,7 +126,7 @@ function roundLight(x: number, y: number, radius: number, light: number, shade: 
   return [circle(x, y, radius, { fill: shade, wash: "lowerRight", alpha: .5 * strength }), circle(x - radius * .18, y - radius * .2, radius * .74, { fill: light, wash: "spot", alpha: .7 * strength })];
 }
 
-function ball(x: number, y: number, radius: number, { fill, light, shade, edge }: Omit<BallPigment, "emoji">, width: number): ArtPiece[] {
+function ball(x: number, y: number, radius: number, { fill, light, shade, edge }: BallPigment, width: number): ArtPiece[] {
   return [circle(x, y, radius, { fill }), ...roundLight(x, y, radius, light, shade, 1), circle(x, y, radius, { stroke: edge, width })];
 }
 
@@ -279,7 +279,7 @@ export function particleArt(kind: ParticleKind, radius: number, ringRadius: numb
     case "alpha-particle": {
       const size = radius * .61;
       const away = radius * .67;
-      const nucleon = (degrees: number, colors: Omit<BallPigment, "emoji">) => ball(away * Math.cos(degrees * DEGREE), away * Math.sin(degrees * DEGREE), size, colors, ink * .8);
+      const nucleon = (degrees: number, colors: BallPigment) => ball(away * Math.cos(degrees * DEGREE), away * Math.sin(degrees * DEGREE), size, colors, ink * .8);
       const proton = (degrees: number) => [...nucleon(degrees, nuclear), ...sign(away * Math.cos(degrees * DEGREE), away * Math.sin(degrees * DEGREE), size * .54, true, 0xffffff, Math.max(1.2, size * .3))];
       return [...orbit({ stroke: pigment.fill, width: 1.4 }), ...nucleon(-58, NEUTRON), ...nucleon(122, NEUTRON), ...proton(212), ...proton(32)];
     }

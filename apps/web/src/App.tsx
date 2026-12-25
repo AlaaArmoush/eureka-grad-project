@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { SHOWCASE_SCENE } from "./lab/showcase-scene.js";
-import { copyEntities, groupCentre, type CopiedEntity, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
+import { copyEntities, groupCentre, type CopiedGroup, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
 import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
 import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
@@ -53,10 +53,7 @@ import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
 import { SceneOutline } from "./lab/SceneOutline.js";
 import { MeasurementDrawer } from "./lab/MeasurementDrawer.js";
-import { openToolWindow } from "./lab/browser-window.js";
-import { SwingWindow } from "./lab/SwingWindow.js";
 import { NO_MEASURE } from "./lab/measure-readings.js";
-import { findOscillators } from "./lab/oscillation-readings.js";
 import { copyInitialSnapshot, prepareChallengeLoad, prepareDemonstrationLoad, type ChallengeLoad, type DemonstrationLoad, type DemonstrationSelection, type SceneLoad } from "./lab/demo-loading.js";
 import { ChallengePanel } from "./lab/ChallengePanel.js";
 import { useChallengeSession } from "./lab/useChallengeSession.js";
@@ -263,8 +260,9 @@ export function App() {
     // A window-fitted lab (same query as App.css) gives the canvas whatever the measurements leave; otherwise the canvas has its own height.
     const fitted = window.matchMedia("(min-width: 701px) and (min-height: 720px)").matches;
     const startCanvas = layout.querySelector(".canvas")?.getBoundingClientRect().height ?? 0;
-    const startDrawer = layout.querySelector(".drawer-body")?.getBoundingClientRect().height ?? 0;
-    const minimumDrawer = parseFloat(getComputedStyle(layout).getPropertyValue("--drawer-min-height"));
+    const drawer = layout.querySelector(".drawer-body");
+    const startDrawer = drawer?.getBoundingClientRect().height ?? 0;
+    const minimumDrawer = drawer === null ? 0 : parseFloat(getComputedStyle(drawer).getPropertyValue("--drawer-min-height"));
     const startX = event.clientX;
     const startY = event.clientY;
     handle.setPointerCapture(event.pointerId);
@@ -348,20 +346,6 @@ export function App() {
   const [exportingCsv, setExportingCsv] = useState(false);
   // Holding Step repeats it.
   const stepHold = useHoldRepeat(() => handlePlaybackAction("stepOnce"));
-  // The swing graphs open in browser windows of their own, one per body.
-  const [swingWindows, setSwingWindows] = useState<ReadonlyMap<string, Window>>(() => new Map());
-  const closeSwingWindow = useCallback((bodyId: string) => setSwingWindows((open) => new Map([...open].filter(([id]) => id !== bodyId))), []);
-
-  // A swing window closes itself when its body is gone or no longer swings, and when the learner leaves the lab.
-  useEffect(() => {
-    const swinging = activePage === "laboratory" ? findOscillators(editableScene).map((oscillator) => oscillator.bodyId) : [];
-
-    for (const [bodyId, view] of swingWindows) {
-      if (!swinging.includes(bodyId)) {
-        view.close();
-      }
-    }
-  }, [swingWindows, editableScene, activePage]);
   const [labError, setLabError] = useState<string | null>(null);
 
   // Any mounted controller can run its scene on the real engine.
@@ -462,9 +446,6 @@ export function App() {
     controllerRef.current?.pause();
     controllerRef.current = null;
     setPlaybackState(null);
-    // Open swing windows belong to the old scene, even when the new one uses the same names.
-    swingWindows.forEach((view) => view.close());
-
     readoutStore.setState({ snapshot: loaded.initialSnapshot });
     labStore.setState({
       // A loaded scene opens with nothing selected, on the Environment panel; the learner picks what to inspect.
@@ -635,18 +616,20 @@ export function App() {
     const result = controller[direction]();
     reportLabResult(direction === "undo" ? "Couldn't undo" : "Couldn't redo", result);
 
-    // Objects brought back (an undone Delete, a redone placement) become the selection.
-    const returned = result.ok ? [...sceneObjects(result.value), ...(result.value.joints ?? [])].map((entity) => entity.id).filter((id) => !before.has(id)) : [];
+    // Objects brought back (an undone Delete, a redone placement) become the selection, without the joints that came with them.
+    const isBack = ({ id }: { readonly id: string }) => !before.has(id);
+    const objects = result.ok ? sceneObjects(result.value).filter(isBack) : [];
+    const returned = result.ok && objects.length === 0 ? (result.value.joints ?? []).filter(isBack) : objects;
 
     if (returned.length > 0) {
-      labStore.getState().selectEntities(returned);
+      labStore.getState().selectEntities(returned.map(({ id }) => id));
       return;
     }
 
     // Undoing a placement removes the object, so it can no longer stay selected.
     const selectedId = labStore.getState().selectedEntityId;
 
-    if (result.ok && selectedId !== null && !sceneObjects(result.value).some((entity) => entity.id === selectedId)) {
+    if (result.ok && selectedId !== null && ![...sceneObjects(result.value), ...(result.value.joints ?? [])].some((entity) => entity.id === selectedId)) {
       labStore.getState().selectEntity(null);
     }
   }
@@ -672,7 +655,7 @@ export function App() {
 
       if (key === "a") {
         event.preventDefault();
-        labStore.getState().selectEntities(sceneObjects(editableScene).map((entity) => entity.id));
+        labStore.getState().selectEntities([...sceneObjects(editableScene), ...(editableScene.joints ?? []).filter(({ kind }) => kind !== "pin")].map(({ id }) => id));
         return;
       }
 
@@ -843,13 +826,12 @@ export function App() {
     return true;
   }, [reportLabResult, challengeActive]);
 
-  // The canvas right-click menu, and the object Copy or Cut last kept (one at a time, for this page visit).
+  // The right-click menu of the canvas and the scene list, and what Copy or Cut last kept (for this page visit).
   const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
-  const menuBodySwings = useStore(readoutStore, (state) => objectMenu !== null && objectMenu.entityId !== null && state.swings.has(objectMenu.entityId));
-  const [clipboard, setClipboard] = useState<readonly CopiedEntity[] | null>(null);
+  const [clipboard, setClipboard] = useState<CopiedGroup | null>(null);
   const closeObjectMenu = useCallback(() => setObjectMenu(null), []);
 
-  function pasteCopy(copies: readonly CopiedEntity[], positionMeters: Vector2): void {
+  function pasteCopy(copies: CopiedGroup, positionMeters: Vector2): void {
     const controller = controllerRef.current;
 
     if (controller === null) {
@@ -866,8 +848,19 @@ export function App() {
     }
   }
 
-  function cutEntities(copies: readonly CopiedEntity[]): void {
-    if (handleDeleteRequested(copies.map(({ entity }) => entity.id))) {
+  // A joint is copied only with all it joins; one left out is deselected, so the selection shows what was copied.
+  function copyToClipboard(copies: CopiedGroup): void {
+    const { selectedEntityIds: selected, selectEntities } = labStore.getState();
+    const left = (editableScene.joints ?? []).filter(({ id }) => selected.includes(id) && !copies.joints.some((joint) => joint.id === id)).map(({ id }) => id);
+    setClipboard(copies);
+
+    if (left.length > 0) {
+      selectEntities(selected.filter((id) => !left.includes(id)));
+    }
+  }
+
+  function cutEntities(copies: CopiedGroup): void {
+    if (handleDeleteRequested(copies.objects.map(({ id }) => id))) {
       setClipboard(copies);
     }
   }
@@ -877,7 +870,7 @@ export function App() {
   const canvasPageRef = useRef<HTMLDivElement>(null);
 
   // Where Ctrl+V puts the copies: under the mouse on the canvas, otherwise beside the originals, clear of them in this view.
-  function keyboardPasteMeters(copies: readonly CopiedEntity[]): Vector2 {
+  function keyboardPasteMeters(copies: CopiedGroup): Vector2 {
     const pointer = canvasPointerRef.current;
     const canvas = canvasPageRef.current?.querySelector("canvas");
 
@@ -887,7 +880,7 @@ export function App() {
       return screenToWorld({ x: pointer.x - bounds.left, y: pointer.y - bounds.top }, { widthPixels: bounds.width, heightPixels: bounds.height, pixelsPerMeter, centerWorldMeters: cameraCenterWorldMeters });
     }
 
-    const sizes = copies.map(({ entity: { shape, pose } }) => ({ x: pose.positionMeters.x, size: shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape) }));
+    const sizes = copies.objects.map(({ shape, pose }) => ({ x: pose.positionMeters.x, size: shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape) }));
     const width = Math.max(...sizes.map(({ x, size }) => x + size / 2)) - Math.min(...sizes.map(({ x, size }) => x - size / 2));
     const centre = groupCentre(copies);
     return { x: centre.x + width + 0.05 * viewWidthMeters(labStore.getState()), y: centre.y };
@@ -903,9 +896,9 @@ export function App() {
     event.preventDefault();
     const copied = copyEntities(editableScene, labStore.getState().selectedEntityIds);
 
-    if (key === "c" && copied.length > 0) {
-      setClipboard(copied);
-    } else if (key === "x" && copied.length > 0) {
+    if (key === "c" && copied.objects.length > 0) {
+      copyToClipboard(copied);
+    } else if (key === "x" && copied.objects.length > 0) {
       cutEntities(copied);
     } else if (key === "v" && clipboard !== null && !challengeActive) {
       pasteCopy(clipboard, keyboardPasteMeters(clipboard));
@@ -920,32 +913,17 @@ export function App() {
     const canEdit = playbackReady && !playbackState.playing && !challengeActive;
 
     return [
-      { label: "Cut", shortcut: "Ctrl+X", disabled: copied.length === 0 || !canEdit, run: () => cutEntities(copied) },
-      { label: "Copy", shortcut: "Ctrl+C", disabled: copied.length === 0, run: () => setClipboard(copied) },
+      { label: "Cut", shortcut: "Ctrl+X", disabled: copied.objects.length === 0 || !canEdit, run: () => cutEntities(copied) },
+      { label: "Copy", shortcut: "Ctrl+C", disabled: copied.objects.length === 0, run: () => copyToClipboard(copied) },
       { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !playbackReady || challengeActive, run: () => {
         if (clipboard !== null) {
-          pasteCopy(clipboard, menu.positionMeters);
+          pasteCopy(clipboard, menu.positionMeters ?? keyboardPasteMeters(clipboard));
         }
       } },
-      { label: "Delete", shortcut: "Del", danger: true, disabled: copied.length === 0 || !canEdit, run: () => {
-        handleDeleteRequested(copied.map(({ entity }) => entity.id));
+      { label: "Delete", shortcut: "Del", danger: true, disabled: picked.length === 0 || !canEdit, run: () => {
+        handleDeleteRequested(picked);
       } },
-      ...transformLines(copied.length === 1 ? copied[0]?.entity : undefined, canEdit),
-      { label: "Open swing in a new window", groupStart: true, disabled: !menuBodySwings, run: () => {
-        const { entityId } = menu;
-
-        if (entityId === null) {
-          return;
-        }
-
-        const view = openToolWindow(`eureka-swing-${entityId}`, 820, 400, swingWindows.size);
-
-        if (view === null) {
-          setLabError("Your browser blocked the new window. Allow pop-ups for this page, then try again.");
-        } else {
-          setSwingWindows((open) => new Map(open).set(entityId, view));
-        }
-      } },
+      ...transformLines(picked.length === 1 ? copied.objects[0] : undefined, canEdit),
     ];
   }
 
@@ -1075,7 +1053,7 @@ export function App() {
                   <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
                 </div>
                 <div className="scene-content" hidden={dockTab !== "scene"}>
-                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityIds={selectedEntityIds} onClose={closeSceneOutline} />}
+                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={dockTab === "scene"} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />}
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
                 <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} hasBegun={hasBegun} onReset={resetRun} />}</div>
@@ -1219,8 +1197,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} running={runningScene} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>
