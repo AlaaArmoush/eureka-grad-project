@@ -1,11 +1,12 @@
-import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
+import { memo, useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Body, ContactObservation, Vector2 } from "@eureka/contracts";
 import { labStore } from "./store.js";
 import { readCollision, type ContactBodyReading, type MotionReading, type RecordedCollision } from "./collision-readings.js";
 import { isSatellite } from "./field-objects.js";
 import { componentOf, measureText } from "./length-units.js";
-import { objectName } from "./lab-messages.js";
+import { RUN_EVENT_LIMIT } from "./controller.js";
+import { eventLimitNote, objectName } from "./lab-messages.js";
 import { Tooltip } from "./Tooltip.js";
 import { swatchColor } from "./materials.js";
 import { timeText } from "./timescale.js";
@@ -241,9 +242,10 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const energyText = (energy: number | undefined) => formatValue(energy === undefined ? undefined : componentOf(energy, 1e-9 * topEnergy, labStore.getState().grid.hasFields));
   const speedUnit = inKilometers ? 1000 : 1;
   const velocityText = ({ x, y }: Vector2) => formatVector({ x: x / speedUnit, y: y / speedUnit }, topSpeed / speedUnit);
+  const spinText = (motion: MotionReading) => formatValue(componentOf(motion.velocity.angularRadiansPerSecond, topSpeed, labStore.getState().grid.hasFields));
   const cells = (motion: MotionReading) => (
     <>
-      <td>{velocityText(motion.velocity.linearMetersPerSecond)}{motion.velocity.angularRadiansPerSecond !== 0 && <small>spin {formatValue(motion.velocity.angularRadiansPerSecond)} rad/s</small>}</td>
+      <td>{velocityText(motion.velocity.linearMetersPerSecond)}{spinText(motion) !== "0" && <small> spin {spinText(motion)} rad/s</small>}</td>
       <td>{formatVector(momentum(motion), topMomentum)}</td>
       <td>{energyText(kineticEnergy(motion))}</td>
     </>
@@ -339,12 +341,30 @@ function EmptyCollisions({ hint }: { hint: string }) {
   );
 }
 
+const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, timescale, isChosen, choose, onChoose }: {
+  impact: RecordedCollision;
+  timescale: number;
+  isChosen: boolean;
+  choose: (contactId: string) => void;
+  onChoose?: (() => void) | undefined;
+}) {
+  return (
+    <li>
+      <button type="button" aria-pressed={isChosen} onClick={() => { choose(contact.id); onChoose?.(); }}>
+        <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
+        <span>{timeText(contact.timeSeconds, timescale)}</span>
+      </button>
+    </li>
+  );
+});
+
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, selectedEntityId, onChoose }: {
+export const CollisionsPanel = memo(function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, runEntryCount, selectedEntityId, onChoose }: {
   initialChosenId?: string | null;
   impacts: readonly RecordedCollision[];
   // Every impact of the run, to tell an empty run from an empty selection.
   runImpactCount: number;
+  runEntryCount: number;
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
@@ -365,17 +385,11 @@ export function CollisionsPanel({ initialChosenId = null, impacts, runImpactCoun
   return (
     <div className="collisions-panel">
       <ul className="impact-list" aria-label="Impacts in this run">
-        {impacts.map(({ contact, bodies }) => (
-          <li key={contact.id}>
-            <button type="button" aria-pressed={contact.id === chosen.contact.id} onClick={() => { setChosenId(contact.id); onChoose?.(); }}>
-              <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
-              <span>{timeText(contact.timeSeconds, timescale)}</span>
-            </button>
-          </li>
-        ))}
+        {impacts.map((impact) => <ImpactItem key={impact.contact.id} impact={impact} timescale={timescale} isChosen={impact === chosen} choose={setChosenId} onChoose={onChoose} />)}
+        {runEntryCount >= RUN_EVENT_LIMIT && <li className="event-limit">{eventLimitNote(RUN_EVENT_LIMIT)}</li>}
       </ul>
       <CollisionInspector collision={chosen} />
     </div>
   );
-}
+});
 

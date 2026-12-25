@@ -53,7 +53,6 @@ export const SceneOutline = memo(function SceneOutline(props: {
   onClose(): void;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
-  const heldBodyIds = useStore(labStore, (state) => state.heldBodyIds);
   // Group by kind so related objects sit together: balls, then surfaces, then targets, then springs and rods.
   const entities = [
     ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
@@ -116,7 +115,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 }}
               >
                 <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
-                <span>{objectName(entity.id)}<small>{heldBodyIds.includes(entity.id) ? "Held" : objectSummary(entity)}</small></span>
+                <span>{objectName(entity.id)}<small>{objectSummary(entity)}</small></span>
               </button>
             </li>
           );

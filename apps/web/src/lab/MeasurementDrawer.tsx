@@ -1,20 +1,19 @@
-import { useEffect, useState, type KeyboardEvent, type ReactNode } from "react";
+import { useCallback, useEffect, useMemo, useState, type KeyboardEvent, type ReactNode } from "react";
 import { ChevronDown, ChevronUp } from "../icons.js";
 import { useStore, type StoreApi } from "zustand";
-import type { Body, FieldRegion, Joint, SnapshotEvent, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, FieldRegion, Joint, SceneDefinition, TargetTrigger } from "@eureka/contracts";
 import { EventLog, ObservationNotebook, SimulationNotes } from "./ObservationNotebook.js";
 import { CollisionsPanel } from "./CollisionInspector.js";
 import { EnergyPanel } from "./EnergyPanel.js";
 import { createEnergyRecorder, readEnergy } from "./energy-readings.js";
 import { labStore, type LabReadouts } from "./store.js";
 import { swatchColor } from "./materials.js";
-import { impactsInvolving } from "./collision-readings.js";
+import { impactsInvolving, runEntries } from "./collision-readings.js";
 import { SwingGraph } from "./SwingGraph.js";
 
 const NO_BODIES: readonly Body[] = [];
 const NO_JOINTS: readonly Joint[] = [];
 const NO_REGIONS: readonly FieldRegion[] = [];
-const NO_GRAVITY: Vector2 = { x: 0, y: 0 };
 
 // Each measurement tool is one tab, always present and in this order; a topic adds its tool as one more entry.
 type InstrumentId = "readouts" | "events" | "collisions" | "energy" | "swing" | "notes";
@@ -76,21 +75,14 @@ function loadPreferences(): DrawerPreferences {
   }
 }
 
-// The run's events that involve the selection; all of them when nothing is selected.
-function selectionEvents(events: readonly SnapshotEvent[], selectedEntityId: string | null): readonly SnapshotEvent[] {
-  return events.filter((event) => selectedEntityId === null ||
-    event.bodyId === selectedEntityId ||
-    (event.kind === "targetEntered" ? event.targetId === selectedEntityId : event.surfaceBodyId === selectedEntityId));
-}
-
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = NO_JOINTS, gravity = NO_GRAVITY, targets, regions = NO_REGIONS, selectedEntityId: selectedId, onInspectImpact }: {
+export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = NO_JOINTS, running, targets, regions = NO_REGIONS, selectedEntityId: selectedId, onInspectImpact }: {
   readoutStore: StoreApi<LabReadouts>;
   // The scene's bodies, for the readouts that need a mass.
   readonly bodies?: readonly Body[] | undefined;
-  // With gravity, what the Energy tab needs to read one body or spring.
   readonly joints?: readonly Joint[] | undefined;
-  readonly gravity?: Vector2 | undefined;
+  // What the shown clock runs, for the Energy tab.
+  readonly running: SceneDefinition;
   readonly targets?: readonly TargetTrigger[] | undefined;
   readonly regions?: readonly FieldRegion[] | undefined;
   selectedEntityId: string | null;
@@ -107,24 +99,35 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
   // The impact an Events row opened, chosen when the Collisions tab shows.
   const [openedImpactId, setOpenedImpactId] = useState<string | null>(null);
   const open = preferences.open;
+
+  function chooseTab(tab: InstrumentId): void {
+    setPreferences((current) => ({ ...current, tab, open: true }));
+  }
+
+  const openImpact = useCallback((contactId: string): void => {
+    setOpenedImpactId(contactId);
+    setPreferences((current) => ({ ...current, tab: "collisions", open: true }));
+  }, []);
   // The run's energy history is kept here, so it fills even while another tab is open.
-  const [energyRecorder] = useState(createEnergyRecorder);
+  const [energyRecorders] = useState(() => ({ atom: createEnergyRecorder(), room: createEnergyRecorder(), planet: createEnergyRecorder() }));
+  const energyRecorder = energyRecorders[useStore(labStore, (state) => state.size) ?? "room"];
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const runTicks = useStore(labStore, (state) => state.timeline.lastTick);
-  const energyNow = readEnergy(snapshot, bodies, joints, gravity);
+  const energyNow = readEnergy(snapshot, running.bodies, running.joints ?? [], running.environment.gravityMetersPerSecondSquared);
   energyRecorder.observe(snapshot.tick, energyNow, runTicks);
-  const energyBody = bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
+  const energyBody = running.bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
 
-  const events = selectionEvents(runEvents, selectedEntityId);
+  // Both lists keep their identity between readouts, so a long one is drawn again only when it changes.
+  const impacts = useMemo(() => impactsInvolving(collisions, selectedEntityId), [collisions, selectedEntityId]);
+  const entries = useMemo(() => runEntries(impacts, runEvents.filter((event) => selectedEntityId === null || event.bodyId === selectedEntityId || event.targetId === selectedEntityId)), [impacts, runEvents, selectedEntityId]);
   const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} bodies={bodies} targets={targets} regions={regions} /> };
   // Selecting the spring or rod shows the body it holds. Otherwise the first body that swings, so no selection is needed.
   const swinging = [...swings.values()];
   const swing = swinging.find(({ oscillator }) => oscillator.bodyId === selectedEntityId || oscillator.jointId === selectedEntityId) ?? swinging[0];
-  const impacts = impactsInvolving(collisions, selectedEntityId);
   const instruments: Instrument[] = [
     readouts,
-    { id: "events", label: "Events", count: events.length, content: () => <EventLog events={events} runEventCount={runEvents.length} selectedEntityId={selectedEntityId} collisions={collisions} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
-    { id: "collisions", label: "Collisions", count: impacts.length, content: () => <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
+    { id: "events", label: "Events", count: entries.length, content: () => <EventLog entries={entries} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },
+    { id: "collisions", label: "Collisions", count: impacts.length, content: () => <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} onChoose={onInspectImpact} /> },
     { id: "energy", label: "Energy", content: () => <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
     { id: "swing", label: "Swing", content: () => <SwingGraph record={swing} hint="Nothing in this scene swings" /> },
     { id: "notes", label: "Notes", count: snapshot.diagnostics.length, alert: snapshot.diagnostics.length > 0, content: () => <SimulationNotes diagnostics={snapshot.diagnostics} /> },
@@ -151,15 +154,6 @@ export function MeasurementDrawer({ readoutStore, bodies = NO_BODIES, joints = N
       // The choices still apply for this visit.
     }
   }, [preferences]);
-
-  function chooseTab(tab: InstrumentId): void {
-    setPreferences((current) => ({ ...current, tab, open: true }));
-  }
-
-  function openImpact(contactId: string): void {
-    setOpenedImpactId(contactId);
-    chooseTab("collisions");
-  }
 
   function handleTabKeys(event: KeyboardEvent<HTMLDivElement>): void {
     const index = instruments.findIndex((instrument) => instrument.id === active.id);

@@ -23,9 +23,9 @@ import {
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
 import { entitiesInRect, findBodyAt, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
-import { isHeldBy, isPoint, isSatellite, sceneObjects, type EditorObject } from "./field-objects.js";
-import { familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
-import { bodyPigment, circleReachPixels, createPaperTexture, mixColors, sceneColors } from "./materials.js";
+import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
+import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
+import { bodyPigment, circleReachPixels, createPaperTexture, mixColors, particleDetail, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
@@ -36,6 +36,7 @@ import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } f
 import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
+import { groupsOf, isGroundPlane, ownScene, roomsOf, SIZE_NAMES, sizeOfFixed, widestViewMeters, type ViewFrame } from "./sizes.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
 
@@ -45,7 +46,6 @@ const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
 )}") 3 2, pointer`;
 
 // A level static box this wide is a ground plane: it gives the scene its height, never its width.
-const GROUND_PLANE_WIDTH_METERS = 100;
 
 // Keep velocity arrows readable without changing physical values.
 export const VELOCITY_ARROW_SCALE = {
@@ -217,7 +217,7 @@ export interface LabRenderer {
   // The same source after an edit, boundary or Reset: keep unchanged graphics and the trail.
   updateWorld(scene: SceneDefinition, preview: SceneDefinition | null, snapshot: Snapshot): void;
   // The next snapshot is a seek landing (not a Reset), or the recorded future ahead has just been given up for a new one.
-  branchTrails(branch: "seek" | "fork"): void;
+  branchTrails(branch: "seek" | "fork" | "size"): void;
   dispose(): void;
 }
 
@@ -227,9 +227,9 @@ interface Overlay {
   draw(viewport: ViewportTransform, state: LabEditorState): void;
 }
 
-function visualKey(entity: EditorObject, colourIndex: number, pulley: boolean, held: boolean): string {
+function visualKey(entity: EditorObject, colourIndex: number, pulley: boolean): string {
   return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, held, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
+    ? [entity.kind, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
     : entity.kind === "static" ? [entity.kind, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.shape]);
 }
 
@@ -238,21 +238,17 @@ function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): boolean {
   return entity.kind !== "target" && entity.kind !== "region" && isPulley(scene, entity);
 }
 
-function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: boolean, held: boolean): RenderItem {
-  const visual = createEntityVisual(entity, colourIndex, pulley, held);
+function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
+  const visual = createEntityVisual(entity, colourIndex, pulley, isTaken);
   return {
     kind: entity.kind === "target" || entity.kind === "region" ? entity.kind : "body",
-    visualKey: visualKey(entity, colourIndex, pulley, held),
+    visualKey: visualKey(entity, colourIndex, pulley),
     graphic: visual.graphic,
     positionMeters: { ...pose.positionMeters },
     angleRadians: pose.angleRadians,
     entityId: entity.id,
     updateAppearance: visual.update,
   };
-}
-
-function isGroundPlane(body: SceneDefinition["bodies"][number]): body is StaticBoxBody {
-  return body.kind === "static" && body.shape.kind === "box" && body.pose.angleRadians === 0 && body.shape.widthMeters >= GROUND_PLANE_WIDTH_METERS;
 }
 
 // Ideal time for the ball's centre to come down onto the highest ground below it.
@@ -362,6 +358,7 @@ export function mountLabRenderer(
   let previewScene: SceneDefinition | null = null;
   const bodiesOf = oncePerScene((scene) => new Map(scene.bodies.map((body) => [body.id, body])));
   const oscillatorsOf = oncePerScene(findOscillators);
+  const widestViewsOf = oncePerScene((scene) => new Map(scene.bodies.filter(isParticle).map((particle) => [particle.id, widestViewMeters(particle, scene)])));
   let currentSnapshot = structuredClone(snapshot);
   // A ball keeps its colour for the whole source, even when other balls are removed.
   labStore.setState({ ballColours: new Map() });
@@ -597,7 +594,7 @@ export function mountLabRenderer(
     const { pixelsPerMeter } = labStore.getState();
     return placedScene().bodies.find((body) => {
       const { shape, pose } = body;
-      const reach = shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, pixelsPerMeter) : 0;
+      const reach = shape.kind === "circle" ? bodyReachPixels(body.id, getViewport()) : 0;
       return shape.kind === "circle" && reach > shape.radiusMeters * pixelsPerMeter && Math.hypot(point.x - pose.positionMeters.x, point.y - pose.positionMeters.y) * pixelsPerMeter <= reach;
     })?.pose.positionMeters;
   }
@@ -796,7 +793,7 @@ export function mountLabRenderer(
     trailLayer.draw(currentScene.bodies.flatMap((body) => (trails.get(body.id) ?? []).flatMap(({ startTick, points, seenTick, endTick }): Trail[] => {
       const alpha = Math.min(1, 1 - (tick - endTick - TRAIL_AFTER_FLIGHT_TICKS) / TRAIL_FADE_TICKS);
 
-      if (body.kind !== "dynamic" || tick < seenTick || alpha <= 0) {
+      if (body.kind !== "dynamic" || tick < seenTick || alpha <= 0 || drawnShare(body.id, viewport) === 0) {
         return [];
       }
 
@@ -893,17 +890,41 @@ export function mountLabRenderer(
     }
   }
 
-  // How large a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out.
-  // A particle keeps its drawn size, and with it that of its arrows.
-  function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
-    const body = shownBody(entityId);
-    return body !== undefined && isPoint(body) ? 1 : Math.min(1, bodyReachPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS);
+  // How large a particle is drawn, against its size at closer views: smaller as the room around it shrinks to a dot, then 0. Others are 1.
+  function drawnShare(entityId: string, { widthPixels, pixelsPerMeter }: ViewportTransform): number {
+    const viewsLeft = (widestViewsOf(shownScene()).get(entityId) ?? Infinity) * pixelsPerMeter / widthPixels;
+    return viewsLeft < 1 ? 0 : Math.min(1, 0.4 + 0.6 * Math.log10(viewsLeft));
   }
 
-  // Whether a body is drawn too small for all of its arrows, or for any. A particle is always drawn large enough.
-  function isDrawnBelow(entityId: string | null, pixels: number, viewport: ViewportTransform): boolean {
+  // The size a body's arrows go by. A point's are whole however small its dot is.
+  function arrowBodyPixels(entityId: string, viewport: ViewportTransform): number {
     const body = shownBody(entityId);
-    return body !== undefined && !isPoint(body) && bodyReachPixels(entityId, viewport) < pixels;
+    return body !== undefined && isPoint(body) ? drawnShare(entityId, viewport) * FULL_ARROWS_BODY_PIXELS : bodyReachPixels(entityId, viewport);
+  }
+
+  // How large a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out.
+  function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
+    return entityId === null ? 0 : Math.min(1, arrowBodyPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS);
+  }
+
+  // Whether a body is drawn too small for all of its arrows, or for any.
+  function isDrawnBelow(entityId: string | null, pixels: number, viewport: ViewportTransform): boolean {
+    return entityId !== null && shownBody(entityId) !== undefined && arrowBodyPixels(entityId, viewport) < pixels;
+  }
+
+  // Whether a click here belongs to another object than a particle near it: one drawn here, or a nearer particle.
+  function isTaken(x: number, y: number, particle: Container): boolean {
+    const away = Math.hypot(x - particle.x, y - particle.y);
+    return [...renderItems.values()].some(({ entityId, kind, graphic }) => {
+      const body = shownBody(entityId);
+      return graphic !== particle && kind !== "region" && (body !== undefined && isParticle(body) ? Math.hypot(x - graphic.x, y - graphic.y) < away : graphic.hitArea?.contains(x - graphic.x, y - graphic.y) === true);
+    });
+  }
+
+  // Whether a body's own clock waits because another size is in view.
+  function waits(entityId: string): boolean {
+    const { size, sizes, sizeOf } = labStore.getState();
+    return sizes.length > 1 && sizeOf.get(entityId) !== size;
   }
 
   // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
@@ -926,7 +947,7 @@ export function mountLabRenderer(
     const selectedBody = selectedDynamic(state.selectedEntityId);
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
-    if (selectedBody === undefined || snapshotBody === undefined || shownVelocity === undefined || isDrawnBelow(selectedBody.id, DOT_BODY_PIXELS, viewport)) {
+    if (selectedBody === undefined || snapshotBody === undefined || waits(selectedBody.id) || shownVelocity === undefined || isDrawnBelow(selectedBody.id, DOT_BODY_PIXELS, viewport)) {
       return undefined;
     }
 
@@ -1020,7 +1041,8 @@ export function mountLabRenderer(
       const velocity = ball.velocity.linearMetersPerSecond;
       const speed = Math.hypot(velocity.x, velocity.y);
 
-      if (ball.id === selectedEntityId || speed === 0) {
+      // An atom's arrows would stand in a room that has its own clock.
+      if (ball.id === selectedEntityId || speed === 0 || (isParticle(ball) && waits(ball.id))) {
         continue;
       }
 
@@ -1289,17 +1311,17 @@ export function mountLabRenderer(
   }
 
   // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
-  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, heldBodyIds, grid: { hasFields } }: LabEditorState): void {
+  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, sizeOf, grid: { hasFields } }: LabEditorState): void {
     clearDrawing(forceGraphic);
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
     const body = selectedDynamic(selectedEntityId);
 
-    if (!overlayVisibility.forces || item === undefined || body === undefined || heldBodyIds.includes(body.id) || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
+    if (!overlayVisibility.forces || item === undefined || body === undefined || waits(body.id) || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
       return;
     }
 
     const centre = worldToScreen(item.positionMeters, viewport);
-    const { forces } = freeBodyFor(shownScene(), currentSnapshot, body, previewScene === null);
+    const { forces } = freeBodyFor(ownScene(shownScene(), sizeOf, body.id), currentSnapshot, body, previewScene === null);
     const bodyReach = bodyReachPixels(body.id, viewport);
     const gap = startsOutside(body) ? bodyReach + 2 : 0;
 
@@ -1387,7 +1409,7 @@ export function mountLabRenderer(
     }
 
     const { shape } = body;
-    return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * viewport.pixelsPerMeter : 0;
+    return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter, particleDetail(viewport.pixelsPerMeter), drawnShare(body.id, viewport)) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * viewport.pixelsPerMeter : 0;
   }
 
   function placeArrowLabels(viewport: ViewportTransform, { selectedEntityId, inspectedContact }: LabEditorState): void {
@@ -1420,7 +1442,7 @@ export function mountLabRenderer(
     const selected = selectedDynamic(selectedEntityId);
     const motion = previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selectedEntityId);
 
-    if (selected !== undefined && motion !== undefined) {
+    if (selected !== undefined && motion !== undefined && !waits(selected.id)) {
       const start = worldToScreen(motion.pose.positionMeters, viewport);
       const reach = bodyReachPixels(selected.id, viewport);
       const size = arrowSize(selected.id, viewport);
@@ -1765,7 +1787,7 @@ export function mountLabRenderer(
     // Test each object where it is drawn, which differs from the scene while it is dragged or running.
     const drawn = sceneObjects(scene).flatMap((entity): EditorObject[] => {
       const item = renderItems.get(entity.id);
-      return item === undefined ? [] : [{ ...entity, pose: { positionMeters: item.positionMeters, angleRadians: item.angleRadians } }];
+      return item === undefined || drawnShare(entity.id, viewport) === 0 ? [] : [{ ...entity, pose: { positionMeters: item.positionMeters, angleRadians: item.angleRadians } }];
     });
     const found = entitiesInRect(drawn, { minX: Math.min(from.x, to.x), maxX: Math.max(from.x, to.x), minY: Math.min(from.y, to.y), maxY: Math.max(from.y, to.y) }, end.x >= active.startPixels.x);
     const picked = [...new Set([...active.base, ...found])];
@@ -1901,6 +1923,7 @@ export function mountLabRenderer(
         width,
         height,
         editorState.activeTool.kind === "move",
+        drawnShare(item.entityId, viewport),
       );
     }
 
@@ -2180,7 +2203,16 @@ export function mountLabRenderer(
   }
 
   // A fork: the path ahead of the shown tick is dropped, and the live trail ends here.
-  function branchTrails(branch: "seek" | "fork"): void {
+  function branchTrails(branch: "seek" | "fork" | "size"): void {
+    // Another size counts its own ticks, so the paths begin again.
+    if (branch === "size") {
+      trails = new Map();
+      latestTrailTick = null;
+      shownTrailTick = null;
+      pullState = null;
+      return;
+    }
+
     if (branch === "seek") {
       trailSeeking = true;
       return;
@@ -2556,14 +2588,13 @@ export function mountLabRenderer(
       const existing = renderItems.get(entity.id);
       const colour = entity.kind === "dynamic" ? colourIndex(entity.id) : 0;
       const pulley = isPulleyEntity(shownScene(), entity);
-      const held = labStore.getState().heldBodyIds.includes(entity.id);
       const pose = shownPose(entity);
 
       if (pose === undefined) {
         throw new Error(`Snapshot omitted scene body "${entity.id}".`);
       }
 
-      if (existing !== undefined && existing.visualKey === visualKey(entity, colour, pulley, held)) {
+      if (existing !== undefined && existing.visualKey === visualKey(entity, colour, pulley)) {
         existing.positionMeters = { ...pose.positionMeters };
         existing.angleRadians = pose.angleRadians;
         continue;
@@ -2573,7 +2604,7 @@ export function mountLabRenderer(
         removeItem(existing);
       }
 
-      addItem(createRenderItem(entity, pose, colour, pulley, held));
+      addItem(createRenderItem(entity, pose, colour, pulley, isTaken));
     }
 
     raiseSelected();
@@ -2606,16 +2637,49 @@ export function mountLabRenderer(
     labStore.getState().setCamera(fittedCamera.center, fittedCamera.pixelsPerMeter);
   }
 
-  // The view that holds the whole scene.
-  function sceneView(): CameraPose {
+  // One room with its ground and regions, without the planets and particles.
+  function roomScene(nearest: boolean): SceneDefinition {
+    const { sizeOf, cameraCenterWorldMeters: { x, y } } = labStore.getState();
+    const awayFrom = (from: Vector2, to: Vector2) => Math.hypot(to.x - from.x, to.y - from.y);
+    const away = (objects: readonly EditorObject[]) => Math.min(...objects.map(({ pose }) => awayFrom({ x, y }, pose.positionMeters)));
+    const rooms = roomsOf(placedScene(), sizeOf);
+    const room = (nearest ? [...rooms].sort((a, b) => away(a) - away(b)) : rooms)[0] ?? [];
+    const ids = new Set(room.map(({ id }) => id));
+    const isNear = (at: Vector2) => room.some(({ pose }) => awayFrom(at, pose.positionMeters) <= ROOM_REACH_METERS);
+    return {
+      ...currentScene,
+      bodies: currentScene.bodies.filter((body) => ids.has(body.id) || (isGroundPlane(body) && isNear(body.pose.positionMeters))),
+      triggers: currentScene.triggers.filter(({ id }) => ids.has(id)),
+      ...(currentScene.regions === undefined ? {} : { regions: currentScene.regions.filter((region) => sizeOfFixed(regionObject(region)) === "room" && isNear(region.centerMeters)) }),
+    };
+  }
+
+  // The view that holds the whole scene, or the things of one size when it has several.
+  // Of several, the menu goes to the room with the most in it and Fit to the nearest.
+  function sceneView(size = labStore.getState().size, nearest = true): CameraPose {
     const bounds = new Bounds();
     const editorState = labStore.getState();
-    const hasFields = sceneHasFields(currentScene);
+    const isSplit = size !== null && editorState.sizes.length > 1 && editorState.sizes.includes(size);
+
+    if (isSplit && size !== "room") {
+      const { x, y } = editorState.cameraCenterWorldMeters;
+      const away = ({ center }: ViewFrame) => Math.hypot(center.x - x, center.y - y);
+      const [group] = [...groupsOf(placedScene(), editorState.sizeOf, size)].sort((a, b) => away(a) - away(b));
+
+      if (group !== undefined) {
+        const scale = Math.min(application.screen.width * .8 / group.widthMeters, application.screen.height * .7 / group.heightMeters);
+        return { center: { x: group.center.x, y: group.center.y + 25 / scale }, pixelsPerMeter: scale };
+      }
+    }
+
+    const scene = isSplit ? roomScene(nearest) : currentScene;
+    const ids = new Set(scene.bodies.map((body) => body.id));
+    const hasFields = sceneHasFields(scene);
     const include = (x: number, y: number, halfWidth = 0, halfHeight = 0) => {
       bounds.addFrame(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
     };
     // Frame physical geometry, never text bounds or decorative selection strokes.
-    for (const entity of [...currentScene.bodies, ...currentScene.triggers]) {
+    for (const entity of [...scene.bodies, ...scene.triggers]) {
       const pose = entity.kind === "target" ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
       if (pose === undefined) continue;
       if (entity.shape.kind === "circle") {
@@ -2638,18 +2702,18 @@ export function mountLabRenderer(
         include(entity.pose.positionMeters.x, entity.pose.positionMeters.y);
       }
     }
-    for (const flights of trails.values()) {
-      for (const point of flights.flatMap(({ points }) => points)) {
+    for (const [id, flights] of trails) {
+      for (const point of !ids.has(id) ? [] : flights.flatMap(({ points }) => points)) {
         include(point.positionMeters.x, point.positionMeters.y);
       }
     }
-    for (const { centerMeters, widthMeters, heightMeters } of currentScene.regions ?? []) {
+    for (const { centerMeters, widthMeters, heightMeters } of scene.regions ?? []) {
       include(centerMeters.x, centerMeters.y, widthMeters / 2, heightMeters / 2);
     }
     // A body held by a charge or planet goes round it, so the whole circle is framed.
-    if (hasFields && currentScene.environment.gravityMetersPerSecondSquared.x === 0 && currentScene.environment.gravityMetersPerSecondSquared.y === 0) {
-      for (const body of currentScene.bodies.filter((entity) => entity.kind === "dynamic")) {
-        for (const { pose } of currentScene.bodies.filter((centre) => isHeldBy(body, centre))) {
+    if (hasFields && scene.environment.gravityMetersPerSecondSquared.x === 0 && scene.environment.gravityMetersPerSecondSquared.y === 0) {
+      for (const body of scene.bodies.filter((entity) => entity.kind === "dynamic")) {
+        for (const { pose } of scene.bodies.filter((centre) => isHeldBy(body, centre))) {
           const reach = Math.hypot(body.pose.positionMeters.x - pose.positionMeters.x, body.pose.positionMeters.y - pose.positionMeters.y);
           include(pose.positionMeters.x, pose.positionMeters.y, reach, reach);
         }
@@ -2657,19 +2721,19 @@ export function mountLabRenderer(
     }
     const standingSize = Math.max(bounds.width, bounds.height);
     // Frame where each ball is going, up to the first surface its ideal flight reaches, so empty sky past a wall is not framed.
-    const surfaces = currentScene.bodies.filter((body): body is StaticBoxBody => body.kind === "static" && body.shape.kind === "box" && !isGroundPlane(body));
-    for (const entity of currentScene.bodies.filter((body): body is DynamicCircleBody => body.kind === "dynamic" && body.shape.kind === "circle")) {
-      const flightSeconds = idealLandingTimeSeconds(currentScene, entity);
+    const surfaces = scene.bodies.filter((body): body is StaticBoxBody => body.kind === "static" && body.shape.kind === "box" && !isGroundPlane(body));
+    for (const entity of scene.bodies.filter((body): body is DynamicCircleBody => body.kind === "dynamic" && body.shape.kind === "circle")) {
+      const flightSeconds = idealLandingTimeSeconds(scene, entity);
       const radius = entity.shape.radiusMeters;
-      const end = idealPositionMeters(currentScene, entity, flightSeconds);
+      const flight = Array.from({ length: 24 }, (_, index) => idealPositionMeters(scene, entity, flightSeconds * (index + 1) / 24));
 
-      // Among fields the ideal flight ignores what acts on the body, so one that leaves the scene says nothing: an electron's is 20,000 km.
-      if (hasFields && Math.hypot(end.x - entity.pose.positionMeters.x, end.y - entity.pose.positionMeters.y) > 2 * standingSize) {
+      // Among fields the ideal flight ignores what acts on the body, so one that leaves the scene says nothing: an electron's is 20,000 km,
+      // and one sent straight up comes down where it began.
+      if (hasFields && flight.some(({ x, y }) => Math.hypot(x - entity.pose.positionMeters.x, y - entity.pose.positionMeters.y) > 2 * standingSize)) {
         continue;
       }
 
-      for (let index = 1; index <= 24; index += 1) {
-        const point = idealPositionMeters(currentScene, entity, flightSeconds * index / 24);
+      for (const point of flight) {
         include(point.x, point.y, radius, radius);
 
         // Stop at the first point touching a surface's box, measured in the box's own axes.
@@ -2685,7 +2749,7 @@ export function mountLabRenderer(
         }
       }
     }
-    const count = currentScene.bodies.length + currentScene.triggers.length + (currentScene.regions ?? []).length;
+    const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length;
     if (count === 0) {
       return { center: { x: 0, y: 0 }, pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter };
     }
@@ -2701,7 +2765,7 @@ export function mountLabRenderer(
     );
     // With a ground plane, its top sits 15% above the canvas bottom instead of floating mid-screen;
     // the frame is at most 70% of the canvas tall, so everything above the ground still fits.
-    const groundTops = currentScene.bodies.filter(isGroundPlane).map((ground) => ground.pose.positionMeters.y + ground.shape.heightMeters / 2);
+    const groundTops = scene.bodies.filter(isGroundPlane).map((ground) => ground.pose.positionMeters.y + ground.shape.heightMeters / 2);
     const groundTop = groundTops.length === 0 ? undefined : Math.max(...groundTops);
     const center = {
       x: bounds.x + bounds.width / 2,
@@ -2750,6 +2814,23 @@ export function mountLabRenderer(
 
   // The size that suits the whole scene is its Fit view, and a larger one shows the scene in the middle.
   function jumpToSize(stepMeters: number): void {
+    const { size: shown, sizes, sizeOf, cameraCenterWorldMeters: { x, y } } = labStore.getState();
+    const label = FAMILIAR_SIZES.find((familiar) => familiar.stepMeters === stepMeters)?.label;
+    const size = sizes.length < 2 ? undefined : sizes.find((candidate) => SIZE_NAMES[candidate] === label);
+    const nearest = (isWanted: (body: Body) => boolean) => placedScene().bodies.filter(isWanted).sort((a, b) => Math.hypot(a.pose.positionMeters.x - x, a.pose.positionMeters.y - y) - Math.hypot(b.pose.positionMeters.x - x, b.pose.positionMeters.y - y))[0];
+
+    if (size !== undefined) {
+      const whole = sceneView(size, false);
+      // A particle in a field region is framed with the region, which may be no atom's size.
+      const particle = size !== "atom" || whole.pixelsPerMeter >= squareScale(5e-6) ? undefined : nearest(({ id }) => sizeOf.get(id) === "atom");
+      const view = particle === undefined ? whole : { center: particle.pose.positionMeters, pixelsPerMeter: squareScale(stepMeters) };
+      fittedCamera = size === shown ? view : null;
+      // Where nothing of that size moves, a particle in view keeps its clock.
+      labStore.setState({ askedSize: [...sizeOf.values()].includes(size) ? size : "atom" });
+      jumpTo(view);
+      return;
+    }
+
     const whole = sceneView();
     const empty = sceneObjects(currentScene).length === 0;
 
@@ -2759,14 +2840,30 @@ export function mountLabRenderer(
     } else if (!empty && squareScale(stepMeters) <= whole.pixelsPerMeter) {
       jumpTo({ center: whole.center, pixelsPerMeter: squareScale(stepMeters) });
     } else {
-      jumpTo(squareView(stepMeters, labStore.getState().selectedEntityId, placedScene(), getViewport()));
+      // A ball that falls to a planet has the planet's clock, but it is still what there is to see in a room.
+      const loose = label === "Room" && !sizes.includes("room") ? nearest((body) => body.kind === "dynamic" && isEveryday(body)) : undefined;
+      jumpTo(loose !== undefined ? { center: loose.pose.positionMeters, pixelsPerMeter: squareScale(stepMeters) } : squareView(stepMeters, labStore.getState().selectedEntityId, placedScene(), getViewport(), roomView()));
     }
+  }
+
+  // What the view of the everyday objects shows; null when there are none.
+  function roomView(): ViewFrame | null {
+    const { sizes, sizeOf } = labStore.getState();
+    const [room] = groupsOf(placedScene(), sizeOf, "room");
+
+    // Beside planets or particles only, fixed objects have no size of their own.
+    if (room === undefined || !sizes.includes("room")) {
+      return room ?? null;
+    }
+
+    const { center, pixelsPerMeter } = sceneView("room", false);
+    return { center, widthMeters: application.screen.width / pixelsPerMeter, heightMeters: application.screen.height / pixelsPerMeter };
   }
 
   // An object much smaller or larger than the view is added in a view of its own size.
   function arriveFor(tool: LabEditorState["activeTool"]): void {
     const arrival = arrivalOf(tool);
-    const target = arrival === null ? null : arrivalView(arrival, placedScene(), getViewport(), sceneView().center);
+    const target = arrival === null ? null : arrivalView(arrival, placedScene(), getViewport(), roomView());
 
     if (target !== null) {
       jumpTo(target);

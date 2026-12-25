@@ -3,8 +3,9 @@ import { createContext, memo, useContext, useEffect, useLayoutEffect, useMemo, u
 import { useStore } from "zustand";
 import type { SceneDefinition } from "@eureka/contracts";
 import { Select } from "./Select.js";
-import { labStore, playheadStore, viewWidthMeters, type LabEditorState } from "./store.js";
-import { sceneTime, suggestTimescale, TIME_UNITS, timescaleIndex, timescaleOf, TIMESCALES, timescaleText, timeText, watchedTime, withHeld } from "./timescale.js";
+import { labStore, playheadStore, viewWidthMeters } from "./store.js";
+import { SIZE_NAMES } from "./sizes.js";
+import { sceneTime, suggestTimescale, TIME_UNITS, timescaleIndex, timescaleOf, TIMESCALES, timescaleText, timeText, timeUnitFor } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 import { useHoldRepeat } from "./use-hold-repeat.js";
 
@@ -183,16 +184,13 @@ export function TimelineProvider({ tickSeconds, disabled, onSeek, onSettle, chil
   return <TimelineContext.Provider value={input}>{children}</TimelineContext.Provider>;
 }
 
-// Only a particle alone is timed by the view, so zooming in on anything else works nothing out again.
-const watchedWidthOf = (scene: SceneDefinition) => (state: LabEditorState): number => scene.bodies.length === 1 ? viewWidthMeters(state) : Infinity;
-
 // What one mark of the timeline stands for: − and + step through the scales, the middle lists the units, and a scale that suits the
 // scene is offered beside them when the chosen one is far off. It is never changed for the student.
 export function TimescaleControl({ scene }: { scene: SceneDefinition }) {
   const seconds = useStore(labStore, (state) => state.timescaleSeconds);
   const setTimescale = useStore(labStore, (state) => state.setTimescale);
-  const viewWidth = useStore(labStore, watchedWidthOf(scene));
-  const sceneSeconds = useMemo(() => watchedTime(scene, seconds, viewWidth), [scene, seconds, viewWidth]);
+  const viewWidth = useStore(labStore, viewWidthMeters);
+  const sceneSeconds = useMemo(() => sceneTime(scene, viewWidth), [scene, viewWidth]);
   const index = timescaleIndex(seconds);
   const suggestion = suggestTimescale(sceneSeconds, seconds);
   const shorter = TIMESCALES[index - 1];
@@ -217,10 +215,9 @@ export function TimescaleControl({ scene }: { scene: SceneDefinition }) {
 // Shown while the run cannot keep up. At a scale far too long for the scene that is not the computer's fault, so it says so; the
 // timeline offers the scale that suits.
 export function SlowNotice({ scene, shown }: { scene: SceneDefinition; shown: boolean }) {
-  const heldBodyIds = useStore(labStore, (state) => state.heldBodyIds);
   const seconds = useStore(labStore, (state) => state.timescaleSeconds);
-  const viewWidth = useStore(labStore, watchedWidthOf(scene));
-  const suggestion = useMemo(() => suggestTimescale(sceneTime(withHeld(scene, new Set(heldBodyIds)), viewWidth), seconds), [scene, heldBodyIds, viewWidth, seconds]);
+  const viewWidth = useStore(labStore, viewWidthMeters);
+  const suggestion = useMemo(() => suggestTimescale(sceneTime(scene, viewWidth), seconds), [scene, viewWidth, seconds]);
   const tooLong = suggestion !== undefined && suggestion.seconds < seconds;
 
   return (
@@ -243,6 +240,10 @@ const RULER_INSET = 8;
 const FOLLOW_SHARE = 0.75;
 // Marks drawn past the right edge, so the ruler can scroll this far before they are drawn again.
 const SPARE_MARKS = 10;
+// Numbers from here on do not fit between two marks, so the marks go without; the clock beside the ruler has the time.
+const LONGEST_LABEL = 1e7;
+// A scale can be so short that the run is more marks long than a number can count one by one. The ruler stands still here instead.
+const LAST_MARK = 1e12;
 
 // Moves one part of the ruler along it. While the run plays, the browser slides the part by itself: moving it from here on every frame
 // would make the browser paint the page again each time.
@@ -285,7 +286,7 @@ const RulerMarks = memo(function RulerMarks({ first, length, count, symbol }: { 
         const x = (index + part / MINOR_PER_MARK) * MARK_PIXELS + 0.5;
         return <line key={part} className="ruler-tick" x1={x} x2={x} y1={RULER_HEIGHT} y2={RULER_HEIGHT - (part === 0 ? 10 : 5)} />;
       })}
-      <text className="ruler-label" x={index * MARK_PIXELS + 4} y={RULER_HEIGHT - 14}>{(first + index) * count}{first + index === 0 && ` ${symbol}`}</text>
+      <text className="ruler-label" x={index * MARK_PIXELS + 4} y={RULER_HEIGHT - 14}>{(first + index) * count < LONGEST_LABEL && (first + index) * count}{first + index === 0 && ` ${symbol}`}</text>
     </g>
   ));
 });
@@ -306,7 +307,7 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
   const runTrack = useRef<HTMLDivElement>(null);
   const sliders = useRef<{ readonly marks: Slider; readonly head: Slider; readonly run: Slider } | null>(null);
   // The left edge in marks, with what it was last fitted to.
-  const view = useRef({ left: 0, headMarks: 0, timescale, room: 0, playing });
+  const view = useRef({ left: 0, headTick: 0, headMarks: 0, timescale, room: 0, playing });
   const width = size.width;
   const room = Math.max(0, width - RULER_INSET) / MARK_PIXELS;
   const length = Math.ceil(room) + SPARE_MARKS;
@@ -323,7 +324,9 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
     function place(): void {
       const { position } = playheadStore.getState();
       const last = view.current;
-      const headMarks = (target ?? position) * marksPerTick;
+      const headTick = target ?? position;
+      const marksTo = (tick: number): number => Math.min(LAST_MARK, tick * marksPerTick);
+      const headMarks = marksTo(headTick);
       // A new timescale leaves the playhead where it is on the screen.
       let left = last.timescale === timescale ? last.left : headMarks - (last.headMarks - last.left);
 
@@ -333,7 +336,7 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
       }
 
       left = Math.max(0, left);
-      view.current = { left, headMarks, timescale, room, playing };
+      view.current = { left, headTick, headMarks, timescale, room, playing };
 
       const firstNeeded = Math.max(0, Math.floor(left) - 1);
 
@@ -344,9 +347,9 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
       const px = (marks: number): number => (marks - left) * MARK_PIXELS + RULER_INSET;
       // Slow playback has run one tick more than the picture shows.
       const runTicks = playing && lastTick <= position + 1 ? position : Math.max(lastTick, position);
-      const runEnd = Math.max(0, Math.min(width, px((replayTick ?? runTicks) * marksPerTick)));
+      const runEnd = Math.max(0, Math.min(width, px(marksTo(replayTick ?? runTicks))));
       // One mark is one second of watching. The playhead moves until it reaches its share of the width; from there the marks do.
-      const moves = playing && target === null && !dragging;
+      const moves = playing && target === null && !dragging && headMarks < LAST_MARK;
       const follows = moves && left > 0 && headMarks - left >= FOLLOW_SHARE * room - 1e-6;
       const speed = moves && !follows ? MARK_PIXELS : 0;
       parts.marks.to(follows ? px(first) : Math.round(px(first)), follows ? -MARK_PIXELS : 0);
@@ -364,7 +367,7 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
       event.preventDefault();
       const pixels = (event.deltaX || event.deltaY) * (event.deltaMode === 1 ? 16 : 1);
       const { left } = view.current;
-      view.current.left = Math.min(Math.max(left, lastTick * marksPerTick), Math.max(0, left + pixels / MARK_PIXELS));
+      view.current.left = Math.min(Math.max(left, Math.min(LAST_MARK, lastTick * marksPerTick)), Math.max(0, left + pixels / MARK_PIXELS));
       setHover(null);
       place();
     }
@@ -380,16 +383,18 @@ export function TimelineRuler({ playing }: { playing: boolean }) {
     };
   }, [ref, target, marksPerTick, timescale, dragging, room, playing, first, length, lastTick, replayTick, width]);
 
-  // The tick under a pointer, from the ruler's own box.
+  // The tick under a pointer, from the ruler's own box and counted from the playhead.
   const tickAt = (event: PointerEvent<HTMLElement>): number => {
     const box = event.currentTarget.getBoundingClientRect();
-    return Math.round((Math.min(box.width, Math.max(0, event.clientX - box.left - RULER_INSET)) / MARK_PIXELS + view.current.left) / marksPerTick);
+    const { left, headTick, headMarks } = view.current;
+    return Math.round(headTick + (Math.min(box.width, Math.max(0, event.clientX - box.left - RULER_INSET)) / MARK_PIXELS + left - headMarks) / marksPerTick);
   };
 
   function move(event: PointerEvent<HTMLElement>): void {
     trackShift(event.shiftKey);
     const tick = Math.min(lastTick, tickAt(event));
-    setHover({ tick, x: (tick * marksPerTick - view.current.left) * MARK_PIXELS + RULER_INSET });
+    const { left, headTick, headMarks } = view.current;
+    setHover({ tick, x: (headMarks + (tick - headTick) * marksPerTick - left) * MARK_PIXELS + RULER_INSET });
 
     if (dragging) {
       slide(tickAt(event));
@@ -465,7 +470,9 @@ export function TimelineStepBack() {
 export function TimelineReadout({ exporting, onCsv }: { exporting: boolean; onCsv(): void }) {
   const { position, tickSeconds, off, go, settle } = useTimeline();
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
-  const unitSeconds = timescaleOf(timescale).unit.seconds;
+  const unitSeconds = timeUnitFor(position * tickSeconds, timescale).seconds;
+  // Each size has a time of its own, so with more than one the time says whose it is.
+  const sizeName = useStore(labStore, ({ size, sizes }) => size === null || sizes.length < 2 ? null : SIZE_NAMES[size]);
   const [draft, setDraft] = useState<string | null>(null);
   const text = draft ?? timeText(position * tickSeconds, timescale);
 
@@ -488,6 +495,7 @@ export function TimelineReadout({ exporting, onCsv }: { exporting: boolean; onCs
 
   return (
     <div className="timeline-readout">
+      {sizeName !== null && <span className="timeline-size">{sizeName}</span>}
       <input
         aria-label="Time"
         data-tip="Go to a time, or a tick as 60t"

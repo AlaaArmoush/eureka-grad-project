@@ -17,6 +17,7 @@ import { ColorField } from "./ColorField.js";
 import { originalColor } from "./materials.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { freeBodyFor } from "./free-body.js";
+import { ownScene } from "./sizes.js";
 import { useStore, type StoreApi } from "zustand";
 import { labStore, type LabReadouts } from "./store.js";
 import { trackPoints } from "./tracks.js";
@@ -171,8 +172,9 @@ export function PropertiesPanel(props: {
   // Fields change with these, so they can be moved while the run plays.
   const movesLive = selectedDefinition !== undefined && isFixedSource(selectedDefinition);
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
-  const held = useStore(labStore, (state) => selectedEntityId !== null && state.heldBodyIds.includes(selectedEntityId));
-  const freeBody = selectedMoving === undefined || held ? undefined : freeBodyFor(editableScene, displayedSnapshot, selectedMoving, queuedForTick === null);
+  const sizeOf = useStore(labStore, (state) => state.sizeOf);
+  const forcesScene = selectedMoving === undefined ? editableScene : ownScene(editableScene, sizeOf, selectedMoving.id);
+  const freeBody = selectedMoving === undefined ? undefined : freeBodyFor(forcesScene, displayedSnapshot, selectedMoving, queuedForTick === null);
 
   const selectedMovingSpeed =
     selectedMoving === undefined
@@ -414,7 +416,7 @@ export function PropertiesPanel(props: {
       {selectedDefinition !== undefined && isFixedBall(selectedDefinition) && (
         <HeldBallProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} radiusMeters={selectedDefinition.shape.radiusMeters} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}
-      {selectedPoint !== undefined && freeBody !== undefined && <div className="property-editor-inline"><Forces scene={editableScene} body={selectedPoint} freeBody={freeBody} hasFields={grid.hasFields} /></div>}
+      {selectedPoint !== undefined && freeBody !== undefined && <div className="property-editor-inline"><Forces scene={forcesScene} body={selectedPoint} freeBody={freeBody} hasFields={grid.hasFields} /></div>}
       {selectedMoving !== undefined && selectedPoint === undefined && (
         <form
           className="property-editor-inline"
@@ -574,7 +576,7 @@ export function PropertiesPanel(props: {
             <NumberField label="Angle" unit="°" name="edit-body-angle" defaultValue={formatDerivedInput((selectedMoving.pose.angleRadians * 180) / Math.PI)} />
             <NumberField label="Spin ω" unit="rad/s" name="edit-spin" defaultValue={selectedMoving.velocity.angularRadiansPerSecond} />
           </fieldset>
-          {freeBody !== undefined && <Forces scene={editableScene} body={selectedMoving} freeBody={freeBody} hasFields={grid.hasFields} />}
+          {freeBody !== undefined && <Forces scene={forcesScene} body={selectedMoving} freeBody={freeBody} hasFields={grid.hasFields} />}
           <fieldset className="property-group" disabled={props.playing === true}>
             <legend>Surface</legend>
             <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={selectedMoving.material.restitution} rule="unitInterval" />

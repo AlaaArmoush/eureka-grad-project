@@ -35,7 +35,8 @@ export interface HugeCirclePaint {
 // How an entity is painted at this zoom.
 export type EntityPaint =
   // `ring` is how far the drawing goes on outside the radius: a particle drawn larger than it is has a ring there, a charged ball its marks.
-  | { readonly kind: "circle"; readonly radius: number; readonly ring?: number }
+  // `detail` is the share of its picture a particle shows over its plain dot.
+  | { readonly kind: "circle"; readonly radius: number; readonly ring?: number; readonly detail?: number }
   | { readonly kind: "hugeCircle"; readonly part: HugeCirclePaint }
   | { readonly kind: "box"; readonly box: BoxPaint }
   | { readonly kind: "track"; readonly lines: readonly (readonly Vector2[])[] };
@@ -47,12 +48,24 @@ export function drawnRadiusPixels(radiusMeters: number, pixelsPerMeter: number):
 }
 
 const PARTICLE_RING_PIXELS = 6;
+// Among everyday objects a particle is a plain dot of this radius.
+const PARTICLE_DOT_PIXELS = 3;
+// It is that dot at the first zoom, the Room size of the menu, and its whole picture at the second.
+const DOT_PIXELS_PER_METER = 80;
+const PICTURE_PIXELS_PER_METER = 350;
 const SATELLITE_LEAST_PIXELS = 25;
 // A satellite keeps its parts much closer than a ball does its shading; past this one part fills the canvas.
 export const SATELLITE_HUGE_PIXELS = 1e6;
 
-// A particle keeps the size of its dot, and a satellite that of a small picture, until its true size is larger.
-export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): { readonly kind: "circle"; readonly radius: number; readonly ring?: number } {
+// How much of a particle's picture the lab shows at a zoom, from 0 for a plain dot to 1.
+export function particleDetail(pixelsPerMeter: number): number {
+  const along = Math.max(0, Math.min(1, Math.log(pixelsPerMeter / DOT_PIXELS_PER_METER) / Math.log(PICTURE_PIXELS_PER_METER / DOT_PIXELS_PER_METER)));
+  return along * along * (3 - 2 * along);
+}
+
+// A particle keeps the size of its picture, and a satellite that of a small one, until its true size is larger.
+// `share` makes a particle's drawing smaller.
+export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number, detail = 1, share = 1): Extract<EntityPaint, { kind: "circle" }> {
   if (isSatellite(object)) {
     return { kind: "circle", radius: Math.max(SATELLITE_LEAST_PIXELS, SATELLITE_SPAN * radiusMeters * pixelsPerMeter) };
   }
@@ -62,7 +75,7 @@ export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPe
   const radius = radiusMeters * pixelsPerMeter;
 
   if (radius < dot) {
-    return { kind: "circle", radius: dot, ring: PARTICLE_RING_PIXELS };
+    return { kind: "circle", radius: share * (PARTICLE_DOT_PIXELS + detail * (dot - PARTICLE_DOT_PIXELS)), ring: detail * PARTICLE_RING_PIXELS, detail };
   }
 
   const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && (object.chargeCoulombs ?? 0) !== 0 && radius >= 5;
@@ -70,8 +83,8 @@ export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPe
 }
 
 // How far a round object's drawing reaches from its centre.
-export function circleReachPixels(object: EditorObject, radiusMeters: number, pixelsPerMeter: number): number {
-  const { radius, ring = 0 } = circlePaint(object, radiusMeters, pixelsPerMeter);
+export function circleReachPixels(object: EditorObject, radiusMeters: number, pixelsPerMeter: number, detail = 1, share = 1): number {
+  const { radius, ring = 0 } = circlePaint(object, radiusMeters, pixelsPerMeter, detail, share);
   return radius + ring;
 }
 
@@ -419,7 +432,7 @@ function wash(color: number, alpha: number, kind: WashKind): FillGradient {
   return gradient;
 }
 
-export function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
+function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
   for (const { shape, fill, wash: washKind, alpha = 1, stroke, width = 1 } of pieces) {
     if (shape.kind === "circle") g.circle(x + shape.x, y + shape.y, shape.radius);
     else g.poly(x === 0 && y === 0 ? [...shape.points] : shape.points.map((point) => ({ x: x + point.x, y: y + point.y })), shape.closed);
@@ -741,7 +754,11 @@ export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPain
     case "circle":
       if (entity.kind === "target") paintTarget(g, paint.radius, targetPaint);
       else if (pulley) paintPulley(g, spin, paint.radius);
-      else if (own !== undefined) paintArt(g, own);
+      else if (own !== undefined) {
+        const { detail = 1 } = paint;
+        if (detail < 1) g.circle(0, 0, paint.radius).fill({ color: pigment.fill, alpha: Math.min(1, 2 - 2 * detail) });
+        if (detail > 0) paintArt(g, detail === 1 ? own : own.map((piece) => ({ ...piece, alpha: (piece.alpha ?? 1) * detail })));
+      }
       else paintBall(g, spin, paint.radius, pigment, ballShape);
       if (particle === undefined && charge !== 0 && paint.radius >= 5) {
         paintSign(g, charge, paint.radius);

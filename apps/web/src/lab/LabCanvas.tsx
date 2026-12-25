@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 // Supplies the portable scene and snapshot records.
-import type { SceneDefinition, Snapshot, SnapshotEvent } from "@eureka/contracts";
+import type { SceneDefinition, Snapshot, TargetEnteredEvent } from "@eureka/contracts";
 // Creates the headless physical-state owner for this mounted lab.
 import { createEngine, type EngineStatus } from "@eureka/engine";
 // Supplies typed placement and movement requests from Pixi to React.
@@ -41,6 +41,9 @@ function createPlaybackBrowser(
   };
 }
 
+// The camera rests once it has stood still this long.
+const VIEW_SETTLE_MILLISECONDS = 250;
+
 const WARM_UP_TICKS = 240;
 let warmedUp = false;
 
@@ -78,7 +81,7 @@ interface LabCanvasProps {
   // The simulation source. Only a new source (opening a question or challenge) creates a new engine.
   source: SceneDefinition;
   setDisplayedSnapshot(snapshot: Snapshot): void;
-  setRunEvents(events: readonly SnapshotEvent[]): void;
+  setRunEvents(events: readonly TargetEnteredEvent[]): void;
   setRunCollisions(collisions: readonly RecordedCollision[]): void;
   setSwings(swings: ReadonlyMap<string, SwingRecord>): void;
   setActiveController(controller: LabController | null): void;
@@ -207,7 +210,7 @@ export function LabCanvas(props: LabCanvasProps) {
       consumeReadout: (snapshot) => latest.current.setDisplayedSnapshot(snapshot),
       consumeTick: (snapshot) => latest.current.onTick?.(snapshot),
       consumeScene: (view, snapshot) => {
-        labStore.setState({ heldBodyIds: view.heldBodyIds });
+        labStore.getState().showSize(view.size, view.sizes, view.sizeOf);
         renderer.updateWorld(view.scene, view.preview, snapshot);
         latest.current.onSceneView(view);
       },
@@ -220,6 +223,11 @@ export function LabCanvas(props: LabCanvasProps) {
       consumeTimeline: (timeline) => labStore.getState().setTimeline(timeline),
       consumePlayhead: (position) => playheadStore.setState({ position }),
       viewWidthMeters: () => viewWidthMeters(labStore.getState()),
+      viewFrame: () => {
+        const state = labStore.getState();
+        return { center: state.cameraCenterWorldMeters, widthMeters: viewWidthMeters(state), heightMeters: state.canvasHeightPixels / state.pixelsPerMeter };
+      },
+      requestCamera: (request) => labStore.getState().requestCamera(request),
       timescaleSeconds: () => labStore.getState().timescaleSeconds,
       consumeRunBranch: renderer.branchTrails,
       releaseView: renderer.dispose,
@@ -239,8 +247,25 @@ export function LabCanvas(props: LabCanvasProps) {
     controllerRef.current = controller;
     setActiveController(controller);
     const stopWarmUp = warmUpEngine(source, () => controller.getPlaybackState().playing);
+    let settling = 0;
+    const stopFollowing = labStore.subscribe((state, previous) => {
+      // Picking an object to add stops the run, so it lands in the moment shown.
+      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place") {
+        controller.pause();
+      }
+
+      if (state.cameraCenterWorldMeters !== previous.cameraCenterWorldMeters || state.pixelsPerMeter !== previous.pixelsPerMeter) {
+        window.clearTimeout(settling);
+        settling = window.setTimeout(() => {
+          controller.followView(labStore.getState().askedSize ?? undefined);
+          labStore.setState({ askedSize: null });
+        }, VIEW_SETTLE_MILLISECONDS);
+      }
+    });
 
     return () => {
+      stopFollowing();
+      window.clearTimeout(settling);
       stopWarmUp();
       // Dispose first so any final playback report precedes clearing the toolbar.
       controller.dispose({ preserveView: true });
@@ -249,7 +274,7 @@ export function LabCanvas(props: LabCanvasProps) {
     };
   }, [source, hostRef]);
 
-  useEffect(() => labStore.setState({ canvasWidthPixels: size.width }), [size.width]);
+  useEffect(() => labStore.setState({ canvasWidthPixels: size.width, canvasHeightPixels: size.height }), [size.width, size.height]);
 
   // Release Pixi when this canvas host actually leaves the mounted lab.
   useEffect(() => {

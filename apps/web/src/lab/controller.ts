@@ -3,6 +3,7 @@ import type {
   BoxShape,
   CircleShape,
   CommandPayload,
+  ContactObservation,
   DynamicCircleBody,
   Material,
   Pose,
@@ -11,13 +12,13 @@ import type {
   RestartState,
   SceneDefinition,
   Snapshot,
-  SnapshotEvent,
+  TargetEnteredEvent,
   TrackShape,
   Vector2,
+  Velocity,
 } from "@eureka/contracts";
 // Supplies the headless engine boundary and typed results.
 import {
-  surfaceContactGeometry,
   validateScene,
   type AdvanceReceipt,
   type Engine,
@@ -25,7 +26,8 @@ import {
   type EngineStatus,
 } from "@eureka/engine";
 
-import type { RecordedCollision } from "./collision-readings.js";
+import { closingSpeed, type RecordedCollision } from "./collision-readings.js";
+import { fieldForces } from "./free-body.js";
 import { createSwingRecorder, type SwingRecord, type SwingRecorderState } from "./oscillation-readings.js";
 
 // Supplies the pure scene changes
@@ -63,17 +65,16 @@ import {
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
-import { editFieldObject, isFixedSource, isFreeBall, isPlanet, sceneObjects, type FieldEdit } from "./field-objects.js";
-import { PULL_NEEDS_RUN, tooFastText } from "./lab-messages.js";
-import { outgrowsTick, sceneTime, suitedTimescale, timescaleOf, timescaleText, tooFastFor, watchedTime, withFittingTick, withHeld } from "./timescale.js";
+import { editFieldObject, holds, isFixedSource, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
+import { PULL_NEEDS_RUN } from "./lab-messages.js";
+import { isSeen, runSceneOf, sizeInView, sizeOfFixed, sizesIn, sortBySize, type LabSize, type SizeOf, type ViewFrame } from "./sizes.js";
+import type { CameraRequest } from "./store.js";
+import { isTooLong, MOST_TICK_SPLITS, outgrowsTick, sceneTime, withFittingTick } from "./timescale.js";
 
-// Upper bound on listed events per run, so a long run with many bounces cannot grow the list forever.
-export const RUN_EVENT_LIMIT = 100;
+// Upper bound on listed events and hits per run, so a long run with many bounces cannot grow the lists forever.
+export const RUN_EVENT_LIMIT = 500;
 
 const CONTINUING_CONTACT_GAP_TICKS = 6;
-
-// Each try moves a sunk body four times as far as the last, from a billionth of its size to about a sixtieth.
-const RAISE_TRIES = 13;
 
 // The pull is a spring scaled by mass (k = m·ω², c = 2·m·ω), so every ball settles in about half a second.
 const PULL_ANGULAR_FREQUENCY_RADIANS_PER_TICK = 1 / 6;
@@ -105,14 +106,31 @@ const SLOW_NOTICE_MILLISECONDS = 1000;
 const NOTICED_LOSS_SECONDS = 0.1;
 const FORGIVEN_LOSS_SHARE = 0.05;
 
+// The last contact of two bodies, and whether a hit is listed for the time they have been touching.
+interface Touch {
+  readonly timeSeconds: number;
+  readonly isListed: boolean;
+}
+
 // A restart state with what the controller recorded up to the same tick.
 interface Checkpoint {
   readonly state: RestartState;
-  readonly events: SnapshotEvent[];
-  readonly contactTimes: Map<string, number>;
+  readonly events: TargetEnteredEvent[];
   readonly collisions: RecordedCollision[];
-  readonly impactTimes: Map<string, number>;
+  readonly touches: Map<string, Touch>;
   readonly swings: SwingRecorderState;
+}
+
+// The run of a size out of view: where it stopped, its timeline, and what it held.
+interface WaitingRun {
+  readonly stopped: Checkpoint;
+  readonly checkpoints: Map<number, Checkpoint>;
+  readonly commands: ReplayCommand[];
+  readonly commandCursor: number;
+  readonly lastTick: number;
+  readonly checkpointSpacing: number;
+  readonly scene: SceneDefinition;
+  readonly queuedForTick: number | null;
 }
 
 // Where the timeline stands; seek is set while a rewind or fast-forward is still replaying.
@@ -137,7 +155,12 @@ interface PullSettings {
 export interface PlaybackState {
   readonly playing: boolean;
   readonly unableToMaintainRealTimeSpeed: boolean;
+  // The clock stands still because the timescale is far too long for what is running.
+  readonly waiting: boolean;
   readonly droppedWallTimeSeconds: number;
+  // Whether Undo and Redo would do something now.
+  readonly canUndo: boolean;
+  readonly canRedo: boolean;
 }
 
 // Describe browser scheduling and visibility without requiring a real browser in tests.
@@ -160,11 +183,12 @@ export interface LabSceneView {
   readonly preview: SceneDefinition | null;
   readonly queuedForTick: number | null;
   readonly startEdited: boolean;
-  // Whether Undo and Redo have a starting scene to go back or forward to.
-  readonly canUndo: boolean;
-  readonly canRedo: boolean;
-  // The bodies the run holds still; the scenes above have them as they are when free.
-  readonly heldBodyIds: readonly string[];
+  // The size whose clock the timeline shows, all sizes the scene has, and the size of each moving body.
+  readonly size: LabSize;
+  readonly sizes: readonly LabSize[];
+  readonly sizeOf: SizeOf;
+  // What that size's run contains; the whole scene when it has one size.
+  readonly running: SceneDefinition;
 }
 
 export interface LabController {
@@ -183,6 +207,10 @@ export interface LabController {
   seek(tick: number): EngineStatus;
   // The scrubbing has stopped: bring the panels up to the tick shown (until then only the canvas and the timeline follow).
   settleSeek(): void;
+  // The camera has come to rest: run the size it shows and let the others wait where they are.
+  followView(wanted?: LabSize): void;
+  // Whether a run is under way at any size, so pins, ropes and drives cannot change until Reset.
+  hasBegun(): boolean;
   // The run so far as a replay record; null when there is none.
   currentRun(): Replay | null;
   copySnapshot(): EngineResult<Snapshot>;
@@ -230,7 +258,7 @@ export interface LabController {
   // Several objects move, or are deleted, as one edit and one Undo step.
   moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange>;
   deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange>;
-  // Step the starting scene back or forward through its tick-0 edits.
+  // Step the starting scene back or forward through its tick-0 edits. During a run, undo takes away what was added last and redo puts it back.
   undo(): EngineResult<SceneDefinition>;
   redo(): EngineResult<SceneDefinition>;
 }
@@ -247,7 +275,7 @@ export interface LabControllerOptions {
   readonly consumeReadout?: SnapshotConsumer | undefined;
   readonly consumeTick?: SnapshotConsumer | undefined;
   readonly consumeScene?: ((view: LabSceneView, snapshot: Snapshot) => void) | undefined;
-  readonly consumeRunEvents?: ((events: readonly SnapshotEvent[]) => void) | undefined;
+  readonly consumeRunEvents?: ((events: readonly TargetEnteredEvent[]) => void) | undefined;
   readonly consumeRunCollisions?: ((collisions: readonly RecordedCollision[]) => void) | undefined;
   // Each oscillating body's swing so far, sent with every readout.
   readonly consumeSwings?: ((swings: ReadonlyMap<string, SwingRecord>) => void) | undefined;
@@ -255,12 +283,14 @@ export interface LabControllerOptions {
   readonly consumeTimeline?: ((timeline: TimelineState) => void) | undefined;
   // The timeline position alone, sent every frame of a run.
   readonly consumePlayhead?: ((position: number) => void) | undefined;
-  // The next snapshot lands after a seek ("seek") or the recorded future ahead has just been given up ("fork"), so trails must not treat it as a new run.
-  readonly consumeRunBranch?: ((branch: "seek" | "fork") => void) | undefined;
+  // The next snapshot lands after a seek ("seek") or the recorded future ahead has just been given up ("fork"), so trails must not treat it as a new run; or it belongs to another size's run ("size").
+  readonly consumeRunBranch?: ((branch: "seek" | "fork" | "size") => void) | undefined;
   readonly releaseView: () => void;
   // The simulated time that passes in one second of watching, read every frame; 1 when missing.
   readonly timescaleSeconds?: (() => number) | undefined;
   readonly viewWidthMeters?: (() => number) | undefined;
+  readonly viewFrame?: (() => ViewFrame) | undefined;
+  readonly requestCamera?: ((request: CameraRequest) => void) | undefined;
   readonly nowMilliseconds?: (() => number) | undefined;
   readonly playbackBrowser?: PlaybackBrowser | undefined;
   readonly onPlaybackChange?: ((state: PlaybackState) => void) | undefined;
@@ -305,6 +335,12 @@ function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot 
       };
     }),
   };
+}
+
+// The scene with an object put in, in place of the one with its ID if there is one.
+function withObject(scene: SceneDefinition, object: EditorObject): SceneDefinition {
+  const put = <T extends { readonly id: string }>(list: readonly T[], item: T): T[] => list.some(({ id }) => id === item.id) ? list.map((old) => old.id === item.id ? item : old) : [...list, item];
+  return object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
 }
 
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
@@ -401,51 +437,13 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
   return payloads;
 }
 
-// The scene as a start the engine accepts. In a run a body sinks a hair into what it rests on, which a start may not, so each such body
-// is moved back out, by the least that will do. Undefined when that is not what is wrong.
-function asStart(scene: SceneDefinition): SceneDefinition | undefined {
-  const triesOf = new Map<string, number>();
-  let raised = scene;
-
-  for (;;) {
-    const checked = validateScene(raised);
-
-    if (checked.ok) {
-      return raised;
-    }
-
-    const [problem] = checked.diagnostics;
-    const sunk = raised.bodies.find((body) => body.id === problem?.entityId);
-    const tries = triesOf.get(sunk?.id ?? "") ?? 0;
-
-    if (problem?.code !== "INVALID_INITIAL_OVERLAP" || sunk?.kind !== "dynamic" || tries === RAISE_TRIES) {
-      return undefined;
-    }
-
-    triesOf.set(sunk.id, tries + 1);
-    const { positionMeters } = sunk.pose;
-    const reach = sunk.shape.kind === "circle" ? sunk.shape.radiusMeters : Math.hypot(sunk.shape.widthMeters, sunk.shape.heightMeters) / 2;
-    const distance = reach * 1e-9 * 4 ** tries;
-    let { x, y } = positionMeters;
-
-    for (const surface of raised.bodies) {
-      const contact = surface.kind === "static" ? surfaceContactGeometry({ id: sunk.id, radiusMeters: reach, positionMeters }, surface) : undefined;
-
-      if (contact !== undefined && contact.clearanceMeters < 0 && !validateScene({ ...scene, bodies: [sunk, surface], joints: [], sinusoidalForces: [], triggers: [], regions: [] }).ok) {
-        x += distance * contact.normal.x;
-        y += distance * contact.normal.y;
-      }
-    }
-
-    raised = { ...raised, bodies: raised.bodies.map((body) => body.id === sunk.id ? { ...sunk, pose: { ...sunk.pose, positionMeters: { x, y } } } : body) };
-  }
-}
-
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
     engine, initialScene, consumeSnapshot, consumeBetween, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumePlayhead, consumeRunBranch, releaseView,
     timescaleSeconds = () => 1,
     viewWidthMeters = () => 1,
+    viewFrame,
+    requestCamera,
     nowMilliseconds = () => performance.now(),
     playbackBrowser, onPlaybackChange,
   } = options;
@@ -456,9 +454,21 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const runColors = new Map<string, string | undefined>();
   let preview: SceneDefinition | null = null;
   let queuedForTick: number | null = null;
-  // The bodies too fast for the timescale, which stay out of the run until Reset (see withHeld), and the timescale they were chosen for.
-  let heldIds: ReadonlySet<string> = new Set();
-  let heldForSeconds: number | null = null;
+  let sizeOf = sortBySize(start);
+  let size: LabSize = sizesIn(start, sizeOf)[0] ?? "room";
+  // The scene the engine began the shown run with, and the runs of the other sizes that have begun.
+  let runStart = start;
+  const waitingRuns = new Map<LabSize, WaitingRun>();
+  // The bodies the engine was not given, as they wait.
+  let resting: Snapshot["bodies"] = [];
+  // Whether the shown run still has the other sizes' things where they stood when it was recorded.
+  let isBehind = false;
+  let hasRestarted = false;
+  // What was added while a run was under way: each addition for Undo, and every object where it was put, for Undo after Reset.
+  const runAdditions: { readonly ids: readonly string[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
+  const addedObjects = new Map<string, EditorObject>();
+  // Additions Undo took away, for Redo; any other edit of the run drops them.
+  const undoneAdditions: { readonly objects: readonly EditorObject[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -482,40 +492,72 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return [...runColors].reduce((painted, [bodyId, color]) => setBodyColorInScene(painted, bodyId, color).scene, scene);
   }
 
-  // The engine's snapshot, with the held particles it was not given.
-  function copySnapshot(): EngineResult<Snapshot> {
-    const result = currentEngine.getSnapshot();
-
-    if (!result.ok || heldIds.size === 0) {
-      return result;
-    }
-
-    const given = new Set(result.value.bodies.map((body) => body.id));
-    const left = start.bodies.filter(({ id }) => heldIds.has(id) && !given.has(id));
-    return { ok: true, value: { ...result.value, bodies: [...result.value.bodies, ...left.map(({ id, pose }) => ({ id, pose, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }))] } };
+  // Whether a run is under way at any size, also when an edit has just set its clock back to 0.
+  function hasBegun(): boolean {
+    return runTick > 0 || waitingRuns.size > 0 || hasRestarted;
   }
 
-  // The engine's scene as the lab shows it: with the held bodies as they are when free, their joints and drives, and the run's colours.
+  function isSplit(scene: SceneDefinition, sizes: SizeOf): boolean {
+    return waitingRuns.size > 0 || sizesIn(scene, sizes).length > 1;
+  }
+
+  // What the shown size's run holds of a scene.
+  function runPart(scene: SceneDefinition, sizes = sizeOf): SceneDefinition {
+    return isSplit(scene, sizes) ? runSceneOf(scene, sizes, size) : scene;
+  }
+
+  // Give the engine, standing at 0, the shown size's part of a scene.
+  function startRun(scene: SceneDefinition): EngineStatus {
+    const wanted = isSplit(scene, sizeOf) ? withFittingTick(runPart(scene)) : scene;
+    const result = currentEngine.setInitialScene(wanted);
+
+    if (result.ok) {
+      isBehind = false;
+      runStart = structuredClone(wanted);
+      showWorld({ ...structuredClone(scene), numericalProfile: wanted.numericalProfile });
+    }
+
+    return result;
+  }
+
+  function showWorld(scene: SceneDefinition): void {
+    world = scene;
+    const given = currentEngine.getSnapshot();
+    const ids = new Set(given.ok ? given.value.bodies.map((body) => body.id) : []);
+    resting = !isSplit(world, sizeOf) ? [] : world.bodies.filter(({ id }) => !ids.has(id)).map((body) => ({ id: body.id, pose: body.pose, velocity: body.kind === "dynamic" ? body.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }));
+  }
+
+  function copySnapshot(): EngineResult<Snapshot> {
+    const result = currentEngine.getSnapshot();
+    return !result.ok || resting.length === 0 ? result : { ok: true, value: { ...result.value, bodies: [...result.value.bodies, ...resting] } };
+  }
+
+  // The whole scene as it stands: what runs from the engine, the rest as the lab last knew it.
   function copyWorld(): EngineResult<SceneDefinition> {
     const result = currentEngine.copyScene();
+    const known = preview ?? world;
 
-    if (!result.ok || heldIds.size === 0) {
+    if (!result.ok || !isSplit(known, sizeOf)) {
       return result.ok ? { ok: true, value: withRunColors(result.value) } : result;
     }
 
-    const scene = result.value;
-    const running = new Map(scene.bodies.map((body) => [body.id, body]));
-    // In the order of the start, then what was added since.
-    const bodies = [...new Set([...start.bodies.map(({ id }) => id), ...running.keys()])].flatMap((id) => (heldIds.has(id) ? start.bodies.find((body) => body.id === id) : running.get(id)) ?? []);
-    const bodyIds = new Set(bodies.map((body) => body.id));
-    const isShown = (ids: readonly string[]): boolean => ids.some((id) => heldIds.has(id)) && ids.every((id) => bodyIds.has(id));
-    const joints = [...(scene.joints ?? []), ...(start.joints ?? []).filter((joint) => isShown(jointBodyIds(joint)))];
-    const sinusoidalForces = [...(scene.sinusoidalForces ?? []), ...(start.sinusoidalForces ?? []).filter(({ bodyId }) => isShown([bodyId]))];
+    const run = result.value;
+    const running = new Map(run.bodies.map((body) => [body.id, body]));
+    const knownRun = runPart(known);
+    const wanted = new Set(knownRun.bodies.map(({ id }) => id));
+    const knownIds = new Set(known.bodies.map(({ id }) => id));
+    const bodies = known.bodies.flatMap((body) => (sizeOf.get(body.id) ?? size) !== size || isPlanet(body) || !wanted.has(body.id) ? [body] : running.get(body.id) ?? []);
+    const regions = [...(known.regions ?? []).flatMap((region) => knownRun.regions?.includes(region) === true ? run.regions?.find(({ id }) => id === region.id) ?? [] : [region]), ...(run.regions ?? []).filter(({ id }) => known.regions?.some((region) => region.id === id) !== true)];
+    const waits = (ids: readonly string[]): boolean => !ids.some((id) => sizeOf.get(id) === size);
+    const joints = [...(run.joints ?? []), ...(known.joints ?? []).filter((joint) => waits(jointBodyIds(joint)))];
+    const sinusoidalForces = [...(run.sinusoidalForces ?? []), ...(known.sinusoidalForces ?? []).filter(({ bodyId }) => waits([bodyId]))];
     return {
       ok: true,
       value: withRunColors({
-        ...scene,
-        bodies,
+        ...run,
+        ...(regions.length === 0 ? {} : { regions }),
+        environment: size === "planet" ? { ...run.environment, gravityMetersPerSecondSquared: known.environment.gravityMetersPerSecondSquared } : run.environment,
+        bodies: [...bodies, ...run.bodies.filter(({ id }) => !knownIds.has(id))],
         ...(joints.length === 0 ? {} : { joints }),
         ...(sinusoidalForces.length === 0 ? {} : { sinusoidalForces }),
       }),
@@ -533,7 +575,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function sceneView(): LabSceneView {
-    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, canUndo: undoScenes.length > 0, canRedo: redoScenes.length > 0, heldBodyIds: [...heldIds] });
+    return structuredClone({ scene: world, start, preview, queuedForTick, startEdited, size, sizes: sizesIn(preview ?? world, sizeOf), sizeOf, running: { ...runPart(preview ?? world), numericalProfile: world.numericalProfile } });
+  }
+
+  let runTick = 0;
+
+  if (isSplit(start, sizeOf)) {
+    startRun(start);
   }
 
   const initialSnapshot = copySnapshot();
@@ -542,7 +590,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   const swingRecorder = createSwingRecorder();
-  swingRecorder.observe(world, initialSnapshot.value);
+  swingRecorder.observe(runPart(world), initialSnapshot.value);
   showScene(initialSnapshot.value);
   consumeSnapshot(initialSnapshot.value);
 
@@ -564,71 +612,97 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let slowUntilMilliseconds = 0;
   let droppedWallTimeSeconds = 0;
   let recentLossSeconds = 0;
+  let waiting = false;
+  let lastTimescaleSeconds = 0;
   let pendingFrameHandle: number | null = null;
   let lastReportedPlaybackState: PlaybackState | undefined;
   // Track the last retained readout's browser timestamp.
   let lastReadoutTimeMilliseconds = Number.NEGATIVE_INFINITY;
   // The engine reports an event only on its own tick, so the run's events are kept here until Reset.
-  let runEvents: SnapshotEvent[] = [];
+  let runEvents: TargetEnteredEvent[] = [];
   let activePull: PullSettings | null = null;
-  // Last reported contact time for each ball–surface pair.
-  let lastContactTimes = new Map<string, number>();
 
   function publishRunEvents(): void {
     consumeRunEvents?.(runEvents.slice());
   }
 
-  // A ball resting or sliding on a surface keeps being reported; list only the first report of each contact.
+  // The hits come from the contacts, so the engine's own reports of a ball on a surface are left out.
   function recordRunEvents(snapshot: Snapshot): void {
-    const newEvents: SnapshotEvent[] = [];
+    const entries = snapshot.events.filter((event) => event.kind === "targetEntered").slice(0, roomLeft());
 
-    for (const event of snapshot.events) {
-      if (event.kind === "groundContact") {
-        const pair = `${event.bodyId}:${event.surfaceBodyId}`;
-        const previousTime = lastContactTimes.get(pair);
-        lastContactTimes.set(pair, event.timeSeconds);
-
-        // Reports this close together are the same contact continuing, not a new hit.
-        if (previousTime !== undefined && event.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_TICKS * tickSeconds()) {
-          continue;
-        }
-      }
-
-      newEvents.push(event);
+    if (entries.length > 0) {
+      runEvents.push(...structuredClone(entries));
+      publishRunEvents();
     }
-
-    const room = RUN_EVENT_LIMIT - runEvents.length;
-
-    if (newEvents.length === 0 || room <= 0) {
-      return;
-    }
-
-    runEvents.push(...structuredClone(newEvents.slice(0, room)));
-    publishRunEvents();
   }
 
   let runCollisions: RecordedCollision[] = [];
-  let lastImpactTimes = new Map<string, number>();
+  let lastTouches = new Map<string, Touch>();
+
+  // How many more events and hits the run may list.
+  const roomLeft = (): number => RUN_EVENT_LIMIT - runEvents.length - runCollisions.length;
 
   function publishRunCollisions(): void {
     consumeRunCollisions?.(runCollisions.slice());
   }
 
-  // Objects resting together keep being reported; list only the first report of each impact.
-  function recordRunCollisions(snapshot: Snapshot): void {
+  // A hit comes together faster than the pull on the two gives in two steps of the engine. Two that already touch are judged by whole
+  // ticks, as they jostle while they settle, and two just placed together by how they were launched.
+  function isHit(contact: ContactObservation, snapshot: Snapshot, running: SceneDefinition, wereTouching: boolean): boolean {
+    const { environment: { gravityMetersPerSecondSquared: gravity }, numericalProfile: { fixedTimeStepSeconds, substeps } } = running;
+    const { tick, bodies } = snapshot;
+    const { bodyAId, bodyBId, bodyAVelocityBefore, bodyBVelocityBefore } = contact;
+    let pull = Math.hypot(gravity.x, gravity.y);
+
+    if (closingSpeed(contact, snapshot, bodyAVelocityBefore, bodyBVelocityBefore) <= 2 * pull * fixedTimeStepSeconds / substeps) {
+      return false;
+    }
+
+    const added = recordedCommands.flatMap(({ acceptedAtTick, command: { payload } }) => acceptedAtTick === tick - 1 && payload.kind === "addEntity" ? [payload.entity] : []);
+    const placed = tick === 1 ? [...runStart.bodies, ...added] : added;
+
+    if (!wereTouching && !placed.some(({ id }) => id === bodyAId || id === bodyBId)) {
+      return true;
+    }
+
+    for (const body of running.bodies) {
+      if (body.kind === "dynamic" && (body.id === bodyAId || body.id === bodyBId)) {
+        pull += fieldForces(running, bodies, body).reduce((sum, { forceNewtons: { x, y } }) => sum + Math.hypot(x, y), 0) / body.massKilograms;
+      }
+    }
+
+    const launchOf = (id: string, before: Velocity): Velocity => {
+      const body = placed.find((item) => item.id === id);
+      return body?.kind === "dynamic" ? { ...body.velocity, angularRadiansPerSecond: 0 } : before;
+    };
+    return closingSpeed(contact, snapshot, launchOf(bodyAId, bodyAVelocityBefore), launchOf(bodyBId, bodyBVelocityBefore)) > 2 * pull * fixedTimeStepSeconds;
+  }
+
+  // Objects resting together keep being reported; list only the first hit of each time they touch.
+  function recordRunCollisions(snapshot: Snapshot, running: SceneDefinition): void {
     let recorded = false;
 
     for (const contact of snapshot.contacts ?? []) {
-      const pairKey = [contact.bodyAId, contact.bodyBId].sort().join(":");
-      const previousTime = lastImpactTimes.get(pairKey);
-      lastImpactTimes.set(pairKey, contact.timeSeconds);
+      // Two that came near without pushing on each other have not touched.
+      if (contact.normalImpulseNewtonSeconds <= 0) {
+        continue;
+      }
 
-      if (runCollisions.length >= RUN_EVENT_LIMIT || (previousTime !== undefined && contact.timeSeconds - previousTime <= CONTINUING_CONTACT_GAP_TICKS * tickSeconds())) {
+      const pairKey = [contact.bodyAId, contact.bodyBId].sort().join(":");
+      const last = lastTouches.get(pairKey);
+      const wereTouching = last !== undefined && contact.timeSeconds - last.timeSeconds <= CONTINUING_CONTACT_GAP_TICKS * tickSeconds();
+      const wasListed = wereTouching && last.isListed;
+      const isNew = !wasListed && isHit(contact, snapshot, running, wereTouching);
+      lastTouches.set(pairKey, { timeSeconds: contact.timeSeconds, isListed: wasListed || isNew });
+
+      if (!isNew || roomLeft() <= 0) {
         continue;
       }
 
       // Shared, not copied: snapshots never change and an edit replaces the world, so a recorded impact stays as it was.
-      runCollisions.push({ contact, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds });
+      const parting = Math.max(0, -closingSpeed(contact, snapshot, contact.bodyAVelocityAfter, contact.bodyBVelocityAfter));
+      const bounce = parting / closingSpeed(contact, snapshot, contact.bodyAVelocityBefore, contact.bodyBVelocityBefore);
+      runCollisions.push({ contact, bounce, bodies: world.bodies, losses: snapshot.collisionEnergyLosses, stepSeconds: world.numericalProfile.fixedTimeStepSeconds });
       recorded = true;
     }
 
@@ -638,13 +712,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   // The run on the timeline: restart states with what was recorded up to them, and every command the run accepted, in order.
-  const checkpoints = new Map<number, Checkpoint>();
+  let checkpoints = new Map<number, Checkpoint>();
   let recordedCommands: ReplayCommand[] = [];
   // How many of them the engine has been given; the rest are the recorded future, given when the run reaches their tick.
   let commandCursor = 0;
   let capturedCount = 0;
   let checkpointSpacing = CHECKPOINT_TICKS;
-  let runTick = initialSnapshot.value.tick;
+  runTick = initialSnapshot.value.tick;
   // The furthest tick the run has reached.
   let lastTick = runTick;
   let seekJob: { readonly fromTick: number; readonly toTick: number; recordLast: boolean; worldChanged: boolean } | null = null;
@@ -657,32 +731,37 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return first === undefined ? null : { replayVersion: 1, engineBuild: first.state.engineBuild, startScene: structuredClone(first.state.startScene), commands: structuredClone(recordedCommands), lastTick };
   }
 
+  function currentCheckpoint(): Checkpoint | undefined {
+    const exported = currentEngine.exportRestartState();
+
+    // Recorded events and impacts are never changed once listed, so the lists are copied and their items shared.
+    return exported.ok ? {
+      state: exported.value,
+      events: runEvents.slice(),
+      collisions: runCollisions.slice(),
+      touches: new Map(lastTouches),
+      swings: swingRecorder.save(),
+    } : undefined;
+  }
+
   function captureCheckpoint(): void {
     if (checkpoints.has(runTick)) {
       return;
     }
 
-    const exported = currentEngine.exportRestartState();
+    const checkpoint = currentCheckpoint();
 
-    if (!exported.ok) {
+    if (checkpoint === undefined) {
       return;
     }
 
-    // Recorded events and impacts are never changed once listed, so the lists are copied and their items shared.
-    checkpoints.set(exported.value.tick, {
-      state: exported.value,
-      events: runEvents.slice(),
-      contactTimes: new Map(lastContactTimes),
-      collisions: runCollisions.slice(),
-      impactTimes: new Map(lastImpactTimes),
-      swings: swingRecorder.save(),
-    });
+    checkpoints.set(checkpoint.state.tick, checkpoint);
     capturedCount += 1;
 
     // Re-measured now and then: a scene gains bodies and events.
     if (capturedCount % 16 === 1) {
       const windowCheckpoints = CHECKPOINT_WINDOW_TICKS / CHECKPOINT_TICKS;
-      checkpointSpacing = Math.max(CHECKPOINT_TICKS, CHECKPOINT_TICKS * Math.ceil(windowCheckpoints * JSON.stringify(exported.value).length / CHECKPOINT_BUDGET_CHARACTERS));
+      checkpointSpacing = Math.max(CHECKPOINT_TICKS, CHECKPOINT_TICKS * Math.ceil(windowCheckpoints * JSON.stringify(checkpoint.state).length / CHECKPOINT_BUDGET_CHARACTERS));
     }
 
     for (const tick of checkpoints.keys()) {
@@ -751,13 +830,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function publishTimeline(): void {
     consumeTimeline?.(timelineState());
     consumePlayhead?.(position());
+    reportPlaybackChange();
   }
 
   function refreshWorld(): void {
     const sceneResult = copyWorld();
 
     if (sceneResult.ok) {
-      world = sceneResult.value;
+      showWorld(sceneResult.value);
     }
   }
 
@@ -824,10 +904,15 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function getPlaybackState(): PlaybackState {
+    const there = preview ?? world;
+    const canUndo = hasBegun() ? runAdditions.some(({ ids }) => ids.some((id) => hasEntity(there, id))) : undoScenes.length > 0;
     return {
       playing,
-      unableToMaintainRealTimeSpeed: slowUntilMilliseconds > lastFrameTimeMilliseconds,
+      unableToMaintainRealTimeSpeed: waiting || slowUntilMilliseconds > lastFrameTimeMilliseconds,
+      waiting,
       droppedWallTimeSeconds,
+      canUndo: canUndo && !playing,
+      canRedo: (hasBegun() ? undoneAdditions : redoScenes).length > 0 && !playing,
     };
   }
 
@@ -842,7 +927,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const previous = lastReportedPlaybackState;
     const unchanged = previous !== undefined &&
       previous.playing === next.playing &&
-      previous.unableToMaintainRealTimeSpeed === next.unableToMaintainRealTimeSpeed;
+      previous.unableToMaintainRealTimeSpeed === next.unableToMaintainRealTimeSpeed &&
+      previous.waiting === next.waiting &&
+      previous.canUndo === next.canUndo &&
+      previous.canRedo === next.canRedo;
 
     if (unchanged) {
       return;
@@ -918,67 +1006,128 @@ export function createLabController(options: LabControllerOptions): EngineResult
     reportPlaybackChange();
   }
 
-  // A particle alone is timed by the view it is watched in, which is known only when the run starts.
+  // A particle with nothing near it is timed by the view it is watched in, which is known only when the run starts.
   function fitTickToView(): void {
-    if (runTick !== 0 || checkpoints.size > 0 || sceneTime(start) !== undefined) {
+    if (runTick !== 0 || checkpoints.size > 0 || (sceneTime(runStart) ?? Infinity) <= MOST_TICK_SPLITS * (sceneTime(runStart, viewWidthMeters()) ?? Infinity)) {
       return;
     }
 
-    const fitted = withFittingTick(start, viewWidthMeters());
+    const fitted = withFittingTick(runStart, viewWidthMeters());
 
-    if (fitted !== start && currentEngine.setInitialScene(fitted).ok) {
-      start = structuredClone(fitted);
-      world = structuredClone(fitted);
+    if (fitted !== runStart && currentEngine.setInitialScene(fitted).ok) {
+      runStart = fitted;
+      start = hasBegun() || isSplit(start, sizeOf) ? start : structuredClone(fitted);
+      showWorld({ ...world, numericalProfile: fitted.numericalProfile });
       scenePublishDue = true;
     }
   }
 
-  // Decide what the run holds still: when it starts, and again when the timescale has changed since. A change to that ends the run as an
-  // edit that needs another tick does, with the scene as it stands for a new start.
-  function holdTooFast(): EngineStatus {
-    const timescale = timescaleSeconds();
-    const fresh = runTick === 0 && checkpoints.size === 0;
-
-    if (!fresh && timescale === heldForSeconds) {
-      return { ok: true };
+  // Stop the shown size's run where it is and go on with another's. Nothing about either run is lost or restarted.
+  function showSize(next: LabSize): void {
+    if (next === size || seekJob !== null) {
+      return;
     }
 
-    const now = runTick === 0 ? { ok: true as const, value: start } : preview === null ? copyWorld() : { ok: true as const, value: preview };
+    endPull();
+    const now = preview === null ? copyWorld() : { ok: true as const, value: preview };
+    const stopped = currentCheckpoint();
+    const given = isBehind && preview === null ? currentEngine.copyScene() : undefined;
 
-    if (!now.ok) {
-      return now;
+    if (!now.ok || stopped === undefined) {
+      return;
     }
 
-    const nextIds = tooFastFor(now.value, timescale);
+    const last = size;
+    const run: WaitingRun | undefined = checkpoints.size === 0 ? undefined : { stopped, checkpoints, commands: recordedCommands, commandCursor, lastTick, checkpointSpacing, scene: given?.ok === true ? given.value : runPart(now.value), queuedForTick };
+    const lastStart = runStart;
+    const resumed = waitingRuns.get(next);
+    waitingRuns.delete(next);
 
-    if (nextIds === undefined) {
-      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "timescale", message: tooFastText(timescaleText(timescaleOf(timescale)), timescaleText(suitedTimescale(watchedTime(now.value, timescale) ?? 1))) }] };
+    if (run !== undefined) {
+      waitingRuns.set(last, run);
     }
 
-    heldForSeconds = timescale;
+    size = next;
+    let result: EngineStatus;
 
-    if (nextIds.size === heldIds.size && [...nextIds].every((id) => heldIds.has(id))) {
-      return { ok: true };
+    if (resumed === undefined) {
+      currentEngine.reset();
+      result = startRun(now.value);
+    } else {
+      result = currentEngine.restoreRestartState(resumed.stopped.state);
+      runStart = resumed.stopped.state.startScene;
+      showWorld({ ...now.value, numericalProfile: runStart.numericalProfile });
     }
 
-    if (!fresh) {
-      const ended = runTick === 0 ? reset() : restartFrom(now.value);
+    // What the other size cannot start with, such as a satellite inside a wall, leaves the shown one running.
+    if (!result.ok) {
+      size = last;
+      waitingRuns.delete(last);
+      currentEngine.restoreRestartState(stopped.state);
+      runStart = lastStart;
+      showWorld({ ...now.value, numericalProfile: lastStart.numericalProfile });
+      return;
+    }
 
-      if (ended === undefined || !ended.ok) {
-        return ended ?? { ok: true };
+    checkpoints = resumed?.checkpoints ?? new Map();
+    recordedCommands = resumed?.commands ?? [];
+    commandCursor = resumed?.commandCursor ?? 0;
+    capturedCount = checkpoints.size;
+    checkpointSpacing = resumed?.checkpointSpacing ?? CHECKPOINT_TICKS;
+    runTick = resumed?.stopped.state.tick ?? 0;
+    lastTick = resumed?.lastTick ?? 0;
+    showRecorded(resumed?.stopped);
+    queuedForTick = resumed?.queuedForTick ?? null;
+    preview = queuedForTick === null ? null : world;
+    drawnFrom = null;
+    ticksOwed = 0;
+
+    // What was edited or has moved since then reaches the run as recorded commands. They would end the recording at this tick, so
+    // a run that was scrubbed back goes on without them.
+    isBehind = resumed !== undefined && runTick < lastTick;
+
+    if (resumed !== undefined && !isBehind) {
+      for (const payload of runCommandsFor(resumed.scene, runPart(world), undefined)) {
+        if (enqueueAtCurrentTick(payload).ok) {
+          queuedForTick = runTick;
+          preview = world;
+        }
       }
     }
 
-    const running = withFittingTick(withHeld(start, nextIds), viewWidthMeters());
-    const result = currentEngine.setInitialScene(running);
+    consumeRunBranch?.("size");
+    scenePublishDue = true;
+    publishCurrentSnapshot(resumed === undefined);
+    publishRunEvents();
+    publishRunCollisions();
+    publishReadout(true);
+  }
 
-    if (result.ok) {
-      heldIds = nextIds;
-      world = { ...structuredClone(start), numericalProfile: running.numericalProfile };
-      scenePublishDue = true;
+  // Take the recorded events, impacts and swings back to a restart state, or to none.
+  function showRecorded(point: Checkpoint | undefined): void {
+    runEvents = point?.events.slice() ?? [];
+    runCollisions = point?.collisions.slice() ?? [];
+    lastTouches = new Map(point?.touches);
+
+    if (point !== undefined) {
+      swingRecorder.load(point.swings);
+    }
+  }
+
+  // The room counts where it was built, or one ball that flew off would make it as wide as its flight; when that is out of view, where it is now.
+  // `wanted` is a size just added to or asked for: of two that suit the view it is the one that runs.
+  function followView(wanted?: LabSize): void {
+    const now = preview === null ? copyWorld() : { ok: true as const, value: preview };
+
+    if (disposed || viewFrame === undefined || !now.ok) {
+      return;
     }
 
-    return result;
+    const built = new Map(start.bodies.map((body) => [body.id, body]));
+    const bodies = now.value.bodies.map((body) => sizeOf.get(body.id) === "room" ? built.get(body.id) ?? body : body);
+    const present = wanted !== undefined && sizesIn(now.value, sizeOf).includes(wanted) ? wanted : size;
+    const next = sizeInView({ ...now.value, bodies }, sizeOf, present, viewFrame());
+    showSize(next === "room" ? next : sizeInView(now.value, sizeOf, present, viewFrame()));
   }
 
   function play(): EngineStatus {
@@ -1005,12 +1154,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
       };
     }
 
-    const held = holdTooFast();
-
-    if (!held.ok) {
-      return held;
-    }
-
     fitTickToView();
     ticksOwed = drawnFrom === null ? 0 : ticksOwed;
     lastFrameTimeMilliseconds = nowMilliseconds();
@@ -1024,14 +1167,15 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function recordTick(snapshot: Snapshot): void {
+    const running = runPart(world);
     recordRunEvents(snapshot);
-    recordRunCollisions(snapshot);
-    swingRecorder.observe(world, snapshot);
+    recordRunCollisions(snapshot, running);
+    swingRecorder.observe(running, snapshot);
   }
 
   // record is false when the tick was already recorded, as at a restored restart state.
   function publishCurrentSnapshot(record = true): EngineStatus {
-    const snapshotResult = copySnapshot();
+    let snapshotResult = copySnapshot();
 
     if (!snapshotResult.ok) {
       pause();
@@ -1044,6 +1188,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       preview = null;
       queuedForTick = null;
       scenePublishDue = true;
+      snapshotResult = copySnapshot();
+
+      if (!snapshotResult.ok) {
+        return snapshotResult;
+      }
     }
 
     if (scenePublishDue) {
@@ -1149,11 +1298,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: true, value: { lastValidTick: runTick } };
     }
 
-    if (runTick === 0 && checkpoints.size === 0) {
-      // One tick is never too fast, so a step also starts what Run would not.
-      holdTooFast();
-      fitTickToView();
-    }
+    fitTickToView();
 
     // A paused step must update HTML immediately, regardless of the running cadence.
     const result = advanceOneTick();
@@ -1178,14 +1323,19 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: true };
     }
 
-    // A run already under way goes on, only slower, when all of it is too fast for the new scale.
-    if (timescaleSeconds() !== heldForSeconds) {
-      holdTooFast();
-      heldForSeconds = timescaleSeconds();
+    // A new scale or size is judged afresh.
+    if (timescaleSeconds() !== lastTimescaleSeconds) {
+      lastTimescaleSeconds = timescaleSeconds();
+      slowUntilMilliseconds = 0;
+      recentLossSeconds = 0;
+    }
 
-      if (!playing) {
-        return play();
-      }
+    waiting = isTooLong(timescaleSeconds(), tickSeconds());
+
+    if (waiting) {
+      lastFrameTimeMilliseconds = currentTimeMilliseconds;
+      reportPlaybackChange();
+      return { ok: true };
     }
 
     const startedMilliseconds = nowMilliseconds();
@@ -1376,6 +1526,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     showRealTick();
     cancelSeek();
+    // Edits queued at the pause are no longer on the screen's world.
+    const worldChanged = preview !== null;
+    preview = null;
+    queuedForTick = null;
     const target = Math.min(lastTick, Math.max(0, Math.round(toTick)));
 
     // The nearest restart state at or before the target, or tick 0 before the minute kept; used when it is behind the run or ahead of it.
@@ -1392,21 +1546,32 @@ export function createLabController(options: LabControllerOptions): EngineResult
       runTick = nearest;
       commandCursor = recordedCommands.findIndex((recorded) => recorded.acceptedAtTick >= nearest);
       commandCursor = commandCursor === -1 ? recordedCommands.length : commandCursor;
-      runEvents = point.events.slice();
-      lastContactTimes = new Map(point.contactTimes);
-      runCollisions = point.collisions.slice();
-      lastImpactTimes = new Map(point.impactTimes);
-      swingRecorder.load(point.swings);
+      showRecorded(point);
       activePull = null;
       refreshWorld();
     }
 
-    // Edits queued at the pause are no longer on the screen's world.
-    const worldChanged = preview !== null;
-    preview = null;
-    queuedForTick = null;
     seekJob = { fromTick: runTick, toTick: target, recordLast: false, worldChanged };
     return runSeek();
+  }
+
+  function sortStart(): void {
+    sizeOf = sortBySize(start);
+    const sizes = sizesIn(start, sizeOf);
+    size = sizes.includes(size) ? size : sizes[0] ?? "room";
+  }
+
+  // The start with the objects Reset is about to take away, where they were put; one that overlaps something stays out.
+  function lostAdditions(): SceneDefinition | null {
+    const now = preview ?? world;
+    const kept = new Set(sceneObjects(start).map(({ id }) => id));
+    const lost = sceneObjects(now).flatMap(({ id }) => kept.has(id) ? [] : addedObjects.get(id) ?? []);
+    const base = lost.some(isPlanet) ? { ...start, environment: now.environment } : start;
+    const restored = lost.reduce((scene, object) => {
+      const next = withObject(scene, object);
+      return validateScene(next).ok ? next : scene;
+    }, base);
+    return restored === base ? null : withFittingTick(restored);
   }
 
   function reset(): EngineStatus {
@@ -1418,6 +1583,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     pause();
     showRealTick();
+    const lost = lostAdditions();
 
     const resetResult = currentEngine.reset();
 
@@ -1425,29 +1591,39 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return resetResult;
     }
 
-    heldForSeconds = null;
-
-    if (heldIds.size > 0) {
-      heldIds = new Set();
-      const freed = currentEngine.setInitialScene(start);
-
-      if (!freed.ok) {
-        return freed;
-      }
-    }
-
     // The engine's reset also removed the pull, the run's edits and its queued commands.
     endRun();
     activePull = null;
-    world = structuredClone(start);
     preview = null;
     queuedForTick = null;
+    waitingRuns.clear();
+    runAdditions.length = 0;
+    addedObjects.clear();
+    undoneAdditions.length = 0;
+    runTick = 0;
+    hasRestarted = false;
+    sortStart();
+
+    // The engine goes back to the start of the run it held last.
+    if (same(runStart, start)) {
+      showWorld(structuredClone(start));
+    } else {
+      const startResult = startRun(start);
+
+      if (!startResult.ok) {
+        return startResult;
+      }
+    }
+
+    if (lost !== null) {
+      rememberForUndo(lost);
+    }
+
     scenePublishDue = true;
     runEvents = [];
-    lastContactTimes = new Map();
     publishRunEvents();
     runCollisions = [];
-    lastImpactTimes = new Map();
+    lastTouches = new Map();
     publishRunCollisions();
 
     droppedWallTimeSeconds = 0;
@@ -1462,6 +1638,49 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     return snapshotStatus;
+  }
+
+  // What the camera last left because it was taken away.
+  let leftId: string | undefined;
+
+  // Reset, Undo and Redo move the camera only when they take away or bring back something and nothing is in view, and go back to what it left.
+  function keepInSight<T extends EngineStatus>(change: () => T): T {
+    const objectsNow = (): readonly EditorObject[] => {
+      const now = preview === null ? copyWorld() : { ok: true as const, value: preview };
+      return now.ok ? sceneObjects(now.value) : [];
+    };
+    const before = objectsNow();
+    const result = change();
+    reportPlaybackChange();
+
+    if (!result.ok || viewFrame === undefined) {
+      return result;
+    }
+
+    const after = objectsNow();
+    const view = viewFrame();
+    const scene = preview ?? world;
+    const missingFrom = (objects: readonly EditorObject[]) => ({ id }: EditorObject): boolean => !objects.some((object) => object.id === id);
+    const gone = before.filter(missingFrom(after));
+    const back = after.filter(missingFrom(before));
+    const returned = back.find(({ id }) => id === leftId);
+    const fit = (wanted: LabSize): void => {
+      if (sizesIn(preview ?? world, sizeOf).includes(wanted)) {
+        showSize(wanted);
+      }
+
+      requestCamera?.({ kind: "fit" });
+    };
+
+    if (returned !== undefined) {
+      leftId = undefined;
+      fit(sizeOf.get(returned.id) ?? sizeOfFixed(returned));
+    } else if (gone.length + back.length > 0 && after.length > 0 && !after.some((object) => isSeen(object, view, scene))) {
+      leftId = (gone.find((object) => isSeen(object, view, scene)) ?? gone[0])?.id;
+      fit("room");
+    }
+
+    return result;
   }
 
   // Release the engine and normally release its view as well.
@@ -1558,7 +1777,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: false, diagnostics: [{ code: "UNKNOWN_ENTITY_ID", path: "pull.bodyId", message: `Body "${bodyId}" does not exist.`, entityId: bodyId }] };
     }
 
-    if (ball.kind !== "dynamic" || heldIds.has(bodyId)) {
+    if (ball.kind !== "dynamic" || (isSplit(world, sizeOf) && sizeOf.get(bodyId) !== size)) {
       return { ok: false, diagnostics: [{ code: "INVALID_BODY_KIND", path: "pull.bodyId", message: "Only a ball can be pulled.", entityId: bodyId }] };
     }
 
@@ -1633,10 +1852,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     const tick = snapshotResult.value.tick;
+    const begun = hasBegun();
     let base = world;
 
     // Mid-run edits start from the paused state itself, or from the edits already queued at this pause.
-    if (tick > 0) {
+    if (begun) {
       const sceneResult = preview === null ? copyWorld() : { ok: true as const, value: preview };
 
       if (!sceneResult.ok) {
@@ -1652,7 +1872,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return built;
     }
 
-    if (tick === 0) {
+    if (coversRoom(base, built.value.scene)) {
+      return { ok: false, diagnostics: [{ code: "INVALID_INITIAL_OVERLAP", path: "bodies", message: "A planet can't cover other objects." }] };
+    }
+
+    if (!begun) {
       const nextScene = withFittingTick(built.value.scene);
 
       // A real change records the old start for Undo and drops the undone ones; every edit raises the revision, so it is left out.
@@ -1663,32 +1887,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
         rememberForUndo(start);
       });
+      followView(addedSize(base, nextScene));
       return result.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(nextScene) } } : result;
     }
 
     const nextScene = built.value.scene;
-
-    if (base.bodies.some((body) => heldIds.has(body.id) && !same(body, nextScene.bodies.find(({ id }) => id === body.id)))) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "bodies", message: "Press Reset to change or remove an object that is held." }] };
-    }
-
-    // Atoms removed from a room, or added to one, need another tick, and a run keeps the one it began with. So the run ends here and
-    // the scene as it stands, with the edit, becomes the new start; Undo brings the old start back.
-    if (outgrowsTick(withHeld(base, heldIds), withHeld(nextScene, heldIds), viewWidthMeters())) {
-      const velocities = new Map(base.bodies.flatMap((body) => body.kind === "dynamic" && body.id !== relaunchBodyId ? [[body.id, body.velocity]] : []));
-      const bodies = nextScene.bodies.map((body) => body.kind === "dynamic" ? { ...body, velocity: velocities.get(body.id) ?? body.velocity } : body);
-      const wasPlaying = playing;
-      const replaced = restartFrom({ ...nextScene, bodies });
-
-      if (replaced?.ok === true && wasPlaying) {
-        play();
-      }
-
-      // A scene the engine would refuse as a start goes on as an ordinary edit of the run.
-      if (replaced !== undefined) {
-        return replaced.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(start) } } : replaced;
-      }
-    }
+    const nextSizeOf: SizeOf = new Map([...sizeOf, ...sortBySize(nextScene, { scene: base, sizeOf })]);
+    const nextSizes = sizesIn(nextScene, nextSizeOf);
+    const isWhole = !isSplit(base, sizeOf) && nextSizes.length === 1;
 
     // The engine has no run command for pins and ropes, so they change only in the starting scene.
     // A body removed mid-run may still take its own joints with it; the engine drops those itself.
@@ -1705,12 +1911,82 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "sinusoidalForces", message: "Press Reset to change a drive." }] };
     }
 
-    const payloads = runCommandsFor(base, nextScene, relaunchBodyId);
+    if (relaunchBodyId !== undefined && !isWhole && nextSizeOf.get(relaunchBodyId) !== size) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "bodies", message: "Go to the object's own size to launch it." }] };
+    }
+
+    const baseRun = runPart(base);
+    const lastSizeOf = sizeOf;
+    sizeOf = nextSizeOf;
+
+    if (isWhole) {
+      size = nextSizes[0] ?? size;
+    }
+
+    // Atoms removed from a room, or added to one, need another tick, and a run keeps the one it began with. So this size's clock
+    // goes back to 0, from where its things stand. What Reset restores stays as it was.
+    let restartScene = nextScene;
+
+    if (tick > 0 && outgrowsTick(baseRun, runPart(nextScene), viewWidthMeters())) {
+      const velocities = new Map(base.bodies.flatMap((body) => body.kind === "dynamic" && body.id !== relaunchBodyId ? [[body.id, body.velocity]] : []));
+      const bodies = nextScene.bodies.map((body) => body.kind === "dynamic" ? { ...body, velocity: velocities.get(body.id) ?? body.velocity } : body);
+      // A drive's times count from the new zero. One under way starts its swing again, because a drive cannot start before zero.
+      const passed = snapshotResult.value.simulationTimeSeconds;
+      const sinusoidalForces = nextScene.sinusoidalForces?.map((force) => sizeOf.get(force.bodyId) !== size ? force : { ...force, startTimeSeconds: Math.max(0, force.startTimeSeconds - passed), endTimeSeconds: force.endTimeSeconds - passed }).filter((force) => force.endTimeSeconds > 0);
+      restartScene = withFittingTick({ ...nextScene, bodies, ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }) }, viewWidthMeters());
+    }
+
+    // A scene the engine would refuse as a start goes on as an ordinary edit of the run.
+    const restarts = restartScene !== nextScene && validateScene(runPart(restartScene)).ok;
+
+    if (restarts || (tick === 0 && !same(baseRun, runPart(nextScene)))) {
+      const lastWorld = world;
+      const stopped = restarts ? currentCheckpoint() : undefined;
+
+      if (restarts) {
+        currentEngine.reset();
+      }
+
+      const result = startRun(restarts ? restartScene : withFittingTick(nextScene, viewWidthMeters()));
+
+      if (!result.ok) {
+        sizeOf = lastSizeOf;
+
+        if (stopped !== undefined) {
+          currentEngine.restoreRestartState(stopped.state);
+        }
+
+        showWorld(lastWorld);
+        return result;
+      }
+
+      endRun();
+      showRecorded(undefined);
+      preview = null;
+      queuedForTick = null;
+      runTick = 0;
+
+      if (restarts) {
+        hasRestarted = true;
+        drawnFrom = null;
+        ticksOwed = 0;
+        consumeRunBranch?.("size");
+        scenePublishDue = true;
+        publishCurrentSnapshot();
+        publishRunEvents();
+        publishRunCollisions();
+      }
+
+      publishTimeline();
+    }
+
+    const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), relaunchBodyId);
 
     for (const payload of payloads) {
       const result = enqueueAtCurrentTick(payload);
 
       if (!result.ok) {
+        sizeOf = lastSizeOf;
         return result;
       }
 
@@ -1718,13 +1994,121 @@ export function createLabController(options: LabControllerOptions): EngineResult
       queuedForTick = tick;
     }
 
-    if (payloads.length > 0) {
+    // Edits queued earlier at this pause stay in the preview with this one, also when it is of another size and queues nothing here.
+    if (payloads.length > 0 || preview !== null) {
       preview = structuredClone(nextScene);
-      rememberIds(nextScene);
-      showScene(snapshotResult.value);
+    } else if (!restarts) {
+      showWorld({ ...structuredClone(nextScene), numericalProfile: world.numericalProfile });
     }
 
+    noteRunEdit(base, nextScene);
+    rememberIds(nextScene);
+    const shown = copySnapshot();
+    showScene(shown.ok ? shown.value : snapshotResult.value);
+    publishReadout(true);
+    followView(addedSize(base, nextScene));
     return { ok: true, value: structuredClone(built.value) };
+  }
+
+  function addedSize(before: SceneDefinition, after: SceneDefinition): LabSize | undefined {
+    const old = new Set(sceneObjects(before).map(({ id }) => id));
+    const added = sceneObjects(after).find(({ id }) => !old.has(id));
+    // A region put around a particle is part of its experiment.
+    const holdsParticle = added?.kind === "region" && after.bodies.some((body) => sizeOf.get(body.id) === "atom" && holds(added.region, body.pose.positionMeters));
+    return added === undefined ? undefined : holdsParticle ? "atom" : sizeOf.get(added.id) ?? sizeOfFixed(added);
+  }
+
+  // Whether an edit put a planet over the middle of another moving object, which no engine sees when they run apart.
+  function coversRoom(before: SceneDefinition, after: SceneDefinition): boolean {
+    const old = new Map(before.bodies.map((body) => [body.id, body]));
+    const planets = after.bodies.filter(isPlanet).filter((planet) => !same(old.get(planet.id), planet));
+    return planets.some(({ pose, shape }) => after.bodies.some((body) => body.kind === "dynamic" && Math.hypot(body.pose.positionMeters.x - pose.positionMeters.x, body.pose.positionMeters.y - pose.positionMeters.y) < shape.radiusMeters));
+  }
+
+  // What an edit adds while a run is under way can be undone, also after Reset has removed it.
+  function noteRunEdit(before: SceneDefinition, after: SceneDefinition): void {
+    const old = new Map(sceneObjects(before).map((object) => [object.id, object]));
+    const added = sceneObjects(after).flatMap(({ id }) => old.has(id) ? [] : [id]);
+    undoneAdditions.length = 0;
+
+    for (const object of sceneObjects(after)) {
+      if (!same(old.get(object.id), object) && (added.includes(object.id) || addedObjects.has(object.id))) {
+        addedObjects.set(object.id, structuredClone(object));
+      }
+    }
+
+    if (added.length > 0) {
+      runAdditions.push({ ids: added, environment: same(before.environment, after.environment) ? undefined : before.environment });
+      startEdited = true;
+    }
+  }
+
+  // Take away what was added last while a run was under way; the time stays.
+  function undoAddition(): EngineResult<SceneDefinition> {
+    for (let last = runAdditions.pop(); last !== undefined; last = runAdditions.pop()) {
+      const { ids, environment } = last;
+      const undone = [...undoneAdditions];
+      let taken: (typeof undone)[number] = { objects: [], environment: undefined };
+      const result = applySceneEdit((base) => {
+        const there = ids.filter((id) => hasEntity(base, id));
+        taken = { objects: sceneObjects(base).filter(({ id }) => there.includes(id)), environment: environment === undefined ? undefined : base.environment };
+        const { scene } = deleteEntitiesFromScene(base, there);
+        return { ok: true, value: { scene: environment === undefined || there.length === 0 ? scene : { ...scene, environment }, isUndone: there.length > 0 } };
+      });
+
+      if (!result.ok) {
+        runAdditions.push(last);
+        return result;
+      }
+
+      undoneAdditions.push(...(hasBegun() ? [...undone, ...(result.value.isUndone ? [taken] : [])] : []));
+
+      if (result.value.isUndone) {
+        const snapshot = copySnapshot();
+
+        if (snapshot.ok) {
+          showScene(snapshot.value);
+        }
+
+        return { ok: true, value: result.value.scene };
+      }
+    }
+
+    return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "history", message: "There is nothing to undo." }] };
+  }
+
+  // Put back what Undo took away last, as it was then.
+  function redoAddition(): EngineResult<SceneDefinition> {
+    const last = undoneAdditions.at(-1);
+
+    if (last === undefined) {
+      return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "history", message: "There is nothing to redo." }] };
+    }
+
+    const left = undoneAdditions.slice(0, -1);
+    const placed = last.objects.flatMap(({ id }) => addedObjects.get(id) ?? []);
+    const result = applySceneEdit((base) => {
+      const scene = last.objects.reduce(withObject, base);
+      return { ok: true, value: { scene: last.environment === undefined ? scene : { ...scene, environment: last.environment } } };
+    });
+
+    if (!result.ok) {
+      return result;
+    }
+
+    if (hasBegun()) {
+      undoneAdditions.push(...left);
+      // Undo after Reset brings an object back where it was first put, not where it had moved to.
+      placed.forEach((object) => addedObjects.set(object.id, object));
+    }
+
+    const snapshot = copySnapshot();
+
+    if (snapshot.ok) {
+      showScene(snapshot.value);
+    }
+
+    return { ok: true, value: result.value.scene };
   }
 
   function rememberForUndo(scene: SceneDefinition): void {
@@ -1733,44 +2117,34 @@ export function createLabController(options: LabControllerOptions): EngineResult
     redoScenes.length = 0;
   }
 
-  // End the run and make the scene as it stands the new start; Undo brings the old one back. Undefined, with the run left as it is, when
-  // the engine would refuse that start.
-  function restartFrom(scene: SceneDefinition): EngineStatus | undefined {
-    const snapshotResult = copySnapshot();
-
-    if (!snapshotResult.ok) {
-      return snapshotResult;
-    }
-
-    // A drive's times count from the new zero. One under way starts its swing again, because a drive cannot start before zero.
-    const { simulationTimeSeconds } = snapshotResult.value;
-    const sinusoidalForces = scene.sinusoidalForces?.map((force) => ({ ...force, startTimeSeconds: Math.max(0, force.startTimeSeconds - simulationTimeSeconds), endTimeSeconds: force.endTimeSeconds - simulationTimeSeconds })).filter((force) => force.endTimeSeconds > 0);
-    const newStart = asStart(withFittingTick({ ...scene, ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }) }, viewWidthMeters()));
-
-    if (newStart === undefined) {
-      return undefined;
-    }
-
-    const oldStart = start;
-    const ended = reset();
-    return ended.ok ? replaceStart(newStart, () => rememberForUndo(oldStart)) : ended;
-  }
-
   // Make nextScene the start at tick 0; recordHistory runs once the engine has accepted it, before the scene is published.
   function replaceStart(nextScene: SceneDefinition, recordHistory: () => void): EngineStatus {
-    const result = currentEngine.setInitialScene(nextScene);
+    const checked = validateScene(nextScene);
+
+    if (!checked.ok) {
+      return checked;
+    }
+
+    const last = { start, sizeOf, size, world };
+    start = structuredClone(nextScene);
+    sortStart();
+    const result = startRun(start);
 
     if (!result.ok) {
+      ({ start, sizeOf, size } = last);
+      showWorld(last.world);
       return result;
     }
 
+    const newStart = start;
+    start = last.start;
     recordHistory();
+    start = newStart;
     endRun();
-    heldIds = new Set();
-    heldForSeconds = null;
+    runAdditions.length = 0;
+    addedObjects.clear();
+    undoneAdditions.length = 0;
     runColors.clear();
-    start = structuredClone(nextScene);
-    world = structuredClone(nextScene);
     startEdited = true;
     rememberIds(nextScene);
     scenePublishDue = true;
@@ -1792,14 +2166,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = copySnapshot();
-
-    if (!snapshotResult.ok) {
-      return snapshotResult;
-    }
-
-    // Only the setup has a history; a run's edits are undone by Reset.
-    if (snapshotResult.value.tick > 0) {
+    // Only the setup has a history; a run's other edits are undone by Reset.
+    if (hasBegun()) {
       return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "history", message: "Press Reset to undo or redo setup changes." }] };
     }
 
@@ -1815,6 +2183,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       from.pop();
       to.push(start);
     });
+    followView();
     return result.ok ? { ok: true, value: structuredClone(restored) } : result;
   }
 
@@ -1825,9 +2194,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    const snapshotResult = copySnapshot();
-
-    if (snapshotResult.ok && snapshotResult.value.tick > 0) {
+    if (hasBegun()) {
       const resetStatus = reset();
 
       if (!resetStatus.ok) {
@@ -2012,7 +2379,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return snapshotResult;
     }
 
-    if (!playing && snapshotResult.value.tick === 0) {
+    if (!playing && !hasBegun()) {
       return applySceneEdit<SceneDraftChange>((base) => ({ ok: true, value: setBodyColorInScene(base, bodyId, color) }));
     }
 
@@ -2086,9 +2453,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       stepOnce,
       seek,
       settleSeek,
+      followView,
+      hasBegun,
       currentRun: runRecord,
-      copySnapshot,
-      reset,
+      copySnapshot: () => engine.copySnapshot(),
+      reset: () => keepInSight(reset),
       dispose,
       copyScene: () => structuredClone(world),
       setStartingScene,
@@ -2109,8 +2478,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       deleteEntities,
       pasteEntities,
       transformEntity,
-      undo: () => stepHistory(undoScenes, redoScenes, "There is nothing to undo."),
-      redo: () => stepHistory(redoScenes, undoScenes, "There is nothing to redo."),
+      undo: () => keepInSight(() => hasBegun() && !playing ? undoAddition() : stepHistory(undoScenes, redoScenes, "There is nothing to undo.")),
+      redo: () => keepInSight(() => hasBegun() && !playing ? redoAddition() : stepHistory(redoScenes, undoScenes, "There is nothing to redo.")),
     },
   };
 }

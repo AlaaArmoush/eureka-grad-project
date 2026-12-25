@@ -5,7 +5,7 @@ import { objectName } from "./lab-messages.js";
 import { SWING_HISTORY_TICKS, type SwingRecord } from "./oscillation-readings.js";
 import { labStore } from "./store.js";
 import { SwingStopwatch } from "./SwingStopwatch.js";
-import { timescaleOf, timeText } from "./timescale.js";
+import { timeText, timeUnitFor } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
@@ -29,8 +29,8 @@ export function SwingGraph({ record, hint = record === undefined ? "No swing rec
   // The time under the pointer, or moved to with the arrow keys; null shows no reading.
   const [probeSeconds, setProbeSeconds] = useState<number | null>(null);
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
-  const timeUnit = timescaleOf(timescale).unit;
   const last = record?.samples.at(-1);
+  const timeUnit = timeUnitFor(last?.timeSeconds ?? 0, timescale);
   const waiting = last === undefined;
   const spring = record?.oscillator.kind === "spring";
   const unit = record === undefined ? "" : spring ? "m" : "°";

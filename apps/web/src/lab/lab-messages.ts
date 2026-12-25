@@ -62,11 +62,6 @@ export const PULL_FAILED = "Couldn't pull the ball";
 // The controller's reason when a pull starts without a playing run.
 export const PULL_NEEDS_RUN = "Press Run first, then drag a ball to pull it.";
 
-// Why Run does nothing when all that moves is too fast for the timescale.
-export function tooFastText(timescale: string, suited: string): string {
-  return `Everything here is too fast for ${timescale} per mark. Try ${suited}.`;
-}
-
 // A hit's point to two decimals, so -0.00 never appears.
 export function pointText({ x, y }: Vector2, grid: GridFrame): string {
   const units = [positionUnit(x, "x", grid), positionUnit(y, "y", grid)] as const;

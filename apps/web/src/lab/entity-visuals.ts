@@ -4,15 +4,20 @@ import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { notebookLabel, sameValues } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
-import { ionLabel, pinArt, satelliteOutline } from "./field-art.js";
-import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, type EditorObject } from "./field-objects.js";
-import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintArt, paintEntity, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
+import { ionLabel, satelliteOutline } from "./field-art.js";
+import { isFixedBall, isPlanet, isPoint, isSatellite, isParticle, particleOf, type EditorObject } from "./field-objects.js";
+import { ballPigment, bodyPigment, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, particleDetail, pencilEllipse, SATELLITE_HUGE_PIXELS, sceneColors, zoneColors, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
 type HitShape = { contains(x: number, y: number): boolean };
 
 const NOTHING: HitShape = { contains: () => false };
+// A particle's dot is clicked this near to it, where nothing else is.
+const DOT_CLICK_PIXELS = 11;
+// Between a round object and the ring around it when selected.
+const SELECTION_GAP_PIXELS = 8;
+const DOT_SELECTION_GAP_PIXELS = 4;
 
 // The pointer asks far less often than a turning body's shape changes, so the shape is made when it is first asked for.
 function madeWhenAsked(make: () => HitShape): HitShape {
@@ -55,9 +60,9 @@ function fieldObjectName(entity: EditorObject): string | undefined {
   return particle !== undefined ? PARTICLE_NAMES[particle] : isPoint(entity) ? "Satellite" : isPlanet(entity) ? "Planet" : isFixedBall(entity) ? "Ball" : entity.kind !== "region" ? undefined : entity.region.electricFieldNewtonsPerCoulomb === undefined ? "Magnetic field" : "Electric field";
 }
 
-// ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre. What the
-// run holds still wears a drawing pin.
-export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley = false, held = false) {
+// ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
+// isTaken says whether another object is drawn at a canvas point.
+export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley = false, isTaken: (x: number, y: number, particle: Container) => boolean = () => false) {
   const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
@@ -70,8 +75,7 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
   const name = fieldObjectName(entity) ?? (entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform");
   const color = pulley ? sceneColors.ink : objectColor(entity, ballIndex);
   const caption = notebookLabel(name, color);
-  const pin = new Graphics({ eventMode: "none" });
-  graphic.addChild(selection, geometry, spin, pin, caption);
+  graphic.addChild(selection, geometry, spin, caption);
   // An ion's symbol and charge, as Na with a raised +.
   const ion = entity.kind === "dynamic" && particleOf(entity) === "ion" ? ionLabel(entity.massKilograms, entity.chargeCoulombs ?? 0) : undefined;
   const ionText = ion === undefined ? undefined : new Container({ eventMode: "none" });
@@ -94,7 +98,8 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
       outline().stroke({ color: washColor, width: 6, alpha: .2, join: "round" });
       outline().stroke({ color, width: 1, join: "round" });
     } else if (paint.kind === "circle") {
-      const radius = paint.radius + (paint.ring ?? 0) + 8;
+      const { detail = 1 } = paint;
+      const radius = paint.radius + (paint.ring ?? 0) + DOT_SELECTION_GAP_PIXELS + detail * (SELECTION_GAP_PIXELS - DOT_SELECTION_GAP_PIXELS);
       selection.circle(0, 0, radius).stroke({ color: washColor, width: 6, alpha: .2 });
       pencilEllipse(selection, 0, 0, radius, radius - 1, color, 1);
     } else if (paint.kind === "hugeCircle") {
@@ -121,8 +126,9 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
   }
 
   // For a target used as a challenge zone, `entry` is the zone and its state; otherwise it says whether a ball has entered it this run.
-  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, moveMode: boolean): void {
-    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, moveMode];
+  // `share` is how large a particle is drawn, 0 where it is not.
+  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, moveMode: boolean, share = 1): void {
+    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, moveMode, share];
 
     if (sameValues(inputs, drawnFor)) {
       return;
@@ -146,7 +152,7 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
         origin = middle;
         place = [position.x, position.y, viewportWidth, viewportHeight];
       } else {
-        paint = circlePaint(entity, shape.radiusMeters, scale);
+        paint = share === 0 ? undefined : circlePaint(entity, shape.radiusMeters, scale, particleDetail(scale), share);
       }
     } else if (shape.kind === "box") {
       // Rotate the padded viewport back into the body's local drawing coordinates.
@@ -171,7 +177,9 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
         top: Math.max(edges.top, centerY - originY - reachY),
         bottom: Math.min(edges.bottom, centerY - originY + reachY),
       };
-      paint = huge && (visible.left >= visible.right || visible.top >= visible.bottom) ? undefined : { kind: "box", box: { edges, drawn: huge ? visible : edges, visible } };
+      // A region narrower than a pixel is not drawn, or its outline alone would be a sliver.
+      const isUnseen = (huge && (visible.left >= visible.right || visible.top >= visible.bottom)) || (entity.kind === "region" && 2 * halfWidth < 1);
+      paint = isUnseen ? undefined : { kind: "box", box: { edges, drawn: huge ? visible : edges, visible } };
       origin = { x: position.x + cosine * originX + sine * originY, y: position.y - sine * originX + cosine * originY };
       place = [visible.left, visible.right, visible.top, visible.bottom, edges.left, edges.top];
     } else if (trackLengthMeters(shape) * scale > HUGE_PIXELS) {
@@ -187,15 +195,12 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
     const entered = zone === undefined ? entry === true : zone.state === "reached";
     // A lab target turns from red to green when a ball enters it, like a challenge zone.
     const targetPaint = zone !== undefined ? zoneColors[zone.state] : entered ? zoneColors.reached : zoneColors.waiting;
-    const look = [scale, selected, entered, zone?.state, moveMode, ...place];
+    const look = [scale, share, selected, entered, zone?.state, moveMode, ...place];
     const selectionColor = moveMode ? sceneColors.velocity : color;
     const selectionWash = selectionColor;
-    geometry.visible = spin.visible = pin.visible = selection.visible = paint !== undefined;
+    geometry.visible = spin.visible = selection.visible = paint !== undefined;
     if (paint !== undefined && !sameValues(look, paintedFor)) {
       paintEntity(geometry, entity, paint, targetPaint, pigment, pulley, spin, ballShape);
-      pin.clear();
-      if (held && paint.kind === "circle") paintArt(pin, pinArt(paint.radius));
-      if (held && paint.kind === "box" && paint.box.drawn === paint.box.edges) paintArt(pin, pinArt(Math.min(paint.box.edges.right, paint.box.edges.bottom)));
       selection.clear();
       if (selected) paintSelection(paint, selectionWash, selectionColor, moveMode ? selectionColor : sceneColors.ink);
     }
@@ -204,14 +209,18 @@ export function createEntityVisual(entity: EditorObject, ballIndex = 0, pulley =
     geometry.rotation = shape.kind === "circle" ? 0 : -turn;
     spin.rotation = selection.rotation = paint?.kind === "hugeCircle" ? 0 : -turn;
     graphic.position.set(origin.x, origin.y);
-    const area = [scale, angle, paint === undefined, ...(paint?.kind === "box" && paint.box.drawn === paint.box.edges ? [] : place)];
+    const area = [scale, share, angle, paint === undefined, ...(paint?.kind === "box" && paint.box.drawn === paint.box.edges ? [] : place)];
     if (!sameValues(area, hitFor)) {
       hitFor = area;
-      graphic.hitArea = paint === undefined ? NOTHING : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn));
+      const reach = paint?.kind === "circle" && isParticle(entity) ? paint.radius + (paint.ring ?? 0) : Infinity;
+      graphic.hitArea = paint === undefined ? NOTHING : reach < DOT_CLICK_PIXELS ? {
+        contains: (x, y) => Math.hypot(x, y) <= reach || (Math.hypot(x, y) <= DOT_CLICK_PIXELS && !isTaken(graphic.x + x, graphic.y + y, graphic)),
+      } : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn));
     }
     if (ionText !== undefined) {
       const beside = paint?.kind === "circle" && paint.ring !== undefined ? paint.radius + paint.ring : undefined;
-      ionText.visible = beside !== undefined;
+      ionText.alpha = paint?.kind === "circle" ? paint.detail ?? 0 : 0;
+      ionText.visible = ionText.alpha > 0;
       ionText.position.set((beside ?? 0) + 3, -(beside ?? 0) - 15);
     }
     caption.text = zone !== undefined ? zone.zone.label + (entered ? " ✓" : "") : name;

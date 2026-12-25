@@ -1,11 +1,12 @@
 // Decides where the camera should go: the view an object is added in, the view that shows one object, and where the grid counts
 // from. It only works out poses from the scene; camera-motion.ts moves there and the renderer draws.
-import type { SceneDefinition, StaticCircleBody, Vector2 } from "@eureka/contracts";
+import type { FieldRegion, SceneDefinition, StaticCircleBody, Vector2 } from "@eureka/contracts";
 import { findBodyAt } from "./authoring.js";
 import type { CameraPose } from "./camera-motion.js";
 import { SATELLITE_SPAN } from "./field-art.js";
+import { sizeOfFixed, type ViewFrame } from "./sizes.js";
 import type { ViewportTransform } from "./coordinates.js";
-import { isPlanet, isSatellite, particleOf, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
+import { isParticle, isPlanet, isSatellite, sceneObjects, SIZELESS_RADIUS_METERS, type EditorObject } from "./field-objects.js";
 import { SCENE_ZERO } from "./length-units.js";
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
@@ -18,14 +19,22 @@ export const SMALLEST_SQUARE_METERS = 1e-16;
 const PARTICLE_SQUARE_METERS = 5e-12;
 // An object is shown in a view this many times its size.
 const VIEW_PER_SIZE = 3.6;
-const BESIDE_PARTICLE_METERS = 3 * PARTICLE_SQUARE_METERS;
+// About as far as a hydrogen atom's electron is from its proton.
+const BESIDE_PARTICLE_METERS = 50e-12;
+// The free space around a particle put among everyday objects.
+const PARTICLE_CLEARANCE_METERS = 0.02;
+// A field region this share of the view wide is what a particle is added to, unless it is so many views wide that it is only the background.
+const REGION_VIEW_SHARE = 1 / 4;
+const REGION_VIEWS = 20;
 
 export type ArrivalKind = "particle" | "region" | "body" | "planet" | "satellite";
 
 // Adding an object keeps the view while it is between the first two widths, and otherwise goes to the third.
 const ARRIVAL_WIDTHS: Readonly<Record<ArrivalKind, { readonly from: number; readonly to: number; readonly goesTo: number }>> = {
-  particle: { from: 2e-12, to: 200e-12, goesTo: 50e-12 },
-  region: { from: 1e-3, to: 60, goesTo: 0.3 },
+  // The Atom size of the menu is within it on any canvas.
+  particle: { from: 2e-12, to: 400e-12, goesTo: 200e-12 },
+  // A region is as large as the view it is added in.
+  region: { from: 2e-12, to: Infinity, goesTo: 200e-12 },
   body: { from: 1.2, to: 3000, goesTo: 20 },
   planet: { from: 1.6e7, to: Infinity, goesTo: 4.6e7 },
   // Without a planet to circle, the satellite itself is what there is to see.
@@ -39,8 +48,6 @@ export function squareScale(stepMeters: number): number {
 export function clampScale(pixelsPerMeter: number): number {
   return Math.max(squareScale(LARGEST_SQUARE_METERS), Math.min(squareScale(SMALLEST_SQUARE_METERS), pixelsPerMeter));
 }
-
-const isParticle = (object: EditorObject): boolean => particleOf(object) !== undefined;
 
 function sizeOf({ shape }: EditorObject): number {
   return shape.kind === "circle" ? 2 * shape.radiusMeters : shape.kind === "box" ? Math.max(shape.widthMeters, shape.heightMeters) : trackLengthMeters(shape);
@@ -78,6 +85,22 @@ function onScreen(point: Vector2, halfWidthMeters: number, halfHeightMeters: num
     Math.abs(point.y - viewport.centerWorldMeters.y) * viewport.pixelsPerMeter <= viewport.heightPixels / 2 + halfHeightMeters * viewport.pixelsPerMeter;
 }
 
+// Whether positions near a point are fine enough for this grid. Numbers get coarser away from zero: on a planet's ground, a nanometre.
+function isFineEnough({ x, y }: Vector2, stepMeters: number): boolean {
+  return Number.EPSILON * Math.max(Math.abs(x), Math.abs(y)) < stepMeters / 100;
+}
+
+function fillsView({ centerMeters: { x, y }, widthMeters, heightMeters }: FieldRegion, viewport: ViewportTransform): boolean {
+  const halfView = viewport.widthPixels / viewport.pixelsPerMeter / 2;
+  const shown = Math.min(x + widthMeters / 2, viewport.centerWorldMeters.x + halfView) - Math.max(x - widthMeters / 2, viewport.centerWorldMeters.x - halfView);
+  return widthMeters <= REGION_VIEWS * 2 * halfView && shown >= 2 * halfView * REGION_VIEW_SHARE && onScreen({ x, y }, widthMeters / 2, heightMeters / 2, viewport);
+}
+
+// Where the first particle goes: the air of the room, or the scene's zero.
+function particleSpot(scene: SceneDefinition, room: Vector2 | undefined): Vector2 {
+  return clearSpot(scene, room !== undefined && isFineEnough(room, PARTICLE_SQUARE_METERS) ? room : SCENE_ZERO, PARTICLE_CLEARANCE_METERS);
+}
+
 // The nearest point to `around` with this much free space on every side, looked for in ever wider rings.
 function clearSpot(scene: SceneDefinition, around: Vector2, marginMeters: number): Vector2 {
   const isClear = ({ x, y }: Vector2) => scene.triggers.every(({ pose, shape }) => Math.hypot(x - pose.positionMeters.x, y - pose.positionMeters.y) > shape.radiusMeters + marginMeters) && [[0, 0], [1, 0], [-1, 0], [0, 1], [0, -1]].every(([right = 0, up = 0]) => findBodyAt(scene, { x: x + right * marginMeters, y: y + up * marginMeters }) === undefined);
@@ -112,65 +135,90 @@ function topOf(planet: StaticCircleBody | undefined): Vector2 | undefined {
 }
 
 // The view to add an object in, or null when the present one suits it. The scene's bodies must stand where they are now;
-// `sceneCenter` is the middle of the fitted scene.
-export function arrivalView({ kind: added, sizeMeters }: { readonly kind: ArrivalKind; readonly sizeMeters: number }, scene: SceneDefinition, viewport: ViewportTransform, sceneCenter: Vector2): CameraPose | null {
+// `room` is the view of the everyday objects, null when there are none.
+export function arrivalView({ kind: added, sizeMeters }: { readonly kind: ArrivalKind; readonly sizeMeters: number }, scene: SceneDefinition, viewport: ViewportTransform, room: ViewFrame | null): CameraPose | null {
   const kind = added === "satellite" && scene.bodies.some(isPlanet) ? "planet" : added;
   const { from, to, goesTo } = ARRIVAL_WIDTHS[kind];
   // A ball of a few millimetres, or of a kilometre, moves the table's widths with it.
   const stretch = kind === "body" && (sizeMeters < 0.05 || sizeMeters > 50) ? sizeMeters : 1;
   const viewWidth = viewport.widthPixels / viewport.pixelsPerMeter;
 
-  if (viewWidth >= from * stretch && viewWidth <= to * stretch) {
-    return null;
-  }
-
-  const particles = scene.bodies.filter(isParticle);
-
-  if (kind === "particle" && ((scene.regions ?? []).some((region) => onScreen(region.centerMeters, region.widthMeters / 2, region.heightMeters / 2, viewport)) || particles.some((body) => onScreen(body.pose.positionMeters, 0, 0, viewport)))) {
-    return null;
-  }
-
-  const pixelsPerMeter = kind === "particle" ? squareScale(PARTICLE_SQUARE_METERS) : viewport.widthPixels / (goesTo * stretch);
   const camera = viewport.centerWorldMeters;
+
+  const isSuited = viewWidth >= from * stretch && viewWidth <= to * stretch;
+  const pixelsPerMeter = viewport.widthPixels / (goesTo * stretch);
+
+  if (kind === "particle") {
+    return (scene.regions ?? []).some((region) => fillsView(region, viewport)) ? null : particleView(scene, viewport, isSuited, pixelsPerMeter, room);
+  }
+
+  if (kind === "region") {
+    return isSuited && isFineEnough(camera, viewWidth / 40) ? null : { center: particleSpot(scene, room?.center), pixelsPerMeter };
+  }
+
+  if (isSuited) {
+    return null;
+  }
+
   const planet = nearestPlanet(scene, camera);
   const top = topOf(planet);
 
   if (kind === "planet") {
-    // On the planet there is, or beside what stands at the scene's zero.
-    return { center: planet === undefined ? { x: scene.bodies.length === 0 ? 0 : goesTo / 4, y: 0 } : planet.pose.positionMeters, pixelsPerMeter };
+    // On the planet there is, or beside the scene's zero, where the grid is finest and small things go.
+    return { center: planet === undefined ? { x: goesTo / 4, y: 0 } : planet.pose.positionMeters, pixelsPerMeter };
   }
 
-  if (kind === "particle") {
-    const nearest = particles.sort((a, b) => Math.hypot(a.pose.positionMeters.x - camera.x, a.pose.positionMeters.y - camera.y) - Math.hypot(b.pose.positionMeters.x - camera.x, b.pose.positionMeters.y - camera.y))[0];
-
-    if (nearest === undefined) {
-      return { center: clearSpot(scene, top ?? SCENE_ZERO, goesTo / 2), pixelsPerMeter };
-    }
-
-    let center = nearest.pose.positionMeters;
-
-    do {
-      center = { x: center.x + BESIDE_PARTICLE_METERS, y: center.y };
-    } while (particles.some((body) => Math.hypot(body.pose.positionMeters.x - center.x, body.pose.positionMeters.y - center.y) < BESIDE_PARTICLE_METERS / 2));
-
-    return { center, pixelsPerMeter };
-  }
-
-  if (top !== undefined) {
+  // From a wide view onto the planet; from a narrow one, or without a planet, to the room.
+  if (top !== undefined && (room === null || viewWidth > to * stretch)) {
     // The ground sits low in the view.
     return { center: { x: top.x, y: top.y + 0.35 * viewport.heightPixels / pixelsPerMeter }, pixelsPerMeter };
   }
 
-  return { center: kind === "region" ? clearSpot(scene, SCENE_ZERO, goesTo / 2) : sceneCenter, pixelsPerMeter };
+  const isRoomSuited = room !== null && room.widthMeters >= from * stretch && room.widthMeters <= to * stretch;
+  return { center: room?.center ?? SCENE_ZERO, pixelsPerMeter: isRoomSuited ? viewport.widthPixels / room.widthMeters : pixelsPerMeter };
 }
 
-// The view a size from the menu goes to when it does not show the whole scene: around the selected object when it is on screen and fits, otherwise in a clear spot near here.
-export function squareView(stepMeters: number, selectedId: string | null, scene: SceneDefinition, viewport: ViewportTransform): CameraPose {
+// A particle joins the particles and the atom-sized regions there are: it stays where one of them is in view, and otherwise goes to the nearest.
+function particleView(scene: SceneDefinition, viewport: ViewportTransform, isSuited: boolean, pixelsPerMeter: number, room: ViewFrame | null): CameraPose | null {
+  const camera = viewport.centerWorldMeters;
+  const company = sceneObjects(scene).filter((object) => sizeOfFixed(object) === "atom" && isFineEnough(object.pose.positionMeters, PARTICLE_SQUARE_METERS));
+  const away = ({ pose: { positionMeters } }: EditorObject) => Math.hypot(positionMeters.x - camera.x, positionMeters.y - camera.y);
+  const nearest = [...company].sort((a, b) => away(a) - away(b))[0];
+
+  // A ball may have rolled over the spot.
+  if (isSuited && isFineEnough(camera, PARTICLE_SQUARE_METERS) && findBodyAt(scene, camera) === undefined && (nearest === undefined || onScreen(nearest.pose.positionMeters, 0, 0, viewport))) {
+    return null;
+  }
+
+  if (nearest === undefined) {
+    return { center: particleSpot(scene, room?.center), pixelsPerMeter };
+  }
+
+  if (nearest.kind === "region") {
+    const { widthMeters, heightMeters } = nearest.shape;
+    return { center: nearest.pose.positionMeters, pixelsPerMeter: 0.7 * Math.min(viewport.widthPixels / widthMeters, viewport.heightPixels / heightMeters) };
+  }
+
+  let center = nearest.pose.positionMeters;
+
+  do {
+    center = { x: center.x + BESIDE_PARTICLE_METERS, y: center.y };
+  } while (company.some(({ pose: { positionMeters } }) => Math.hypot(positionMeters.x - center.x, positionMeters.y - center.y) < BESIDE_PARTICLE_METERS / 2));
+
+  return { center, pixelsPerMeter };
+}
+
+// The view a size from the menu goes to when it does not show the whole scene: around the selected object when it is on screen and fits, otherwise in a clear spot near here, or in the room when positions here are too coarse for it.
+export function squareView(stepMeters: number, selectedId: string | null, scene: SceneDefinition, viewport: ViewportTransform, room: ViewFrame | null): CameraPose {
   const pixelsPerMeter = squareScale(stepMeters);
   const selected = sceneObjects(scene).find((entity) => entity.id === selectedId);
 
   if (selected !== undefined && onScreen(selected.pose.positionMeters, 0, 0, viewport) && sizeOf(selected) * pixelsPerMeter <= viewport.widthPixels) {
     return { center: selected.pose.positionMeters, pixelsPerMeter };
+  }
+
+  if (!isFineEnough(viewport.centerWorldMeters, stepMeters)) {
+    return { center: particleSpot(scene, room?.center), pixelsPerMeter };
   }
 
   const inward = pixelsPerMeter > viewport.pixelsPerMeter;

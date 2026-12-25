@@ -1,9 +1,9 @@
 // The timescale is what one mark of the timeline stands for; one mark passes each second. This file names the scales the student can
-// choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it, how long its tick should be and
-// what is too fast for a scale.
-import type { Body, DynamicBody, SceneDefinition, StaticBody, Vector2 } from "@eureka/contracts";
+// choose, writes times in the chosen unit, and works out how fast a scene is: which scale suits it and how long its tick should be.
+import type { Body, DynamicBody, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength, surfaceContactGeometry } from "@eureka/engine";
 import { jointBodyIds } from "./authoring.js";
+import { holds, isByRegion, isParticle, isPlanet } from "./field-objects.js";
 
 const SMALL_COUNTS = [1, 2, 5, 10, 20, 50, 100, 200, 500];
 const CLOCK_COUNTS = [1, 2, 5, 10, 20, 30];
@@ -42,9 +42,17 @@ export const timescaleOf = (seconds: number): Timescale => TIMESCALES[timescaleI
 
 export const timescaleText = ({ count, unit }: Timescale): string => `${count} ${unit.symbol}`;
 
-// A time written in the chosen scale's unit.
-export function timeText(seconds: number, timescaleSeconds: number, decimals = 3): string {
+// Numbers longer than this many units are written in a larger unit.
+const LONGEST_COUNT = 1e6;
+
+// The unit a time is written in: the chosen scale's, unless the time is far too long for it.
+export function timeUnitFor(seconds: number, timescaleSeconds: number): TimeUnit {
   const { unit } = timescaleOf(timescaleSeconds);
+  return seconds < LONGEST_COUNT * unit.seconds ? unit : TIME_UNITS.filter((larger) => larger.seconds <= seconds).at(-1) ?? unit;
+}
+
+export function timeText(seconds: number, timescaleSeconds: number, decimals = 3): string {
+  const unit = timeUnitFor(seconds, timescaleSeconds);
   return `${(seconds / unit.seconds).toFixed(decimals)} ${unit.symbol}`;
 }
 
@@ -63,9 +71,10 @@ const STACKED_GAP_SHARE = 0.01;
 // The suggested scale shows the scene's own time in this many seconds.
 const WATCHED_SECONDS = 1.5;
 const SUGGEST_BEYOND_RATIO = 30;
-// What needs more ticks for one mark than this, two minutes of everyday motion, is held still. Never a measured speed, so a run is
-// the same on every computer.
+// A run waits at a scale that needs more ticks for one mark than this, two minutes of everyday motion. A fixed number, so every computer agrees.
 const MOST_TICKS_PER_MARK = 7200;
+// The engine splits a tick up to this many times by itself.
+export const MOST_TICK_SPLITS = 64;
 
 const NO_VELOCITY: Vector2 = { x: 0, y: 0 };
 const velocityOf = (body: Body): Vector2 => body.kind === "dynamic" ? body.velocity.linearMetersPerSecond : NO_VELOCITY;
@@ -94,8 +103,16 @@ function hasFields(scene: SceneDefinition): boolean {
   return (scene.regions ?? []).length > 0 || scene.bodies.some((body) => isPoint(body) || (body.chargeCoulombs ?? 0) !== 0 || ("attractingMassKilograms" in body && (body.attractingMassKilograms ?? 0) !== 0));
 }
 
+// A particle whose surroundings lie outside the view soon leaves it, so it is timed by this share of the view.
+const WATCHED_VIEW_SHARE = 1 / 12;
+// Pushed evenly from rest it goes nine times as far in three times the time, so a particle is timed by this share of the way.
+const PUSHED_SHARE = 1 / 20;
+// Outside a region, a charge whose circle in it would be a smaller share of it than this only bounces off its edge.
+const SEEN_CIRCLE_SHARE = 1e-3;
+const watchedMeters = (meters: number, viewWidthMeters: number): number => meters >= viewWidthMeters ? WATCHED_VIEW_SHARE * viewWidthMeters : meters;
+
 // The times one charge or planet gives a moving body: crossing twice their distance, and falling in or being pushed away.
-function pairTimes(body: DynamicBody, other: Body): number[] {
+function pairTimes(body: DynamicBody, other: Body, viewWidthMeters: number): number[] {
   const strength = electricStrength(body, other) + gravityStrength(body, other);
 
   if (strength === 0) {
@@ -117,18 +134,27 @@ function pairTimes(body: DynamicBody, other: Body): number[] {
   const acceleration = Math.abs(strength) / distance ** 2 * (1 / body.massKilograms + (other.kind === "dynamic" ? 1 / other.massKilograms : 0));
   const sideways = (offset.x * velocity.y - offset.y * velocity.x) / distance;
   const inward = acceleration - sideways ** 2 / distance;
-  return [2 * distance / speed, strength > 0 ? Math.sqrt(2 * distance / acceleration) : inward > 0 ? Math.sqrt(2 * gap / inward) : Infinity];
+  const isFar = distance >= viewWidthMeters;
+  const path = isFar ? WATCHED_VIEW_SHARE * viewWidthMeters / 2 : distance;
+  // One that is pushed through the view gets quicker all the way, so its first quarter of that path sets the time.
+  const pushed = isFar ? path / 4 : path;
+  return [2 * path / speed, strength > 0 ? Math.sqrt(2 * pushed / acceleration) : inward > 0 ? Math.sqrt(2 * Math.min(gap, pushed) / inward) : Infinity];
 }
 
-function regionTimes(body: DynamicBody, regions: NonNullable<SceneDefinition["regions"]>): number[] {
+function regionTimes(body: DynamicBody, regions: NonNullable<SceneDefinition["regions"]>, viewWidthMeters: number): number[] {
   const chargePerMass = Math.abs(body.chargeCoulombs ?? 0) / body.massKilograms;
   const speed = Math.hypot(velocityOf(body).x, velocityOf(body).y);
-  return chargePerMass === 0 ? [] : regions.flatMap(({ widthMeters, electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic }) => [
-    widthMeters / speed,
-    Math.sqrt(2 * widthMeters / (chargePerMass * Math.hypot(electric?.x ?? 0, electric?.y ?? 0))),
-    // A charge at rest feels no magnetic force, so it does not turn.
-    speed === 0 ? Infinity : 2 * Math.PI / (chargePerMass * Math.abs(magnetic ?? 0)),
-  ]);
+  return chargePerMass === 0 ? [] : regions.filter((region) => isByRegion(body, region)).flatMap((region) => {
+    const { widthMeters, heightMeters, electricFieldNewtonsPerCoulomb: electric, magneticFieldTeslas: magnetic } = region;
+    const turnRate = chargePerMass * Math.abs(magnetic ?? 0);
+    const turnsUnseen = !holds(region, body.pose.positionMeters) && speed / turnRate < SEEN_CIRCLE_SHARE * Math.min(widthMeters, heightMeters);
+    return [
+      watchedMeters(widthMeters, viewWidthMeters) / speed,
+      Math.sqrt(2 * (isParticle(body) && magnetic === undefined ? PUSHED_SHARE : 1) * watchedMeters(Math.abs(electric?.x ?? 0) > Math.abs(electric?.y ?? 0) ? widthMeters : heightMeters, viewWidthMeters) / (chargePerMass * Math.hypot(electric?.x ?? 0, electric?.y ?? 0))),
+      // A charge at rest feels no magnetic force, so it does not turn.
+      speed === 0 || turnsUnseen ? Infinity : 2 * Math.PI / turnRate,
+    ];
+  });
 }
 
 // Tied, driven, or touching another ordinary object, a body swings, slides or falls over at an everyday pace whatever pulls it.
@@ -153,21 +179,26 @@ function bodyTime(body: DynamicBody, scene: SceneDefinition, viewWidthMeters: nu
   const { x: gravityX, y: gravityY } = scene.environment.gravityMetersPerSecondSquared;
   const falling = gravityX !== 0 || gravityY !== 0;
   const others = scene.bodies.filter((other) => other !== body);
-  const times = [...others.flatMap((other) => pairTimes(body, other)), ...regionTimes(body, scene.regions ?? [])];
+  const watchedWidth = isParticle(body) ? viewWidthMeters : Infinity;
+  // In an atom only what is in view with the particle times it, not the room around them.
+  const partners = others.filter((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0 && Math.hypot(other.pose.positionMeters.x - body.pose.positionMeters.x, other.pose.positionMeters.y - body.pose.positionMeters.y) < watchedWidth);
+  const regions = (scene.regions ?? []).filter(({ widthMeters }) => partners.length === 0 || widthMeters < watchedWidth);
+  const times = [...(partners.length === 0 ? others : partners).flatMap((other) => pairTimes(body, other, watchedWidth)), ...regionTimes(body, regions, watchedWidth)];
 
   // An ordinary body falls and collides at an everyday pace, however weak the fields on it are; only a planet's own gravity sets another.
   if ((!isPoint(body) && (falling || (!times.some(Number.isFinite) && !others.some((other) => gravityStrength(body, other) !== 0)))) || isInEverydayCompany(body, others, scene)) {
     return Math.min(...times, EVERYDAY_SCENE_SECONDS);
   }
 
-  if (times.length > 0 || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
+  if (times.some(Number.isFinite) || others.some((other) => electricStrength(body, other) + gravityStrength(body, other) !== 0)) {
     return Math.min(...times, surfaceTime(body, others));
   }
 
-  // A particle nothing acts on crosses the scene to the nearest other object, or the view when it is alone.
+  // A particle no field acts on crosses the scene to the nearest other object, or the view when it is alone, unless it falls through the view sooner.
   const { x, y } = body.pose.positionMeters;
   const distance = others.length === 0 ? viewWidthMeters : Math.min(...others.map((other) => Math.hypot(other.pose.positionMeters.x - x, other.pose.positionMeters.y - y)));
-  return distance / Math.hypot(velocityOf(body).x, velocityOf(body).y);
+  const fallSeconds = Math.sqrt(2 * WATCHED_VIEW_SHARE * watchedWidth / Math.hypot(gravityX, gravityY));
+  return Math.min(watchedMeters(distance, watchedWidth) / Math.hypot(velocityOf(body).x, velocityOf(body).y), fallSeconds);
 }
 
 const isMoving = (body: Body): body is DynamicBody => body.kind === "dynamic";
@@ -178,72 +209,15 @@ export function sceneTime(scene: SceneDefinition, viewWidthMeters = Infinity): n
     return EVERYDAY_SCENE_SECONDS;
   }
 
+  // Planets alone take the time of a low orbit, ready for a satellite.
+  if (!scene.bodies.some(isMoving)) {
+    const orbits = scene.bodies.filter(isPlanet).map((planet) => 2 * planet.shape.radiusMeters / Math.sqrt(-gravityStrength(planet, { kind: "dynamic", massKilograms: 1 }) / planet.shape.radiusMeters));
+    return orbits.length === 0 ? undefined : Math.min(...orbits);
+  }
+
   const shortest = Math.min(...scene.bodies.filter(isMoving).map((body) => bodyTime(body, scene, viewWidthMeters)));
   return shortest > 0 && Number.isFinite(shortest) ? shortest : undefined;
 }
-
-function fittingTickSeconds(seconds: number): number {
-  return seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
-}
-
-// The moving bodies in groups that are tied together or touch.
-function connectedGroups(scene: SceneDefinition): ReadonlySet<readonly DynamicBody[]> {
-  const moving = scene.bodies.filter(isMoving);
-  const groupOf = new Map<string, readonly DynamicBody[]>(moving.map((body) => [body.id, [body]]));
-  const connect = (ids: readonly string[]): void => {
-    const group = [...new Set(ids.flatMap((id) => groupOf.get(id) ?? []))];
-    group.forEach(({ id }) => groupOf.set(id, group));
-  };
-  scene.joints?.forEach((joint) => connect(jointBodyIds(joint)));
-  moving.forEach((body, index) => moving.slice(index + 1).filter((other) => isOrdinary(body) && isOrdinary(other) && touches(body, other)).forEach((other) => connect([body.id, other.id])));
-  return new Set(groupOf.values());
-}
-
-// The scene as the engine runs it: what is held is a fixed body without its joints and drives. A held particle or satellite is left out,
-// or it would stop a ball like a nail.
-export function withHeld(scene: SceneDefinition, heldIds: ReadonlySet<string>): SceneDefinition {
-  if (heldIds.size === 0) {
-    return scene;
-  }
-
-  const fixed = ({ id, shape, material, pose, color, chargeCoulombs }: DynamicBody): StaticBody =>
-    ({ id, kind: "static", shape, material, pose, ...(color === undefined ? {} : { color }), ...(chargeCoulombs === undefined ? {} : { chargeCoulombs }) }) as StaticBody;
-  return {
-    ...scene,
-    bodies: scene.bodies.flatMap((body) => !isMoving(body) || !heldIds.has(body.id) ? [body] : isPoint(body) ? [] : [fixed(body)]),
-    ...(scene.joints === undefined ? {} : { joints: scene.joints.filter((joint) => !jointBodyIds(joint).some((id) => heldIds.has(id))) }),
-    ...(scene.sinusoidalForces === undefined ? {} : { sinusoidalForces: scene.sinusoidalForces.filter(({ bodyId }) => !heldIds.has(bodyId)) }),
-  };
-}
-
-// The bodies a scale is too long for; undefined when they are all that moves.
-export function tooFastFor(scene: SceneDefinition, timescaleSeconds: number): ReadonlySet<string> | undefined {
-  const heldIds = new Set<string>();
-
-  // Again until nothing changes: a held group can be the fixed surface that quickens a body beside it.
-  for (;;) {
-    const rest = withHeld(scene, heldIds);
-    // A particle alone has no time of its own, so the view never decides.
-    const times = new Map(rest.bodies.filter(isMoving).map((body) => [body.id, bodyTime(body, rest, Infinity)]));
-    const fastIds = new Set([...times].filter(([, seconds]) => timescaleSeconds > MOST_TICKS_PER_MARK * fittingTickSeconds(seconds)).map(([id]) => id));
-
-    if (fastIds.size === 0) {
-      return heldIds.size === 0 || [...times.values()].some(Number.isFinite) ? heldIds : undefined;
-    }
-
-    [...connectedGroups(rest)].filter((group) => group.some(({ id }) => fastIds.has(id))).flat().forEach(({ id }) => heldIds.add(id));
-  }
-}
-
-// The time a scale should suit: that of what runs at the chosen one, or of the slowest body when all of them are too fast for it.
-export function watchedTime(scene: SceneDefinition, timescaleSeconds: number, viewWidthMeters?: number): number | undefined {
-  const heldIds = tooFastFor(scene, timescaleSeconds);
-  return heldIds === undefined
-    ? Math.max(...scene.bodies.filter(isMoving).map((body) => bodyTime(body, scene, Infinity)).filter(Number.isFinite))
-    : sceneTime(withHeld(scene, heldIds), viewWidthMeters);
-}
-
-export const suitedTimescale = (sceneSeconds: number): Timescale => timescaleOf(sceneSeconds / WATCHED_SECONDS);
 
 // The scale to offer beside the chosen one; undefined when the chosen one is near enough.
 export function suggestTimescale(sceneSeconds: number | undefined, timescaleSeconds: number): Timescale | undefined {
@@ -251,17 +225,22 @@ export function suggestTimescale(sceneSeconds: number | undefined, timescaleSeco
     return undefined;
   }
 
-  const suited = suitedTimescale(sceneSeconds);
+  // Everyday motion, quick or not, is watched as it happens.
+  const suited = timescaleOf(sceneSeconds >= EVERYDAY_SECONDS.shortest && sceneSeconds <= EVERYDAY_SCENE_SECONDS ? 1 : sceneSeconds / WATCHED_SECONDS);
   return Math.abs(Math.log(suited.seconds / timescaleSeconds)) > Math.log(SUGGEST_BEYOND_RATIO) ? suited : undefined;
 }
 
+export const isTooLong = (timescaleSeconds: number, tickSeconds: number): boolean => timescaleSeconds > MOST_TICKS_PER_MARK * tickSeconds;
+
 // The same scene with the tick its own time needs.
 export function withFittingTick<T extends SceneDefinition>(scene: T, viewWidthMeters?: number): T {
-  const fixedTimeStepSeconds = fittingTickSeconds(sceneTime(scene, viewWidthMeters) ?? EVERYDAY_SCENE_SECONDS);
+  const seconds = sceneTime(scene, viewWidthMeters) ?? EVERYDAY_SCENE_SECONDS;
+  const everyday = seconds >= EVERYDAY_SECONDS.shortest && seconds <= EVERYDAY_SECONDS.longest;
+  const fixedTimeStepSeconds = everyday ? EVERYDAY_TICK_SECONDS : seconds / TICKS_PER_SCENE_TIME;
   return fixedTimeStepSeconds === scene.numericalProfile.fixedTimeStepSeconds ? scene : { ...scene, numericalProfile: { ...scene.numericalProfile, fixedTimeStepSeconds } };
 }
 
-// Whether a run's tick no longer serves the scene an edit leaves behind. The engine splits a tick up to 64 times by itself, so a smaller
+// Whether a run's tick no longer serves the scene an edit leaves behind. The engine splits a tick by itself, so a smaller
 // change, such as a stronger field, runs on. A tick far too long counts only when the edit made it so: two charges about to touch are
 // also quick for a moment.
 export function outgrowsTick(before: SceneDefinition, after: SceneDefinition, viewWidthMeters: number): boolean {
@@ -269,5 +248,5 @@ export function outgrowsTick(before: SceneDefinition, after: SceneDefinition, vi
   const secondsBefore = sceneTime(before, viewWidthMeters) ?? Infinity;
   const tick = after.numericalProfile.fixedTimeStepSeconds;
   const fitting = withFittingTick(after, viewWidthMeters).numericalProfile.fixedTimeStepSeconds;
-  return seconds !== undefined && (fitting > 64 * tick || (tick > 64 * fitting && secondsBefore > 2 * seconds));
+  return seconds !== undefined && (fitting > MOST_TICK_SPLITS * tick || (tick > MOST_TICK_SPLITS * fitting && secondsBefore > 2 * seconds));
 }

@@ -1,4 +1,4 @@
-import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type SnapshotEvent, type Vector2 } from "@eureka/contracts";
+import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type TargetEnteredEvent, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
@@ -10,6 +10,7 @@ import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
 import type { TimelineState } from "./controller.js";
 import type { EnergyChannelId } from "./energy-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
+import type { LabSize, SizeOf } from "./sizes.js";
 
 // The scale of an ordinary scene, and the closest one a fit of it chooses.
 export const CAMERA_ZOOM = { basePixelsPerMeter: 48 } as const;
@@ -70,7 +71,7 @@ export interface LabReadouts {
   // Each oscillating body's swing.
   readonly swings: ReadonlyMap<string, SwingRecord>;
   // The run's events and recorded impacts; they change only when one arrives or Reset clears them.
-  readonly runEvents: readonly SnapshotEvent[];
+  readonly runEvents: readonly TargetEnteredEvent[];
   readonly collisions: readonly RecordedCollision[];
 }
 
@@ -78,6 +79,7 @@ export interface LabEditorState {
   readonly cameraCenterWorldMeters: Vector2;
   readonly pixelsPerMeter: number;
   readonly canvasWidthPixels: number;
+  readonly canvasHeightPixels: number;
   readonly cameraInitialized: boolean;
   // A new object for every request, so asking twice moves twice.
   readonly cameraRequest: CameraRequest | null;
@@ -128,8 +130,16 @@ export interface LabEditorState {
   // What one timeline mark stands for, and so the simulated time that passes each second.
   readonly timescaleSeconds: number;
   setTimescale(timescaleSeconds: number): void;
-  // The bodies the run holds still because they are too fast for the timescale.
-  readonly heldBodyIds: readonly string[];
+  // The size whose clock the timeline shows, null until a new scene is open; all sizes the scene has; and the size of each moving body.
+  readonly size: LabSize | null;
+  readonly sizes: readonly LabSize[];
+  readonly sizeOf: SizeOf;
+  // The size just chosen from the menu, until the camera has arrived there.
+  readonly askedSize: LabSize | null;
+  // The timescale each other size was last watched at.
+  readonly timescales: Readonly<Partial<Record<LabSize, number>>>;
+  // A size out of view keeps its timescale; a room not seen before starts at 1 s and any other size at the present one.
+  showSize(size: LabSize, sizes: readonly LabSize[], sizeOf: SizeOf): void;
 }
 
 export type LabTool =
@@ -139,6 +149,9 @@ export type LabTool =
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
+
+// Pins, ropes, rods, springs and pulleys: the engine takes them only before a run.
+export const isJointTool = (tool: LabTool): boolean => tool.kind === "place" && ("firstBodyId" in tool || tool.entityKind === "pin" || tool.entityKind === "pulley");
 
 export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
 
@@ -151,6 +164,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   // Startup framing may reduce this scale; later resizing preserves zoom.
   pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter,
   canvasWidthPixels: 0,
+  canvasHeightPixels: 0,
   cameraInitialized: false,
   cameraRequest: null,
   requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
@@ -266,7 +280,18 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   setTimescale: (timescaleSeconds) => {
     set({ timescaleSeconds });
   },
-  heldBodyIds: [],
+  size: null,
+  sizes: [],
+  sizeOf: new Map(),
+  askedSize: null,
+  timescales: {},
+  showSize: (size, sizes, sizeOf) => {
+    set((state) => state.size === null || state.size === size ? { size, sizes, sizeOf } : {
+      size, sizes, sizeOf,
+      timescales: { ...state.timescales, [state.size]: state.timescaleSeconds },
+      timescaleSeconds: state.timescales[size] ?? (size === "room" ? 1 : state.timescaleSeconds),
+    });
+  },
 }));
 
 // The timeline position in ticks, every frame of a run. It has a store of its own because only the ruler follows it, and everything

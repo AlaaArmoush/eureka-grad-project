@@ -74,6 +74,8 @@ export function particleOf(object: EditorObject): ParticleKind | undefined {
   return REAL_PARTICLES.find((kind) => isClose(object.massKilograms, PARTICLES[kind].massKilograms) && isClose(object.chargeCoulombs ?? 0, PARTICLES[kind].charges * ELEMENTARY_CHARGE_COULOMBS)) ?? "ion";
 }
 
+export const isParticle = (object: EditorObject): boolean => particleOf(object) !== undefined;
+
 export function isSatellite(object: EditorObject | undefined): boolean {
   return object !== undefined && isPoint(object) && particleOf(object) === undefined;
 }
@@ -81,6 +83,20 @@ export function isSatellite(object: EditorObject | undefined): boolean {
 export function isPlanet(object: EditorObject): object is StaticCircleBody {
   return object.kind === "static" && object.shape.kind === "circle" && "attractingMassKilograms" in object;
 }
+
+export const hasGravity = ({ environment: { gravityMetersPerSecondSquared: { x, y } } }: SceneDefinition): boolean => x !== 0 || y !== 0;
+
+// Everyday objects within this distance of each other are one room.
+export const ROOM_REACH_METERS = 3000;
+
+// Whether a loose body is part of no room. The only everyday object of a scene with its own gravity is a room by itself.
+export function isAlone(body: DynamicBody, scene: SceneDefinition): boolean {
+  const { x, y } = body.pose.positionMeters;
+  const others = scene.bodies.filter((other) => other !== body && isEveryday(other));
+  return (others.length > 0 || !hasGravity(scene)) && others.every((other) => Math.hypot(other.pose.positionMeters.x - x, other.pose.positionMeters.y - y) > ROOM_REACH_METERS);
+}
+
+export const isEveryday = (body: Body): boolean => !isPlanet(body) && !isPoint(body) && !isParticle(body);
 
 export function isFixedBall(object: EditorObject): object is StaticCircleBody {
   return object.kind === "static" && object.shape.kind === "circle" && !isPlanet(object);
@@ -110,7 +126,12 @@ const ELECTRON_SPEED = 1e7;
 const PARTICLE_SPEED = 1e5;
 // In a view narrower than this particles are placed as parts of an atom.
 const ATOM_VIEW_METERS = 1e-9;
-const REGION_ELECTRIC_FIELD = 1000;
+// Regions this high hold charged balls; in smaller and larger ones only particles move visibly.
+const BALL_REGION_METERS = { from: 1, to: 100 };
+// An electric region pushes a ball about twice as hard as the Earth pulls it.
+const BALL_PUSH_METERS_PER_SECOND_SQUARED = 20;
+// An electron that crosses more volts than this comes too close to the speed of light.
+const MOST_REGION_VOLTS = 2e5;
 // A circle of this share of a region's smaller side fits in it from its centre.
 const CIRCLE_SHARE = 0.2;
 
@@ -165,8 +186,13 @@ function orbitVelocity(body: DynamicBody, scene: SceneDefinition): Vector2 | und
   return { x: carried.x - speed * (y - centre.pose.positionMeters.y) / distance, y: carried.y + speed * (x - centre.pose.positionMeters.x) / distance };
 }
 
-function holds({ centerMeters, widthMeters, heightMeters }: FieldRegion, { x, y }: Vector2): boolean {
+export function holds({ centerMeters, widthMeters, heightMeters }: FieldRegion, { x, y }: Vector2): boolean {
   return Math.abs(x - centerMeters.x) <= widthMeters / 2 && Math.abs(y - centerMeters.y) <= heightMeters / 2;
+}
+
+// Whether a body is in a region, or near enough to be on its way into it.
+export function isByRegion({ pose: { positionMeters: { x, y } } }: Pick<Body, "pose">, { centerMeters, widthMeters, heightMeters }: FieldRegion): boolean {
+  return Math.hypot(x - centerMeters.x, y - centerMeters.y) <= 1.5 * Math.max(widthMeters, heightMeters);
 }
 
 function circleRadius({ widthMeters, heightMeters }: FieldRegion): number {
@@ -176,10 +202,13 @@ function circleRadius({ widthMeters, heightMeters }: FieldRegion): number {
 function newParticle(kind: ParticleKind, id: string, positionMeters: Vector2, scene: SceneDefinition, view: ViewSize): DynamicCircleBody {
   const { charges, massKilograms, radiusMeters } = PARTICLES[kind];
   const chargeCoulombs = charges * ELEMENTARY_CHARGE_COULOMBS;
-  const inAtom = view.widthMeters < ATOM_VIEW_METERS;
-  const particle: DynamicCircleBody = { ...newPoint(id, positionMeters, radiusMeters, massKilograms, { x: kind === "electron" ? ELECTRON_SPEED : inAtom ? 0 : PARTICLE_SPEED, y: 0 }), chargeCoulombs };
-  const orbit = kind === "electron" && inAtom ? orbitVelocity(particle, scene) : undefined;
   const region = scene.regions?.find((candidate) => (candidate.magneticFieldTeslas ?? 0) !== 0 && holds(candidate, positionMeters));
+  // A magnetic region of an atom's size turns only what moves, and far harder than a nucleus pulls.
+  const inAtom = view.widthMeters < ATOM_VIEW_METERS && (region === undefined || region.widthMeters >= ATOM_VIEW_METERS);
+  const particle: DynamicCircleBody = { ...newPoint(id, positionMeters, radiusMeters, massKilograms, { x: kind === "electron" ? ELECTRON_SPEED : inAtom ? 0 : PARTICLE_SPEED, y: 0 }), chargeCoulombs };
+  // Around a particle in view only: circling a charged ball metres away takes more than the speed of light.
+  const near = scene.bodies.filter((body) => isParticle(body) && Math.hypot(body.pose.positionMeters.x - positionMeters.x, body.pose.positionMeters.y - positionMeters.y) <= view.widthMeters);
+  const orbit = kind === "electron" && inAtom ? orbitVelocity(particle, { ...scene, bodies: near }) : undefined;
   // In a magnetic region it starts with the speed whose circle fits, unless that is more than its usual speed.
   const fitting = region === undefined ? Infinity : Math.abs(chargeCoulombs * (region.magneticFieldTeslas ?? 0)) * circleRadius(region) / massKilograms;
   const start = orbit ?? { x: Math.min(particle.velocity.linearMetersPerSecond.x, Number(fitting.toPrecision(2))), y: 0 };
@@ -189,14 +218,23 @@ function newParticle(kind: ParticleKind, id: string, positionMeters: Vector2, sc
 function newRegion(kind: "electric-region" | "magnetic-region", id: string, centerMeters: Vector2, scene: SceneDefinition, view: ViewSize): FieldRegion {
   const region: FieldRegion = { id, centerMeters: { ...centerMeters }, widthMeters: roundDown(0.7 * view.widthMeters), heightMeters: roundDown(0.7 * view.heightMeters) };
 
+  const { widthMeters, heightMeters } = region;
+  const holdsBalls = heightMeters >= BALL_REGION_METERS.from && heightMeters <= BALL_REGION_METERS.to;
+  // The charges it may act on: those in it first, then the nearest particle that is not far outside it.
+  const distance = ({ pose }: Body) => holds(region, pose.positionMeters) ? 0 : Math.hypot(pose.positionMeters.x - centerMeters.x, pose.positionMeters.y - centerMeters.y);
+  const charges = scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic" && (body.chargeCoulombs ?? 0) !== 0 && (isEveryday(body) ? holdsBalls && distance(body) === 0 : distance(body) <= widthMeters)).sort((a, b) => distance(a) - distance(b));
+
   if (kind === "electric-region") {
-    return { ...region, electricFieldNewtonsPerCoulomb: { x: 0, y: REGION_ELECTRIC_FIELD } };
+    const { massKilograms, chargeCoulombs = 0 } = charges.find(isEveryday) ?? { massKilograms: FREE_BALL_MASS_KILOGRAMS, chargeCoulombs: CHARGED_BALL_COULOMBS };
+    // For a particle, the strength that bends an electron at its usual speed by a quarter of the height on its way out from the middle.
+    const strength = holdsBalls ? Math.min(BALL_PUSH_METERS_PER_SECOND_SQUARED * massKilograms / Math.abs(chargeCoulombs), MOST_REGION_VOLTS / heightMeters)
+      : 2 * PARTICLES.electron.massKilograms * ELECTRON_SPEED ** 2 * heightMeters / (ELEMENTARY_CHARGE_COULOMBS * widthMeters ** 2);
+    return { ...region, electricFieldNewtonsPerCoulomb: { x: 0, y: Number(strength.toPrecision(2)) } };
   }
 
-  // The strength that turns the moving charge in a circle that fits: one inside the region first, then the nearest.
-  const distance = ({ pose }: Body) => holds(region, pose.positionMeters) ? 0 : Math.hypot(pose.positionMeters.x - centerMeters.x, pose.positionMeters.y - centerMeters.y);
-  const speed = ({ velocity }: DynamicBody) => Math.hypot(velocity.linearMetersPerSecond.x, velocity.linearMetersPerSecond.y);
-  const charge = scene.bodies.filter((body): body is DynamicBody => body.kind === "dynamic" && (body.chargeCoulombs ?? 0) !== 0 && speed(body) > 0).sort((a, b) => distance(a) - distance(b))[0];
+  // The strength that turns the moving charge in a circle that fits. A ball that gravity pulls soon moves as fast as after a fall through the region.
+  const speed = (body: DynamicBody) => Math.max(Math.hypot(body.velocity.linearMetersPerSecond.x, body.velocity.linearMetersPerSecond.y), isEveryday(body) ? Math.sqrt(Math.hypot(scene.environment.gravityMetersPerSecondSquared.x, scene.environment.gravityMetersPerSecondSquared.y) * heightMeters) : 0);
+  const charge = charges.find((body) => speed(body) > 0);
   // Before there is one, the strength for an electron at its usual speed, so that one added next also circles in plain sight.
   const momentumPerCharge = charge === undefined ? PARTICLES.electron.massKilograms * ELECTRON_SPEED / ELEMENTARY_CHARGE_COULOMBS : charge.massKilograms * speed(charge) / Math.abs(charge.chargeCoulombs ?? 0);
   const magneticFieldTeslas = Number((momentumPerCharge / circleRadius(region)).toPrecision(2));
@@ -225,10 +263,10 @@ export function placeFieldObject(scene: SceneDefinition, kind: FieldObjectKind, 
     case "magnetic-region":
       return { ...scene, regions: [...(scene.regions ?? []), newRegion(kind, id, positionMeters, scene, view)] };
     case "planet":
-      // A planet pulls by itself, so the uniform gravity goes.
+      // A planet pulls by itself, so the uniform gravity goes, unless there is a room that it holds together.
       return {
         ...withBody({ id, kind: "static", shape: { kind: "circle", radiusMeters: EARTH.radiusMeters }, material: { restitution: 0, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4, sticky: true }, pose, attractingMassKilograms: EARTH.massKilograms }),
-        environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } },
+        ...(scene.bodies.some((body) => body.kind === "dynamic" && !isPoint(body) && !isAlone(body, scene)) ? {} : { environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } } }),
       };
     case "satellite": {
       const satellite = newPoint(id, positionMeters, SATELLITE.radiusMeters, SATELLITE.massKilograms, { x: 0, y: 0 });
