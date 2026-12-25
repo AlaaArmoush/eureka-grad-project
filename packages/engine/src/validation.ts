@@ -113,6 +113,10 @@ function validateBodyCommon(body: Body, path: string): EngineFailure | undefined
 }
 
 function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
+  if ("mirrored" in body && body.mirrored !== undefined) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.mirrored`, "Mirrored bodies are not supported yet.", body.id);
+  }
+
   const isCircle = body.shape.kind === "circle";
   if ("point" in body && body.point !== undefined && !(isCircle && body.kind === "dynamic")) {
     return failure("INVALID_BODY_KIND", `${path}.point`, "Only a moving circle can be a point.", body.id);
@@ -407,6 +411,10 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
+  if (scene.optics !== undefined) {
+    return failure("UNSUPPORTED_SCENE_FEATURE", "optics", "Optical elements are not supported yet.");
+  }
+
   const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
@@ -575,5 +583,8 @@ export function validateCommand(command: Command): EngineFailure | undefined {
 
     case "setRegions":
       return validateRegions(payload.regions, "payload.regions", new Set());
+
+    case "setOptics":
+      return failure("UNSUPPORTED_COMMAND", "payload.kind", "Optical elements are not supported yet.");
   }
 }

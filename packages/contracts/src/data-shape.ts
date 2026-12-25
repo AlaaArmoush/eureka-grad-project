@@ -68,6 +68,7 @@ export const SCENE = record({
       momentOfInertiaKilogramMetersSquared: optional(NUMBER),
       chargeCoulombs: optional(NUMBER),
       point: optional(exactly(true)),
+      mirrored: optional(exactly(true)),
     }),
     static: record({
       id: TEXT,
@@ -88,6 +89,7 @@ export const SCENE = record({
       pose: POSE,
       chargeCoulombs: optional(NUMBER),
       attractingMassKilograms: optional(NUMBER),
+      mirrored: optional(exactly(true)),
     }),
   })),
   triggers: listOf(record({ id: TEXT, kind: exactly("target"), shape: record({ kind: exactly("circle"), radiusMeters: NUMBER }), pose: POSE })),
@@ -121,6 +123,23 @@ export const SCENE = record({
     heightMeters: NUMBER,
     electricFieldNewtonsPerCoulomb: optional(VECTOR),
     magneticFieldTeslas: optional(NUMBER),
+  }))),
+  optics: optional(listOf(variants("kind", {
+    light: record({ kind: exactly("light"), id: TEXT, centerMeters: VECTOR, angleRadians: NUMBER, rayCount: NUMBER, beamWidthMeters: NUMBER, spreadRadians: NUMBER, off: optional(exactly(true)) }),
+    mirror: record({ kind: exactly("mirror"), id: TEXT, centerMeters: VECTOR, angleRadians: NUMBER, lengthMeters: NUMBER, radiusMeters: optional(NUMBER), reflectivity: optional(NUMBER) }),
+    lens: record({ kind: exactly("lens"), id: TEXT, centerMeters: VECTOR, angleRadians: NUMBER, heightMeters: NUMBER, focalLengthMeters: NUMBER }),
+    glass: record({
+      kind: exactly("glass"),
+      id: TEXT,
+      centerMeters: VECTOR,
+      angleRadians: NUMBER,
+      shape: variants("kind", {
+        block: record({ kind: exactly("block"), widthMeters: NUMBER, heightMeters: NUMBER }),
+        prism: record({ kind: exactly("prism"), sideMeters: NUMBER, apexRadians: NUMBER }),
+      }),
+      refractiveIndex: NUMBER,
+    }),
+    sensor: record({ kind: exactly("sensor"), id: TEXT, centerMeters: VECTOR, angleRadians: NUMBER, lengthMeters: NUMBER }),
   }))),
 });
 
