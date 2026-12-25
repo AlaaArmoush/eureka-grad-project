@@ -36,6 +36,7 @@ import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } f
 import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
+import { createSnapping, holdObject, type HeldObject } from "./snapping.js";
 import { groupsOf, isGroundPlane, ownScene, roomsOf, SIZE_NAMES, sizeOfFixed, widestViewMeters, type ViewFrame } from "./sizes.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
@@ -77,6 +78,8 @@ const REFERENCE_GAP_PIXELS = 6;
 
 // A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
 const MARQUEE_MINIMUM_PIXELS = 4;
+// How firmly an object is drawn while it is held on a surface before it is placed, or in the hand inside another.
+const HELD_ALPHA = 0.8;
 const MARQUEE_DASH_PIXELS = 6;
 const MARQUEE_GAP_PIXELS = 4;
 
@@ -164,6 +167,11 @@ interface DragState {
   readonly pointerOffsetMeters: Vector2; // Preserves the exact point where the object was grabbed.
   // The other selected objects, which move by the same shift.
   readonly companions: readonly { readonly entityId: string; readonly acceptedPositionMeters: Vector2 }[];
+  readonly acceptedAngleRadians: number;
+  readonly startPixels: Vector2;
+  pointerPixels: Vector2;
+  // Null until the pointer has moved far enough for a drag.
+  held: HeldObject | null;
 }
 
 // A selection rectangle being dragged on empty canvas; `base` is what stays selected when the drag adds to it.
@@ -510,7 +518,7 @@ export function mountLabRenderer(
   // The scene with every object where it is drawn now.
   function placedScene(): SceneDefinition {
     const scene = shownScene();
-    return { ...scene, bodies: scene.bodies.map((body): Body => ({ ...body, pose: { ...body.pose, positionMeters: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters } })) };
+    return { ...scene, bodies: scene.bodies.map((body): Body => ({ ...body, pose: { ...body.pose, ...(({ positionMeters, angleRadians }) => ({ positionMeters, angleRadians }))(renderItems.get(body.id) ?? body.pose) } })) };
   }
 
   function travelTo(target: CameraPose): void {
@@ -576,6 +584,7 @@ export function mountLabRenderer(
 
   // Cancel temporary pointer work when the browser loses focus.
   function cancelInteractions(): void {
+    isAltHeld = false;
     marquee = null;
     stopPan();
     measureOverlay.pointerUp();
@@ -599,7 +608,7 @@ export function mountLabRenderer(
     })?.pose.positionMeters;
   }
 
-  function placeObjectAt(pointMeters: Vector2): void {
+  function placeObjectAt(pointMeters: Vector2, held: HeldObject | null = null): void {
     const tool = labStore.getState().activeTool;
 
     if (tool.kind !== "place") {
@@ -633,7 +642,7 @@ export function mountLabRenderer(
       }
     }
 
-    onPlacementRequested({ ...tool, positionMeters: { ...positionMeters }, view: viewSize() });
+    onPlacementRequested({ ...tool, positionMeters: { ...held?.positionMeters ?? positionMeters }, angleRadians: held?.angleRadians ?? 0, view: viewSize() });
 
     // A placed joint has already switched to Select; a refused one starts again from its first end.
     if ("firstBodyId" in tool && labStore.getState().activeTool.kind === "place") {
@@ -1502,50 +1511,119 @@ export function mountLabRenderer(
   }
 
   // The object the Place tool would add, drawn faintly under the pointer before the click.
-  const placementPreview = new Container({ label: "placement-preview", alpha: 0.45, eventMode: "none" });
+  const placementPreview = new Container({ label: "placement-preview", eventMode: "none" });
   let previewPointerPixels: Vector2 | null = null;
-  let previewTool: LabEditorState["activeTool"] | null = null;
-  let previewVisual: ReturnType<typeof createEntityVisual> | null = null;
-  let previewAngle = 0;
-  // A new region is as large as the view it was built for.
-  let previewScale = 0;
-  // A pulley comes with a pin at its centre; the preview shows that ring too.
-  let previewPin: Graphics | null = null;
+  // Built once per armed tool, zoom and scene, from the same placement the click will make.
+  let preview: {
+    readonly madeFor: readonly unknown[];
+    readonly entity: EditorObject;
+    readonly visual: ReturnType<typeof createEntityVisual>;
+    readonly pin: Graphics | null; // a pulley comes with a pin at its centre
+    readonly held: HeldObject;
+  } | null = null;
+  // Alt holds an object off the surfaces around it.
+  let isAltHeld = false;
 
-  function redrawPlacementPreview(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
-    // Pins, ropes, springs and rods join bodies already in the scene, so there is no new object to show.
-    if (activeTool.kind !== "place" || activeTool.entityKind === "pin" || "firstBodyId" in activeTool || previewPointerPixels === null || panState !== null) {
-      placementPreview.visible = false;
+  // Brings the preview to the pointer; null when the tool adds no new object, as pins, ropes, springs and rods join bodies already there.
+  function aimPlacement(viewport: ViewportTransform): NonNullable<typeof preview> | null {
+    const { activeTool } = labStore.getState();
+
+    if (activeTool.kind !== "place" || activeTool.entityKind === "pin" || "firstBodyId" in activeTool || previewPointerPixels === null) {
+      return null;
+    }
+
+    const positionMeters = screenToWorld(previewPointerPixels, viewport);
+    const madeFor = [activeTool, viewport.pixelsPerMeter, shownScene(), currentSnapshot];
+
+    if (preview === null || preview.madeFor.some((part, index) => part !== madeFor[index])) {
+      const placed = placeEntityInScene(placedScene(), { ...activeTool, positionMeters, view: viewSize() });
+      const entity = sceneObjects(placed.scene).find((candidate) => candidate.id === placed.entityId);
+      placementPreview.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
+      preview = null;
+
+      if (entity === undefined) {
+        return null;
+      }
+
+      // A new ball takes the next ball colour, as colourIndex will give it once placed.
+      const visual = createEntityVisual(entity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
+      const pin = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) === true ? new Graphics() : null;
+      placementPreview.addChild(visual.graphic, ...(pin === null ? [] : [pin]));
+      preview = { madeFor, entity, visual, pin, held: holdObject(createSnapping(placed.scene, [placed.entityId], viewport.pixelsPerMeter), positionMeters, entity.pose.angleRadians, viewport.pixelsPerMeter) };
+    }
+
+    preview.held.aim(positionMeters, isAltHeld);
+    return preview;
+  }
+
+  function redrawPlacementPreview(viewport: ViewportTransform): void {
+    const shown = panState === null ? aimPlacement(viewport) : null;
+    placementPreview.visible = shown !== null;
+
+    if (shown === null) {
       return;
     }
 
-    // Build the visual once per armed tool, from the same placement the click will make.
-    if (activeTool !== previewTool || (viewport.pixelsPerMeter !== previewScale && activeTool.entityKind.endsWith("-region"))) {
-      previewTool = activeTool;
-      previewScale = viewport.pixelsPerMeter;
-      const placed = placeEntityInScene(shownScene(), { ...activeTool, positionMeters: screenToWorld(previewPointerPixels, viewport), view: viewSize() });
-      const entity = sceneObjects(placed.scene).find((candidate) => candidate.id === placed.entityId);
-      placementPreview.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
-      // A new ball takes the next ball colour, as colourIndex will give it once placed.
-      previewVisual = entity === undefined ? null : createEntityVisual(entity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
-      previewAngle = entity?.pose.angleRadians ?? 0;
-      const pinned = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) ?? false;
-      previewPin = pinned ? new Graphics() : null;
+    const { positionMeters, angleRadians, isGliding } = shown.held.show(performance.now());
+    const position = worldToScreen(positionMeters, viewport);
+    placementPreview.alpha = shown.held.snap === null ? 0.45 : HELD_ALPHA;
+    shown.visual.update(viewport.pixelsPerMeter, angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels, false);
 
-      if (previewVisual !== null) {
-        placementPreview.addChild(previewVisual.graphic);
-      }
-      if (previewPin !== null) {
-        placementPreview.addChild(previewPin);
+    if (shown.pin !== null) {
+      drawPinRing(shown.pin.clear(), position);
+    }
+    if (isGliding) {
+      requestRender();
+    }
+  }
+
+  // Two short strokes along every surface a held object touches, and a pale copy where one pushed into others will land.
+  const contactGraphic = new Graphics();
+  const landingCopies = new Container({ alpha: 0.4 });
+  const landingLayer = new Container({ label: "landing", eventMode: "none", children: [landingCopies, contactGraphic] });
+  let landingVisuals: { readonly held: HeldObject; readonly copies: readonly { readonly entity: EditorObject; readonly visual: ReturnType<typeof createEntityVisual> }[] } | null = null;
+
+  function redrawLanding(viewport: ViewportTransform): void {
+    clearDrawing(contactGraphic);
+    const held = dragState?.held ?? (placementPreview.visible ? preview?.held : undefined);
+    const snap = held?.snap ?? null;
+    landingCopies.visible = snap?.landing === true;
+
+    if (held === undefined || snap === null) {
+      return;
+    }
+
+    for (const { from, to, angleRadians } of snap.marks) {
+      const [a, b] = [worldToScreen(from, viewport), worldToScreen(to, viewport)];
+      const along = { x: Math.cos(angleRadians), y: -Math.sin(angleRadians) };
+      const isWide = Math.hypot(b.x - a.x, b.y - a.y) > 4;
+      const gap = isWide ? 5 : 9;
+
+      for (const [end, way] of [[a, -1], [b, 1]] as const) {
+        const stroke = [gap, gap + 14].map((far) => ({ x: end.x + along.x * way * far, y: end.y + along.y * way * far }));
+        strokeClipped(contactGraphic, stroke, viewport, { color: sceneColors.paper, width: 6.4 });
+        strokeClipped(contactGraphic, stroke, viewport, { color: sceneColors.ink, width: 3 });
       }
     }
 
-    placementPreview.visible = previewVisual !== null;
-    previewVisual?.update(viewport.pixelsPerMeter, previewAngle, false, false, false, previewPointerPixels, viewport.widthPixels, viewport.heightPixels, false);
-
-    if (previewPin !== null) {
-      drawPinRing(previewPin.clear(), previewPointerPixels);
+    if (!snap.landing) {
+      return;
     }
+
+    if (landingVisuals?.held !== held) {
+      const ids = dragState === null ? [] : [dragState.entityId, ...dragState.companions.map(({ entityId }) => entityId)];
+      const objects = dragState === null ? [preview?.entity ?? []].flat() : ids.flatMap((id) => sceneObjects(shownScene()).find((object) => object.id === id) ?? []);
+      landingCopies.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
+      landingVisuals = { held, copies: objects.map((entity) => ({ entity, visual: createEntityVisual(entity, entity.kind === "dynamic" ? labStore.getState().ballColours.get(entity.id) ?? labStore.getState().ballColours.size : 0, isPulleyEntity(shownScene(), entity)) })) };
+      landingCopies.addChild(...landingVisuals.copies.map(({ visual }) => visual.graphic));
+    }
+
+    landingVisuals.copies.forEach(({ entity, visual }, index) => {
+      const accepted = index === 0 ? undefined : dragState?.companions[index - 1]?.acceptedPositionMeters;
+      const start = dragState?.acceptedPositionMeters;
+      const at = accepted === undefined || start === undefined ? snap.positionMeters : { x: snap.positionMeters.x + accepted.x - start.x, y: snap.positionMeters.y + accepted.y - start.y };
+      visual.update(viewport.pixelsPerMeter, index === 0 ? snap.angleRadians : renderItems.get(entity.id)?.angleRadians ?? 0, false, false, false, worldToScreen(at, viewport), viewport.widthPixels, viewport.heightPixels, false);
+    });
   }
 
   // After the first click of a rope, spring or rod, a faint one from that body (a rope over its chosen pulley) to the pointer.
@@ -1815,6 +1893,7 @@ export function mountLabRenderer(
   const arrowOverlays: readonly Overlay[] = [
     { graphic: trackHandleLayer, draw: redrawTrackHandles },
     { graphic: placementPreview, draw: redrawPlacementPreview },
+    { graphic: landingLayer, draw: redrawLanding },
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
@@ -1896,6 +1975,7 @@ export function mountLabRenderer(
     background.cursor = toolCursor;
 
     const viewport = getViewport();
+    showDrag(viewport);
     beginArrows(viewport, editorState);
     if (paper !== undefined) {
       paper.width = width;
@@ -2268,6 +2348,10 @@ export function mountLabRenderer(
       entityId: item.entityId,
       pointerId: event.pointerId,
       acceptedPositionMeters: { ...item.positionMeters },
+      acceptedAngleRadians: item.angleRadians,
+      startPixels: { x: event.global.x, y: event.global.y },
+      pointerPixels: { x: event.global.x, y: event.global.y },
+      held: null,
       pointerOffsetMeters: {
         x: item.positionMeters.x - pointerWorld.x,
         y: item.positionMeters.y - pointerWorld.y,
@@ -2442,33 +2526,64 @@ export function mountLabRenderer(
       return;
     }
 
-    const item = renderItems.get(dragState.entityId);
+    dragState.pointerPixels = { x: event.global.x, y: event.global.y };
+    requestRender();
+  }
 
-    if (item === undefined) {
-      dragState = null;
-      return;
+  // Brings what is dragged to the pointer, or to the surface that catches it. Once per drawn frame and once when it is let go.
+  function aimDrag(drag: DragState, viewport: ViewportTransform): HeldObject | null {
+    const { pointerPixels, startPixels, pointerOffsetMeters, acceptedPositionMeters, acceptedAngleRadians } = drag;
+
+    if (drag.held === null && Math.hypot(pointerPixels.x - startPixels.x, pointerPixels.y - startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
+      return null;
     }
 
-    const pointerWorld = screenToWorld(event.global, getViewport());
+    // During a run what is around it moves on.
+    drag.held ??= holdObject(pullHandlers.isPlaying() ? null : createSnapping(placedScene(), [drag.entityId, ...drag.companions.map(({ entityId }) => entityId)], viewport.pixelsPerMeter), acceptedPositionMeters, acceptedAngleRadians, viewport.pixelsPerMeter);
+    const pointerWorld = screenToWorld(pointerPixels, viewport);
+    drag.held.aim({ x: pointerWorld.x + pointerOffsetMeters.x, y: pointerWorld.y + pointerOffsetMeters.y }, isAltHeld);
+    return drag.held;
+  }
 
-    item.positionMeters = {
-      x: pointerWorld.x + dragState.pointerOffsetMeters.x,
-      y: pointerWorld.y + dragState.pointerOffsetMeters.y,
-    };
+  function moveDragged(drag: DragState, positionMeters: Vector2, angleRadians: number, alpha: number): void {
+    const { x, y } = drag.acceptedPositionMeters;
 
-    for (const { entityId, acceptedPositionMeters } of dragState.companions) {
-      const companion = renderItems.get(entityId);
+    for (const { entityId, acceptedPositionMeters } of [drag, ...drag.companions]) {
+      const item = renderItems.get(entityId);
 
-      if (companion !== undefined) {
-        companion.positionMeters = {
-          x: acceptedPositionMeters.x + item.positionMeters.x - dragState.acceptedPositionMeters.x,
-          y: acceptedPositionMeters.y + item.positionMeters.y - dragState.acceptedPositionMeters.y,
-        };
+      if (item !== undefined) {
+        item.positionMeters = { x: acceptedPositionMeters.x + positionMeters.x - x, y: acceptedPositionMeters.y + positionMeters.y - y };
+        item.graphic.alpha = alpha;
       }
     }
 
-    requestRender();
+    const item = renderItems.get(drag.entityId);
+
+    if (item !== undefined) {
+      item.positionMeters = { ...positionMeters };
+      item.angleRadians = angleRadians;
+    }
   }
+
+  function showDrag(viewport: ViewportTransform): void {
+    const held = dragState === null ? null : aimDrag(dragState, viewport);
+
+    if (dragState === null || held === null) {
+      return;
+    }
+
+    const { positionMeters, angleRadians, isGliding } = held.show(performance.now());
+    moveDragged(dragState, positionMeters, angleRadians, held.snap?.landing === true ? HELD_ALPHA : 1);
+
+    if (isGliding) {
+      requestRender();
+    }
+  }
+
+  function putBack(drag: DragState): void {
+    moveDragged(drag, drag.acceptedPositionMeters, drag.acceptedAngleRadians, 1);
+  }
+
   function cancelActiveDrag(): void {
     cancelTrackHandleDrag();
 
@@ -2489,23 +2604,12 @@ export function mountLabRenderer(
     const item = renderItems.get(cancelledDrag.entityId);
 
     if (item !== undefined) {
-      item.positionMeters = { ...cancelledDrag.acceptedPositionMeters };
       item.graphic.cursor = "pointer";
     }
 
-    restoreCompanions(cancelledDrag);
+    putBack(cancelledDrag);
 
     requestRender();
-  }
-
-  function restoreCompanions(drag: DragState): void {
-    for (const { entityId, acceptedPositionMeters } of drag.companions) {
-      const companion = renderItems.get(entityId);
-
-      if (companion !== undefined) {
-        companion.positionMeters = { ...acceptedPositionMeters };
-      }
-    }
   }
 
   function cancelPointerDrag(event: FederatedPointerEvent): void {
@@ -2524,6 +2628,8 @@ export function mountLabRenderer(
     }
 
     const completedDrag = dragState;
+    completedDrag.pointerPixels = { x: event.global.x, y: event.global.y };
+    const held = aimDrag(completedDrag, getViewport());
     dragState = null;
 
     const item = renderItems.get(completedDrag.entityId);
@@ -2534,25 +2640,36 @@ export function mountLabRenderer(
 
     item.graphic.cursor = "pointer";
 
-    const positionChanged =
-      item.positionMeters.x !== completedDrag.acceptedPositionMeters.x ||
-      item.positionMeters.y !== completedDrag.acceptedPositionMeters.y;
+    const { x, y } = held?.positionMeters ?? completedDrag.acceptedPositionMeters;
 
-    if (!positionChanged) {
+    if (held === null || (x === completedDrag.acceptedPositionMeters.x && y === completedDrag.acceptedPositionMeters.y && held.angleRadians === completedDrag.acceptedAngleRadians)) {
+      putBack(completedDrag);
       requestRender();
       return;
     }
 
+    moveDragged(completedDrag, held.positionMeters, held.angleRadians, 1);
     const moves = [item, ...completedDrag.companions.flatMap(({ entityId }) => renderItems.get(entityId) ?? [])].map((moved) => ({
       entityId: moved.entityId,
       positionMeters: { ...moved.positionMeters },
+      ...(moved === item && held.angleRadians !== completedDrag.acceptedAngleRadians ? { angleRadians: held.angleRadians } : {}),
     }));
 
     if (!onMoveRequested(moves)) {
-      item.positionMeters = { ...completedDrag.acceptedPositionMeters };
-      restoreCompanions(completedDrag);
+      putBack(completedDrag);
     }
 
+    requestRender();
+  }
+
+  // Alt counts from the moment it is pressed, not from the next move. Alone it would open the browser's menu bar.
+  function handleAlt(event: KeyboardEvent): void {
+    if (event.key !== "Alt" || (dragState === null && !placementPreview.visible)) {
+      return;
+    }
+
+    event.preventDefault();
+    isAltHeld = event.type === "keydown";
     requestRender();
   }
 
@@ -2908,7 +3025,10 @@ export function mountLabRenderer(
     application.stage.addChildAt(background, 0);
     syncRenderItems();
     application.stage.eventMode = "static";
-    application.stage.on("globalpointermove", previewDrag);
+    application.stage.on("globalpointermove", (event) => {
+      isAltHeld = event.altKey;
+      previewDrag(event);
+    });
     // Where no body was clicked, a spring or rod can be selected; the other tools are handled in the capture below.
     background.on("pointerdown", (event) => {
       if (event.button !== 0 || !event.isPrimary) {
@@ -2934,6 +3054,7 @@ export function mountLabRenderer(
       }
     });
     application.stage.on("pointerdowncapture", (event) => {
+      isAltHeld = event.altKey;
       const activeTool = labStore.getState().activeTool;
 
       if (!event.isPrimary) {
@@ -2984,7 +3105,8 @@ export function mountLabRenderer(
         return;
       }
 
-      placeObjectAt(screenToWorld(event.global, getViewport()));
+      previewPointerPixels = { x: event.global.x, y: event.global.y };
+      placeObjectAt(screenToWorld(event.global, getViewport()), aimPlacement(getViewport())?.held);
 
       // Prevent the object underneath from being selected instead.
       event.stopImmediatePropagation();
@@ -3053,6 +3175,8 @@ export function mountLabRenderer(
     host.addEventListener("pointerleave", measureOverlay.pointerLeave);
     host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
+    window.addEventListener("keydown", handleAlt);
+    window.addEventListener("keyup", handleAlt);
     unsubscribeFromStore = labStore.subscribe((state, previousState) => {
       if (state.cameraRequest !== previousState.cameraRequest && state.cameraRequest !== null) {
         stopPan();
@@ -3138,6 +3262,8 @@ export function mountLabRenderer(
     host.removeEventListener("pointerleave", measureOverlay.pointerLeave);
     host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);
+    window.removeEventListener("keydown", handleAlt);
+    window.removeEventListener("keyup", handleAlt);
     stopPan();
     dragState = null;
     marquee = null;

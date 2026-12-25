@@ -52,7 +52,7 @@ export const CanvasTools = memo(function CanvasTools() {
       <div className="canvas-toolbar" aria-label="Canvas tools">
         <div className="canvas-tool-group">
           {tools.map(({ kind, label, Icon }) => (
-            <button key={kind} type="button" className="tool-btn" aria-label={label} data-tip={label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
+            <button key={kind} type="button" className="tool-btn" aria-label={label} data-tip={kind === "move" ? `${label}. Hold Alt to place freely` : label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
           ))}
         </div>
         <span className="toolbar-divider" />
