@@ -1,11 +1,15 @@
-import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
-import { FillGradient, Graphics } from "pixi.js";
-import type { BallShape } from "./authoring.js";
-import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, WASHES, type ArtPiece, type WashKind } from "./field-art.js";
+import type { Body, FieldRegion, Vector2 } from "@eureka/contracts";
+import type { Graphics } from "pixi.js";
+import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, type ArtPiece } from "./field-art.js";
+import { PARTICLE_TONES } from "./art/fields.js";
 import { paintHugePlanet, paintOwn, paintPin, paintRegion } from "./field-paint.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
-import { offsetLine } from "./tracks.js";
+import { isGroundPlane } from "./sizes.js";
+import { BODY_TONES, TARGET_TONES, targetPieces, toneOfColor, type TargetState } from "./art/objects.js";
+import { lineTone, TONES, inksAt, type Tone } from "./art/palette.js";
+import { paintPieces } from "./art/pieces.js";
+import { groundLook, quayPieces, railPieces, timberPieces, trackLook, wallLook, wallPieces, type Edges } from "./art/surfaces.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -168,63 +172,6 @@ export function pencilLine(g: Graphics, x1: number, y1: number, x2: number, y2: 
   g.stroke({ color, width, alpha, cap: "round", join: "round" });
 }
 
-export function pencilEllipse(g: Graphics, x: number, y: number, radiusX: number, radiusY: number, color: number, width = 1.2): void {
-  g.ellipse(x, y, radiusX, radiusY).stroke({ color, width });
-}
-
-function isFlat({ edges }: BoxPaint): boolean {
-  return Math.min(edges.right - edges.left, edges.bottom - edges.top) > HUGE_PIXELS;
-}
-
-function hatchRect(g: Graphics, box: BoxPaint, color: number, spacing: number): void {
-  const { edges, visible } = box;
-  const left = Math.max(edges.left + 2, visible.left);
-  const right = Math.min(edges.right - 2, visible.right);
-  const top = Math.max(edges.top + 2, visible.top);
-  const bottom = Math.min(edges.bottom - 2, visible.bottom);
-  if (isFlat(box) || right <= left || bottom <= top) return;
-
-  // Keep the pencil pattern anchored to the body while drawing only visible lines.
-  const origin = edges.left + edges.top + 4;
-  const first = origin + Math.ceil((left + top - origin) / spacing) * spacing;
-  const count = Math.floor((right + bottom - first) / spacing);
-  for (let index = 0; index <= count; index++) {
-    const intercept = first + index * spacing;
-    const from = Math.max(left, intercept - bottom);
-    const to = Math.min(right, intercept - top);
-    g.moveTo(from, intercept - from).lineTo(to, intercept - to);
-  }
-  g.stroke({ color, width: .75, alpha: .24, cap: "round" });
-}
-
-// A challenge zone's target: red until reached, green once reached, amber when too close to call.
-export const zoneColors = {
-  waiting: { ink: 0xb3372b, wash: 0xe8705f },
-  missed: { ink: 0xb3372b, wash: 0xe8705f },
-  reached: { ink: sceneColors.target, wash: 0x2fc98d },
-  borderline: { ink: 0xa86d06, wash: 0xf0b443 },
-} as const;
-
-export type TargetPaint = (typeof zoneColors)[keyof typeof zoneColors];
-
-// The colour alone shows whether a ball has entered the target.
-function paintTarget(g: Graphics, radius: number, paint: TargetPaint): void {
-  const green = paint.ink;
-  if (radius <= 2.5) {
-    g.circle(0, 0, radius).fill(paint.wash).stroke({ color: green, width: .8 });
-    return;
-  }
-  // A translucent watercolor ring keeps the projectile visible inside the sensor.
-  g.circle(0, 0, radius).fill({ color: paint.wash, alpha: .28 });
-  pencilEllipse(g, 0, 0, radius, radius, green, 1.6);
-  g.circle(0, 0, radius * .46).stroke({ color: green, width: 1, alpha: .8 });
-  for (let index = 0; index < 4; index++) {
-    const angle = index * Math.PI / 2;
-    g.moveTo(Math.cos(angle) * (radius - 4), Math.sin(angle) * (radius - 4)).lineTo(Math.cos(angle) * (radius + 5), Math.sin(angle) * (radius + 5));
-  }
-  g.stroke({ color: green, width: 1.4, cap: "round" });
-}
-
 // One pigment per ball, so several balls in a scene can be told apart. The first is the original orange.
 export interface BallPigment {
   readonly fill: number;
@@ -301,181 +248,97 @@ export function ballPigment(index: number): BallPigment {
   return BALL_PIGMENTS[Math.max(0, index) % BALL_PIGMENTS.length] ?? ORANGE_PIGMENT;
 }
 
-// The colour an object is known by: its canvas caption and its swatch in the scene list.
-// An object's canvas colour for HTML swatches: a ball's own pigment, a target before it is reached, a surface's material.
-// Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
+// The three tones a body is drawn in: from its own colour, from the sign of its charge, or from its place among the scene's balls.
+export function bodyTone(entity: Body, ballIndex: number): Tone {
+  return entity.color !== undefined && COLOR_TEXT.test(entity.color) ? toneOfColor(parseInt(entity.color.slice(1), 16)) : naturalTone(entity, ballIndex);
+}
+
+// The tones it has until a colour is chosen for it.
+function naturalTone(entity: Body, ballIndex: number): Tone {
+  const particle = particleOf(entity);
+  const charge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
+  const color = fieldColor(entity);
+
+  if (particle !== undefined) {
+    return PARTICLE_TONES[particle];
+  }
+
+  if (color !== undefined) {
+    return isPlanet(entity) || isSatellite(entity) ? toneOfColor(color) : charge > 0 ? TONES.red : TONES.blue;
+  }
+
+  if (entity.kind === "static" && entity.shape.kind !== "circle") {
+    return entity.id.toLowerCase().includes("ramp") ? TONES.amber : TONES.teal;
+  }
+
+  return BODY_TONES[Math.max(0, ballIndex) % BODY_TONES.length] ?? TONES.coral;
+}
+
+export const isQuay = (entity: Body): boolean => entity.kind === "static" && entity.shape.kind === "box" && (isGroundPlane(entity) || entity.id.toLowerCase().includes("ground"));
+
+export function groundColors(entity: Body, dark: boolean) {
+  const custom = entity.color !== undefined && COLOR_TEXT.test(entity.color) ? wallLook(bodyTone(entity, 0), dark) : undefined;
+  return { ...groundLook(dark), ...(custom === undefined ? {} : { top: custom.top, face: custom.face, low: custom.low }) };
+}
+
+export function trackColors(entity: Body, dark: boolean) {
+  const tone = entity.color !== undefined && COLOR_TEXT.test(entity.color) ? bodyTone(entity, 0) : undefined;
+  return tone === undefined ? trackLook(dark) : { top: tone.lit, brace: tone.rim, low: tone.side };
+}
+
+// The colour an object is known by in the panels: its swatch in the scene list, as the canvas shows it on a light look.
 export function swatchColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
-  return entity.kind !== "target" && entity.kind !== "region" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? entity.color : originalColor(entity, bodies, ballColours);
+  return entity.kind !== "target" && entity.kind !== "region" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? cssColor(bodyTone(entity, 0).rim) : originalColor(entity, bodies, ballColours);
 }
 
-// The colour an object has until one is chosen for it.
+// The colour an object has until one is chosen for it. Until the canvas has given a ball its colour, it is the one its place will get.
 export function originalColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  if (entity.kind === "target" || entity.kind === "region") {
+    return cssColor(entity.kind === "target" ? TONES.red.rim : regionColor(entity.region));
+  }
+
   const ballIndex = ballColours.get(entity.id) ?? bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id);
-  const color = entity.kind === "target" ? zoneColors.waiting.ink : entity.kind === "region" ? regionColor(entity.region)
-    : fieldColor(entity) ?? (entity.kind === "dynamic" ? ballPigment(ballIndex).fill : staticColor(entity));
-  return `#${color.toString(16).padStart(6, "0")}`;
+  if (fieldColor(entity) !== undefined || entity.kind === "dynamic" || entity.shape.kind === "circle") {
+    return cssColor(naturalTone(entity, ballIndex).rim);
+  }
+
+  return cssColor(isQuay(entity) ? groundLook(false).face : entity.shape.kind === "track" ? trackLook(false).brace : wallLook(naturalTone(entity, 0), false).face);
 }
 
-export function objectColor(entity: EditorObject, ballIndex: number): number {
+// The colour of words about an object on the canvas.
+export function objectColor(entity: EditorObject, ballIndex: number, pixelsPerMeter: number): number {
+  const inks = inksAt(pixelsPerMeter);
+
   if (entity.kind === "region") {
-    return regionColor(entity.region);
+    return entity.region.electricFieldNewtonsPerCoulomb === undefined ? inks.magnetic : inks.electric;
   }
 
   if (entity.kind === "target") {
-    return sceneColors.target;
+    return lineTone(TONES.red, inks);
   }
 
-  if (entity.kind === "dynamic" || entity.shape.kind === "circle") {
-    return bodyPigment(entity, ballIndex).edge;
+  if (isQuay(entity)) {
+    return inks.ink;
   }
 
-  if (entity.color !== undefined && COLOR_TEXT.test(entity.color)) {
-    return colorPigment(entity.color).edge;
-  }
-
-  return staticColor(entity);
+  return lineTone(entity.kind === "static" && entity.shape.kind === "track" && entity.color === undefined ? { lit: trackLook(true).top, rim: trackLook(false).brace, side: trackLook(false).low } : bodyTone(entity, ballIndex), inks);
 }
 
 function regionColor(region: FieldRegion): number {
   return region.electricFieldNewtonsPerCoulomb === undefined ? sceneColors.magneticRegion : sceneColors.electricRegion;
 }
 
-function staticColor(entity: StaticBody): number {
-  const id = entity.id.toLowerCase();
-  return id.includes("ground") ? sceneColors.ground : id.includes("ramp") ? sceneColors.ramp : id.includes("track") ? sceneColors.track : sceneColors.platform;
-}
-
-// A wash of one colour that fades out, so light and shade have no edge. Each is relative to the shape it fills, so one per
-// colour serves every size and zoom.
-const washes = new Map<string, FillGradient>();
-
-function wash(color: number, alpha: number, kind: WashKind): FillGradient {
-  const key = `${kind}:${color}:${alpha}`;
-  let gradient = washes.get(key);
-
-  if (gradient === undefined) {
-    const { line, stops } = WASHES[kind];
-    const colorStops = stops.map(([offset, opacity]) => ({ offset, color: `${cssColor(color)}${Math.round(alpha * opacity * 255).toString(16).padStart(2, "0")}` }));
-    gradient = line === undefined
-      ? new FillGradient({ type: "radial", center: { x: .5, y: .5 }, innerRadius: 0, outerCenter: { x: .5, y: .5 }, outerRadius: .5, colorStops, textureSpace: "local" })
-      : new FillGradient({ type: "linear", start: { x: line[0], y: line[1] }, end: { x: line[2], y: line[3] }, colorStops, textureSpace: "local" });
-    washes.set(key, gradient);
-  }
-  return gradient;
-}
-
-// A true circle: the sphere has a soft light on its upper left, the disk a flat face, the hollow ball an open ring. Only the disk's
-// radius line is on `spin` and turns with the body.
-function paintBall(g: Graphics, spin: Graphics | undefined, radius: number, pigment: BallPigment, shape: BallShape): void {
-  // Fine pencil texture cannot fit inside a sub-ten-pixel ball.
-  if (radius < 5) {
-    g.circle(0, 0, radius).fill(pigment.fill)
-      .stroke({ color: pigment.edge, width: Math.min(.8, radius * .4) });
-    return;
-  }
-  const inner = shape === "hollow" ? radius * .56 : 0;
-  const hole = () => { if (inner > 0) g.circle(0, 0, inner).cut(); };
-  g.circle(0, 0, radius).fill(pigment.fill);
-  hole();
-  g.circle(0, 0, radius).fill(wash(pigment.shade, .34, "lowerRight"));
-  hole();
-
-  if (shape === "solidSphere") {
-    g.ellipse(-radius * .18, -radius * .2, radius * .74, radius * .74).fill(wash(pigment.light, .74, "spot"));
-  } else if (shape === "solidDisk") {
-    g.circle(0, 0, radius * .76).fill({ color: pigment.light, alpha: .5 });
-    pencilEllipse(g, 0, 0, radius * .76, radius * .76, pigment.edge, .8);
-  } else {
-    pencilEllipse(g, 0, 0, inner, inner, pigment.edge, 1.2);
-  }
-  pencilEllipse(g, 0, 0, radius, radius, pigment.edge, 1.3);
-
-  if (shape === "solidDisk" && spin !== undefined) {
-    spin.moveTo(0, 0).lineTo(-radius * .76, 0).stroke({ color: pigment.edge, width: 1.2 });
-    spin.circle(0, 0, Math.max(1.4, radius * .07)).fill(pigment.edge);
-  }
-}
-
-// A grey wheel with a groove for the rope, a hub and spokes; the spokes turn with the body, so its spin shows.
-function paintPulley(g: Graphics, spin: Graphics | undefined, radius: number): void {
-  const metal = 0xd6d0c2;
-  if (radius < 5) {
-    g.circle(0, 0, radius).fill(metal).stroke({ color: sceneColors.ink, width: Math.min(.8, radius * .4) });
-    return;
-  }
-  g.circle(0, 0, radius).fill(metal);
-  g.circle(0, 0, radius * .78).fill({ color: 0xbfb8a8, alpha: .6 });
-  for (let index = 0; spin !== undefined && index < 3; index++) {
-    const angle = index * Math.PI / 3;
-    const x = Math.cos(angle) * radius * .78;
-    const y = Math.sin(angle) * radius * .78;
-    pencilLine(spin, -x, -y, x, y, sceneColors.ink, 1.1, .7);
-  }
-  pencilEllipse(g, 0, 0, radius * .78, radius * .78, sceneColors.ink, 1);
-  pencilEllipse(g, 0, 0, radius, radius, sceneColors.ink, 1.3);
-}
-
-// The light along the top of a box, where that edge is drawn.
-function paintTopLight(g: Graphics, box: BoxPaint, height: number, color: number, alpha: number): void {
-  const { edges, drawn } = box;
-  if (isFlat(box) || drawn.top !== edges.top) return;
-  g.rect(drawn.left, edges.top, drawn.right - drawn.left, height).fill(wash(color, alpha, "down"));
-}
-
-function paintTopEdge(g: Graphics, { edges, drawn }: BoxPaint, color: number, width: number, alpha: number): void {
-  if (drawn.top !== edges.top) return;
-  g.moveTo(drawn.left, edges.top).lineTo(drawn.right, edges.top).stroke({ color, width, alpha });
-}
-
 function drawnRect(g: Graphics, { drawn }: BoxPaint): Graphics {
   return g.rect(drawn.left, drawn.top, drawn.right - drawn.left, drawn.bottom - drawn.top);
 }
 
-function paintGround(g: Graphics, box: BoxPaint, custom?: BallPigment): void {
-  const edge = custom?.edge ?? sceneColors.ground;
-  drawnRect(g, box).fill({ color: custom?.fill ?? 0x66bd7d, alpha: .95 });
-  paintTopLight(g, box, Math.min((box.edges.bottom - box.edges.top) * .6, 24), custom?.light ?? 0xc4ed86, .75);
-  hatchRect(g, box, edge, 10);
-  drawnRect(g, box).stroke({ color: edge, width: 1, alpha: .9 });
-  paintTopEdge(g, box, edge, 1.6, 1);
-}
-
-function paintSurface(g: Graphics, box: BoxPaint, ramp: boolean, custom?: BallPigment): void {
-  const width = box.edges.right - box.edges.left;
-  const height = box.edges.bottom - box.edges.top;
-  const edge = custom?.edge ?? (ramp ? sceneColors.ramp : sceneColors.platform);
-  const pigment = custom?.fill ?? (ramp ? 0xf5b82f : 0x32b6c7);
-  drawnRect(g, box).fill({ color: pigment, alpha: .92 });
-  if (width > 2 && height > 2) {
-    paintTopLight(g, box, Math.min(height * .7, 24), custom?.light ?? (ramp ? 0xffe77f : 0xa2f1e3), .8);
-  }
-  hatchRect(g, box, edge, 8);
-  drawnRect(g, box).stroke({ color: edge, width: 1.1, alpha: .85 });
-  paintTopEdge(g, box, edge, 1.4, .9);
-}
-
-// A track is a line, drawn as a pencilled band along it with an edge on each side.
-function paintTrack(g: Graphics, line: readonly Vector2[], custom?: BallPigment): void {
-  const [first, ...rest] = line;
-  if (first === undefined) return;
-  g.moveTo(first.x, first.y);
-  for (const point of rest) g.lineTo(point.x, point.y);
-  g.stroke({ width: 6, color: custom?.light ?? 0xa9b6f2, alpha: .9, cap: "round", join: "round" });
-  for (const side of [-3, 3]) {
-    const [start, ...others] = offsetLine(line, side);
-    if (start === undefined) continue;
-    g.moveTo(start.x, start.y);
-    for (const point of others) g.lineTo(point.x, point.y);
-    g.stroke({ color: custom?.edge ?? sceneColors.track, width: 1.2, alpha: .9, cap: "round", join: "round" });
-  }
-}
-
-// A moving box uses its ball pigment, so it reads as moving rather than as a fixed surface.
-function paintMovingBox(g: Graphics, box: BoxPaint, pigment: BallPigment): void {
-  drawnRect(g, box).fill(pigment.fill);
-  paintTopLight(g, box, (box.edges.bottom - box.edges.top) * .6, pigment.light, .7);
-  hatchRect(g, box, pigment.edge, 8);
-  drawnRect(g, box).stroke({ color: pigment.edge, width: 1.3, alpha: .95 });
+// A fixed wall or ramp keeps its top course on whichever of its two long faces looks up.
+function paintSurface(g: Graphics, entity: Body, { edges, drawn }: BoxPaint, dark: boolean, angle: number): void {
+  const flip = Math.cos(angle) < -1e-9 ? -1 : 1;
+  const turned = (box: Edges): Edges => flip === 1 ? box : { left: -box.right, right: -box.left, top: -box.bottom, bottom: -box.top };
+  const pieces = isQuay(entity) ? quayPieces(turned(edges), turned(drawn), groundColors(entity, dark))
+    : (entity.id.toLowerCase().includes("ramp") ? timberPieces : wallPieces)(turned(edges), turned(drawn), wallLook(bodyTone(entity, 0), dark));
+  paintPieces(g, flip === 1 ? pieces : pieces.map((piece) => piece.kind === "fill" || piece.kind === "line" ? { ...piece, shape: piece.shape.map(([x, y]) => [-x, -y] as const) } : { ...piece, x: -piece.x, y: -piece.y }));
 }
 
 function paintHugeCircle(g: Graphics, { area, edge }: HugeCirclePaint, fill: number, alpha: number, edgeColor: number): void {
@@ -508,38 +371,39 @@ export function ballMarks(entity: Body, radius: number, pigment: BallPigment): A
   return radius < 5 || isPoint(entity) || isPlanet(entity) || particleOf(entity) !== undefined ? [] : [...(charge === 0 ? [] : chargeMarks(radius, charge, pigment.edge, held)), ...(held ? pinArt(radius) : [])];
 }
 
-// `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.
-export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPaint, targetPaint: TargetPaint, pigment: BallPigment, pulley: boolean, spin: Graphics, ballShape: BallShape): void {
+// What is not one of the shared drawings of moving things: the fixed things, targets, fields, particles, and the marks on a charged body.
+// A wall or ramp is drawn for its angle on screen.
+export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPaint, target: TargetState, pigment: BallPigment, tone: Tone, pulley: boolean, pixelsPerMeter: number, angle: number): void {
   g.clear();
-  spin.clear();
   if (entity.kind === "region") {
-    if (paint.kind === "box") paintRegion(g, paint.box, entity.region);
+    if (paint.kind === "box") paintRegion(g, paint.box, entity.region, pixelsPerMeter);
     return;
   }
+  const { dark } = inksAt(pixelsPerMeter);
   const charge = entity.kind === "target" ? 0 : entity.chargeCoulombs ?? 0;
-  const custom = entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined;
   switch (paint.kind) {
     case "circle":
-      if (entity.kind === "target") paintTarget(g, paint.radius, targetPaint);
-      else if (pulley) paintPulley(g, spin, paint.radius);
-      else if (!paintOwn(g, entity, paint, pigment)) paintBall(g, spin, paint.radius, pigment, ballShape);
+      if (entity.kind === "target") paintPieces(g, targetPieces(paint.radius, target, dark));
+      else if (!pulley) {
+        paintOwn(g, entity, paint, pigment, pixelsPerMeter);
+        paintPin(g, entity, paint.radius, pixelsPerMeter);
+      }
       // A charged ball has its sign in its own drawing.
       if ((pulley || isPlanet(entity) || isSatellite(entity)) && charge !== 0 && paint.radius >= 5) paintSign(g, charge, paint.radius);
-      if (entity.kind !== "target" && !pulley) paintPin(g, entity, paint.radius);
       break;
     case "hugeCircle":
-      if (entity.kind === "target") paintHugeCircle(g, paint.part, targetPaint.wash, .28, targetPaint.ink);
-      else if (pulley) paintHugeCircle(g, paint.part, 0xd6d0c2, 1, sceneColors.ink);
+      if (entity.kind === "target") paintHugeCircle(g, paint.part, TARGET_TONES[target].rim, .5, TARGET_TONES[target].side);
+      else if (pulley) paintHugeCircle(g, paint.part, TONES.stone.rim, 1, TONES.slate.side);
       else if (isPlanet(entity)) paintHugePlanet(g, entity, paint.part, pigment);
-      else paintHugeCircle(g, paint.part, pigment.fill, 1, pigment.edge);
+      else paintHugeCircle(g, paint.part, tone.rim, 1, tone.side);
       break;
     case "track":
-      for (const line of paint.lines) paintTrack(g, line, custom);
+      for (const line of entity.kind === "static" ? paint.lines : []) paintPieces(g, railPieces(line.map(({ x, y }) => [x, y] as const), trackColors(entity as Body, dark)));
       break;
     case "box":
-      if (entity.kind === "dynamic") paintMovingBox(g, paint.box, pigment);
-      else if (entity.id.toLowerCase().includes("ground")) paintGround(g, paint.box, custom);
-      else paintSurface(g, paint.box, entity.id.toLowerCase().includes("ramp"), custom);
+      if (entity.kind === "static") paintSurface(g, entity, paint.box, dark, angle);
+      // A crate too large to be drawn whole is one flat colour with its edge.
+      else if (paint.box.drawn !== paint.box.edges) drawnRect(g, paint.box).fill(tone.rim).stroke({ color: tone.side, width: 2 });
       if (paint.box.drawn === paint.box.edges) paintSign(g, charge, Math.min(paint.box.edges.right, paint.box.edges.bottom) * .7);
       break;
   }

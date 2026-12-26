@@ -5,7 +5,7 @@ import { ChevronDown, ChevronRight, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
-import { bodyPigment, colorPigment } from "./materials.js";
+import { bodyPigment, bodyTone, colorPigment } from "./materials.js";
 import { ballShapeOf, isAxle, isPulley } from "./authoring.js";
 import { ObjectIcon } from "./ObjectIcons.js";
 import { objectFills } from "./object-style.js";
@@ -44,7 +44,7 @@ export function OutlineIcon({ entity, scene, ballColours, size = 20 }: { entity:
   }
 
   // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
-  const color = bodyPigment(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).fill;
+  const color = bodyTone(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).rim;
   return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={size} color={color} />;
 }
 

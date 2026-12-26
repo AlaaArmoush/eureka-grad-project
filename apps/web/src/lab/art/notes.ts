@@ -1,6 +1,6 @@
 // What is written over the scene: the arrows of every vector, dashed guides, the protractor and the track's handles.
 import { DEGREE, rect, type Point, type Shape } from "./geometry.js";
-import { TONES, mix, type Inks, type Tone } from "./palette.js";
+import { TONES, mix, type Inks } from "./palette.js";
 import { dot, fill, line, ring, type Piece } from "./pieces.js";
 
 // The approved drawings are on a canvas a little smaller than the app's, so notes are drawn this much of their design size.
@@ -176,11 +176,4 @@ export function snapMarkPieces(x: number, y: number, kind: "centre" | "corner" |
     : kind === "surface" ? [[[x - 9, y - 9], [x + 9, y + 9]], [[x + 9, y - 9], [x - 9, y + 9]]]
     : [[[x - 11, y], [x + 11, y]], [[x, y - 11], [x, y + 11]]];
   return [...strokes.map((stroke) => line(stroke, inks.halo, 7)), ...strokes.map((stroke) => line(stroke, inks.ink, 3))];
-}
-
-// The tone of a body's colour: the palette's own when it is one, else one made the same way.
-export function toneNear(color: number): Tone {
-  const away = (other: number) => Math.hypot((color >> 16) - (other >> 16), (color >> 8 & 255) - (other >> 8 & 255), (color & 255) - (other & 255));
-  const nearest = Object.values<Tone>(TONES).reduce((best, tone) => away(tone.rim) < away(best.rim) ? tone : best);
-  return away(nearest.rim) < 40 ? nearest : { lit: mix(color, 0xffffff, .35), rim: color, side: mix(color, 0x3a2a5a, .35) };
 }

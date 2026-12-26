@@ -21,7 +21,7 @@ import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScen
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
 import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
-import { bodyPigment, circleReachPixels, particleDetail } from "./materials.js";
+import { bodyTone, circleReachPixels, particleDetail } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
@@ -29,13 +29,14 @@ import { BACKDROP_COLORS, createBackdrop } from "./backdrop.js";
 import { cursorCss, type CursorName } from "./cursors.js";
 import { clearDrawing, createNotebookGrid, notebookLabel, tintLabel, sameValues, type LabelBox } from "./sketchbook.js";
 import { createArrowLabels, Quantity } from "./arrow-labels.js";
-import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, toneNear, type ArrowKind } from "./art/notes.js";
+import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, type ArrowKind } from "./art/notes.js";
 import { circle, rect, type Point } from "./art/geometry.js";
 import { inksAt, lineTone, lookAt } from "./art/palette.js";
 import { line, paintPieces } from "./art/pieces.js";
 import { createJointLayer, type Eye, type JointShape, type JointView } from "./joint-layer.js";
 import { axlePieces, placingPieces, pullPieces } from "./art/joints.js";
-import { createEntityVisual } from "./entity-visuals.js";
+import { createEntityVisual, type Pinned } from "./entity-visuals.js";
+import { createShadowLayer } from "./shadow-layer.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
@@ -229,19 +230,25 @@ interface Overlay {
   draw(viewport: ViewportTransform, state: LabEditorState): void;
 }
 
-function visualKey(entity: EditorObject, colourIndex: number, pulley: boolean): string {
+function visualKey(entity: EditorObject, colourIndex: number, pulley: Pinned): string {
   return JSON.stringify(entity.kind === "dynamic"
     ? [entity.kind, entity.name, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
     : entity.kind === "static" ? [entity.kind, entity.name, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.name, entity.shape]);
 }
 
-// A ball pinned at its centre is drawn as a pulley, as the rope tool treats it.
-function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): boolean {
-  return entity.kind !== "target" && entity.kind !== "region" && isPulley(scene, entity);
+// A ball pinned at its centre is drawn as a pulley where a rope runs over it, and as a wheel otherwise.
+function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
+  if (entity.kind === "target" || entity.kind === "region" || !isPulley(scene, entity)) {
+    return false;
+  }
+
+  return (scene.joints ?? []).some((joint) => joint.kind === "rope" && joint.pulley?.bodyId === entity.id) ? "pulley" : "wheel";
 }
 
-function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
-  const visual = createEntityVisual(entity, colourIndex, pulley, isTaken);
+const isWeightless = ({ environment }: SceneDefinition): boolean => environment.gravityMetersPerSecondSquared.x === 0 && environment.gravityMetersPerSecondSquared.y === 0;
+
+function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: Pinned, gravity: () => boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
+  const visual = createEntityVisual(entity, gravity, colourIndex, pulley, isTaken);
   return {
     kind: entity.kind === "target" || entity.kind === "region" ? entity.kind : "body",
     visualKey: visualKey(entity, colourIndex, pulley),
@@ -387,6 +394,8 @@ export function mountLabRenderer(
   let shownVelocity: ReturnType<typeof arrowLabels.steady>;
   // On which side of the velocity arrow the momentum runs.
   let momentumSide = 1;
+  const shadowLayer = createShadowLayer();
+  const hasGravity = () => !isWeightless(shownScene());
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
@@ -786,7 +795,7 @@ export function mountLabRenderer(
       // Start at the body's position at oldestTick: its last point at or before that tick.
       const oldestTick = Math.max(firstKeptTick(), tick - (tailTicks.get(body.id) ?? Infinity));
       const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, tick)) - 1);
-      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: lineTone(toneNear(bodyPigment(body, colourIndex(body.id)).fill), inks), halo: inks.halo, alpha }];
+      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: lineTone(bodyTone(body, colourIndex(body.id)), inks), halo: inks.halo, alpha }];
     })), { unitMeters: unit.meters, zeroMeters, width: 2 / scale, haloWidth: 4 / scale, pixelsPerUnit: scale });
   }
 
@@ -1020,7 +1029,7 @@ export function mountLabRenderer(
       // Screen y points down, so the velocity's y is flipped.
       const tip = { x: start.x + velocity.x / speed * lengthPixels, y: start.y - velocity.y / speed * lengthPixels };
       const inks = inksAt(viewport.pixelsPerMeter);
-      drawArrow(launchGraphic, start, tip, lineTone(toneNear(bodyPigment(ball, colourIndex(ball.id)).fill), inks), inks.halo, "velocity", arrowSize(ball.id, viewport));
+      drawArrow(launchGraphic, start, tip, lineTone(bodyTone(ball, colourIndex(ball.id)), inks), inks.halo, "velocity", arrowSize(ball.id, viewport));
     }
   }
 
@@ -1496,7 +1505,7 @@ export function mountLabRenderer(
       }
 
       // A new ball takes the next ball colour, as colourIndex will give it once placed.
-      const visual = createEntityVisual(entity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
+      const visual = createEntityVisual(entity, hasGravity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
       const pin = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) === true ? new Graphics() : null;
       placementPreview.addChild(visual.graphic, ...(pin === null ? [] : [pin]));
       preview = { madeFor, entity, visual, pin, held: holdObject(createSnapping(placed.scene, [placed.entityId], viewport.pixelsPerMeter), positionMeters, entity.pose.angleRadians, viewport.pixelsPerMeter) };
@@ -1608,7 +1617,7 @@ export function mountLabRenderer(
       const start = dragState?.acceptedPositionMeters ?? snap.positionMeters;
       const pieces = dragState === null ? [{ entity: preview?.entity, from: start }] : [dragState, ...dragState.companions].map(({ entityId, acceptedPositionMeters: from }) => ({ entity: sceneObjects(shownScene()).find(({ id }) => id === entityId), from }));
       const copies = pieces.flatMap(({ entity, from }) => entity === undefined ? [] : [{
-        visual: createEntityVisual(entity, entity.kind === "dynamic" ? ballColours.get(entity.id) ?? ballColours.size : 0, isPulleyEntity(shownScene(), entity)),
+        visual: createEntityVisual(entity, hasGravity, entity.kind === "dynamic" ? ballColours.get(entity.id) ?? ballColours.size : 0, isPulleyEntity(shownScene(), entity)),
         shift: { x: from.x - start.x, y: from.y - start.y },
         angleRadians: from === start ? null : renderItems.get(entity.id)?.angleRadians ?? 0,
       }]);
@@ -2034,6 +2043,7 @@ export function mountLabRenderer(
       );
     }
 
+    shadowLayer.update(viewport, shownScene(), renderItems.values(), labStore.getState().ballColours);
     application.render();
 
     const cursors = `${toolCursor} ${itemCursor}`;
@@ -2758,7 +2768,7 @@ export function mountLabRenderer(
         removeItem(existing);
       }
 
-      addItem(createRenderItem(entity, pose, colour, pulley, isTaken));
+      addItem(createRenderItem(entity, pose, colour, pulley, hasGravity, isTaken));
     }
 
     raiseSelected();
@@ -3056,7 +3066,7 @@ export function mountLabRenderer(
     // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
-    view.addChild(notebook.root, regionLayer, paths, bodyLayer, arrows);
+    view.addChild(shadowLayer.earth, notebook.root, regionLayer, paths, bodyLayer, shadowLayer.shadows, arrows);
     application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -3327,6 +3337,7 @@ export function mountLabRenderer(
       background.destroy();
       bodyLayer.destroy();
       regionLayer.destroy();
+      shadowLayer.destroy();
       notebook.root.destroy({ children: true });
       view.destroy();
     }

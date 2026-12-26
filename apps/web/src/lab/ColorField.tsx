@@ -1,4 +1,6 @@
 import { useState, type PointerEvent } from "react";
+import { toneOfColor } from "./art/objects.js";
+import { cssColor } from "./object-style.js";
 
 const SWATCHES = [
   { name: "Orange", color: "#f36b3f" },
@@ -54,7 +56,7 @@ export function ColorField({ color, original, onChange }: { color: string | unde
     <fieldset className="property-group color-field" aria-label="Colour">
       <div className="color-swatches">
         <button type="button" className="color-swatch" style={{ background: original }} aria-label="Original colour" aria-pressed={color === undefined} data-tip="Original colour" onClick={() => { onChange(undefined); setHexText(original); setHsv(hexToHsv(original)); }} />
-        {SWATCHES.filter((swatch) => swatch.color !== original).map((swatch) => (
+        {SWATCHES.filter((swatch) => cssColor(toneOfColor(parseInt(swatch.color.slice(1), 16)).rim) !== original).map((swatch) => (
           <button key={swatch.color} type="button" className="color-swatch" style={{ background: swatch.color }} aria-label={swatch.name} aria-pressed={color === swatch.color} data-tip={swatch.name} onClick={() => { onChange(swatch.color); setHexText(swatch.color); setHsv(hexToHsv(swatch.color)); }} />
         ))}
         <button type="button" className="color-swatch is-custom" aria-label="Any colour" aria-expanded={open} data-tip="Any colour" onClick={() => setOpen(!open)} />

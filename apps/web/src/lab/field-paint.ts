@@ -8,17 +8,13 @@ import { EARTH_GROUND, otherGround, planet, satellite, type WorldKind } from "./
 import { isRocky } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
 import { HUGE_PIXELS, type BallPigment, type BoxPaint, type HugeCirclePaint } from "./materials.js";
-import { labStore } from "./store.js";
-
-// The look follows from the zoom alone, and every repaint follows a change of it.
-const inks = () => inksAt(labStore.getState().pixelsPerMeter);
 
 const toneFrom = ({ fill, light, shade }: BallPigment): Tone => ({ rim: fill, lit: light, side: mix(fill, shade, .7) });
 const worldOf = (entity: Body, pigment: BallPigment): WorldKind => entity.color === undefined ? "earth" : isRocky(pigment.fill) ? "rocky" : "gas";
 
 // The whole drawing of a particle, satellite, planet or charged ball; undefined for what is drawn as a plain ball.
-function ownPieces(entity: Body, radius: number, ring: number | undefined, pigment: BallPigment): Piece[] | undefined {
-  const { dark, halo } = inks();
+function ownPieces(entity: Body, radius: number, ring: number | undefined, pigment: BallPigment, pixelsPerMeter: number): Piece[] | undefined {
+  const { dark, halo } = inksAt(pixelsPerMeter);
   const own = entity.color === undefined ? undefined : toneFrom(pigment);
   const kind = particleOf(entity);
 
@@ -38,23 +34,22 @@ function ownPieces(entity: Body, radius: number, ring: number | undefined, pigme
   return charge === 0 || isPoint(entity) ? undefined : chargedBall(radius, charge, own ?? (charge > 0 ? TONES.red : TONES.blue), dark, isFixedBall(entity));
 }
 
-// Paints that drawing and says whether there was one. `detail` is the share of its picture a particle shows over its plain dot.
-export function paintOwn(g: Graphics, entity: Body, { radius, ring, detail = 1 }: { readonly radius: number; readonly ring?: number; readonly detail?: number }, pigment: BallPigment): boolean {
-  const pieces = ownPieces(entity, radius, ring, pigment);
+// Paints that drawing, if there is one. `detail` is the share of its picture a particle shows over its plain dot.
+export function paintOwn(g: Graphics, entity: Body, { radius, ring, detail = 1 }: { readonly radius: number; readonly ring?: number; readonly detail?: number }, pigment: BallPigment, pixelsPerMeter: number): void {
+  const pieces = ownPieces(entity, radius, ring, pigment, pixelsPerMeter);
 
   if (pieces === undefined) {
-    return false;
+    return;
   }
 
   const kind = particleOf(entity);
   if (detail < 1) g.circle(0, 0, radius).fill({ color: kind === undefined || entity.color !== undefined ? pigment.fill : PARTICLE_TONES[kind].rim, alpha: Math.min(1, 2 - 2 * detail) });
   if (detail > 0) paintPieces(g, detail === 1 ? pieces : pieces.map((piece) => ({ ...piece, alpha: (piece.alpha ?? 1) * detail })));
-  return true;
 }
 
 // The pin of a ball held in place.
-export function paintPin(g: Graphics, entity: Body, radius: number): void {
-  const { dark, halo } = inks();
+export function paintPin(g: Graphics, entity: Body, radius: number, pixelsPerMeter: number): void {
+  const { dark, halo } = inksAt(pixelsPerMeter);
   if (radius >= 5 && isFixedBall(entity) && !isPoint(entity) && !isPlanet(entity) && particleOf(entity) === undefined) paintPieces(g, holdingPin(radius, dark, halo));
 }
 
@@ -71,8 +66,8 @@ const NEEDLE_SPACING_PIXELS = 46;
 // How far past the canvas a huge region's sides are cut off.
 const CUT_PIXELS = 100;
 
-export function paintRegion(g: Graphics, { edges, drawn, visible }: BoxPaint, region: FieldRegion): void {
-  const { dark, ink } = inks();
+export function paintRegion(g: Graphics, { edges, drawn, visible }: BoxPaint, region: FieldRegion, pixelsPerMeter: number): void {
+  const { dark, ink } = inksAt(pixelsPerMeter);
   const part: Sides = drawn === edges ? edges : {
     left: Math.max(edges.left, visible.left - CUT_PIXELS), right: Math.min(edges.right, visible.right + CUT_PIXELS),
     top: Math.max(edges.top, visible.top - CUT_PIXELS), bottom: Math.min(edges.bottom, visible.bottom + CUT_PIXELS),
