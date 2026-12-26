@@ -7,7 +7,7 @@ import { inksAt, mix, TONES, type Tone } from "./art/palette.js";
 import { EARTH_GROUND, otherGround, planet, satellite, type WorldKind } from "./art/worlds.js";
 import { isRocky } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
-import { HUGE_PIXELS, type BallPigment, type BoxPaint, type HugeCirclePaint } from "./materials.js";
+import { bodyPigment, HUGE_PIXELS, type BallPigment, type BoxPaint, type HugeCirclePaint } from "./materials.js";
 
 const toneFrom = ({ fill, light, shade }: BallPigment): Tone => ({ rim: fill, lit: light, side: mix(fill, shade, .7) });
 const worldOf = (entity: Body, pigment: BallPigment): WorldKind => entity.color === undefined ? "earth" : isRocky(pigment.fill) ? "rocky" : "gas";
@@ -113,6 +113,8 @@ export function paintRegion(g: Graphics, { edges, drawn, visible }: BoxPaint, re
 const GROUND_WHOLE_PIXELS = 60_000;
 // Beyond this the curve of the ground is lost to rounding, so it is drawn flat in one colour.
 const GROUND_LAYERS_PIXELS = 1e12;
+
+export const groundOf = (entity: Body) => entity.color === undefined ? EARTH_GROUND : otherGround(bodyPigment(entity, 0));
 
 // The ground where the canvas shows it: a flat strip to stand on over plain layers of soil.
 function paintPlanetGround(g: Graphics, { area, edge, center, radius }: HugeCirclePaint, pigment: BallPigment, isEarth: boolean, alpha: number): void {

@@ -154,7 +154,7 @@ export function earthPieces(left: number, right: number, depth: number, fault: n
 }
 
 // Which side of a track the spine is on: the lower one, taken as a whole.
-export const spineSide = (points: Shape): 1 | -1 => beside(points, 1).reduce((sum, [, y], index) => sum + y - (points[index]?.[1] ?? y), 0) >= 0 ? 1 : -1;
+export const spineSide = (points: Shape): 1 | -1 => (points.at(-1)?.[0] ?? 0) >= (points[0]?.[0] ?? 0) ? 1 : -1;
 
 // A track drawn short has a thinner rail, so it stays a track.
 export const railSize = (lengthPixels: number): number => Math.max(.12, Math.min(1, lengthPixels / 120));

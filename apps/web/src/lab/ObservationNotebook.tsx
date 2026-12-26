@@ -3,10 +3,11 @@ import { ChevronRight, Pencil } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
-import { ropeLengthMeters } from "./authoring.js";
+import { isPulley, ropeLengthMeters } from "./authoring.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
 import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
 import { freeBodyFor, springPullNewtons } from "./free-body.js";
+import { TONES } from "./art/palette.js";
 import { swatchColor } from "./materials.js";
 import { cssColor, jointColors } from "./object-style.js";
 import type { SwingRecord } from "./oscillation-readings.js";
@@ -283,7 +284,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(jointColors[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
+          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(jointColors[joint?.kind ?? "rope"]) : entity.kind === "dynamic" && isPulley(scene, entity) ? cssColor(TONES.slate.rim) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>
             {selectedEntityId === null ? "No object selected"
               : onRename === undefined ? objectName(selectedEntityId)

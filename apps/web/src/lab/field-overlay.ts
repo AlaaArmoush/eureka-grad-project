@@ -8,7 +8,7 @@ import { paintPieces } from "./art/pieces.js";
 import { inksAt, mix, type Inks } from "./art/palette.js";
 import { findBodyAt, oncePerScene } from "./authoring.js";
 import { LONG_LINE_PIXELS, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
-import { closedLines, contourLevels, drawnSources, electricSources, gravitySources, potentialGrid, type PotentialSource } from "./field-readings.js";
+import { closedLines, contourLevels, drawnSources, electricSources, gravitySources, potentialGrid, rounded, type PotentialSource } from "./field-readings.js";
 import { gridStepMeters } from "./length-units.js";
 import { isParticle, isPoint, isSatellite } from "./field-objects.js";
 import { circleReachPixels, particleDetail } from "./materials.js";
@@ -49,7 +49,7 @@ function shared(key: string, paint: (context: GraphicsContext) => void): Graphic
 // Longer and firmer for a stronger field.
 function arrowContext(inks: Inks, color: number, step: number): GraphicsContext {
   const share = step / ARROW_STEPS;
-  return shared(`arrow:${inks.halo}:${color}:${step}`, (context) => paintPieces(context, needle(0, 0, 0, 9.5 + 7.5 * share, mix(inks.dark ? 0xa9b4c6 : 0x6b7280, color, share), inks.halo)));
+  return shared(`arrow:${inks.halo}:${color}:${step}`, (context) => paintPieces(context, needle(0, 0, 0, 9.5 + 7.5 * share, mix(inks.dark ? 0xd5dbe6 : 0x6b7280, color, share), inks.halo)));
 }
 
 // The ramps of the stepped colour, from the outermost step to the innermost: how much of the colour lies over the canvas.
@@ -112,7 +112,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
     for (const { x, y, field, shown } of arrows) {
       const share = Math.max(0, Math.min(1, 0.6 + 0.4 * Math.log10(Math.hypot(field.x, field.y) / middle)));
-      mark(arrowContext(inks, color, Math.round(share * ARROW_STEPS)), x, y, shown * (0.45 + 0.55 * share), Math.atan2(-field.y, field.x));
+      mark(arrowContext(inks, color, Math.round(share * ARROW_STEPS)), x, y, shown * (inks.dark ? 0.7 + 0.3 * share : 0.45 + 0.55 * share), Math.atan2(-field.y, field.x));
     }
   }
 
@@ -270,7 +270,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     for (const [index, { level, radius }] of levels.entries()) {
       if (stepped) {
         // A band as wide as the step, so no two lie over each other.
-        const inner = levels[index + 1]?.radius ?? radiusMeters * pixelsPerMeter;
+        const inner = levels[index + 1]?.radius ?? 0;
         const [color, from, to] = stepColors(level, inks);
         rings.circle(0, 0, (radius + inner) / 2).stroke({ color, width: radius - inner, alpha: alpha * stepShare(from, to, index, levels.length) });
       }
@@ -293,7 +293,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       let covered = 0;
 
       for (const [index, [level, segments]] of levels.entries()) {
-        const closed = closedLines(segments);
+        const closed = closedLines(segments).map(rounded);
 
         if (stepped) {
           const [color, from, to] = stepColors(level, inks);

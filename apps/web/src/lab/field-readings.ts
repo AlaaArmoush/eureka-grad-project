@@ -246,3 +246,21 @@ export function readingText(value: number): string {
   const size = Math.abs(value);
   return size !== 0 && (size < 1e-2 || size >= 1e5) ? powerText(value) : Number(value.toPrecision(size >= 1e4 ? 5 : 4)).toLocaleString("en-US", { maximumFractionDigits: 6 }).replace("-", "−");
 }
+
+// The closed line with two more points between every two, on the smooth curve through them all.
+export function rounded(line: readonly number[]): number[] {
+  const count = line.length / 2;
+  const at = (index: number, axis: 0 | 1): number => line[(index + count) % count * 2 + axis] as number;
+  const points: number[] = [];
+
+  for (let index = 0; index < count; index += 1) {
+    for (const t of [0, 1 / 3, 2 / 3]) {
+      for (const axis of [0, 1] as const) {
+        const [a, b, c, d] = [at(index - 1, axis), at(index, axis), at(index + 1, axis), at(index + 2, axis)];
+        points.push(b + t / 2 * (c - a + t * (2 * a - 5 * b + 4 * c - d + t * (3 * (b - c) + d - a))));
+      }
+    }
+  }
+
+  return points;
+}

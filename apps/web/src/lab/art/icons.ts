@@ -86,7 +86,7 @@ export function iconPieces(kind: ObjectIconKind, color: number | undefined): Pie
     }
     case "trackSlope":
     case "trackValley":
-    case "trackHill": return movePieces(railPieces(TRACKS[kind], own === undefined ? trackLook(false) : { top: own.lit, brace: own.rim, low: own.side }), 0, 0, 0, .5);
+    case "trackHill": return movePieces(railPieces(TRACKS[kind], own === undefined ? trackLook(true) : { top: own.lit, brace: own.rim, low: own.side }), 0, 0, 0, .5);
     case "target": return centred(targetPieces(20, "waiting", false));
     case "pin": return movePieces(pinPieces(inks), PIN_POINT.x, PIN_POINT.y);
     case "rope": {

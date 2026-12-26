@@ -13,7 +13,8 @@ const MINIMUM_TRIANGLE = 1e-4 * 1e-4;
 const PAIR = 4;
 // Dots are this far apart at a flight's top speed, and one that would touch the last is left out.
 const DOT_SPACING_PIXELS = 40;
-const DOT_CLEAR_PIXELS = 9;
+// Closer than this a dot would lie on the last one. Slow ones may touch: the time between dots is always the same.
+const DOT_CLEAR_PIXELS = 1.5;
 const DOT_RADIUS_PIXELS = 3.3;
 const DOT_HALO_PIXELS = 4.6;
 const DOT_TEXTURE_PIXELS = 32;

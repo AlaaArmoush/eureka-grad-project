@@ -168,7 +168,7 @@ export function createJointLayer(renderer: () => Renderer) {
     }
 
     function showRope(path: readonly Vector2[], width: number, inks: Inks): void {
-      const thick = Math.max(3.6, width * 1.25);
+      const thick = Math.max(2.6, width * 1.25);
       const size = Math.round(thick * 2.24);
       const key = `${thick} ${inks.dark}`;
       const tile = baked(`rope ${key}`, new Rectangle(0, 0, size, size), () => ropeTilePieces(thick, size, inks));

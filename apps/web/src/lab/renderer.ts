@@ -19,7 +19,7 @@ import {
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
 import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeLengthMeters, ropeOverPulley, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
-import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
+import { hasGravity, isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
 import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
 import { bodyTone, circleReachPixels, particleDetail } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
@@ -36,7 +36,7 @@ import { line, paintPieces } from "./art/pieces.js";
 import { createJointLayer, type Eye, type JointShape, type JointView } from "./joint-layer.js";
 import { axlePieces, placingPieces, pullPieces } from "./art/joints.js";
 import { createEntityVisual, type Pinned } from "./entity-visuals.js";
-import { createShadowLayer } from "./shadow-layer.js";
+import { createShadowLayer, planetUnderfoot } from "./shadow-layer.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
@@ -245,8 +245,6 @@ function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
   return (scene.joints ?? []).some((joint) => joint.kind === "rope" && joint.pulley?.bodyId === entity.id) ? "pulley" : "wheel";
 }
 
-const isWeightless = ({ environment }: SceneDefinition): boolean => environment.gravityMetersPerSecondSquared.x === 0 && environment.gravityMetersPerSecondSquared.y === 0;
-
 function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: Pinned, gravity: () => boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
   const visual = createEntityVisual(entity, gravity, colourIndex, pulley, isTaken);
   return {
@@ -395,7 +393,8 @@ export function mountLabRenderer(
   // On which side of the velocity arrow the momentum runs.
   let momentumSide = 1;
   const shadowLayer = createShadowLayer();
-  const hasGravity = () => !isWeightless(shownScene());
+  // Light comes from above where things fall down the screen.
+  const isLit = () => hasGravity(shownScene()) || planetUnderfoot(shownScene(), getViewport()) !== undefined;
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
@@ -1146,7 +1145,7 @@ export function mountLabRenderer(
       return { kind, path, selected, eyes, turns: Math.max(3, Math.min(9, Math.round(restPixels / 6))), half: smallest < 6 ? 5 : smallest < 16 ? 9 : 13 };
     }
 
-    return { kind, path, selected, eyes, width: kind === "rod" ? smallest < 6 ? 4 : smallest < 16 ? 7 : 11 : smallest < 8 ? 3 : smallest < 16 ? 4.5 : 6 };
+    return { kind, path, selected, eyes, width: kind === "rod" ? smallest < 6 ? 4 : smallest < 16 ? 7 : 11 : smallest < 8 ? 2.2 : smallest < 16 ? 3.2 : smallest < 30 ? 4.5 : 6 };
   }
 
   function thicknessPixels(body: Body | undefined, { pixelsPerMeter }: ViewportTransform): number {
@@ -1385,7 +1384,7 @@ export function mountLabRenderer(
   function placeArrowLabels(viewport: ViewportTransform, { selectedEntityId, inspectedContact }: LabEditorState): void {
     const item = selectedEntityId !== null && inspectedContact === null && isDrawnBelow(selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? renderItems.get(selectedEntityId) : undefined;
     const listBeside = item && { ...worldToScreen(item.positionMeters, viewport), reach: bodyReachPixels(selectedEntityId, viewport) };
-    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: notebook.labelBoxes(), readings: protractorLayer.visible ? [protractorReading] : [] });
+    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: [...notebook.labelBoxes(), { x: viewport.widthPixels - 345, y: 12, width: 335, height: 42 }], readings: protractorLayer.visible ? [protractorReading] : [] });
   }
 
   // The dots and small bodies a label would hide; a large body may carry one.
@@ -1511,7 +1510,7 @@ export function mountLabRenderer(
       }
 
       // A new ball takes the next ball colour, as colourIndex will give it once placed.
-      const visual = createEntityVisual(entity, hasGravity, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
+      const visual = createEntityVisual(entity, isLit, labStore.getState().ballColours.size, isPulleyEntity(placed.scene, entity));
       const pin = placed.scene.joints?.some((joint) => joint.kind === "pin" && joint.bodyId === placed.entityId) === true ? new Graphics() : null;
       placementPreview.addChild(visual.graphic, ...(pin === null ? [] : [pin]));
       preview = { madeFor, entity, visual, pin, held: holdObject(createSnapping(placed.scene, [placed.entityId], viewport.pixelsPerMeter), positionMeters, entity.pose.angleRadians, viewport.pixelsPerMeter) };
@@ -1623,7 +1622,7 @@ export function mountLabRenderer(
       const start = dragState?.acceptedPositionMeters ?? snap.positionMeters;
       const pieces = dragState === null ? [{ entity: preview?.entity, from: start }] : [dragState, ...dragState.companions].map(({ entityId, acceptedPositionMeters: from }) => ({ entity: sceneObjects(shownScene()).find(({ id }) => id === entityId), from }));
       const copies = pieces.flatMap(({ entity, from }) => entity === undefined ? [] : [{
-        visual: createEntityVisual(entity, hasGravity, entity.kind === "dynamic" ? ballColours.get(entity.id) ?? ballColours.size : 0, isPulleyEntity(shownScene(), entity)),
+        visual: createEntityVisual(entity, isLit, entity.kind === "dynamic" ? ballColours.get(entity.id) ?? ballColours.size : 0, isPulleyEntity(shownScene(), entity)),
         shift: { x: from.x - start.x, y: from.y - start.y },
         angleRadians: from === start ? null : renderItems.get(entity.id)?.angleRadians ?? 0,
       }]);
@@ -1904,7 +1903,6 @@ export function mountLabRenderer(
     { graphic: fieldOverlay.graphic, draw: fieldOverlay.draw },
     { graphic: trailGraphic, draw: redrawTrails },
     { graphic: challengePathLayer, draw: redrawChallengePaths },
-    { graphic: launchGraphic, draw: redrawLaunchArrows },
   ];
   const arrowOverlays: readonly Overlay[] = [
     { graphic: trackHandleLayer, draw: redrawTrackHandles },
@@ -1912,6 +1910,7 @@ export function mountLabRenderer(
     { graphic: landingLayer, draw: redrawLanding },
     { graphic: ropePreview, draw: redrawRopePreview },
     { graphic: stepLabel, draw: redrawStepLabel },
+    { graphic: launchGraphic, draw: redrawLaunchArrows },
     { graphic: componentsGraphic, draw: redrawVelocityComponents },
     { graphic: velocityGraphic, draw: redrawSelectedVelocity },
     { graphic: vectorGraphic, draw: redrawVectorOverlay },
@@ -2774,7 +2773,7 @@ export function mountLabRenderer(
         removeItem(existing);
       }
 
-      addItem(createRenderItem(entity, pose, colour, pulley, hasGravity, isTaken));
+      addItem(createRenderItem(entity, pose, colour, pulley, isLit, isTaken));
     }
 
     raiseSelected();
@@ -3072,7 +3071,7 @@ export function mountLabRenderer(
     // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
-    view.addChild(shadowLayer.earth, notebook.root, regionLayer, paths, bodyLayer, shadowLayer.shadows, arrows);
+    view.addChild(shadowLayer.earth, notebook.root, regionLayer, paths, bodyLayer, shadowLayer.shadows, notebook.front, arrows);
     application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -3345,6 +3344,7 @@ export function mountLabRenderer(
       regionLayer.destroy();
       shadowLayer.destroy();
       notebook.root.destroy({ children: true });
+      notebook.front.destroy({ children: true });
       view.destroy();
     }
   }

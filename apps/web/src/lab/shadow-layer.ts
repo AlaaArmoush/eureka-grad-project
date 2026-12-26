@@ -6,8 +6,9 @@ import { inksAt, mix } from "./art/palette.js";
 import { paintPieces } from "./art/pieces.js";
 import { earthPieces, groundTop, railSize, spineSide, wallLook, wallTop } from "./art/surfaces.js";
 import { worldToScreen, type ViewportTransform } from "./coordinates.js";
-import { isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
-import { bodyTone, drawnRadiusPixels, groundColors, isQuay, trackColors } from "./materials.js";
+import { hasGravity, isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
+import { groundOf } from "./field-paint.js";
+import { bodyTone, drawnRadiusPixels, groundColors, HUGE_PIXELS, isQuay, trackColors } from "./materials.js";
 import { isGroundPlane } from "./sizes.js";
 import { sameValues } from "./sketchbook.js";
 import { trackLengthMeters, trackLinePixels } from "./tracks.js";
@@ -50,6 +51,8 @@ interface Quad {
 }
 
 const BUCKET = 96;
+// A planet's ground is caught in straight pieces this wide.
+const PLANET_FACE_PIXELS = 48;
 const strength = (gap: number) => gap < 40 ? .42 - .3 * gap / 40 : .12 - .06 * Math.min(1, (gap - 40) / 360);
 
 function lowestOf(corners: readonly Vector2[]) {
@@ -71,6 +74,28 @@ function lowestOf(corners: readonly Vector2[]) {
 
 // Particles, planets and satellites have none.
 const hasShadow = (body: Body): boolean => !isPlanet(body) && !isPoint(body) && !isSatellite(body) && particleOf(body) === undefined;
+
+// The planet whose ground is drawn as the floor under this view, when the scene has no gravity of its own.
+export function planetUnderfoot(scene: SceneDefinition, viewport: ViewportTransform): { readonly body: Body; readonly top: Vector2; readonly radius: number } | undefined {
+  if (hasGravity(scene)) {
+    return undefined;
+  }
+
+  for (const body of scene.bodies) {
+    if (isPlanet(body) && 2 * body.shape.radiusMeters * viewport.pixelsPerMeter > HUGE_PIXELS) {
+      const { x, y } = body.pose.positionMeters;
+      const top = worldToScreen({ x, y: y + body.shape.radiusMeters }, viewport);
+      const radius = body.shape.radiusMeters * viewport.pixelsPerMeter;
+
+      // Near its top, where down is down the screen.
+      if (Math.abs(top.x - viewport.widthPixels / 2) < radius / 5 && top.y > 0 && top.y < 2 * viewport.heightPixels) {
+        return { body, top, radius };
+      }
+    }
+  }
+
+  return undefined;
+}
 
 export function createShadowLayer() {
   // Below the grid, so its numbers stay on top.
@@ -207,8 +232,8 @@ export function createShadowLayer() {
     }
 
     const { byId } = bodies;
-    const { x: gravityX, y: gravityY } = scene.environment.gravityMetersPerSecondSquared;
-    const weightless = gravityX === 0 && gravityY === 0;
+    const planet = planetUnderfoot(scene, viewport);
+    const weightless = !hasGravity(scene) && planet === undefined;
     const { pixelsPerMeter: scale, centerWorldMeters: center, widthPixels: width, heightPixels: height } = viewport;
     const fixed: Posed[] = [];
     const moving: Posed[] = [];
@@ -244,6 +269,17 @@ export function createShadowLayer() {
       const faces: Face[] = [];
       const casters: Caster[] = [];
       measure(viewport, byId, fixed, ballColours, faces, casters);
+
+      if (planet !== undefined) {
+        const { top, radius, body } = planet;
+        const depth = (x: number) => top.y + (x - top.x) ** 2 / (radius + Math.sqrt(Math.max(0, radius ** 2 - (x - top.x) ** 2)));
+        const color = groundOf(body).top;
+
+        for (let x = 0; x < width; x += PLANET_FACE_PIXELS) {
+          faces.push({ x0: x, y0: depth(x), x1: x + PLANET_FACE_PIXELS, y1: depth(x + PLANET_FACE_PIXELS), inX: 0, inY: 9, color, owner: body.id, fixed: false });
+        }
+      }
+
       const buckets = bucketed(faces, width);
       still = { inputs, faces, buckets, quads: cast(buckets, casters, width) };
     }
@@ -305,7 +341,15 @@ export function createShadowLayer() {
         if (run !== undefined && run.face === best && run.tone === tone) {
           run.to = x + step / 2;
         } else {
-          run = best === undefined || tone === 0 ? undefined : { face: best, from: Math.max(best.x0, x - step / 2), to: x + step / 2, tone };
+          const left = x - step / 2;
+          // Where two faces meet between columns, the shadow goes on without a gap.
+          const isJoined = run !== undefined && best !== undefined && Math.abs(run.to - left) < .01 && Math.abs(run.face.x1 - best.x0) < .1;
+
+          if (isJoined && run !== undefined) {
+            run.to = run.face.x1;
+          }
+
+          run = best === undefined || tone === 0 ? undefined : { face: best, from: isJoined ? best.x0 : Math.max(best.x0, left), to: x + step / 2, tone };
 
           if (run !== undefined) {
             quads.push(run);

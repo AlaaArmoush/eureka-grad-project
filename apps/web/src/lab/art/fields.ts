@@ -92,7 +92,7 @@ export function particle(kind: ParticleKind, radius: number, ringRadius: number 
     case "alpha-particle":
       return [...orbit(22, up(tone)), ...[-60, 120].flatMap((a) => small(9.6, a, 8.4, TONES.stone)), ...[210, 30].flatMap((a) => [...small(9.6, a, 8.4, TONES.red), ...signAt(9.6, a, 3.8, true, 2.3)])];
     case "ion": {
-      // Three protons but only two electrons, with the dashed gap of the one it lost.
+      // Three protons but only two electrons, with the dashed gap of the one it lost where there is room to read it.
       const nucleus = [...[-30, 90, 210].flatMap((a) => small(6.4, a, 4.6, TONES.stone)), ...[-90, 30, 150].flatMap((a) => [...small(6, a, 5.2, TONES.red), ...signAt(6, a, 2.5, true, 1.6)])];
 
       if (ringRadius === undefined) {
@@ -100,7 +100,7 @@ export function particle(kind: ParticleKind, radius: number, ringRadius: number 
       }
 
       const [gx, gy] = at(18, -50);
-      const dashes = Array.from({ length: 6 }, (_, i) => line(Array.from({ length: 4 }, (__, j): Point => {
+      const dashes = Array.from({ length: s < 1.3 ? 0 : 6 }, (_, i) => line(Array.from({ length: 4 }, (__, j): Point => {
         const a = (i * 60 + j * 12) * DEGREE;
         return [gx + 3.6 * s * Math.cos(a), gy + 3.6 * s * Math.sin(a)];
       }), up(TONES.blue), 1.3 * s, { flatEnds: true }));

@@ -59,11 +59,15 @@ export interface LabelBox {
 // Reuse text objects; panning only moves what was drawn, and lines are redrawn when the square or the look changes.
 export function createNotebookGrid() {
   const root = new Container({ eventMode: "none" });
+  // Numbers, names, the scale bar and the x axis's arrowhead go over the objects, so nothing cuts them.
+  const front = new Container({ eventMode: "none" });
+  const arrowhead = new Graphics();
   const lines = new Graphics();
   const axisX = new Graphics();
   const axisY = new Graphics();
   const bar = new Graphics();
-  root.addChild(lines, axisX, axisY, bar);
+  root.addChild(lines, axisX, axisY);
+  front.addChild(arrowhead, bar);
   const labels: Text[] = [];
   const named = () => {
     const label = notebookLabel("", inksAt(60).ink, 13.5);
@@ -73,7 +77,7 @@ export function createNotebookGrid() {
   const xName = named();
   const yName = named();
   const barName = notebookLabel("", inksAt(60).ink, 13);
-  root.addChild(xName, yName, barName);
+  front.addChild(xName, yName, barName);
   let drawnFor: readonly unknown[] = [];
   let linesFor: readonly unknown[] = [];
   let boxes: LabelBox[] = [];
@@ -102,7 +106,7 @@ export function createNotebookGrid() {
 
   function drawFixed(width: number, height: number, step: number, inks: Inks): void {
     axisX.clear().moveTo(0, 0).lineTo(width, 0).stroke({ color: inks.axisX, width: 2 });
-    axisX.poly([width - 1, 0, width - 12, -5, width - 12, 5]).fill({ color: inks.axisX });
+    arrowhead.clear().poly([width - 2, 0, width - 14, -6, width - 14, 6]).stroke({ color: inks.halo, width: 3, join: "round" }).fill({ color: inks.axisX });
     axisY.clear().moveTo(0, 0).lineTo(0, height).stroke({ color: inks.axisY, width: 2 });
     axisY.poly([0, 1, -5, 12, 5, 12]).fill({ color: inks.axisY });
     const x = width - 24 - step;
@@ -150,7 +154,7 @@ export function createNotebookGrid() {
       if (item === undefined) {
         item = notebookLabel("", color, 13);
         labels.push(item);
-        root.addChild(item);
+        front.addChild(item);
       }
       used += 1;
       write(item, format(value), color, inks.halo, anchor, x, y);
@@ -163,6 +167,7 @@ export function createNotebookGrid() {
     const row = below ? origin.y + Math.max(groundPixels, 8) + 13 : xAxisVisible ? origin.y - 13 : height - 45;
     lines.visible = visible;
     axisX.visible = visible && origin.y >= 0 && origin.y <= height;
+    arrowhead.visible = axisX.visible;
     axisY.visible = visible && origin.x >= 0 && origin.x <= width;
     xName.visible = false;
     yName.visible = false;
@@ -177,6 +182,7 @@ export function createNotebookGrid() {
       const lowestRow = worldToScreen({ x: 0, y: firstY * stepMeters }, viewport).y;
       lines.position.set(firstColumn - step, lowestRow - step * Math.ceil(lowestRow / step));
       axisX.position.set(0, origin.y);
+      arrowhead.position.set(0, origin.y);
       axisY.position.set(origin.x, 0);
 
       for (let column = 0; firstColumn + column * step < width - 92 - 6 * (unit.symbol.length - 1); column++) {
@@ -209,5 +215,5 @@ export function createNotebookGrid() {
     }
   }
 
-  return { root, update, labelBoxes: (): readonly LabelBox[] => boxes };
+  return { root, front, update, labelBoxes: (): readonly LabelBox[] => boxes };
 }
