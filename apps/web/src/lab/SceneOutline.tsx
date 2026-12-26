@@ -1,14 +1,13 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
-import { ChevronDown, ChevronRight, Layers, Pencil, Search } from "../icons.js";
+import { ChevronDown, ChevronRight, Crosshair, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
-import { bodyPigment, colorPigment } from "./materials.js";
+import { bodyTone, colorPigment, isQuay } from "./materials.js";
 import { ballShapeOf, isAxle, isPulley } from "./authoring.js";
 import { ObjectIcon } from "./ObjectIcons.js";
-import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
 import { GROUP_NAMES, GROUPS, objectName, objectSummary, type Group } from "./lab-messages.js";
 import { defaultName } from "./names.js";
@@ -16,7 +15,7 @@ import { NameInput } from "./NameInput.js";
 import type { ContextMenuRequest } from "./renderer.js";
 
 // A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
-export function OutlineIcon({ entity, scene, ballColours, size = 20 }: { entity: EditorObject | Joint; scene: SceneDefinition; ballColours: ReadonlyMap<string, number>; size?: number }) {
+export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity: EditorObject | Joint; scene: SceneDefinition; ballColours: ReadonlyMap<string, number>; size?: number }) {
   if (entity.kind === "spring" || entity.kind === "rod" || entity.kind === "rope" || entity.kind === "pin" || entity.kind === "target") {
     return <ObjectIcon kind={entity.kind} size={size} />;
   }
@@ -27,15 +26,15 @@ export function OutlineIcon({ entity, scene, ballColours, size = 20 }: { entity:
 
   const ballCharge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
   const special = particleOf(entity) ?? (isPoint(entity) ? "satellite" : isPlanet(entity) ? "planet" : ballCharge < 0 ? "negative-ball" : ballCharge > 0 ? "charged-ball" : undefined);
+  const own = entity.color === undefined ? undefined : colorPigment(entity.color).fill;
 
   if (special !== undefined) {
-    return <ObjectIcon kind={special} size={size} color={special === "satellite" && entity.color === undefined ? undefined : bodyPigment(entity, 0).fill} />;
+    return <ObjectIcon kind={special} size={size} color={own} />;
   }
 
   if (entity.kind === "static") {
-    const id = entity.id.toLowerCase();
-    const own = entity.color === undefined ? undefined : colorPigment(entity.color).fill;
-    return entity.shape.kind === "track" ? <ObjectIcon kind="trackSlope" size={size} color={own} /> : id.includes("ramp") ? <ObjectIcon kind="ramp" size={size} color={own} /> : <ObjectIcon kind="platform" size={size} color={own ?? (id.includes("ground") ? objectFills.ground : undefined)} />;
+    const kind = entity.shape.kind === "track" ? "trackSlope" : isQuay(entity) ? "ground" : entity.id.toLowerCase().includes("ramp") ? "ramp" : "platform";
+    return <ObjectIcon kind={kind} size={size} color={own} />;
   }
 
   if (isPulley(scene, entity)) {
@@ -44,7 +43,7 @@ export function OutlineIcon({ entity, scene, ballColours, size = 20 }: { entity:
   }
 
   // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
-  const color = bodyPigment(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).fill;
+  const color = bodyTone(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).rim;
   return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={size} color={color} />;
 }
 
@@ -92,6 +91,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
   onClose(): void;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
+  const followedId = useStore(labStore, (state) => state.followedId);
   // Group by kind so related objects sit together: balls, then surfaces, then targets, then joints. A pulley's own pin is part of the pulley.
   const entities = [
     ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
@@ -263,6 +263,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 </span>
               </button>
               {props.onStartRename && <button type="button" className="rename-button" aria-label="Rename" data-tip="Rename" onClick={() => props.onStartRename?.(entity.id)}><Pencil size={15} /></button>}
+              {entity.id === followedId && <button type="button" className="follow-button" aria-label={`Stop following ${objectName(entity.id)}`} data-tip="Stop following" onClick={() => labStore.setState({ followedId: null })}><Crosshair size={16} /></button>}
             </li>
           );
         })}

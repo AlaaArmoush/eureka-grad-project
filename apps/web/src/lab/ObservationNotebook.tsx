@@ -3,12 +3,13 @@ import { ChevronRight, Pencil } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
-import { ropeLengthMeters } from "./authoring.js";
+import { isPulley, ropeLengthMeters } from "./authoring.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
 import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
-import { freeBodyFor, springPullNewtons } from "./free-body.js";
+import { freeBodyFor, type FreeBodyForce, type LabSnapshot, springPullNewtons } from "./free-body.js";
+import { TONES } from "./art/palette.js";
 import { swatchColor } from "./materials.js";
-import { cssColor, objectFills } from "./object-style.js";
+import { cssColor, jointColors } from "./object-style.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { ownScene } from "./sizes.js";
 import { labStore } from "./store.js";
@@ -77,7 +78,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
   );
 }
 
-// One box of readings under a heading in the colour the canvas uses for the same idea, in two lines. `share` is the width it asks for per column.
+// One box of readings under a heading in the colour the canvas uses for the same idea, in two lines. Every column is as wide as in the other boxes; `share` makes wider ones.
 function ReadoutCard({ kind, title, readings, columns = Math.max(1, Math.ceil(readings.length / 2)), share = 1, children }: {
   readonly kind: "position" | "velocity" | "momentum" | "forces" | "size" | "field";
   readonly title: string;
@@ -123,7 +124,7 @@ function forceReading(label: string, symbol: ReactNode, given: readonly number[]
 }
 
 // What acts on a ball, box, particle or satellite in this scene has a row from the start, also while it is zero.
-function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, freeBody: ReturnType<typeof freeBodyFor> | undefined, hasFields: boolean): readonly Reading[] {
+function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, freeBody: ReturnType<typeof freeBodyFor> | undefined, hasFields: boolean, pulled: boolean): readonly Reading[] {
   // Beside the largest force, rounding across the solver would look like a small one.
   const largest = Math.max(0, ...(freeBody?.forces ?? []).map(({ forceNewtons: { x, y } }) => Math.hypot(x, y)));
   const reading = (label: string, symbol: ReactNode, values: readonly number[] | undefined) => forceReading(label, symbol, values?.map((value) => componentOf(value, largest, hasFields)), hasFields);
@@ -138,18 +139,32 @@ function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, fr
     return reading(label, symbol, force === undefined ? undefined : [Math.hypot(force.x, force.y)]);
   });
 
+  const of = (kind: FreeBodyForce["kind"]) => {
+    const force = freeBody?.forces.find((candidate) => candidate.kind === kind)?.forceNewtons;
+    return force === undefined ? undefined : [Math.hypot(force.x, force.y)];
+  };
+  const { gravityMetersPerSecondSquared: gravity, linearDragKilogramsPerSecond: drag } = scene.environment;
+  const weight = gravity.x === 0 && gravity.y === 0 ? [] : [reading("Weight", "mg", of("gravity"))];
+  const others = [
+    ...(drag === 0 ? [] : [reading("Air resistance", <>F<sub>d</sub></>, of("drag"))]),
+    ...(pulled ? [reading("Your pull", <>F<sub>p</sub></>, of("pull"))] : []),
+  ];
+
   // A point is not tied, rubbed or turned.
   if (body !== undefined && isPoint(body)) {
-    return fields;
+    return [...weight, ...fields, ...others];
   }
 
   const known = freeBody?.source === "engine";
   return [
+    ...weight,
+    reading("Normal", "N", freeBody?.normalNewtons === undefined ? undefined : [freeBody.normalNewtons]),
     reading("Tension", "T", freeBody?.tensionsNewtons),
     reading("Friction", "f", freeBody?.frictionNewtons === undefined ? undefined : [freeBody.frictionNewtons]),
     ...(scene.joints?.some((joint) => joint.kind === "spring" && (joint.bodyAId === body?.id || joint.bodyBId === body?.id)) === true ? [reading("Spring force", <>F<sub>s</sub></>, known ? freeBody.springsNewtons : undefined)] : []),
     ...(scene.sinusoidalForces?.some((force) => force.bodyId === body?.id) === true ? [reading("Push force", "F", known ? freeBody.drivesNewtons : undefined)] : []),
     ...fields,
+    ...others,
   ];
 }
 
@@ -195,7 +210,7 @@ function JointCards({ joint, scene, snapshot, known, bodyOf }: { readonly joint:
 export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing, onRename }: {
   // Missing while the scene is locked.
   readonly onRename: ((entityId: string, text: string) => void) | undefined;
-  snapshot: Snapshot;
+  snapshot: LabSnapshot;
   selectedEntityId: string | null;
   readonly scene: SceneDefinition;
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
@@ -226,7 +241,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
   const point = moving !== undefined && isPoint(moving);
   const forcesScene = moving === undefined ? scene : ownScene(scene, sizeOf, moving.id);
   const freeBody = moving === undefined ? undefined : freeBodyFor(forcesScene, snapshot, moving, !editsQueued);
-  const forces = forceReadings(forcesScene, moving, freeBody, hasFields);
+  const forces = forceReadings(forcesScene, moving, freeBody, hasFields, moving !== undefined && snapshot.handPull?.bodyId === moving.id);
   const turning = freeBody?.angularAccelerationRadiansPerSecondSquared;
   const spinUp = turning === undefined ? undefined : Math.abs(turning) < 0.005 ? 0 : Number(turning.toPrecision(3));
   const inertia = moving === undefined ? undefined : momentOfInertia(moving);
@@ -283,7 +298,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(objectFills[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
+          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(jointColors[joint?.kind ?? "rope"]) : entity.kind === "dynamic" && isPulley(scene, entity) ? cssColor(TONES.slate.rim) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>
             {selectedEntityId === null ? "No object selected"
               : onRename === undefined ? objectName(selectedEntityId)
@@ -309,7 +324,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         )}
       </header>
       {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
-      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 2 || (!point && chargeReadings.length > 0) ? "" : undefined}>
+      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
         {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>
@@ -324,8 +339,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
           </>
         ) : (
           <>
-            <ReadoutCard kind="position" title="Position" share={0.43} readings={positionReadings} />
-            <ReadoutCard kind="velocity" title="Velocity" share={0.57} readings={[
+            <ReadoutCard kind="position" title="Position" readings={positionReadings} />
+            <ReadoutCard kind="velocity" title="Velocity" readings={[
               speedReading("Speed", "|v|", speed),
               angleReading("Direction", "θ", velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(component(velocity.y) ?? 0, velocity.x)),
               ...(point ? [] : [motionReading("Spin", "ω", "rad/s", spin)]),
@@ -333,14 +348,14 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
               speedReading("Velocity Y", <>v<sub>y</sub></>, component(velocity?.y)),
               ...(point ? [] : [{ label: "Angular accel.", symbol: "α", unit: "rad/s²", decimals: 2, value: spinUp }]),
             ]}><DirectionDial velocity={velocity} /></ReadoutCard>
-            <ReadoutCard kind="momentum" title="Momentum and energy" share={point || chargeReadings.length === 0 ? 0.56 : 0.66} readings={[
+            <ReadoutCard kind="momentum" title="Momentum and energy" readings={[
               { label: "Mass", symbol: "m", unit: "kg", value: mass },
               { label: "Momentum", symbol: "p", tip: "p = mv", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
               ...chargeReadings,
               { label: "Kinetic energy", symbol: "K", tip: "K = ½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
               ...(point ? [] : [{ label: "Inertia", symbol: "I", unit: "kg·m²", value: inertia, shown: { text: inertiaText(inertia ?? 0, hasFields), unit: "kg·m²" } }]),
             ]} />
-            {forces.length > 0 && <ReadoutCard kind="forces" title="Forces" share={0.58} readings={forces} />}
+            {forces.length > 0 && <ReadoutCard kind="forces" title="Forces" readings={forces} />}
           </>
         )}
       </div>

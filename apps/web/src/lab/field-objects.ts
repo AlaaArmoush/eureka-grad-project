@@ -1,6 +1,6 @@
 // Charges, particles, planets, satellites and field regions as the editor sees them: their real values, what a new one starts with,
 // and the edits only they have. Everything here turns one scene into another; the controller sends the difference to the engine.
-import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
+import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, Material, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
 import { SHOWCASE_SCENE } from "./showcase-scene.js";
 
@@ -260,7 +260,7 @@ export function placeFieldObject(scene: SceneDefinition, kind: FieldObjectKind, 
     case "planet":
       // A planet pulls by itself, so the uniform gravity goes, unless there is a room that it holds together.
       return {
-        ...withBody({ id, kind: "static", shape: { kind: "circle", radiusMeters: EARTH.radiusMeters }, material: { restitution: 0, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4, sticky: true }, pose, attractingMassKilograms: EARTH.massKilograms }),
+        ...withBody({ id, kind: "static", shape: { kind: "circle", radiusMeters: EARTH.radiusMeters }, material: { restitution: 0.5, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 }, pose, attractingMassKilograms: EARTH.massKilograms }),
         ...(scene.bodies.some((body) => body.kind === "dynamic" && !isPoint(body) && !isAlone(body, scene)) ? {} : { environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } } }),
       };
     case "satellite": {
@@ -278,7 +278,7 @@ export type FieldEdit =
   // `free` is the ball as it was before it was held.
   | { readonly kind: "held"; readonly held: boolean; readonly free?: DynamicCircleBody | undefined }
   | { readonly kind: "fixedBall"; readonly radiusMeters: number }
-  | { readonly kind: "planet"; readonly massKilograms: number; readonly radiusMeters: number; readonly sticky: boolean }
+  | { readonly kind: "planet"; readonly massKilograms: number; readonly radiusMeters: number; readonly material: Material }
   | { readonly kind: "point"; readonly massKilograms: number; readonly velocityMetersPerSecond: Vector2; readonly restitution: number }
   | { readonly kind: "region"; readonly widthMeters: number; readonly heightMeters: number; readonly electricFieldNewtonsPerCoulomb: Vector2; readonly magneticFieldTeslas: number };
 
@@ -309,7 +309,7 @@ function editBody(body: Body, edit: FieldEdit): Body {
     case "fixedBall":
       return isFixedBall(body) ? { ...body, shape: { kind: "circle", radiusMeters: edit.radiusMeters } } : body;
     case "planet":
-      return isPlanet(body) ? { ...body, shape: { kind: "circle", radiusMeters: edit.radiusMeters }, attractingMassKilograms: edit.massKilograms, material: { ...body.material, sticky: edit.sticky } } : body;
+      return isPlanet(body) ? { ...body, shape: { kind: "circle", radiusMeters: edit.radiusMeters }, attractingMassKilograms: edit.massKilograms, material: edit.material } : body;
     case "point":
       return isPoint(body) ? { ...body, massKilograms: edit.massKilograms, momentOfInertiaKilogramMetersSquared: 0.4 * edit.massKilograms * body.shape.radiusMeters ** 2, material: { ...body.material, restitution: edit.restitution }, velocity: { linearMetersPerSecond: edit.velocityMetersPerSecond, angularRadiansPerSecond: 0 } } : body;
     case "region":

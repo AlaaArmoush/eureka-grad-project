@@ -57,6 +57,7 @@ export const Move = icon(<><path d="M12 7V17M7 12H17" {...line} /><path d="M9.7 
 export const Hand = icon(<><path d="M8 11.5V6.5M11.5 11V4.5M15 11.5V5.5M18.5 12.5V8.5" {...line} strokeWidth="2.7" /><path d="M6.7 11.2H19.9V14.5A7 7 0 0 1 12.9 21.3C9.8 21.3 8.3 20 6.9 17.8L4 13.3A1.5 1.5 0 0 1 6.5 11.7Z" /></>);
 export const Trash2 = icon(<><path d="M4.5 6H19.5M9.5 3.4H14.5" {...line} strokeWidth="2.6" /><path d="M6 9.3H18L17.2 19A2.5 2.5 0 0 1 14.7 21.3H9.3A2.5 2.5 0 0 1 6.8 19Z" /></>);
 export const Pencil = icon(<path d="M4.5 19.5L5.5 15L15.6 4.9A2.4 2.4 0 0 1 19.1 8.4L9 18.5ZM13.4 7.1L16.9 10.6" {...line} strokeWidth="2" />);
+export const Crosshair = icon(<><circle cx="12" cy="12" r="6.5" {...line} /><path d="M12 2.8V5.5M12 18.5V21.2M2.8 12H5.5M18.5 12H21.2" {...line} />{ball(12, 12, 2.4)}</>);
 export const Search = icon(<><circle cx="10.5" cy="10.5" r="6" {...line} strokeWidth="2.7" /><path d="M15.5 15.5L20 20" {...line} strokeWidth="3" /></>);
 export const Lock = icon(<><path d="M8 10V8A4 4 0 0 1 16 8V10" {...line} /><rect x="4.5" y="10.8" width="15" height="10.2" rx="2.6" /></>);
 export const Timer = icon(<><circle cx="12" cy="13.5" r="7.8" {...faded} /><path d="M10 2.8H14M12 13.5V9.5" {...line} />{ball(12, 13.5, 2)}</>);

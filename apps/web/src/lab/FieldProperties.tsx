@@ -109,11 +109,24 @@ export function HeldBallProperties({ ball, playing, ...props }: FormProps & { re
 
 export function PlanetProperties({ planet, ...props }: FormProps & { readonly planet: StaticCircleBody }) {
   return (
-    <FieldForm {...props} readEdit={(read, form) => ({ edit: { kind: "planet", massKilograms: read("edit-mass"), radiusMeters: read("edit-radius"), sticky: new FormData(form).get("edit-sticky") === "on" } })}>
-      <fieldset className="property-group" aria-label="Size, mass and surface">
+    <FieldForm {...props} readEdit={(read, form) => {
+      const material = { restitution: read("edit-restitution"), staticFrictionCoefficient: read("edit-friction-static"), kineticFrictionCoefficient: read("edit-friction-kinetic"), sticky: new FormData(form).get("edit-sticky") === "on" };
+
+      if (material.kineticFrictionCoefficient > material.staticFrictionCoefficient) {
+        return "Sliding friction can't be more than static friction.";
+      }
+
+      return { edit: { kind: "planet", massKilograms: read("edit-mass"), radiusMeters: read("edit-radius"), material } };
+    }}>
+      <fieldset className="property-group" aria-label="Size and mass">
         <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={planet.attractingMassKilograms ?? 0} rule="nonnegative" />
         <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={planet.shape.radiusMeters} rule="positive" />
         <div className="property-readout"><span>Surface gravity</span><output>{measureText(Number(surfaceGravity(planet).toPrecision(3)), 2, true)} m/s²</output></div>
+      </fieldset>
+      <fieldset className="property-group" aria-label="Surface">
+        <NumberField label="Static friction" name="edit-friction-static" defaultValue={planet.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+        <NumberField label="Sliding friction" name="edit-friction-kinetic" defaultValue={planet.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
+        <NumberField label="Bounciness" name="edit-restitution" defaultValue={planet.material.restitution} rule="unitInterval" />
         <label className="property-check">
           <input type="checkbox" name="edit-sticky" defaultChecked={planet.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
           <strong>Sticky</strong>

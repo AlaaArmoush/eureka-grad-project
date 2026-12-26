@@ -31,7 +31,7 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   velocity: { label: "Velocity vector", description: "Direction and magnitude of motion.", on: true },
   components: { label: "Vector components", description: "Horizontal and vertical velocity.", on: true },
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: true },
-  forces: { label: "Free-body forces", description: "Every force on the selected body: gravity, contacts, ropes, rods, springs, drive and fields.", on: true },
+  forces: { label: "Free-body forces", description: "The forces on the selected body: gravity, contacts, ropes, rods, springs, drive, fields, air resistance and your pull.", on: true },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
   fieldArrows: { label: "Field arrows", description: "Which way charges and planets push and pull, darker where the field is stronger.", on: true },
@@ -85,6 +85,8 @@ export interface LabEditorState {
   // A new object for every request, so asking twice moves twice.
   readonly cameraRequest: CameraRequest | null;
   requestCamera(request: CameraRequest): void;
+  // The moving object the view stays with; the renderer sets it, and anyone may clear it.
+  readonly followedId: string | null;
   // Set by the renderer as the view and scene change.
   readonly grid: GridFrame;
   readonly pendingCameraView: CameraView | null;
@@ -174,6 +176,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   canvasHeightPixels: 0,
   cameraInitialized: false,
   cameraRequest: null,
+  followedId: null,
   requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
   grid: SCENE_GRID,
   pendingCameraView: null,

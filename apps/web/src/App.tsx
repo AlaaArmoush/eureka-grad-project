@@ -266,7 +266,7 @@ export function App() {
     if (layout === null || event.button !== 0) return;
     const handle = event.currentTarget;
     const variable = dock === "scene" ? "--scene-width" : "--inspector-width";
-    // The narrowest widths the panels are designed for (App.css, max-width: 1250px); below them labels and fields overlap.
+    // The narrowest widths the panels are designed for, which App.css starts them at; below them labels and fields overlap.
     const minimumWidth = dock === "scene" ? 208 : 264;
     const startWidth = parseFloat(getComputedStyle(layout).getPropertyValue(variable));
     // A window-fitted lab (same query as App.css) gives the canvas whatever the measurements leave; otherwise the canvas has its own height.
@@ -562,9 +562,9 @@ export function App() {
       challenge.resetAttempt();
     }
 
-    // The first run of the untouched opening scene lets go of its ball, so the ball's arrows don't stand there to the end.
+    // The first run of the untouched opening scene lets go of its ball unless the view follows it, so the ball's arrows don't stand there to the end.
     if (action === "play") {
-      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id) {
+      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id && labStore.getState().followedId === null) {
         labStore.getState().selectEntity(null);
       }
       openingSelectionRef.current = false;

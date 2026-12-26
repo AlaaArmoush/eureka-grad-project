@@ -25,7 +25,7 @@ interface Channel {
 
 const CHANNELS: readonly Channel[] = [
   { id: "kinetic", name: "Kinetic", label: "K", read: ({ kinetic }) => kinetic },
-  { id: "gravitational", name: "Gravitational", label: <>U<sub>g</sub></>, read: ({ gravitational }) => gravitational },
+  { id: "gravitational", name: "Gravity", label: <>U<sub>g</sub></>, read: ({ gravitational }) => gravitational },
   { id: "spring", name: "Spring", label: <>U<sub>s</sub></>, read: ({ spring }) => spring },
   { id: "electric", name: "Electric", label: <>U<sub>e</sub></>, read: ({ electric }) => electric },
   { id: "thermal", name: "Thermal", label: "Thermal", read: ({ thermal }) => thermal },
@@ -33,8 +33,8 @@ const CHANNELS: readonly Channel[] = [
   { id: "total", name: "Total", label: "Total", read: totalJoules },
 ];
 
-const GRAVITY_TIP = "Ug = mgh, with h from y = 0, or from the lowest point if the body went lower";
-const PLANET_TIP = "Ug = −GMm/r for a planet, counted from infinitely far away, so below zero. Uniform gravity adds mgh.";
+const GRAVITY_TIP = "Gravitational energy, Ug = mgh, with h from y = 0, or from the lowest point if the body went lower";
+const PLANET_TIP = "Gravitational energy, Ug = −GMm/r for a planet, counted from infinitely far away, so below zero. Uniform gravity adds mgh.";
 
 function breakdown(readings: readonly EnergyReading[], none: string, hasFields: boolean): string {
   const parts = readings.filter(({ joules }) => joules !== 0).map(({ label, joules }) => `${label} ${formatJoules(joules, hasFields)} J`);
@@ -45,11 +45,11 @@ function tipOf(id: EnergyChannelId, snapshot: Snapshot, body: boolean, planet: b
   switch (id) {
     case "kinetic": return body ? "Kinetic energy, K = ½mv² + ½Iω²" : "Kinetic energy, K = ½mv² + ½Iω² of every moving body";
     case "gravitational": return planet ? PLANET_TIP : GRAVITY_TIP;
-    case "spring": return `Us = ½kx² ${body ? "for each spring attached to it" : "over every spring"}, with x the stretch from its natural length`;
-    case "electric": return body ? "Ue = kq₁q₂/r with each other charge; two moving charges share it equally" : "Ue = kq₁q₂/r over pairs of charges, below zero when they attract";
-    case "thermal": return breakdown(lossReadings(snapshot), "Nothing lost yet", hasFields);
-    case "work": return breakdown(workReadings(snapshot), "Nothing put in", hasFields);
-    case "total": return `K + Ug${spring ? " + Us" : ""}${electric ? " + Ue" : ""}${body ? "" : " + Thermal"}`;
+    case "spring": return `Spring energy, Us = ½kx² ${body ? "for each spring attached to it" : "over every spring"}, with x the stretch from its natural length`;
+    case "electric": return body ? "Electric energy, Ue = kq₁q₂/r with each other charge; two moving charges share it equally" : "Electric energy, Ue = kq₁q₂/r over pairs of charges, below zero when they attract";
+    case "thermal": return `Energy turned into heat: ${breakdown(lossReadings(snapshot), "none yet", hasFields)}`;
+    case "work": return `Energy put in from outside: ${breakdown(workReadings(snapshot), "none", hasFields)}`;
+    case "total": return `Total energy, K + Ug${spring ? " + Us" : ""}${electric ? " + Ue" : ""}${body ? "" : " + Thermal"}`;
   }
 }
 
@@ -199,7 +199,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
               <span className="energy-well" aria-hidden="true">
                 {on && <i style={{ bottom: `${(from - axis.min) / range * 100}%`, height: `${Math.abs(joules ?? 0) / range * 100}%` }} />}
               </span>
-              <span className="energy-name">{label}</span>
+              <span className="energy-name">{label !== name && <span>{name} </span>}{label}</span>
             </button>
           );
         })}

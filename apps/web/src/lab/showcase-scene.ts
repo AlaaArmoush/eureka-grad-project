@@ -6,12 +6,12 @@ import type { DynamicBoxBody, DynamicCircleBody, Joint, Material, SceneDefinitio
 import { buildTrack } from "./tracks.js";
 
 // Colour says what a thing is for.
-const FIXED = "#7fb89b";
-const TRACK = "#5b8ab5";
-const CARRIER = "#f2703d";
-const KNOCKED = "#f0bf4c";
-const HEAVY = "#4c5a53";
-const TRIGGER = "#d9503f";
+const FIXED = "#1fa79a";
+const TRACK = "#4777b8";
+const CARRIER = "#f36b3f";
+const KNOCKED = "#e0a21a";
+const HEAVY = "#4b5563";
+const TRIGGER = "#e94b67";
 
 const GRIPPY: Material = { restitution: 0.2, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 };
 const SMOOTH: Material = { restitution: 0 };
@@ -126,7 +126,7 @@ const BUGGY_PARTS = [
   pressed(buggyBox("front-mount", -WHEEL.x, 1.49, 0.44, 0.1, 1.2, HEAVY, SMOOTH)),
   pressed(buggyBox("back-mount", WHEEL.x, 1.49, 0.44, 0.1, 1.2, HEAVY, SMOOTH)),
   pressed(buggyBox("bumper", -1.65, 1.65, 0.2, 0.42, 0.3, HEAVY, SMOOTH), 1),
-  pressed(buggyBox("tailgate", 1.63, 1.89, 0.16, 0.7, 0.5, CARRIER, SMOOTH), 1),
+  pressed(buggyBox("tailgate", 1.63, 1.89, 0.16, 0.7, 0.5, CARRIER, SMOOTH), -1),
   pressed(buggyBox("body", -0.8, 1.88, 1.5, 0.36, 0.3, CARRIER, SMOOTH)),
   pressed(buggyBox("bed", 0.74, 1.73, 1.54, 0.06, 0.1, HEAVY, SMOOTH)),
   pressed(buggyBox("window", -0.5, 2.2, 0.7, 0.28, 0.1, TRACK, STICKY)),
@@ -251,7 +251,7 @@ export const SHOWCASE_SCENE = {
     pin("catapult-pin", "catapult-arm", PIVOT.x, PIVOT.y),
   ],
   regions: [
-    { id: "electric-region", centerMeters: { x: 2.6, y: 1.4 }, widthMeters: 2.4, heightMeters: 1.9, electricFieldNewtonsPerCoulomb: { x: 304, y: 0 } },
+    { id: "electric-region", centerMeters: { x: 2, y: 1.4 }, widthMeters: 3.6, heightMeters: 1.9, electricFieldNewtonsPerCoulomb: { x: 304, y: 0 } },
     { id: "magnetic-region", centerMeters: { x: 6.005, y: 2.22 }, widthMeters: 4.01, heightMeters: 4.1, magneticFieldTeslas: -119.5 },
   ],
   triggers: [
