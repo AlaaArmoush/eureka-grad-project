@@ -417,7 +417,6 @@ export function App() {
       return;
     }
 
-    controller.pause();
     const { id, seed, numericalProfile, schemaVersion, revision } = editableScene;
     const result = controller.setStartingScene({ schemaVersion, id, seed, numericalProfile, revision: revision + 1, environment: SHOWCASE_SCENE.environment, bodies: [], triggers: [] });
     reportLabResult("Couldn't make a new scene", result);
@@ -688,7 +687,7 @@ export function App() {
     if (key === " " && target.closest("button") === null) {
       event.preventDefault();
       handlePlaybackAction(playbackState.playing ? "pause" : "play");
-    } else if (key === "." && !playbackState.playing) {
+    } else if (key === ".") {
       handlePlaybackAction("stepOnce");
     } else if (key === "r") {
       handlePlaybackAction("reset");
@@ -751,7 +750,6 @@ export function App() {
       return;
     }
 
-    controller.pause();
     const placementResult = controller.placeEntity(request);
 
     if (!placementResult.ok) {
@@ -850,7 +848,6 @@ export function App() {
       return;
     }
 
-    controller.pause();
     const result = controller.pasteEntities(copies, positionMeters);
     reportLabResult("Couldn't paste that", result);
 
@@ -897,7 +894,7 @@ export function App() {
     return { x: centre.x + width + 0.05 * viewWidthMeters(labStore.getState()), y: centre.y };
   }
 
-  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected objects; the controller explains a refused change, such as one during a run.
+  // Ctrl+C, Ctrl+X and Ctrl+V act on the selected objects.
   function handleClipboardKey(key: "c" | "x" | "v", event: ReactKeyboardEvent<HTMLElement>): void {
     // Text the learner has highlighted keeps the browser's own copy and cut.
     if (key !== "v" && (window.getSelection()?.toString() ?? "") !== "") {
@@ -929,14 +926,13 @@ export function App() {
     // A menu opened on one of several selected objects acts on all of them.
     const picked = menu.entityId === null ? [] : selectedEntityIds.includes(menu.entityId) ? selectedEntityIds : [menu.entityId];
     const copied = copyEntities(editableScene, picked);
-    // Copy works at any time; changes need a paused or unstarted run outside a challenge, like every other edit.
-    const canEdit = playbackReady && !playbackState.playing && !challengeActive;
+    const canEdit = playbackReady && !challengeActive;
 
     return [
       { label: "Rename", shortcut: "F2", disabled: picked.length !== 1 || challengeActive, run: () => startRename(picked[0] ?? "") },
       { label: "Cut", shortcut: "Ctrl+X", disabled: copied.objects.length === 0 || !canEdit, run: () => cutEntities(copied) },
       { label: "Copy", shortcut: "Ctrl+C", disabled: copied.objects.length === 0, run: () => copyToClipboard(copied) },
-      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !playbackReady || challengeActive, run: () => {
+      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !canEdit, run: () => {
         if (clipboard !== null) {
           pasteCopy(clipboard, menu.positionMeters ?? keyboardPasteMeters(clipboard));
         }
@@ -1110,7 +1106,7 @@ export function App() {
                     <span className="playback-action" data-tip="Forward one tick (.)">
                       <button
                         aria-label="Forward one tick" type="button"
-                        disabled={!playbackReady || playbackState?.playing === true}
+                        disabled={!playbackReady}
                         {...stepHold}
                         onClick={(event) => { if (event.detail === 0) { handlePlaybackAction("stepOnce"); } }}
                       >

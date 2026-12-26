@@ -280,7 +280,9 @@ function applyBodyCommand(
   const shape = payload.changes.shape;
 
   if (shape !== undefined) {
-    if (shape.kind !== "track") {
+    if (body.kind === "static") {
+      body.shape = { ...shape };
+    } else if (shape.kind !== "track") {
       body.shape = { ...shape };
     }
     changes.placed.add(body.id);

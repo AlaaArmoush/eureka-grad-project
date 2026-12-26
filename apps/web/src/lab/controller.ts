@@ -394,7 +394,7 @@ function withDrives(scene: SceneDefinition, drives: SceneDefinition["sinusoidalF
 
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
 // `first` are the bodies lifted off a changed surface: each command is checked as it is queued, so they go before it.
-function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined, first: ReadonlySet<string> = new Set()): CommandPayload[] {
+function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchedIds: ReadonlySet<string | undefined>, first: ReadonlySet<string> = new Set()): CommandPayload[] {
   const payloads: CommandPayload[] = [];
   const previousEntities = new Map([...before.bodies, ...before.triggers].map((entity) => [entity.id, entity]));
   const nextEntities = [...after.bodies, ...after.triggers].sort((a, b) => Number(first.has(b.id)) - Number(first.has(a.id)));
@@ -487,7 +487,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
       payloads.push({ kind: "editBody", bodyId: entity.id, changes });
     }
 
-    if (entity.kind === "dynamic" && entity.id === relaunchBodyId) {
+    if (entity.kind === "dynamic" && relaunchedIds.has(entity.id)) {
       payloads.push({ kind: "launchBody", bodyId: entity.id, positionMeters: { ...entity.pose.positionMeters }, velocity: structuredClone(entity.velocity) });
     }
   }
@@ -974,10 +974,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true, value: edited };
   }
 
-  function seekingFailure(): EngineResult<never> {
-    return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "timeline", message: "Wait for the timeline to finish." }] };
-  }
-
   function activeStatus(): EngineStatus {
     if (disposed) {
       return {
@@ -993,28 +989,21 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
-  // Protect the starting scene from physical edits during an active run. A live edit may join a playing run once it has begun.
+  // An edit pauses the run it changes. A live edit joins a playing run once it has begun.
   function pausedAuthoringStatus(live = false): EngineStatus {
-    settleSeek();
-    showRealTick();
     const status = activeStatus();
 
-    if (status.ok && seekJob !== null) {
-      return seekingFailure();
-    }
-
-    if (!status.ok || !playing || (live && runTick > 0)) {
+    if (!status.ok) {
       return status;
     }
 
-    return {
-      ok: false,
-      diagnostics: [{
-        code: "OUT_OF_RANGE",
-        path: "playback.playing",
-        message: "Pause the run before changing the scene.",
-      }],
-    };
+    if (playing && !(live && runTick > 0)) {
+      pause();
+    }
+
+    const sought = finishSeek();
+    showRealTick();
+    return sought;
   }
 
   function getPlaybackState(): PlaybackState {
@@ -1201,7 +1190,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     isBehind = resumed !== undefined && runTick < lastTick;
 
     if (resumed !== undefined && !isBehind) {
-      for (const payload of runCommandsFor(resumed.scene, runPart(world), undefined)) {
+      const waited = new Map(resumed.scene.bodies.map((body) => [body.id, body]));
+      // Nothing moves while it waits, so another velocity is a launch.
+      const launched = world.bodies.flatMap((body) => {
+        const was = waited.get(body.id);
+        return body.kind === "dynamic" && was?.kind === "dynamic" && !same(was.velocity, body.velocity) ? [body.id] : [];
+      });
+
+      for (const payload of runCommandsFor(resumed.scene, runPart(world), new Set(launched))) {
         if (enqueueAtCurrentTick(payload).ok) {
           queuedForTick = runTick;
           preview = world;
@@ -1251,11 +1247,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return status;
     }
 
-    if (seekJob !== null) {
-      return seekingFailure();
-    }
+    const sought = finishSeek();
 
-    settleSeek();
+    if (!sought.ok) {
+      return sought;
+    }
 
     if (playbackBrowser?.isHidden() === true) {
       return {
@@ -1382,7 +1378,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return advanceResult;
   }
 
-  // Allow manual stepping only while playback is paused.
+  // A step pauses a playing run.
   function stepOnce(): EngineResult<AdvanceReceipt> {
     const status = activeStatus();
 
@@ -1391,21 +1387,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     if (playing) {
-      return {
-        ok: false,
-        diagnostics: [{
-          code: "OUT_OF_RANGE",
-          path: "playback.playing",
-          message: "Pause the run before stepping.",
-        }],
-      };
+      pause();
     }
 
-    if (seekJob !== null) {
-      return seekingFailure();
-    }
+    const sought = finishSeek();
 
-    settleSeek();
+    if (!sought.ok) {
+      return sought;
+    }
 
     // The engine has already run the tick that slow playback was drawing toward.
     if (showRealTick()) {
@@ -1570,8 +1559,20 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
+  // An edit, a step or Run during a seek brings the run to its target first.
+  function finishSeek(): EngineStatus {
+    settleSeek();
+
+    if (seekFrame !== null) {
+      playbackBrowser?.cancelFrame(seekFrame);
+      seekFrame = null;
+    }
+
+    return runSeek(true);
+  }
+
   // Replay toward the target, in slices when the browser can schedule them.
-  function runSeek(): EngineStatus {
+  function runSeek(atOnce = false): EngineStatus {
     const job = seekJob;
 
     if (job === null) {
@@ -1605,7 +1606,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       recordTick(snapshot.value);
       keepCheckpoint();
 
-      if (playbackBrowser !== undefined && nowMilliseconds() - startedMilliseconds > SEEK_SLICE_MILLISECONDS) {
+      if (!atOnce && playbackBrowser !== undefined && nowMilliseconds() - startedMilliseconds > SEEK_SLICE_MILLISECONDS) {
         publishTimeline();
         seekFrame = playbackBrowser.requestFrame(() => {
           seekFrame = null;
@@ -1875,7 +1876,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function queueRunEdit(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }> {
-    // A run can only change while paused, like every other edit.
     const status = pausedAuthoringStatus();
 
     if (!status.ok) {
@@ -2036,10 +2036,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const nextSizes = sizesIn(nextScene, nextSizeOf);
     const isWhole = !isSplit(base, sizeOf) && nextSizes.length === 1;
 
-    if (relaunchBodyId !== undefined && !isWhole && nextSizeOf.get(relaunchBodyId) !== size) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "bodies", message: "Go to the object's own size to launch it." }] };
-    }
-
     const baseRun = runPart(base);
     const lastSizeOf = sizeOf;
     sizeOf = nextSizeOf;
@@ -2105,7 +2101,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       publishTimeline();
     }
 
-    const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), relaunchBodyId, lifted);
+    const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), new Set([relaunchBodyId]), lifted);
     const tried = payloads.length > 1 ? tryCommands(payloads) : { ok: true as const };
 
     if (!tried.ok) {
@@ -2579,15 +2575,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange> {
-    // The engine keeps a track's shape for the whole run.
-    if (hasBegun()) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "track", message: "Press Reset to reshape a track." }] };
-    }
-
     return applyGrowth((base) => {
       const reshaped = reshapeTrackInScene(base, trackId, change);
       return reshaped === undefined ? { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "track", message: "That shape doesn't fit.", entityId: trackId }] } : { ok: true, value: reshaped };
-    });
+    }, undefined, true);
   }
 
   function updateTargetProperties(targetId: string, properties: TargetPlacementProperties): EngineResult<SceneDraftChange> {

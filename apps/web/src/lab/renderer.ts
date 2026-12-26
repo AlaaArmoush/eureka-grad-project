@@ -730,7 +730,7 @@ export function mountLabRenderer(
         const track = editableTrack(state.selectedEntityId);
 
         // A picked point of a track with a point to spare goes alone; otherwise the whole selection goes.
-        if (track !== undefined && state.selectedTrackPoint !== null && track.geometry.points.length > 2 && !pullHandlers.isPlaying()) {
+        if (track !== undefined && state.selectedTrackPoint !== null && track.geometry.points.length > 2) {
           if (onTrackReshape(state.selectedEntityId, { kind: "remove", index: state.selectedTrackPoint })) {
             state.selectTrackPoint(null);
           }
@@ -1790,10 +1790,10 @@ export function mountLabRenderer(
     return body === undefined || geometry === undefined ? undefined : { body, geometry };
   }
 
-  // Squares mark the ends and circles the corners; the picked one is filled. Shown only while the setup can be edited.
+  // Squares mark the ends and circles the corners; the picked one is filled.
   function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
     const editable = (state.activeTool.kind === "select" || state.activeTool.kind === "move") && state.selectedEntityIds.length === 1 ? editableTrack(state.selectedEntityId) : undefined;
-    const points = editable === undefined || pullHandlers.isPlaying() ? [] : editable.geometry.points;
+    const points = editable === undefined ? [] : editable.geometry.points;
 
     while (trackHandles.length < points.length) {
       const index = trackHandles.length;
@@ -2368,7 +2368,7 @@ export function mountLabRenderer(
     // Paused edits stay where the learner put them until their tick runs.
     // So does one being dragged during a run.
     for (const item of previewScene === null ? renderItems.values() : []) {
-      if (item.kind === "body" && item.entityId !== dragState?.entityId) {
+      if (item.kind === "body" && item.entityId !== dragState?.entityId && item.entityId !== trackHandleDrag?.entityId) {
         const found = bodies[next]?.id === item.entityId ? next : bodies.findIndex((body) => body.id === item.entityId);
         const body = bodies[found];
         next = found + 1;
@@ -2595,7 +2595,7 @@ export function mountLabRenderer(
     // A double-click adds a corner to a track, travels to any other object, and on the ground goes back to the scene.
     const track = editableTrack(item.entityId);
 
-    if (isDoublePress(item.entityId, event) && (track === undefined || !pullHandlers.isPlaying())) {
+    if (isDoublePress(item.entityId, event)) {
       event.stopPropagation();
 
       if (track === undefined) {
