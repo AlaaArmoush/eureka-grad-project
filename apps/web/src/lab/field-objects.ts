@@ -107,11 +107,6 @@ export function surfaceGravity(planet: StaticCircleBody): number {
   return -gravityStrength(planet, { kind: "dynamic", massKilograms: 1 }) / planet.shape.radiusMeters ** 2;
 }
 
-// What makes fields and does not move by itself: it can be changed during a run.
-export function isFixedSource(object: EditorObject): boolean {
-  return object.kind === "region" || (object.kind === "static" && object.shape.kind === "circle");
-}
-
 export interface ViewSize {
   readonly widthMeters: number;
   readonly heightMeters: number;

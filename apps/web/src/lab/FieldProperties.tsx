@@ -69,62 +69,54 @@ function FieldForm({ objectId, controllerRef, commitOnBlur, readEdit, children }
   );
 }
 
-// Charge on a ball or box, and for a charged ball whether it is held in place.
-export function ChargeProperties({ chargeCoulombs, held, playing, ...props }: FormProps & {
-  readonly chargeCoulombs: number;
-  // Undefined for a box, which is never held.
-  readonly held: boolean | undefined;
-  readonly playing: boolean;
-}) {
+// Whether a charged ball is held in place.
+export function HeldToggle({ objectId, held, playing, controllerRef }: Pick<FormProps, "objectId" | "controllerRef"> & { readonly held: boolean; readonly playing: boolean }) {
   const [error, setError] = useState<string | null>(null);
 
   function setHeld(next: boolean): void {
-    const result = props.controllerRef.current?.editField(props.objectId, { kind: "held", held: next });
+    const result = controllerRef.current?.editField(objectId, { kind: "held", held: next });
     setError(result === undefined ? LAB_NOT_READY : result.ok ? null : describeProblem(result.diagnostics, "That change couldn't be made."));
   }
 
   return (
-    <FieldForm {...props} readEdit={(read) => ({ edit: { kind: "charge", chargeCoulombs: read("edit-charge") } })}>
-      <fieldset className="property-group">
-        <legend>Charge</legend>
-        <NumberField label="Charge q" quantity="charge" name="edit-charge" defaultValue={chargeCoulombs} />
-        {held !== undefined && (held || chargeCoulombs !== 0) && (
-          <label className="property-check">
-            <input type="checkbox" checked={held} disabled={playing} onChange={(event) => setHeld(event.currentTarget.checked)} />
-            <span className="property-check-inline"><strong>Held in place</strong></span>
-          </label>
-        )}
-      </fieldset>
+    <div className="property-editor-inline">
+      <div className="property-group">
+        <label className="property-check is-wide">
+          <input type="checkbox" checked={held} disabled={playing} onChange={(event) => setHeld(event.currentTarget.checked)} />
+          <strong>Held in place</strong>
+        </label>
+      </div>
       {error !== null && <p role="alert">{error}</p>}
-    </FieldForm>
+    </div>
   );
 }
 
-export function HeldBallProperties({ radiusMeters, ...props }: FormProps & { readonly radiusMeters: number }) {
+export function HeldBallProperties({ ball, playing, ...props }: FormProps & { readonly ball: StaticCircleBody; readonly playing: boolean }) {
+  const charge = ball.chargeCoulombs ?? 0;
+
   return (
-    <FieldForm {...props} readEdit={(read) => ({ edit: { kind: "fixedBall", radiusMeters: read("edit-radius") } })}>
-      <fieldset className="property-group">
-        <legend>Size</legend>
-        <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={radiusMeters} rule="positive" />
-      </fieldset>
-    </FieldForm>
+    <>
+      <FieldForm {...props} readEdit={(read) => ({ edit: read("edit-charge") !== charge ? { kind: "charge", chargeCoulombs: read("edit-charge") } : { kind: "fixedBall", radiusMeters: read("edit-radius") } })}>
+        <fieldset className="property-group" aria-label="Size and charge">
+          <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={ball.shape.radiusMeters} rule="positive" />
+          <NumberField label="Charge" quantity="charge" name="edit-charge" defaultValue={charge} />
+        </fieldset>
+      </FieldForm>
+      <HeldToggle objectId={props.objectId} held playing={playing} controllerRef={props.controllerRef} />
+    </>
   );
 }
 
 export function PlanetProperties({ planet, ...props }: FormProps & { readonly planet: StaticCircleBody }) {
   return (
     <FieldForm {...props} readEdit={(read, form) => ({ edit: { kind: "planet", massKilograms: read("edit-mass"), radiusMeters: read("edit-radius"), sticky: new FormData(form).get("edit-sticky") === "on" } })}>
-      <fieldset className="property-group">
-        <legend>Size and mass</legend>
-        <NumberField label="Mass M" unit="kg" name="edit-mass" defaultValue={planet.attractingMassKilograms ?? 0} rule="nonnegative" />
+      <fieldset className="property-group" aria-label="Size, mass and surface">
+        <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={planet.attractingMassKilograms ?? 0} rule="nonnegative" />
         <NumberField label="Radius" quantity="size" name="edit-radius" defaultValue={planet.shape.radiusMeters} rule="positive" />
-        <div className="property-readout"><span>Surface gravity g</span><output>{measureText(Number(surfaceGravity(planet).toPrecision(3)), 2, true)} m/s²</output></div>
-      </fieldset>
-      <fieldset className="property-group">
-        <legend>Surface</legend>
+        <div className="property-readout"><span>Surface gravity</span><output>{measureText(Number(surfaceGravity(planet).toPrecision(3)), 2, true)} m/s²</output></div>
         <label className="property-check">
           <input type="checkbox" name="edit-sticky" defaultChecked={planet.material.sticky === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-          <span className="property-check-inline"><strong>Sticky</strong></span>
+          <strong>Sticky</strong>
         </label>
       </fieldset>
     </FieldForm>
@@ -140,50 +132,42 @@ export function PointProperties({ point, playing, ...props }: FormProps & { read
   const { size: speed, degrees: direction } = toPolar(velocity);
 
   return (
-    <>
-      {particle === "ion" && (
-        <FieldForm {...props} readEdit={(read) => ({ edit: { kind: "charge", chargeCoulombs: read("edit-charge") } })}>
-          <fieldset className="property-group">
-            <legend>Charge</legend>
-            <NumberField label="Charge q" quantity="particleCharge" name="edit-charge" defaultValue={point.chargeCoulombs ?? 0} />
-          </fieldset>
-        </FieldForm>
-      )}
-      <FieldForm
-        {...props}
-        readEdit={(read) => {
-          const nextSpeed = read("edit-speed");
-          const nextDirection = read("edit-angle");
-          const relaunch = nextSpeed !== speed || nextDirection !== direction;
+    <FieldForm
+      {...props}
+      readEdit={(read) => {
+        const nextSpeed = read("edit-speed");
+        const nextDirection = read("edit-angle");
+        const relaunch = nextSpeed !== speed || nextDirection !== direction;
 
-          if (nextSpeed < 0) {
-            return "Speed can't be negative.";
-          }
+        if (nextSpeed < 0) {
+          return "Speed can't be negative.";
+        }
 
-          return {
-            edit: { kind: "point", massKilograms: real ? point.massKilograms : read("edit-mass"), velocityMetersPerSecond: relaunch ? fromPolar(nextSpeed, nextDirection) : velocity, restitution: read("edit-restitution") },
-            relaunch,
-          };
-        }}
-      >
-        <fieldset className="property-group" disabled={playing}>
-          <legend>{real ? "Particle" : "Size and mass"}</legend>
-          {real && <div className="property-readout"><span>Charge q</span><output>{chargeMeasure(point.chargeCoulombs ?? 0, true).text} e</output></div>}
-          {real ? <div className="property-readout"><span>Mass</span><output>{powerText(point.massKilograms)} kg</output></div>
-            : <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={point.massKilograms} rule="positive" />}
-          <div className="property-readout"><span>Radius</span><output>{point.shape.radiusMeters <= SIZELESS_RADIUS_METERS ? "Point" : sizeText(point.shape.radiusMeters, { ...grid, hasFields: true })}</output></div>
-        </fieldset>
-        <fieldset className="property-group" disabled={playing}>
-          <legend>Launch</legend>
-          {particle === undefined ? <NumberField label="Speed" quantity="orbitSpeed" name="edit-speed" defaultValue={speed} rule="nonnegative" /> : <NumberField label="Speed" unit="m/s" name="edit-speed" defaultValue={speed} rule="nonnegative" />}
-          <NumberField label="Direction" unit="°" name="edit-angle" defaultValue={direction} />
-        </fieldset>
-        <fieldset className="property-group" disabled={playing}>
-          <legend>Surface</legend>
-          <NumberField label="Bounciness e (0–1)" name="edit-restitution" defaultValue={point.material.restitution} rule="unitInterval" />
-        </fieldset>
-      </FieldForm>
-    </>
+        if (particle === "ion" && read("edit-charge") !== point.chargeCoulombs) {
+          return { edit: { kind: "charge", chargeCoulombs: read("edit-charge") } };
+        }
+
+        return {
+          edit: { kind: "point", massKilograms: real ? point.massKilograms : read("edit-mass"), velocityMetersPerSecond: relaunch ? fromPolar(nextSpeed, nextDirection) : velocity, restitution: read("edit-restitution") },
+          relaunch,
+        };
+      }}
+    >
+      <fieldset className="property-group" aria-label="Size and mass">
+        {real && <div className="property-readout"><span>Charge</span><output>{chargeMeasure(point.chargeCoulombs ?? 0, true).text} e</output></div>}
+        {particle === "ion" && <NumberField label="Charge" quantity="particleCharge" name="edit-charge" defaultValue={point.chargeCoulombs ?? 0} />}
+        {real ? <div className="property-readout"><span>Mass</span><output>{powerText(point.massKilograms)} kg</output></div>
+          : <NumberField label="Mass" unit="kg" name="edit-mass" defaultValue={point.massKilograms} rule="positive" />}
+        <div className="property-readout"><span>Radius</span><output>{point.shape.radiusMeters <= SIZELESS_RADIUS_METERS ? "Point" : sizeText(point.shape.radiusMeters, { ...grid, hasFields: true })}</output></div>
+      </fieldset>
+      <fieldset className="property-group" aria-label="Launch" disabled={playing}>
+        {particle === undefined ? <NumberField label="Launch speed" quantity="orbitSpeed" name="edit-speed" defaultValue={speed} rule="nonnegative" /> : <NumberField label="Launch speed" unit="m/s" name="edit-speed" defaultValue={speed} rule="nonnegative" />}
+        <NumberField label="Launch direction" unit="°" name="edit-angle" defaultValue={direction} />
+      </fieldset>
+      <fieldset className="property-group" aria-label="Surface">
+        <NumberField label="Bounciness" name="edit-restitution" defaultValue={point.material.restitution} rule="unitInterval" />
+      </fieldset>
+    </FieldForm>
   );
 }
 
@@ -216,22 +200,19 @@ export function RegionProperties({ region, ...props }: FormProps & { readonly re
         };
       }}
     >
-      <fieldset className="property-group">
-        <legend>Size</legend>
+      <fieldset className="property-group" aria-label="Size">
         <NumberField label="Width" quantity="size" name="edit-width" defaultValue={region.widthMeters} rule="positive" />
         <NumberField label="Height" quantity="size" name="edit-height" defaultValue={region.heightMeters} rule="positive" />
       </fieldset>
-      <fieldset className="property-group">
-        <legend>Magnetic field</legend>
-        <NumberField label="Strength B" unit="T" name="edit-magnetic" defaultValue={Math.abs(magnetic)} rule="nonnegative" />
+      <fieldset className="property-group" aria-label="Magnetic field">
+        <NumberField label="Magnetic field" unit="T" name="edit-magnetic" defaultValue={Math.abs(magnetic)} rule="nonnegative" />
         <label>
           <span>Direction</span>
           <Select name="edit-magnetic-side" defaultValue={magnetic < 0 ? "into" : "out"} options={PAGE_DIRECTIONS} onChange={(_side, form) => form?.requestSubmit()} />
         </label>
       </fieldset>
-      <fieldset className="property-group">
-        <legend>Electric field</legend>
-        <NumberField label="Strength E" unit="N/C" name="edit-electric" defaultValue={strength} rule="nonnegative" />
+      <fieldset className="property-group" aria-label="Electric field">
+        <NumberField label="Electric field" unit="N/C" name="edit-electric" defaultValue={strength} rule="nonnegative" />
         <NumberField label="Direction" unit="°" name="edit-electric-angle" defaultValue={direction} />
       </fieldset>
     </FieldForm>

@@ -62,21 +62,21 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
         }
       }}
     >
-      <fieldset className="property-group" disabled={started}>
-        <legend>Drive</legend>
+      <fieldset className="property-group" aria-label="Push" disabled={started}>
         <Tooltip text="F = F₀ cos(ω(t − start))">
           {(tip) => (
-            <label className="property-check" {...tip.anchor}>
+            <label className="property-check is-wide" {...tip.anchor}>
               <input type="checkbox" name="edit-drive-on" aria-describedby={tip.describedBy} checked={drive !== undefined} onChange={(event) => apply(event.currentTarget.checked ? DEFAULT_DRIVE : null)} />
-              <span className="property-check-inline"><strong>Push back and forth</strong></span>
+              <strong>Push back and forth</strong>
             </label>
           )}
         </Tooltip>
         {drive !== undefined && (
           <>
-            <NumberField label="Force F₀" unit="N" name="edit-drive-force" defaultValue={size} rule="positive" />
+            <NumberField label="Force" unit="N" name="edit-drive-force" defaultValue={size} rule="positive" />
             <NumberField label="Direction" unit="°" name="edit-drive-direction" defaultValue={directionDegrees} />
-            <NumberField label="Angular frequency ω" unit="rad/s" name="edit-drive-frequency" defaultValue={drive.angularFrequencyRadiansPerSecond} rule="nonnegative" />
+            <NumberField label="Angular frequency" unit="rad/s" name="edit-drive-frequency" defaultValue={drive.angularFrequencyRadiansPerSecond} rule="nonnegative" />
+            <span />
             <NumberField label="Start" unit="s" name="edit-drive-start" defaultValue={drive.startTimeSeconds} rule="nonnegative" />
             <NumberField label="End" unit="s" name="edit-drive-end" defaultValue={drive.endTimeSeconds} rule="positive" />
           </>

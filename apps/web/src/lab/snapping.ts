@@ -4,8 +4,9 @@
 // the best one no other neighbour is in the way of, and has the engine's own contact geometry confirm it. It reads the scene only.
 import type { Body, BoxShape, Pose, SceneDefinition, TrackShape, Vector2 } from "@eureka/contracts";
 import { surfaceContactGeometry } from "@eureka/engine";
-import { jointBodyIds } from "./authoring.js";
+import { boxLift, jointBodyIds } from "./authoring.js";
 import { hasGravity, isParticle, isPlanet, isPoint, ROOM_REACH_METERS } from "./field-objects.js";
+import { boxCorners, toWorld } from "./measure-readings.js";
 import { isGroundPlane } from "./sizes.js";
 import { trackLine } from "./tracks.js";
 
@@ -105,15 +106,8 @@ const ORIGIN: Vector2 = { x: 0, y: 0 };
 // ---------- Shapes ----------
 
 // The corners counter-clockwise, or the centre of a circle.
-function cornersOf(shape: BoxShape | { readonly kind: "circle" }, { positionMeters, angleRadians }: Pose): Vector2[] {
-  if (shape.kind === "circle") {
-    return [positionMeters];
-  }
-
-  const across = times(direction(angleRadians), shape.widthMeters / 2);
-  const up = times(left(direction(angleRadians)), shape.heightMeters / 2);
-  return [minus(minus(positionMeters, across), up), minus(add(positionMeters, across), up), add(add(positionMeters, across), up), add(minus(positionMeters, across), up)];
-}
+const cornersOf = (shape: BoxShape | { readonly kind: "circle" }, { positionMeters, angleRadians }: Pose): readonly Vector2[] =>
+  shape.kind === "circle" ? [positionMeters] : boxCorners(shape, positionMeters, angleRadians);
 
 const knownTracks = new WeakMap<Pose, readonly Edge[]>();
 
@@ -292,17 +286,11 @@ function touchingEdges(other: Placed, shape: Shape, angle: number): Edge[] {
 const boxReach = ({ widthMeters, heightMeters }: BoxShape, heading: Vector2, along: Vector2): number =>
   (widthMeters * Math.abs(dot(along, heading)) + heightMeters * Math.abs(cross(along, heading))) / 2;
 
-function boxesApart(a: BoxShape, poseA: Pose, b: BoxShape, poseB: Pose, slack: number): boolean {
-  const between = minus(poseB.positionMeters, poseA.positionMeters);
-  const [headingA, headingB] = [direction(poseA.angleRadians), direction(poseB.angleRadians)];
-  return [headingA, left(headingA), headingB, left(headingB)].some((axis) => Math.abs(dot(between, axis)) - boxReach(a, headingA, axis) - boxReach(b, headingB, axis) >= -slack);
-}
+const boxesApart = (a: BoxShape, poseA: Pose, b: BoxShape, poseB: Pose, slack: number): boolean => (boxLift(poseA, a, poseB, b)?.depth ?? 0) <= slack;
 
 // A track is a line, so it is clear of a box when no piece enters it.
-function boxClearOfTrack(box: BoxShape, pose: Pose, track: TrackShape, trackPose: Pose, slack: number): boolean {
-
+function isBoxOffTrack(box: BoxShape, pose: Pose, track: TrackShape, trackPose: Pose, slack: number): boolean {
   const reach = Math.hypot(box.widthMeters, box.heightMeters) / 2;
-
   const inner = { ...box, widthMeters: box.widthMeters - 2 * slack, heightMeters: box.heightMeters - 2 * slack };
   const corners = cornersOf(inner, pose);
   return trackEdges(track, trackPose).every((piece) => {
@@ -334,7 +322,7 @@ function areApart(a: Placed, b: Placed, slack: number): boolean {
   }
 
   if (a.shape.kind === "box") {
-    return b.shape.kind === "box" ? boxesApart(a.shape, a.pose, b.shape, b.pose, slack) : boxClearOfTrack(a.shape, a.pose, b.shape, b.pose, slack);
+    return b.shape.kind === "box" ? boxesApart(a.shape, a.pose, b.shape, b.pose, slack) : isBoxOffTrack(a.shape, a.pose, b.shape, b.pose, slack);
   }
 
   return b.shape.kind === "track" || areApart(b, a, slack);
@@ -346,21 +334,18 @@ function roundOf({ shape, pose: { positionMeters, angleRadians } }: Placed): { r
     return { middle: positionMeters, reach: shape.kind === "circle" ? shape.radiusMeters : Math.hypot(shape.widthMeters, shape.heightMeters) / 2 };
   }
 
-  const points = trackPoints({ shape, pose: { positionMeters, angleRadians } });
+  const points = trackPoints(shape, { positionMeters, angleRadians });
   const middle = times(points.reduce(add, ORIGIN), 1 / points.length);
   return { middle, reach: 1.01 * Math.max(...points.map((point) => distance(point, middle))) };
 }
 
-function trackPoints({ shape, pose: { positionMeters, angleRadians } }: Placed): Vector2[] {
-  const along = direction(angleRadians);
-  return shape.kind !== "track" ? [] : trackLine(shape).map(({ x, y }) => add(positionMeters, add(times(along, x), times(left(along), y))));
-}
+const trackPoints = (shape: TrackShape, { positionMeters, angleRadians }: Pose): Vector2[] => trackLine(shape).map((point) => add(positionMeters, toWorld(point, ORIGIN, angleRadians)));
 
 // Where two touching objects meet, or undefined when they do not.
 function contactMark(held: Placed, other: Placed, tolerance: number): ContactMark | undefined {
   // The points of one that lie on the other, with the direction of the surface there.
   const on = ({ shape, pose }: Placed, surface: Placed) => {
-    const points = shape.kind === "track" ? trackPoints({ shape, pose }) : cornersOf(shape, pose);
+    const points = shape.kind === "track" ? trackPoints(shape, pose) : cornersOf(shape, pose);
     const measured = points.map((positionMeters) => {
       const { clearanceMeters, pointMeters, normal } = surfaceContactGeometry({ id: "", radiusMeters: shape.kind === "circle" ? shape.radiusMeters : 0, positionMeters }, surface);
       return { point: pointMeters, angle: angleOf(normal) - QUARTER, clearanceMeters };
@@ -490,24 +475,23 @@ export function createSnapping(scene: SceneDefinition, heldIds: readonly string[
   let onFoot = false;
   let last: Vector2 | null = start;
 
+  // Where one line crosses others the object touches two neighbours.
+  const cornersOn = (side: Side, others: readonly Side[], angle: number): Place[] => others.flatMap((other) => crossings(side.edge, other.edge).map((at) => ({ at, angle, sides: [side, other] })));
+
   // The best place near a point: one that touches a neighbour, or two where that is nearer still.
   function nearestPlace(point: Vector2, angle: number, near: Pair[], room: number, priceOf: (at: Vector2) => number, isAllowed: (at: Vector2) => boolean = () => true): Place | undefined {
-    const priced = (at: Vector2, ...sides: Side[]) => ({ at, angle, sides, price: priceOf(at) });
-    const singles = near.flatMap((pair) => sidesOf(pair, angle)).map((side) => priced(nearestOn(side.edge, point), side)).filter(({ at }) => distance(at, point) <= room).sort((a, b) => a.price - b.price);
-    const isGood = (place: ReturnType<typeof priced>) => isAllowed(place.at) && fits(place, near);
+    const priced = (place: Place) => ({ ...place, price: priceOf(place.at) });
+    const singles = near.flatMap((pair) => sidesOf(pair, angle)).map((side) => priced({ at: nearestOn(side.edge, point), angle, sides: [side] })).filter(({ at }) => distance(at, point) <= room).sort((a, b) => a.price - b.price);
+    const isGood = (place: Place) => isAllowed(place.at) && fits(place, near);
     let best = singles.find(isGood);
 
     // Where two lines cross is no nearer than either line, so the search ends at the first line that is further than the best.
     for (let index = 1; index < Math.min(singles.length, MOST_LINES) && singles[index]!.price < (best?.price ?? Infinity); index += 1) {
-      const [side] = singles[index]!.sides as [Side];
+      for (const corner of cornersOn(singles[index]!.sides[0]!, singles.slice(0, index).map(({ sides }) => sides[0]!), angle)) {
+        const place = priced(corner);
 
-      for (const { sides: [other] } of singles.slice(0, index)) {
-        for (const at of crossings(side.edge, other!.edge)) {
-          const place = priced(at, side, other!);
-
-          if (place.price < (best?.price ?? Infinity) && distance(at, point) <= room && isGood(place)) {
-            best = place;
-          }
+        if (place.price < (best?.price ?? Infinity) && distance(place.at, point) <= room && isGood(place)) {
+          best = place;
         }
       }
     }
@@ -526,17 +510,22 @@ export function createSnapping(scene: SceneDefinition, heldIds: readonly string[
 
   // A box that comes to a surface from above lies down on it beside the hand, on the face that was down.
   function layDown(place: Place, hand: Vector2): { readonly place: Place; readonly bed: Pair | null } {
+    if (turningShape === null) {
+      return { place, bed: null };
+    }
+
     const up = upAt(scene, place.at);
 
-    for (const { pair } of turningShape === null ? [] : place.sides) {
+    for (const { pair } of place.sides) {
       const { shape, pose } = pair.other;
       const surfaceAt = (positionMeters: Vector2) => surfaceContactGeometry({ id: "", radiusMeters: 0, positionMeters }, pair.other);
       const outward = surfaceAt(place.at).normal;
-      const { pointMeters, normal: either } = surfaceAt(shape.kind === "box" ? place.at : hand);
+      const { pointMeters, normal: either } = shape.kind === "box" ? surfaceAt(place.at) : surfaceAt(hand);
       const normal = dot(either, outward) < 0 ? times(either, -1) : either;
-      const isFlat = shape.kind !== "box" || Math.max(Math.abs(dot(normal, direction(pose.angleRadians))), Math.abs(cross(normal, direction(pose.angleRadians)))) > 1 - 1e-9;
+      // Not at a corner of a box, on a steep side or on a ball smaller than the box.
+      const isBed = shape.kind === "track" ? dot(normal, up) >= 0.5 : dot(normal, up) >= 0.71 && (shape.kind === "circle" ? shape.radiusMeters >= leadReach : Math.abs(Math.sin(2 * (angleOf(normal) - pose.angleRadians))) < 1e-4);
 
-      if (turningShape === null || !isFlat || dot(normal, up) < (shape.kind === "track" ? 0.5 : 0.71) || (shape.kind === "circle" && shape.radiusMeters < leadReach)) {
+      if (!isBed) {
         continue;
       }
 
@@ -600,12 +589,12 @@ export function createSnapping(scene: SceneDefinition, heldIds: readonly string[
     const up = upAt(scene, place.at);
     const close = near.flatMap((other) => sidesOf(other, place.angle)).filter(({ edge }) => distance(nearestOn(edge, place.at), place.at) <= capped(BELOW.away));
     const isEnd = (edge: Edge, at: Vector2) => endsOf(edge).some((end) => distance(end, at) <= metersOf(1e-3)) && !(edge.kind === "arc" && edge.turn === FULL_TURN);
-    const found = close.filter((side) => side.pair === pair).flatMap((side) => close.filter((other) => other !== side).flatMap((other) => crossings(side.edge, other.edge).flatMap((at) => {
-      const far = distance(at, place.at);
-      const isSame = state?.corner != null && distance(state.corner, at) < metersOf(1);
-      const limit = dot(minus(place.at, at), up) > 0.5 * far ? BELOW : BESIDE;
-      return far > capped(isSame ? limit.away : limit.near) || isEnd(side.edge, at) || isEnd(other.edge, at) ? [] : [{ at, angle: place.angle, sides: [side, other], price: far - (isSame ? metersOf(SWAP_PIXELS.inside) : 0) }];
-    })));
+    const found = close.filter((side) => side.pair === pair).flatMap((side) => cornersOn(side, close.filter((other) => other !== side), place.angle)).flatMap((corner) => {
+      const far = distance(corner.at, place.at);
+      const isSame = state?.corner != null && distance(state.corner, corner.at) < metersOf(1);
+      const limit = dot(minus(place.at, corner.at), up) > 0.5 * far ? BELOW : BESIDE;
+      return far > capped(isSame ? limit.away : limit.near) || corner.sides.some(({ edge }) => isEnd(edge, corner.at)) ? [] : [{ ...corner, price: far - (isSame ? metersOf(SWAP_PIXELS.inside) : 0) }];
+    });
     return found.sort((a, b) => a.price - b.price).find((candidate) => fits(candidate, near));
   }
 

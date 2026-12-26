@@ -21,7 +21,7 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
-import { entitiesInRect, findBodyAt, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
+import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeLengthMeters, ropeOverPulley, springZigzag, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
 import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
@@ -196,7 +196,8 @@ export interface ContextMenuRequest {
   readonly entityId: string | null;
   readonly clientX: number;
   readonly clientY: number;
-  readonly positionMeters: Vector2;
+  // Null when it was asked for outside the canvas.
+  readonly positionMeters: Vector2 | null;
 }
 
 export interface PullHandlers {
@@ -518,7 +519,10 @@ export function mountLabRenderer(
   // The scene with every object where it is drawn now.
   function placedScene(): SceneDefinition {
     const scene = shownScene();
-    return { ...scene, bodies: scene.bodies.map((body): Body => ({ ...body, pose: { ...body.pose, ...(({ positionMeters, angleRadians }) => ({ positionMeters, angleRadians }))(renderItems.get(body.id) ?? body.pose) } })) };
+    return { ...scene, bodies: scene.bodies.map((body): Body => {
+      const { positionMeters, angleRadians } = renderItems.get(body.id) ?? body.pose;
+      return { ...body, pose: { positionMeters, angleRadians } };
+    }) };
   }
 
   function travelTo(target: CameraPose): void {
@@ -548,7 +552,13 @@ export function mountLabRenderer(
 
     // A spring or rod is as long as its two ends are apart.
     const joint = scene.joints?.find((candidate) => candidate.id === entityId);
-    const [a, b] = joint === undefined || joint.kind === "pin" ? [] : [joint.bodyAId, joint.bodyBId].map((id) => renderItems.get(id)?.positionMeters);
+
+    if (joint?.kind === "pin") {
+      travelToObject(joint.bodyId);
+      return;
+    }
+
+    const [a, b] = joint === undefined ? [] : [joint.bodyAId, joint.bodyBId].map((id) => renderItems.get(id)?.positionMeters);
 
     if (a !== undefined && b !== undefined) {
       const length = Math.hypot(b.x - a.x, b.y - a.y);
@@ -651,6 +661,11 @@ export function mountLabRenderer(
     }
   }
 
+  function placeAtPointer(event: FederatedPointerEvent): void {
+    previewPointerPixels = { x: event.global.x, y: event.global.y };
+    placeObjectAt(screenToWorld(event.global, getViewport()), aimPlacement(getViewport())?.held);
+  }
+
   // Right-click selects the object under the pointer and asks for its menu instead of the browser's.
   function handleContextMenu(event: MouseEvent): void {
     event.preventDefault();
@@ -665,11 +680,14 @@ export function mountLabRenderer(
     const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
     const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
 
-    if (item !== undefined && !labStore.getState().selectedEntityIds.includes(item.entityId)) {
-      labStore.getState().selectEntity(item.entityId);
+    const isHandle = trackHandles.some((handle) => handle === hit);
+    const entityId = isHandle ? labStore.getState().selectedEntityId : jointOver(point, item)?.id ?? item?.entityId ?? null;
+
+    if (entityId !== null && !labStore.getState().selectedEntityIds.includes(entityId)) {
+      labStore.getState().selectEntity(entityId);
     }
 
-    onContextMenuRequested({ entityId: item?.entityId ?? null, clientX: event.clientX, clientY: event.clientY, positionMeters: screenToWorld(point, getViewport()) });
+    onContextMenuRequested({ entityId, clientX: event.clientX, clientY: event.clientY, positionMeters: screenToWorld(point, getViewport()) });
   }
 
   function handleCanvasKey(event: KeyboardEvent): void {
@@ -1065,7 +1083,7 @@ export function mountLabRenderer(
 
   // Each pin is a fixed pivot ring with a thin arm to its body's centre. Each rope joins two centres:
   // straight while taut, sagging while shorter than its length. A spring is a zigzag, a rod a thick bar.
-  function redrawJoints(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
+  function redrawJoints(viewport: ViewportTransform, { selectedEntityIds }: LabEditorState): void {
     const { joints } = shownScene();
 
     if (joints !== drawnJoints) {
@@ -1081,13 +1099,13 @@ export function mountLabRenderer(
 
     for (const drawing of jointDrawings) {
       const { joint, graphic } = drawing;
-      const place = jointPlace(joint, viewport, joint.id === selectedEntityId);
+      const place = jointPlace(joint, viewport, selectedEntityIds.includes(joint.id));
 
       // Most joints hang still most of the time.
       if (place.length !== drawing.place.length || place.some((value, index) => Math.abs(value - (drawing.place[index] ?? 0)) > SEEN_MOVE_PIXELS)) {
         drawing.place = place;
         clearDrawing(graphic);
-        drawJoint(graphic, joint, viewport, joint.id === selectedEntityId);
+        drawJoint(graphic, joint, viewport, selectedEntityIds.includes(joint.id));
       }
     }
   }
@@ -1147,26 +1165,36 @@ export function mountLabRenderer(
         strokeClipped(graphic, [pivot, centre], viewport, { color: sceneColors.ink, width: 1.5, alpha: 0.6 });
       }
 
+      if (selected) {
+        graphic.circle(pivot.x, pivot.y, 11).stroke({ color: sceneColors.velocity, width: 6, alpha: 0.35 });
+      }
+
       drawPinRing(graphic, pivot);
       return;
     }
 
     const bodyA = renderItems.get(joint.bodyAId);
     const bodyB = renderItems.get(joint.bodyBId);
+    const line = jointLine(joint, viewport);
 
-    if (bodyA === undefined || bodyB === undefined) {
+    if (bodyA === undefined || bodyB === undefined || line === undefined) {
       return;
+    }
+
+    if (selected) {
+      strokeClipped(graphic, line, viewport, { color: sceneColors.velocity, width: joint.kind === "rope" ? 14 : 24, alpha: 0.22 });
     }
 
     const a = worldToScreen(bodyA.positionMeters, viewport);
     const b = worldToScreen(bodyB.positionMeters, viewport);
 
     if (joint.kind !== "rope") {
-      if (selected) {
-        strokeClipped(graphic, [a, b], viewport, { color: sceneColors.velocity, width: 24, alpha: 0.22 });
-      }
-
       (joint.kind === "spring" ? strokeSpring : strokeRod)(graphic, a, b, viewport);
+      return;
+    }
+
+    if (joint.pulley !== undefined && ropeSlackMeters(joint) > 0) {
+      strokeClipped(graphic, line, viewport, { color: sceneColors.ink, width: 2 });
       return;
     }
 
@@ -1178,15 +1206,73 @@ export function mountLabRenderer(
     const sagPixels = ropeSagPixels(joint, viewport);
     // A quadratic curve reaches half way to its control point, so the control point sits twice the sag below.
     if (Math.hypot(b.x - a.x, b.y - a.y) + 2 * sagPixels > LONG_LINE_PIXELS) {
-      const hanging = Array.from({ length: 65 }, (_, index) => {
-        const share = index / 64;
-        return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share + 4 * sagPixels * share * (1 - share) };
-      });
-      strokeClipped(graphic, hanging, viewport, { color: sceneColors.ink, width: 2 });
+      strokeClipped(graphic, line, viewport, { color: sceneColors.ink, width: 2 });
       return;
     }
 
     graphic.moveTo(a.x, a.y).quadraticCurveTo((a.x + b.x) / 2, (a.y + b.y) / 2 + 2 * sagPixels, b.x, b.y).stroke({ color: sceneColors.ink, width: 2, cap: "round" });
+  }
+
+  // Where a rope, spring or rod runs on screen; undefined while something it holds is gone.
+  function jointLine(joint: Exclude<Joint, { kind: "pin" }>, viewport: ViewportTransform): Vector2[] | undefined {
+    const [aMeters, bMeters] = [renderItems.get(joint.bodyAId)?.positionMeters, renderItems.get(joint.bodyBId)?.positionMeters];
+
+    if (aMeters === undefined || bMeters === undefined) {
+      return undefined;
+    }
+
+    const [a, b] = [worldToScreen(aMeters, viewport), worldToScreen(bMeters, viewport)];
+
+    if (joint.kind !== "rope") {
+      return [a, b];
+    }
+
+    if (joint.pulley === undefined) {
+      return hangingLine(a, b, joint.lengthMeters * viewport.pixelsPerMeter);
+    }
+
+    const line = ropeLineOverPulley(aMeters, bMeters, joint.pulley.bodyId, joint.pulley.wrap, viewport);
+    const slackPixels = ropeSlackMeters(joint) * viewport.pixelsPerMeter / 2;
+    const [from, to] = [line?.[1], line?.at(-2)];
+
+    // What is spare hangs half on each side.
+    return line === undefined || from === undefined || to === undefined || slackPixels === 0 ? line
+      : [...hangingLine(a, from, Math.hypot(from.x - a.x, from.y - a.y) + slackPixels), ...line.slice(1, -1), ...hangingLine(to, b, Math.hypot(b.x - to.x, b.y - to.y) + slackPixels)];
+  }
+
+  // How much longer a rope over a pulley is than its way; 0 while it is taut but for the solver's rounding.
+  function ropeSlackMeters(rope: RopeJoint): number {
+    const placed = shownScene().bodies.flatMap((body) => { const item = renderItems.get(body.id); return item === undefined || !jointBodyIds(rope).includes(body.id) ? [] : [{ ...body, pose: { ...body.pose, positionMeters: item.positionMeters } }]; });
+    const slack = rope.lengthMeters - (ropeLengthMeters(placed, rope) ?? rope.lengthMeters);
+    return slack > 1e-3 * rope.lengthMeters ? slack : 0;
+  }
+
+  // A line of this length hung between two points, sagging as ropeSagPixels says.
+  function hangingLine(a: Vector2, b: Vector2, lengthPixels: number): Vector2[] {
+    const sagPixels = Math.sqrt(Math.max(0, lengthPixels ** 2 - (b.x - a.x) ** 2 - (b.y - a.y) ** 2)) / 2;
+    return Array.from({ length: 65 }, (_, index) => {
+      const share = index / 64;
+      return { x: a.x + (b.x - a.x) * share, y: a.y + (b.y - a.y) * share + 4 * sagPixels * share * (1 - share) };
+    });
+  }
+
+  function ropeLineOverPulley(aMeters: Vector2, bMeters: Vector2, pulleyId: string, wrap: "clockwise" | "counterclockwise", viewport: ViewportTransform): Vector2[] | undefined {
+    const centre = renderItems.get(pulleyId)?.positionMeters;
+    const pulley = shownBody(pulleyId);
+    const radius = pulley?.shape.kind === "circle" ? pulley.shape.radiusMeters : 0;
+    const path = centre === undefined ? undefined : ropeOverPulley(centre, radius, wrap, aMeters, bMeters);
+
+    if (centre === undefined || path === undefined) {
+      return undefined;
+    }
+
+    const turn = path.angleB - path.angleA;
+    const swept = wrap === "clockwise" ? -((-turn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) : (turn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
+    const rim = Array.from({ length: 65 }, (_, index) => {
+      const angle = path.angleA + swept * index / 64;
+      return worldToScreen({ x: centre.x + radius * Math.cos(angle), y: centre.y + radius * Math.sin(angle) }, viewport);
+    });
+    return [worldToScreen(aMeters, viewport), ...rim, worldToScreen(bMeters, viewport)];
   }
 
   function strokeClipped(graphic: Graphics, points: readonly Vector2[], viewport: ViewportTransform, style: { readonly color: number; readonly width: number; readonly alpha?: number }): void {
@@ -1230,13 +1316,7 @@ export function mountLabRenderer(
     const centre = worldToScreen(pulleyItem.positionMeters, viewport);
     const tangentA = worldToScreen(path.tangentA, viewport);
     if (radius * viewport.pixelsPerMeter + Math.hypot(b.x - a.x, b.y - a.y) > LONG_LINE_PIXELS) {
-      const turn = path.angleB - path.angleA;
-      const swept = wrap === "clockwise" ? -((-turn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI)) : (turn % (2 * Math.PI) + 2 * Math.PI) % (2 * Math.PI);
-      const rim = Array.from({ length: 65 }, (_, index) => {
-        const angle = path.angleA + swept * index / 64;
-        return worldToScreen({ x: pulleyItem.positionMeters.x + radius * Math.cos(angle), y: pulleyItem.positionMeters.y + radius * Math.sin(angle) }, viewport);
-      });
-      strokeClipped(graphic, [a, ...rim, b], viewport, { color: sceneColors.ink, width: 2 });
+      strokeClipped(graphic, ropeLineOverPulley(aMeters, bMeters, pulleyId, wrap, viewport) ?? [], viewport, { color: sceneColors.ink, width: 2 });
       return;
     }
 
@@ -1369,17 +1449,24 @@ export function mountLabRenderer(
     }
 
     for (const joint of joints) {
-      const bodyA = joint.kind === "pin" ? undefined : renderItems.get(joint.bodyAId);
-      const bodyB = joint.kind === "pin" ? undefined : renderItems.get(joint.bodyBId);
+      const line = joint.kind === "pin" ? undefined : jointLine(joint, viewport);
       // A spring's zigzag is wider than a line.
       const reachPixels = joint.kind === "spring" ? 10 : 6;
 
-      if (bodyA !== undefined && bodyB !== undefined && distanceToSegment(pointPixels, worldToScreen(bodyA.positionMeters, viewport), worldToScreen(bodyB.positionMeters, viewport)) <= reachPixels) {
+      if (line?.some((from, index) => distanceToSegment(pointPixels, from, line[index + 1] ?? from) <= reachPixels) === true) {
         return joint.id;
       }
     }
 
     return undefined;
+  }
+
+  // The joint a press on an object or on paper picks: over a body only a pin's ring, and never a pulley's own pin.
+  function jointOver(pointPixels: Vector2, item: RenderItem | undefined): Joint | undefined {
+    const scene = shownScene();
+    const jointId = jointAt(pointPixels, getViewport());
+    const joint = scene.joints?.find((candidate) => candidate.id === jointId);
+    return joint === undefined || isAxle(scene, joint) || (item !== undefined && item.kind !== "region" && joint.kind !== "pin") ? undefined : joint;
   }
 
   function setReading(label: Text, text: string, everyMilliseconds = READING_MILLISECONDS): void {
@@ -1581,7 +1668,8 @@ export function mountLabRenderer(
   const contactGraphic = new Graphics();
   const landingCopies = new Container({ alpha: 0.4 });
   const landingLayer = new Container({ label: "landing", eventMode: "none", children: [landingCopies, contactGraphic] });
-  let landingVisuals: { readonly held: HeldObject; readonly copies: readonly { readonly entity: EditorObject; readonly visual: ReturnType<typeof createEntityVisual> }[] } | null = null;
+  // One copy for every held object, at its distance from the one in the hand. Only that one may turn.
+  let landingVisuals: { readonly held: HeldObject; readonly copies: readonly { readonly visual: ReturnType<typeof createEntityVisual>; readonly shift: Vector2; readonly angleRadians: number | null }[] } | null = null;
 
   function redrawLanding(viewport: ViewportTransform): void {
     clearDrawing(contactGraphic);
@@ -1611,19 +1699,23 @@ export function mountLabRenderer(
     }
 
     if (landingVisuals?.held !== held) {
-      const ids = dragState === null ? [] : [dragState.entityId, ...dragState.companions.map(({ entityId }) => entityId)];
-      const objects = dragState === null ? [preview?.entity ?? []].flat() : ids.flatMap((id) => sceneObjects(shownScene()).find((object) => object.id === id) ?? []);
+      const { ballColours } = labStore.getState();
+      const start = dragState?.acceptedPositionMeters ?? snap.positionMeters;
+      const pieces = dragState === null ? [{ entity: preview?.entity, from: start }] : [dragState, ...dragState.companions].map(({ entityId, acceptedPositionMeters: from }) => ({ entity: sceneObjects(shownScene()).find(({ id }) => id === entityId), from }));
+      const copies = pieces.flatMap(({ entity, from }) => entity === undefined ? [] : [{
+        visual: createEntityVisual(entity, entity.kind === "dynamic" ? ballColours.get(entity.id) ?? ballColours.size : 0, isPulleyEntity(shownScene(), entity)),
+        shift: { x: from.x - start.x, y: from.y - start.y },
+        angleRadians: from === start ? null : renderItems.get(entity.id)?.angleRadians ?? 0,
+      }]);
       landingCopies.removeChildren().forEach((child) => child.destroy(ITEM_DESTROY_OPTIONS));
-      landingVisuals = { held, copies: objects.map((entity) => ({ entity, visual: createEntityVisual(entity, entity.kind === "dynamic" ? labStore.getState().ballColours.get(entity.id) ?? labStore.getState().ballColours.size : 0, isPulleyEntity(shownScene(), entity)) })) };
-      landingCopies.addChild(...landingVisuals.copies.map(({ visual }) => visual.graphic));
+      landingCopies.addChild(...copies.map(({ visual }) => visual.graphic));
+      landingVisuals = { held, copies };
     }
 
-    landingVisuals.copies.forEach(({ entity, visual }, index) => {
-      const accepted = index === 0 ? undefined : dragState?.companions[index - 1]?.acceptedPositionMeters;
-      const start = dragState?.acceptedPositionMeters;
-      const at = accepted === undefined || start === undefined ? snap.positionMeters : { x: snap.positionMeters.x + accepted.x - start.x, y: snap.positionMeters.y + accepted.y - start.y };
-      visual.update(viewport.pixelsPerMeter, index === 0 ? snap.angleRadians : renderItems.get(entity.id)?.angleRadians ?? 0, false, false, false, worldToScreen(at, viewport), viewport.widthPixels, viewport.heightPixels, false);
-    });
+    for (const { visual, shift, angleRadians } of landingVisuals.copies) {
+      const position = worldToScreen({ x: snap.positionMeters.x + shift.x, y: snap.positionMeters.y + shift.y }, viewport);
+      visual.update(viewport.pixelsPerMeter, angleRadians ?? snap.angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels, false);
+    }
   }
 
   // After the first click of a rope, spring or rod, a faint one from that body (a rope over its chosen pulley) to the pointer.
@@ -1868,7 +1960,9 @@ export function mountLabRenderer(
       return item === undefined || drawnShare(entity.id, viewport) === 0 ? [] : [{ ...entity, pose: { positionMeters: item.positionMeters, angleRadians: item.angleRadians } }];
     });
     const found = entitiesInRect(drawn, { minX: Math.min(from.x, to.x), maxX: Math.max(from.x, to.x), minY: Math.min(from.y, to.y), maxY: Math.max(from.y, to.y) }, end.x >= active.startPixels.x);
-    const picked = [...new Set([...active.base, ...found])];
+    // A joint comes along only with all it joins, as when they are copied.
+    const joined = (scene.joints ?? []).filter((joint) => joint.kind !== "pin" && jointBodyIds(joint).every((id) => found.includes(id) || active.base.includes(id)));
+    const picked = [...new Set([...active.base, ...joined.map(({ id }) => id), ...found])];
 
     if (picked.length === 0) {
       labStore.getState().selectEntity(null);
@@ -2424,21 +2518,34 @@ export function mountLabRenderer(
     requestRender();
   }
 
-  // Selects the spring or rod under a press on paper or on a field region; reports whether there was one.
-  function pressJoint(event: FederatedPointerEvent): boolean {
-    const jointId = jointAt(event.global, getViewport());
-    const joint = shownScene().joints?.find((candidate) => candidate.id === jointId);
+  // Selects the joint under a press; reports whether there was one.
+  function pressJoint(event: FederatedPointerEvent, item?: RenderItem): boolean {
+    const joint = jointOver(event.global, item);
 
-    if (joint?.kind !== "spring" && joint?.kind !== "rod") {
+    if (joint === undefined) {
       return false;
     }
 
-    labStore.getState().selectEntity(joint.id);
+    if (!pressWithModifier(joint.id, event)) {
+      labStore.getState().selectEntity(joint.id);
 
-    if (isDoublePress(joint.id, event)) {
-      travelToObject(joint.id);
+      if (isDoublePress(joint.id, event)) {
+        travelToObject(joint.id);
+      }
     }
 
+    return true;
+  }
+
+  // Shift adds the object to the selection; Ctrl or Cmd toggles it. Neither starts a drag.
+  function pressWithModifier(entityId: string, event: FederatedPointerEvent): boolean {
+    if (!event.shiftKey && !event.ctrlKey && !event.metaKey) {
+      return false;
+    }
+
+    const { selectedEntityIds, selectEntities } = labStore.getState();
+    const others = selectedEntityIds.filter((id) => id !== entityId);
+    selectEntities(!event.shiftKey && selectedEntityIds.includes(entityId) ? others : [...others, entityId]);
     return true;
   }
 
@@ -2456,7 +2563,8 @@ export function mountLabRenderer(
       return;
     }
 
-    if (item.kind === "region" && pressJoint(event)) {
+    // The Move tool takes the body by its pin.
+    if ((item.kind === "region" || activeTool.kind === "select") && pressJoint(event, item)) {
       return;
     }
 
@@ -2464,10 +2572,7 @@ export function mountLabRenderer(
     const picked = store.selectedEntityIds;
     const others = picked.filter((entityId) => entityId !== item.entityId);
 
-    // Shift adds the object; Ctrl or Cmd toggles it. Neither starts a drag.
-    if (event.shiftKey || event.ctrlKey || event.metaKey) {
-      const removing = !event.shiftKey && picked.includes(item.entityId);
-      store.selectEntities(removing ? others : [...others, item.entityId]);
+    if (pressWithModifier(item.entityId, event)) {
       return;
     }
 
@@ -3029,7 +3134,7 @@ export function mountLabRenderer(
       isAltHeld = event.altKey;
       previewDrag(event);
     });
-    // Where no body was clicked, a spring or rod can be selected; the other tools are handled in the capture below.
+    // Where no body was clicked, a joint can be selected; the other tools are handled in the capture below.
     background.on("pointerdown", (event) => {
       if (event.button !== 0 || !event.isPrimary) {
         return;
@@ -3105,8 +3210,7 @@ export function mountLabRenderer(
         return;
       }
 
-      previewPointerPixels = { x: event.global.x, y: event.global.y };
-      placeObjectAt(screenToWorld(event.global, getViewport()), aimPlacement(getViewport())?.held);
+      placeAtPointer(event);
 
       // Prevent the object underneath from being selected instead.
       event.stopImmediatePropagation();
@@ -3146,6 +3250,12 @@ export function mountLabRenderer(
       }, pixelsPerMeter);
     });
 
+    // Letting go of what was dragged out of the library is the click that places it.
+    application.stage.on("pointerup", (event) => {
+      if (labStore.getState().carriesFromLibrary) {
+        placeAtPointer(event);
+      }
+    });
     application.stage.on("pointerup", finishMarquee);
     application.stage.on("pointerupoutside", finishMarquee);
     application.stage.on("pointercancel", () => {

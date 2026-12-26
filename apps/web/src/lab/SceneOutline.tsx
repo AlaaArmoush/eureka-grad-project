@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState } from "react";
+import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
 import { Layers, Search } from "../icons.js";
@@ -6,15 +6,16 @@ import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
 import { bodyPigment, colorPigment } from "./materials.js";
-import { ballShapeOf, isPulley } from "./authoring.js";
+import { ballShapeOf, isAxle, isPulley } from "./authoring.js";
 import { ObjectIcon } from "./ObjectIcons.js";
 import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
 import { objectName, objectSummary } from "./lab-messages.js";
+import type { ContextMenuRequest } from "./renderer.js";
 
 // A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
-function OutlineIcon({ entity, scene, ballColours }: { entity: EditorObject | Extract<Joint, { kind: "spring" | "rod" }>; scene: SceneDefinition; ballColours: ReadonlyMap<string, number> }) {
-  if (entity.kind === "spring" || entity.kind === "rod" || entity.kind === "target") {
+function OutlineIcon({ entity, scene, ballColours }: { entity: EditorObject | Joint; scene: SceneDefinition; ballColours: ReadonlyMap<string, number> }) {
+  if (entity.kind === "spring" || entity.kind === "rod" || entity.kind === "rope" || entity.kind === "pin" || entity.kind === "target") {
     return <ObjectIcon kind={entity.kind} size={20} />;
   }
 
@@ -50,20 +51,43 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: EditorObject | Ex
 export const SceneOutline = memo(function SceneOutline(props: {
   scene: SceneDefinition;
   selectedEntityIds: readonly string[];
+  hasBegun: boolean;
+  // Whether the list is on screen, not behind the object library.
+  shown: boolean;
+  onDelete(entityIds: readonly string[]): void;
+  onContextMenu(request: ContextMenuRequest): void;
   onClose(): void;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
-  // Group by kind so related objects sit together: balls, then surfaces, then targets, then springs and rods.
+  // Group by kind so related objects sit together: balls, then surfaces, then targets, then joints. A pulley's own pin is part of the pulley.
   const entities = [
     ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
     ...props.scene.bodies.filter((body) => body.kind === "static"),
     ...props.scene.triggers,
     ...sceneObjects(props.scene).filter((object) => object.kind === "region"),
-    ...(props.scene.joints ?? []).flatMap((joint) => (joint.kind === "spring" || joint.kind === "rod" ? [joint] : [])),
+    ...(props.scene.joints ?? []).filter((joint) => !isAxle(props.scene, joint)),
   ];
   const [search, setSearch] = useState("");
   const visibleEntities = entities.filter((entity) => entity.id.replaceAll("-", " ").toLowerCase().includes(search.trim().toLowerCase()));
   const outlineRef = useRef<HTMLElement>(null);
+  const listRef = useRef<HTMLUListElement>(null);
+  const primaryId = props.selectedEntityIds.at(-1);
+
+  // Something picked elsewhere comes into view, in the middle of the list.
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    const row = primaryId === undefined || !props.shown ? null : list?.querySelector(`[data-tip="${CSS.escape(primaryId)}"]`);
+
+    if (list === null || row === null || row === undefined) {
+      return;
+    }
+
+    const [seen, wanted] = [list.getBoundingClientRect(), row.getBoundingClientRect()];
+
+    if (wanted.top < seen.top || wanted.bottom > seen.bottom) {
+      list.scrollTop += wanted.top - seen.top - (seen.height - wanted.height) / 2;
+    }
+  }, [primaryId, props.shown]);
 
   useEffect(() => {
     // Opening from the Scene button moves focus; the initial desktop layout does not.
@@ -87,6 +111,11 @@ export const SceneOutline = memo(function SceneOutline(props: {
         if (event.key === "Escape") {
           event.stopPropagation();
           props.onClose();
+        } else if ((event.key === "Delete" || event.key === "Backspace") && !(event.target instanceof HTMLInputElement) && !event.repeat && props.selectedEntityIds.length > 0) {
+          event.preventDefault();
+          props.onDelete(props.selectedEntityIds);
+          // The row that had the focus is gone; Undo is still heard from here.
+          listRef.current?.focus();
         }
       }}
     >
@@ -94,7 +123,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
         <h3 id="scene-outline-title"><Layers size={14} />Scene objects <span className="count-badge">{entities.length}</span></h3>
       </header>
       <label className="scene-search"><Search size={13} /><span className="visually-hidden">Filter scene objects</span><input type="search" placeholder="Find an object…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} /></label>
-      <ul className="bodies" aria-label="Scene objects">
+      <ul ref={listRef} tabIndex={-1} className="bodies" aria-label="Scene objects">
         {visibleEntities.map((entity) => {
           return (
             <li key={entity.id}>
@@ -102,6 +131,15 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 type="button"
                 data-tip={entity.id}
                 aria-pressed={props.selectedEntityIds.includes(entity.id)}
+                onContextMenu={(event) => {
+                  event.preventDefault();
+
+                  if (!props.selectedEntityIds.includes(entity.id)) {
+                    labStore.getState().selectEntity(entity.id);
+                  }
+
+                  props.onContextMenu({ entityId: entity.id, clientX: event.clientX, clientY: event.clientY, positionMeters: null });
+                }}
                 onDoubleClick={() => {
                   labStore.getState().selectEntity(entity.id);
                   labStore.getState().requestCamera({ kind: "object", entityId: entity.id });
@@ -115,7 +153,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 }}
               >
                 <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
-                <span>{objectName(entity.id)}<small>{objectSummary(entity)}</small></span>
+                <span>{objectName(entity.id)}<small>{objectSummary(entity, props.hasBegun)}</small></span>
               </button>
             </li>
           );
@@ -124,4 +162,4 @@ export const SceneOutline = memo(function SceneOutline(props: {
       </ul>
     </aside>
   );
-}, (before, after) => before.scene === after.scene && before.selectedEntityIds === after.selectedEntityIds);
+}, (before, after) => before.scene === after.scene && before.selectedEntityIds === after.selectedEntityIds && before.shown === after.shown && before.hasBegun === after.hasBegun && before.onDelete === after.onDelete);

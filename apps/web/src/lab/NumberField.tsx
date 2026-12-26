@@ -22,7 +22,7 @@ export function NumberField(props: {
   // The step when the value has no decimals to size it from, as for a coefficient that starts at 0.
   step?: number;
   autoFocus?: boolean;
-  compact?: boolean;
+  disabled?: boolean;
   // Shown inside the box; screen readers hear it as part of the label.
   unit?: string;
   // `defaultValue` is in SI and the field shows it in the unit this names. Read the form with fieldText.
@@ -201,6 +201,7 @@ export function NumberField(props: {
       data-zero={shown.zeroMeters}
       data-tip={shown.text.replace("−", "-") === String(props.defaultValue) || (shown.unit === "m" && !grid.hasFields) ? undefined : `${exactText(props.defaultValue)} ${shown.unit === undefined ? props.unit ?? "" : siUnitOf(shown.unit)}`.trim()}
       autoFocus={props.autoFocus ?? false}
+      disabled={props.disabled}
       required
       aria-invalid={error !== null}
       aria-describedby={describedBy === "" ? undefined : describedBy}
@@ -236,7 +237,7 @@ export function NumberField(props: {
         }
 
         // Escape undoes an unsaved change; on an unchanged field it is left for the panel or menu around it.
-        if (event.key === "Escape" && (props.compact || event.currentTarget.value !== event.currentTarget.defaultValue)) {
+        if (event.key === "Escape" && event.currentTarget.value !== event.currentTarget.defaultValue) {
           event.preventDefault();
           event.stopPropagation();
           event.currentTarget.value = event.currentTarget.defaultValue;
@@ -271,8 +272,8 @@ export function NumberField(props: {
   );
 
   return (
-    <label className={props.compact ? "number-field-inline" : undefined}>
-      <span className={props.compact ? "visually-hidden" : undefined}>{props.label}{unit !== undefined && <span className="visually-hidden"> ({unit})</span>}</span>
+    <label>
+      <span>{props.label}{unit !== undefined && <span className="visually-hidden"> ({unit})</span>}</span>
       <span className={unit === undefined ? "number-field-box" : "number-field-box has-unit"} style={unit === undefined ? undefined : { "--unit-chars": unit.length } as CSSProperties}>
         {input}
         {unit !== undefined && <span className="number-field-unit" aria-hidden="true">{unit}</span>}

@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 
-// The size of the element the returned ref is attached to, kept up to date. The element can sit in its own browser window, which has its own observer.
+// The size of the element the returned ref is attached to, kept up to date.
 export function useElementSize<T extends HTMLElement>() {
   const ref = useRef<T>(null);
   const [size, setSize] = useState({ width: 0, height: 0 });
@@ -12,8 +12,7 @@ export function useElementSize<T extends HTMLElement>() {
       return;
     }
 
-    const view = frame.ownerDocument.defaultView ?? window;
-    const observer = new view.ResizeObserver(([entry]) => {
+    const observer = new ResizeObserver(([entry]) => {
       if (entry !== undefined) {
         setSize({ width: entry.contentRect.width, height: entry.contentRect.height });
       }

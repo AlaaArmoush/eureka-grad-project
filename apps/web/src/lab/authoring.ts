@@ -1,10 +1,12 @@
 // Supplies the physical types used to construct editable scene objects.
 import type {
   Body,
+  BoxShape,
   DynamicBody,
   DynamicBoxBody,
   DynamicCircleBody,
   Joint,
+  Pose,
   RopeJoint,
   SceneDefinition,
   SinusoidalForceDefinition,
@@ -195,6 +197,12 @@ function degreesToRadians(degrees: number): number {
   return (degrees * Math.PI) / 180;
 }
 
+// An angle typed in degrees, or the present one exactly when it was not changed.
+function turnedTo(degrees: number, presentRadians: number): number {
+  const radians = degreesToRadians(degrees);
+  return Math.abs(radians - presentRadians) < 1e-12 ? presentRadians : radians;
+}
+
 //RAMPS
 export interface RampPlacementProperties extends FrictionProperties {
   readonly widthMeters: number;
@@ -259,8 +267,6 @@ export function updateStaticBodyInScene(
   bodyId: string,
   properties: RampPlacementProperties,
 ): SceneDraftChange {
-  const angleRadians = (properties.angleDegrees * Math.PI) / 180;
-
   const updatedBodies = scene.bodies.map<Body>((body) => {
     if (body.id !== bodyId || body.kind !== "static" || body.shape.kind !== "box") {
       return body;
@@ -281,7 +287,7 @@ export function updateStaticBodyInScene(
       },
       pose: {
         ...body.pose,
-        angleRadians,
+        angleRadians: turnedTo(properties.angleDegrees, body.pose.angleRadians),
       },
     };
   });
@@ -296,8 +302,9 @@ export function updateStaticBodyInScene(
   };
 }
 // Tracks
-// What a track's inspector edits besides its shape: its surface.
+// What a track's inspector edits besides its shape: its angle, about its start, and its surface.
 export interface TrackProperties extends FrictionProperties {
+  readonly angleDegrees: number;
   readonly restitution: number;
 }
 
@@ -315,7 +322,7 @@ function createTrack(id: string, positionMeters: Vector2, preset: TrackPreset): 
 
 export function updateTrackInScene(scene: SceneDefinition, trackId: string, properties: TrackProperties): SceneDraftChange {
   const bodies = scene.bodies.map<Body>((body) => body.id === trackId && body.kind === "static" && body.shape.kind === "track"
-    ? { ...body, material: { ...body.material, restitution: properties.restitution, staticFrictionCoefficient: properties.staticFrictionCoefficient, kineticFrictionCoefficient: properties.kineticFrictionCoefficient } }
+    ? { ...body, pose: { ...body.pose, angleRadians: turnedTo(properties.angleDegrees, body.pose.angleRadians) }, material: { ...body.material, restitution: properties.restitution, staticFrictionCoefficient: properties.staticFrictionCoefficient, kineticFrictionCoefficient: properties.kineticFrictionCoefficient } }
     : body);
 
   return { scene: { ...scene, revision: scene.revision + 1, bodies }, entityId: trackId };
@@ -445,8 +452,8 @@ export const DEFAULT_PROJECTILE_PROPERTIES: ProjectilePlacementProperties = {
   massKilograms: 1,
   radiusMeters: 0.5,
   ballShape: "solidSphere",
-  launchSpeedMetersPerSecond: 20,
-  launchAngleDegrees: 30,
+  launchSpeedMetersPerSecond: 0,
+  launchAngleDegrees: 0,
   restitution: 0,
   sticky: false,
   bodyAngleDegrees: 0,
@@ -656,6 +663,71 @@ export function updateMovingBoxInScene(
     entityId: boxId,
   };
 }
+// During a run a body rests a hair inside what holds it, which the engine refuses for one that is edited, and may lie on any side.
+// So it is moved out of the surfaces by that hair and no more than it grew, and otherwise refused as at the start.
+export function liftedOut(surfaces: readonly StaticBody[], before: DynamicBody, body: DynamicBody): DynamicBody {
+  const sizes = ({ shape }: DynamicBody) => shape.kind === "circle" ? [2 * shape.radiusMeters] : [shape.widthMeters, shape.heightMeters];
+  const [old, now] = [sizes(before), sizes(body)];
+  const most = Math.max(0, ...now.map((size, index) => size - (old[index] ?? size))) + 1e-3 * Math.min(...now);
+  let { x, y } = body.pose.positionMeters;
+
+  for (const surface of surfaces) {
+    const pose = { ...body.pose, positionMeters: { x, y } };
+    const lift = body.shape.kind === "circle" ? ballLift({ id: body.id, radiusMeters: body.shape.radiusMeters, positionMeters: { x, y } }, surface)
+      : surface.shape.kind === "box" ? boxLift(pose, body.shape, surface.pose, surface.shape) : boxCurveLift(pose, body.shape, surface);
+
+    if (lift !== undefined && lift.depth <= most) {
+      x += lift.normal.x * lift.depth;
+      y += lift.normal.y * lift.depth;
+    }
+  }
+
+  return x === body.pose.positionMeters.x && y === body.pose.positionMeters.y ? body : { ...body, pose: { ...body.pose, positionMeters: { x, y } } };
+}
+
+interface Lift {
+  readonly normal: Vector2;
+  readonly depth: number;
+}
+
+function ballLift(ball: Parameters<typeof surfaceContactGeometry>[0], surface: StaticBody): Lift | undefined {
+  const { normal, clearanceMeters } = surfaceContactGeometry(ball, surface);
+  return clearanceMeters < 0 ? { normal, depth: -clearanceMeters } : undefined;
+}
+
+// A box on a fixed ball, or with a corner across a track's line, seen from the side its centre is on.
+function boxCurveLift(pose: Pose, shape: BoxShape, surface: StaticBody): Lift | undefined {
+  if (surface.shape.kind === "circle") {
+    const { normal, clearanceMeters } = surfaceContactGeometry({ id: surface.id, radiusMeters: surface.shape.radiusMeters, positionMeters: surface.pose.positionMeters }, { pose, shape });
+    return clearanceMeters < 0 ? { normal: { x: -normal.x, y: -normal.y }, depth: -clearanceMeters } : undefined;
+  }
+
+  const [cosine, sine] = [Math.cos(pose.angleRadians), Math.sin(pose.angleRadians)];
+  const nearest = (alongWidth: number, alongHeight: number) => surfaceContactGeometry({
+    id: "",
+    radiusMeters: 0,
+    positionMeters: { x: pose.positionMeters.x + cosine * alongWidth - sine * alongHeight, y: pose.positionMeters.y + sine * alongWidth + cosine * alongHeight },
+  }, surface);
+  const side = nearest(0, 0).normal;
+  const [w, h] = [shape.widthMeters / 2, shape.heightMeters / 2];
+  const across = [nearest(-w, -h), nearest(w, -h), nearest(w, h), nearest(-w, h)].filter(({ normal }) => normal.x * side.x + normal.y * side.y < 0);
+  const deepest = across.sort((a, b) => b.clearanceMeters - a.clearanceMeters)[0];
+  return deepest === undefined ? undefined : { normal: { x: -deepest.normal.x, y: -deepest.normal.y }, depth: deepest.clearanceMeters };
+}
+
+// The shortest way out of another rectangle, across one of the four faces' directions; undefined when they are apart.
+export function boxLift(pose: Pose, shape: BoxShape, otherPose: Pose, other: BoxShape): Lift | undefined {
+  const apart = { x: pose.positionMeters.x - otherPose.positionMeters.x, y: pose.positionMeters.y - otherPose.positionMeters.y };
+  const reach = ({ widthMeters, heightMeters }: BoxShape, turn: number): number => (widthMeters * Math.abs(Math.cos(turn)) + heightMeters * Math.abs(Math.sin(turn))) / 2;
+  const lifts = [pose.angleRadians, pose.angleRadians + Math.PI / 2, otherPose.angleRadians, otherPose.angleRadians + Math.PI / 2].map((angle): Lift => {
+    const along = apart.x * Math.cos(angle) + apart.y * Math.sin(angle);
+    const side = along < 0 ? -1 : 1;
+    return { normal: { x: side * Math.cos(angle), y: side * Math.sin(angle) }, depth: reach(shape, angle - pose.angleRadians) + reach(other, angle - otherPose.angleRadians) - Math.abs(along) };
+  });
+  const least = lifts.reduce((best, lift) => lift.depth < best.depth ? lift : best);
+  return least.depth > 0 ? least : undefined;
+}
+
 // Platform
 export interface PlatformPlacementProperties {
   readonly widthMeters: number;
@@ -816,7 +888,7 @@ export function placeEntityInScene(
       // A light wheel pinned at its centre: a solid disk that turns but does not fall.
       const pulley = createProjectile(id, request.positionMeters, { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_PULLEY_PROPERTIES, launchSpeedMetersPerSecond: 0 });
       bodies = [...scene.bodies, pulley];
-      const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
+      const pinId = createUniqueEntityId("axle", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
       joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
@@ -830,67 +902,63 @@ export function placeEntityInScene(
   };
 }
 
-// What Copy keeps: the object, and whether it is a pulley, so a pasted pulley gets its own centre pin.
-export interface CopiedEntity {
-  readonly entity: EditorObject;
-  readonly pulley: boolean;
+// What Copy keeps: the objects, and the joints and pins that hold only them.
+export interface CopiedGroup {
+  readonly objects: readonly EditorObject[];
+  readonly joints: readonly Joint[];
 }
 
-export function copyEntity(scene: SceneDefinition, entityId: string): CopiedEntity | undefined {
-  const entity = sceneObjects(scene).find((candidate) => candidate.id === entityId);
-  return entity === undefined ? undefined : { entity: structuredClone(entity), pulley: entity.kind !== "target" && entity.kind !== "region" && isPulley(scene, entity) };
+export function copyEntities(scene: SceneDefinition, entityIds: readonly string[]): CopiedGroup {
+  const objects = sceneObjects(scene).filter(({ id }) => entityIds.includes(id));
+  const joints = (scene.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => entityIds.includes(id)));
+  return structuredClone({ objects, joints });
 }
 
-// A copy with a new ID at positionMeters, keeping its size, material, angle and velocity. Ropes and pins stay with the original, except a pulley's own centre pin.
-export function pasteEntityInScene(scene: SceneDefinition, copied: CopiedEntity, positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneDraftChange {
+// A copy with a new ID at positionMeters, keeping its size, material, angle and velocity.
+function pasteEntityInScene(scene: SceneDefinition, copied: EditorObject, positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneDraftChange {
   // "ramp" or "ramp-2" gives the next free "ramp-N": the name is kept, because the drawing reads "ramp" and "ground" from it.
-  const id = createUniqueEntityId(copied.entity.id.replace(/-\d+$/, ""), scene, reservedIds);
-  const pose = { ...copied.entity.pose, positionMeters: { ...positionMeters } };
-  const revision = scene.revision + 1;
+  const id = createUniqueEntityId(copied.id.replace(/-\d+$/, ""), scene, reservedIds);
+  const pose = { ...copied.pose, positionMeters: { ...positionMeters } };
 
-  if (copied.entity.kind === "region") {
-    return { scene: { ...scene, revision, regions: [...(scene.regions ?? []), { ...structuredClone(copied.entity.region), id, centerMeters: { ...positionMeters } }] }, entityId: id };
+  if (copied.kind === "region") {
+    return { scene: { ...scene, regions: [...(scene.regions ?? []), { ...structuredClone(copied.region), id, centerMeters: { ...positionMeters } }] }, entityId: id };
   }
 
-  if (copied.entity.kind === "target") {
-    return { scene: { ...scene, revision, triggers: [...scene.triggers, { ...structuredClone(copied.entity), id, pose }] }, entityId: id };
+  if (copied.kind === "target") {
+    return { scene: { ...scene, triggers: [...scene.triggers, { ...structuredClone(copied), id, pose }] }, entityId: id };
   }
 
-  const bodies = [...scene.bodies, { ...structuredClone(copied.entity), id, pose }];
-
-  if (!copied.pulley) {
-    return { scene: { ...scene, revision, bodies }, entityId: id };
-  }
-
-  const pinId = createUniqueEntityId("pin", { ...scene, bodies }, new Set([...(reservedIds ?? []), id]));
-  const joints: Joint[] = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...positionMeters } }];
-  return { scene: { ...scene, revision, bodies, joints }, entityId: id };
+  return { scene: { ...scene, bodies: [...scene.bodies, { ...structuredClone(copied), id, pose }] }, entityId: id };
 }
 
-export function copyEntities(scene: SceneDefinition, entityIds: readonly string[]): CopiedEntity[] {
-  return entityIds.flatMap((entityId) => copyEntity(scene, entityId) ?? []);
-}
-
-// A group of copies with their centre at positionMeters and their spacing kept, each with a new ID.
-export function pasteEntitiesInScene(scene: SceneDefinition, copies: readonly CopiedEntity[], positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneGroupChange {
+// A group of copies with their centre at positionMeters, their spacing and their joints kept, each with a new ID.
+export function pasteEntitiesInScene(scene: SceneDefinition, copies: CopiedGroup, positionMeters: Vector2, reservedIds?: ReadonlySet<string>): SceneGroupChange {
   const centre = groupCentre(copies);
-  const entityIds: string[] = [];
+  const beside = ({ x, y }: Vector2): Vector2 => ({ x: x - centre.x + positionMeters.x, y: y - centre.y + positionMeters.y });
+  const newIds = new Map<string, string>();
+  const newId = (id: string): string => newIds.get(id) ?? id;
   let pasted = scene;
 
-  for (const copied of copies) {
-    const at = { x: copied.entity.pose.positionMeters.x - centre.x + positionMeters.x, y: copied.entity.pose.positionMeters.y - centre.y + positionMeters.y };
-    const change = pasteEntityInScene(pasted, copied, at, reservedIds);
+  for (const object of copies.objects) {
+    const change = pasteEntityInScene(pasted, object, beside(object.pose.positionMeters), reservedIds);
     pasted = change.scene;
-    entityIds.push(change.entityId);
+    newIds.set(object.id, change.entityId);
   }
 
-  return { scene: { ...pasted, revision: scene.revision + 1 }, entityIds };
+  for (const joint of copies.joints) {
+    const id = createUniqueEntityId(joint.id.replace(/-\d+$/, ""), pasted, reservedIds);
+    const copy: Joint = joint.kind === "pin" ? { ...joint, id, bodyId: newId(joint.bodyId), anchorMeters: beside(joint.anchorMeters) }
+      : { ...joint, id, bodyAId: newId(joint.bodyAId), bodyBId: newId(joint.bodyBId), ...(joint.kind === "rope" && joint.pulley !== undefined ? { pulley: { ...joint.pulley, bodyId: newId(joint.pulley.bodyId) } } : {}) };
+    pasted = { ...pasted, joints: [...(pasted.joints ?? []), copy] };
+  }
+
+  return { scene: { ...pasted, revision: scene.revision + 1 }, entityIds: [...newIds.values()] };
 }
 
 // The middle of the copies' centres.
-export function groupCentre(copies: readonly CopiedEntity[]): Vector2 {
-  const total = copies.reduce((sum, { entity }) => ({ x: sum.x + entity.pose.positionMeters.x, y: sum.y + entity.pose.positionMeters.y }), { x: 0, y: 0 });
-  return { x: total.x / copies.length, y: total.y / copies.length };
+export function groupCentre({ objects }: CopiedGroup): Vector2 {
+  const total = objects.reduce((sum, { pose }) => ({ x: sum.x + pose.positionMeters.x, y: sum.y + pose.positionMeters.y }), { x: 0, y: 0 });
+  return { x: total.x / objects.length, y: total.y / objects.length };
 }
 
 export type EntityTransform = "rotateClockwise" | "rotateCounterclockwise" | "resetAngle" | "flipHorizontal";
@@ -1010,13 +1078,15 @@ export function ropeLengthMeters(bodies: readonly Body[], rope: Pick<RopeJoint, 
   return path === undefined ? undefined : path.straightAMeters + path.wrapMeters + path.straightBMeters;
 }
 
-// A circle pinned at its own centre: it can turn but not move, so a rope can run over it.
-export function isPulley(scene: SceneDefinition, body: Body): boolean {
-  const centre = body.pose.positionMeters;
+// The pin through a ball's own centre, which makes it a pulley: it can turn but not move, so a rope can run over it.
+// A run moves the ball a hair off its pin, so within a hundredth of the radius counts.
+export function isAxle(scene: SceneDefinition, joint: Joint): boolean {
+  const body = joint.kind === "pin" ? scene.bodies.find(({ id }) => id === joint.bodyId) : undefined;
+  return joint.kind === "pin" && body?.kind === "dynamic" && body.shape.kind === "circle" && Math.hypot(joint.anchorMeters.x - body.pose.positionMeters.x, joint.anchorMeters.y - body.pose.positionMeters.y) < 0.01 * body.shape.radiusMeters;
+}
 
-  return body.kind === "dynamic" && body.shape.kind === "circle" && (scene.joints ?? []).some(
-    (joint) => joint.kind === "pin" && joint.bodyId === body.id && Math.hypot(joint.anchorMeters.x - centre.x, joint.anchorMeters.y - centre.y) < 1e-6,
-  );
+export function isPulley(scene: SceneDefinition, body: Body): boolean {
+  return (scene.joints ?? []).some((joint) => joint.kind === "pin" && joint.bodyId === body.id && isAxle(scene, joint));
 }
 
 // A spring drawn from a to b in pixels: straight for the first and last tenth, 12 turns between. The turns never change
@@ -1104,7 +1174,7 @@ export interface WorldRect {
 }
 
 // Whether the segment from a to b crosses or lies in the rectangle (Liang-Barsky clipping).
-function segmentTouchesRect(a: Vector2, b: Vector2, rect: WorldRect): boolean {
+export function segmentTouchesRect(a: Vector2, b: Vector2, rect: WorldRect): boolean {
   const dx = b.x - a.x;
   const dy = b.y - a.y;
   let enter = 0;
@@ -1262,6 +1332,10 @@ export function moveEntityInScene(
   const movedBody = scene.bodies.find((body) => body.id === entityId);
   const shift = movedBody === undefined ? { x: 0, y: 0 } : { x: positionMeters.x - movedBody.pose.positionMeters.x, y: positionMeters.y - movedBody.pose.positionMeters.y };
   const movedJoints = scene.joints?.map((joint) => {
+    if (joint.id === entityId && joint.kind === "pin") {
+      return { ...joint, anchorMeters: { ...positionMeters } };
+    }
+
     if (!jointBodyIds(joint).includes(entityId)) {
       return joint;
     }
@@ -1300,6 +1374,12 @@ export type SpringProperties = Pick<SpringJoint, "restLengthMeters" | "stiffness
 export function updateSpringInScene(scene: SceneDefinition, springId: string, properties: SpringProperties): SceneDraftChange {
   const joints = (scene.joints ?? []).map((joint) => joint.id === springId && joint.kind === "spring" ? { ...joint, ...properties } : joint);
   return { scene: { ...scene, revision: scene.revision + 1, joints }, entityId: springId };
+}
+
+// A rope longer than the way between its ends hangs slack.
+export function updateRopeLengthInScene(scene: SceneDefinition, ropeId: string, lengthMeters: number): SceneDraftChange {
+  const joints = (scene.joints ?? []).map((joint) => joint.id === ropeId && joint.kind === "rope" ? { ...joint, lengthMeters } : joint);
+  return { scene: { ...scene, revision: scene.revision + 1, joints }, entityId: ropeId };
 }
 
 // A rod can't stretch, so a new length slides its second body (its first when the second is fixed) along the rod.

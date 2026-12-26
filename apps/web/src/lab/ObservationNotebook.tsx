@@ -1,19 +1,23 @@
-import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
 import { ChevronRight } from "../icons.js";
-import type { Body, Diagnostic, FieldRegion, Snapshot, TargetTrigger } from "@eureka/contracts";
+import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
-import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
+import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
+import { freeBodyFor, springPullNewtons } from "./free-body.js";
 import { swatchColor } from "./materials.js";
+import { cssColor, objectFills } from "./object-style.js";
+import type { SwingRecord } from "./oscillation-readings.js";
+import { ownScene } from "./sizes.js";
 import { labStore } from "./store.js";
-import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
+import { eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
 import { timeText, timeUnitFor } from "./timescale.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
-const STILL_SPEED_METERS_PER_SECOND = 0.00005;
+export const STILL_SPEED_METERS_PER_SECOND = 0.00005;
 
 function formatMeasurement(value: number | undefined, decimals = 4, hasFields = false): string {
   // A body without readouts (a target, or nothing selected) shows a short dash, so every cell keeps its height.
@@ -34,6 +38,8 @@ interface Reading {
   readonly symbol: ReactNode;
   readonly unit: string;
   readonly value: number | undefined;
+  // All of them where there can be several, such as the tension on each side of a pulley.
+  readonly values?: readonly number[] | undefined;
   readonly decimals?: number;
   // A place or a size, given in metres and shown as the grid counts.
   readonly length?: "x" | "y" | "size";
@@ -58,7 +64,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
           <div key={reading.label}>
             <dt data-tip={reading.tip} tabIndex={reading.tip === undefined ? undefined : 0}>{reading.label}{reading.symbol !== "" && <span aria-hidden="true">{reading.symbol}</span>}</dt>
             {/* Hovering shows the snapshot's full-precision value; the text stays rounded for reading. */}
-            <dd data-tip={available ? `${exactText(reading.value ?? 0)} ${reading.unit}` : undefined}>
+            <dd data-tip={available ? `${(reading.values ?? [reading.value ?? 0]).map(exactText).join(" / ")} ${reading.unit}` : undefined}>
               {text}
               <small>{available ? reading.shown?.unit ?? unit?.symbol ?? reading.unit : ""}</small>
             </dd>
@@ -66,6 +72,27 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
         );
       })}
     </dl>
+  );
+}
+
+// One box of readings under a heading in the colour the canvas uses for the same idea, in two lines. `share` is the width it asks for per column.
+function ReadoutCard({ kind, title, readings, columns = Math.max(1, Math.ceil(readings.length / 2)), share = 1, children }: {
+  readonly kind: "position" | "velocity" | "momentum" | "forces" | "size" | "field";
+  readonly title: string;
+  readonly readings: readonly Reading[];
+  readonly columns?: number;
+  readonly share?: number;
+  readonly children?: ReactNode;
+}) {
+  // Several values in one place need more room than one.
+  const most = Math.max(1, ...readings.map(({ values }) => values?.length ?? 1));
+
+  return (
+    <section className={`readout-card is-${kind}`} aria-label={title} style={{ flexGrow: columns * share * (1 + 0.45 * (most - 1)), "--columns": columns } as CSSProperties}>
+      <h4>{title}</h4>
+      {children}
+      <ReadingRows readings={readings} />
+    </section>
   );
 }
 
@@ -86,26 +113,114 @@ function DirectionDial({ velocity }: { readonly velocity: { readonly x: number; 
   );
 }
 
-// The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in three cards:
-// where it is, how it moves, and (with the scene's bodies for its mass) its momentum and energy.
-export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], targets = [], regions = [] }: {
+// One value per rope side, rod, spring or push. Undefined while it is not known.
+function forceReading(label: string, symbol: ReactNode, given: readonly number[] | undefined, hasFields: boolean): Reading {
+  const values = given?.length === 0 ? [0] : given;
+  const text = values?.map((value) => measureText(!hasFields && Math.abs(value) < 0.005 ? 0 : value, 2, hasFields).replace("-", "−")).join(" / ") ?? "";
+  return { label, symbol, unit: "N", value: values?.[0], values, shown: { text, unit: "N" } };
+}
+
+// What acts on a ball, box, particle or satellite in this scene has a row from the start, also while it is zero.
+function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, freeBody: ReturnType<typeof freeBodyFor> | undefined, hasFields: boolean): readonly Reading[] {
+  // Beside the largest force, rounding across the solver would look like a small one.
+  const largest = Math.max(0, ...(freeBody?.forces ?? []).map(({ forceNewtons: { x, y } }) => Math.hypot(x, y)));
+  const reading = (label: string, symbol: ReactNode, values: readonly number[] | undefined) => forceReading(label, symbol, values?.map((value) => componentOf(value, largest, hasFields)), hasFields);
+  const isCharged = (body?.chargeCoulombs ?? 0) !== 0;
+  const regions = scene.regions ?? [];
+  const fields = [
+    { kind: "electric", label: "Electric", symbol: <>F<sub>e</sub></>, acts: isCharged && (regions.some((region) => region.electricFieldNewtonsPerCoulomb !== undefined) || scene.bodies.some((other) => other.id !== body?.id && (other.chargeCoulombs ?? 0) !== 0)) },
+    { kind: "magnetic", label: "Magnetic", symbol: <>F<sub>b</sub></>, acts: isCharged && regions.some((region) => region.magneticFieldTeslas !== undefined) },
+    { kind: "planet", label: "Gravity", symbol: <>F<sub>g</sub></>, acts: body !== undefined && scene.bodies.some(isPlanet) },
+  ].filter(({ acts }) => acts).map(({ kind, label, symbol }) => {
+    const force = freeBody?.forces.find((candidate) => candidate.kind === kind)?.forceNewtons;
+    return reading(label, symbol, force === undefined ? undefined : [Math.hypot(force.x, force.y)]);
+  });
+
+  // A point is not tied, rubbed or turned.
+  if (body !== undefined && isPoint(body)) {
+    return fields;
+  }
+
+  const known = freeBody?.source === "engine";
+  return [
+    reading("Tension", "T", freeBody?.tensionsNewtons),
+    reading("Friction", "f", freeBody?.frictionNewtons === undefined ? undefined : [freeBody.frictionNewtons]),
+    ...(scene.joints?.some((joint) => joint.kind === "spring" && (joint.bodyAId === body?.id || joint.bodyBId === body?.id)) === true ? [reading("Spring force", <>F<sub>s</sub></>, known ? freeBody.springsNewtons : undefined)] : []),
+    ...(scene.sinusoidalForces?.some((force) => force.bodyId === body?.id) === true ? [reading("Push force", "F", known ? freeBody.drivesNewtons : undefined)] : []),
+    ...fields,
+  ];
+}
+
+// Four digits, as a power of ten where the plain number would be written 1.2e-7.
+function inertiaText(value: number, hasFields: boolean): string {
+  const text = String(Number(value.toPrecision(4)));
+  return hasFields ? measureText(value, 4, true) : value >= 0.01 ? value.toFixed(4) : text.includes("e") ? powerText(value, 4) : text;
+}
+
+// A rope, rod or spring: how long it is and how hard it pulls. A pin: where it is.
+function JointCards({ joint, snapshot, known, bodyOf }: { readonly joint: Joint; readonly snapshot: Snapshot; readonly known: boolean; bodyOf(id: string): SnapshotBody | undefined }) {
+  const hasFields = useStore(labStore, (state) => state.grid.hasFields);
+
+  if (joint.kind === "pin") {
+    return <ReadoutCard kind="position" title="Position" columns={2} readings={[{ label: "X", symbol: "", unit: "m", length: "x", value: joint.anchorMeters.x }, { label: "Y", symbol: "", unit: "m", length: "y", value: joint.anchorMeters.y }]} />;
+  }
+
+  const [a, b] = [bodyOf(joint.bodyAId), bodyOf(joint.bodyBId)];
+  const length = (label: string, symbol: string, value: number | undefined): Reading => ({ label, symbol, unit: "m", length: "size", value });
+  const force = (label: string, symbol: ReactNode, value: number | undefined): Reading => forceReading(label, symbol, value === undefined || !known ? undefined : [value], hasFields);
+  const apart = a === undefined || b === undefined ? undefined : Math.hypot(b.pose.positionMeters.x - a.pose.positionMeters.x, b.pose.positionMeters.y - a.pose.positionMeters.y);
+  const rope = snapshot.ropes?.find(({ ropeId }) => ropeId === joint.id);
+  const [lengths, title, forces]: readonly [readonly Reading[], string, readonly Reading[]] = joint.kind === "spring"
+    ? [[length("Length", "L", apart), length("Stretch", "ΔL", apart === undefined ? undefined : apart - joint.restLengthMeters)], "Force", [force("Spring force", <>F<sub>s</sub></>, a === undefined || b === undefined ? undefined : springPullNewtons(joint, a, b))]]
+    : [[length("Length", "L", joint.lengthMeters)], "Tension", joint.kind === "rod"
+      ? [force("Tension", "T", snapshot.rods?.find(({ rodId }) => rodId === joint.id)?.tensionNewtons)]
+      : [force(`Tension at ${objectName(joint.bodyAId)}`, "", rope?.tensionANewtons), force(`Tension at ${objectName(joint.bodyBId)}`, "", rope?.tensionBNewtons)]];
+
+  return (
+    <>
+      <ReadoutCard kind="size" title="Length" readings={lengths} />
+      <ReadoutCard kind="forces" title={title} readings={forces} />
+    </>
+  );
+}
+
+// The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in four cards:
+// where it is, how it moves, its momentum and energy, and the forces on it.
+export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing }: {
   snapshot: Snapshot;
   selectedEntityId: string | null;
-  readonly bodies?: readonly Body[] | undefined;
-  readonly targets?: readonly TargetTrigger[] | undefined;
-  readonly regions?: readonly FieldRegion[] | undefined;
+  readonly scene: SceneDefinition;
+  // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
+  readonly editsQueued: boolean;
+  // The swing of the selected body, or of the body the selected joint holds.
+  readonly swing: SwingRecord | undefined;
 }) {
+  const { bodies, triggers: targets, regions = [] } = scene;
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const unit = useStore(labStore, (state) => timeUnitFor(snapshot.simulationTimeSeconds, state.timescaleSeconds));
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
+  const sizeOf = useStore(labStore, (state) => state.sizeOf);
+  const periodUnit = useStore(labStore, (state) => timeUnitFor(swing?.periodSeconds ?? 0, state.timescaleSeconds));
   const waits = useStore(labStore, ({ size, sizes, sizeOf }) => selectedEntityId !== null && sizes.length > 1 && sizeOf.has(selectedEntityId) && sizeOf.get(selectedEntityId) !== size);
   const target = targets.find((item) => item.id === selectedEntityId);
   const region = regions.find((item) => item.id === selectedEntityId);
   const definition = bodies.find((item) => item.id === selectedEntityId);
+  const joint = scene.joints?.find((item) => item.id === selectedEntityId);
   const entity = definition ?? target ?? (region === undefined ? undefined : regionObject(region));
   // A target or region is not in the snapshot, and neither is a body just added during a run: those stand where the scene has them.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (entity === undefined ? undefined : { pose: entity.pose, velocity: entity.kind === "dynamic" ? entity.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
+  const bodyOf = (id: string): SnapshotBody | undefined => {
+    const placed = bodies.find((item) => item.id === id);
+    return snapshot.bodies.find((item) => item.id === id) ?? (placed === undefined ? undefined : { id, pose: placed.pose, velocity: placed.kind === "dynamic" ? placed.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
+  };
   const moving = definition?.kind === "dynamic" ? definition : undefined;
+  const point = moving !== undefined && isPoint(moving);
+  const forcesScene = moving === undefined ? scene : ownScene(scene, sizeOf, moving.id);
+  const freeBody = moving === undefined ? undefined : freeBodyFor(forcesScene, snapshot, moving, !editsQueued);
+  const forces = forceReadings(forcesScene, moving, freeBody, hasFields);
+  const turning = freeBody?.angularAccelerationRadiansPerSecondSquared;
+  const spinUp = turning === undefined ? undefined : Math.abs(turning) < 0.005 ? 0 : Number(turning.toPrecision(3));
+  const inertia = moving === undefined ? undefined : momentOfInertia(moving);
   const fixed = definition?.kind === "static" ? definition : undefined;
   const sizeTitle = definition !== undefined && isPlanet(definition) ? "Size and mass" : definition?.chargeCoulombs === undefined ? "Size" : "Size and charge";
   const velocity = body?.velocity.linearMetersPerSecond;
@@ -117,15 +232,17 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   const looksUnturned = region !== undefined || target !== undefined || fixed?.shape.kind === "circle";
   const satellite = isSatellite(definition);
   const component = (value: number | undefined) => value === undefined ? undefined : componentOf(value, speed ?? 0, hasFields);
-  const speedReading = (label: string, symbol: ReactNode, value: number | undefined): Reading => ({ label, symbol, unit: "m/s", value, shown: value !== undefined && satellite ? speedMeasure(value, true, 4, hasFields) : undefined });
-  const angleReading = (label: string, symbol: string, radians: number | undefined): Reading => ({ label, symbol, unit: "°", value: radians === undefined ? undefined : radians * 180 / Math.PI });
+  // An everyday body's motion has four decimals in every scene; a power of ten is for particles and satellites.
+  const motionReading = (label: string, symbol: ReactNode, unit: string, value: number | undefined): Reading => ({ label, symbol, unit, value, shown: value !== undefined && hasFields && !point && Math.abs(value) < 0.01 ? { text: String(Number(value.toFixed(4)) + 0).replace("-", "−"), unit } : undefined });
+  const speedReading = (label: string, symbol: ReactNode, value: number | undefined): Reading => value !== undefined && satellite ? { label, symbol, unit: "m/s", value, shown: speedMeasure(value, true, 4, hasFields) } : motionReading(label, symbol, "m/s", value);
+  const angleReading = (label: string, symbol: string, radians: number | undefined): Reading => motionReading(label, symbol, "°", radians === undefined ? undefined : radians * 180 / Math.PI);
   const chargeReadings: readonly Reading[] = definition?.chargeCoulombs === undefined ? [] : [{ label: "Charge", symbol: "q", unit: "C", value: definition.chargeCoulombs, shown: chargeMeasure(definition.chargeCoulombs, particleOf(definition) !== undefined) }];
   const electric = region?.electricFieldNewtonsPerCoulomb;
   const magnetic = region?.magneticFieldTeslas;
   const positionReadings: readonly Reading[] = [
     { label: "X", symbol: "", unit: "m", length: "x", value: body?.pose.positionMeters.x },
     { label: "Y", symbol: "", unit: "m", length: "y", value: body?.pose.positionMeters.y },
-    ...(looksUnturned && hasFields || (moving !== undefined && isPoint(moving)) ? [] : [angleReading("Angle", "φ", body?.pose.angleRadians)]),
+    ...(looksUnturned && hasFields || point ? [] : [angleReading("Angle", "φ", body?.pose.angleRadians)]),
   ];
 
   function sizeReadings(): readonly Reading[] {
@@ -157,67 +274,58 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {entity !== undefined && <span className="readouts-swatch" style={{ background: swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
+          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(objectFills[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
-          {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
+          {selectedEntityId !== null && body === undefined && joint === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
         {/* The clock shown is not that of an object of another size. */}
         {!waits && (
           <div className="readouts-clock">
+            {swing !== undefined && (
+              <>
+                <span>Period T <b>{swing.periodSeconds === undefined ? "—" : (swing.periodSeconds / periodUnit.seconds).toFixed(3)}</b>{swing.periodSeconds !== undefined && ` ${periodUnit.symbol}`}</span>
+                <span>Swings <b>{snapshot.tick === 0 ? "—" : swing.fullSwings}</b></span>
+              </>
+            )}
             <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds, 4, hasFields)}</b> {unit.symbol}</span>
             <span>Tick <b>{snapshot.tick}</b></span>
           </div>
         )}
       </header>
-      <div className="readout-cards">
+      {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
+      <div className="readout-cards" data-crowded={forces.length > 2 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
-        {target !== undefined || fixed !== undefined || region !== undefined ? (
+        {joint !== undefined ? <JointCards joint={joint} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>
-            <section className="readout-card is-position" aria-label="Position">
-              <h4>Position</h4>
-              <ReadingRows readings={positionReadings} />
-            </section>
-            <section className="readout-card is-size" aria-label={sizeTitle}>
-              <h4>{sizeTitle}</h4>
-              <ReadingRows readings={[...sizeReadings(), ...planetReadings, ...chargeReadings]} />
-            </section>
+            <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
+            <ReadoutCard kind="size" title={sizeTitle} columns={2} readings={[...sizeReadings(), ...planetReadings, ...chargeReadings]} />
             {region !== undefined && (
-              <section className="readout-card is-field" aria-label="Field">
-                <h4>Field</h4>
-                <ReadingRows readings={[
-                  ...(electric === undefined ? [] : [{ label: "Electric field", symbol: "E", unit: "N/C", value: Math.hypot(electric.x, electric.y) }, angleReading("Direction", "θ", Math.atan2(electric.y, electric.x))]),
-                  ...(magnetic === undefined ? [] : [{ label: "Magnetic field", symbol: "B", unit: "T", value: Math.abs(magnetic), shown: { text: measureText(Math.abs(magnetic), 4, true), unit: magnetic > 0 ? "T out of page" : "T into page" } }]),
-                ]} />
-              </section>
+              <ReadoutCard kind="field" title="Field" columns={2} share={1.45} readings={[
+                ...(electric === undefined ? [] : [{ label: "Electric field", symbol: "E", unit: "N/C", value: Math.hypot(electric.x, electric.y) }, angleReading("Direction", "θ", Math.atan2(electric.y, electric.x))]),
+                ...(magnetic === undefined ? [] : [{ label: "Magnetic field", symbol: "B", unit: "T", value: Math.abs(magnetic), shown: { text: measureText(Math.abs(magnetic), 4, true), unit: magnetic > 0 ? "T out of page" : "T into page" } }]),
+              ]} />
             )}
           </>
         ) : (
           <>
-        <section className="readout-card is-position" aria-label="Position">
-          <h4>Position</h4>
-          <ReadingRows readings={positionReadings} />
-        </section>
-        <section className="readout-card is-velocity" aria-label="Velocity">
-          <h4>Velocity</h4>
-          <DirectionDial velocity={velocity} />
-          <ReadingRows readings={[
-            speedReading("Velocity X", <>v<sub>x</sub></>, component(velocity?.x)),
-            speedReading("Velocity Y", <>v<sub>y</sub></>, component(velocity?.y)),
-            speedReading("Speed", "|v|", speed),
-            angleReading("Direction", "θ", velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(component(velocity.y) ?? 0, velocity.x)),
-            ...(moving !== undefined && isPoint(moving) ? [] : [{ label: "Spin", symbol: "ω", unit: "rad/s", value: spin }]),
-          ]} />
-        </section>
-        <section className="readout-card is-momentum" aria-label="Momentum and energy">
-          <h4>Momentum and energy</h4>
-          <ReadingRows readings={[
-            { label: "Mass", symbol: "m", unit: "kg", value: mass },
-            ...chargeReadings,
-            { label: "Momentum", symbol: "p", tip: "p = mv", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
-            { label: "Kinetic energy", symbol: "K", tip: "K = ½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
-          ]} />
-        </section>
+            <ReadoutCard kind="position" title="Position" share={0.43} readings={positionReadings} />
+            <ReadoutCard kind="velocity" title="Velocity" share={0.57} readings={[
+              speedReading("Speed", "|v|", speed),
+              angleReading("Direction", "θ", velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(component(velocity.y) ?? 0, velocity.x)),
+              ...(point ? [] : [motionReading("Spin", "ω", "rad/s", spin)]),
+              speedReading("Velocity X", <>v<sub>x</sub></>, component(velocity?.x)),
+              speedReading("Velocity Y", <>v<sub>y</sub></>, component(velocity?.y)),
+              ...(point ? [] : [{ label: "Angular accel.", symbol: "α", unit: "rad/s²", decimals: 2, value: spinUp }]),
+            ]}><DirectionDial velocity={velocity} /></ReadoutCard>
+            <ReadoutCard kind="momentum" title="Momentum and energy" share={point || chargeReadings.length === 0 ? 0.56 : 0.66} readings={[
+              { label: "Mass", symbol: "m", unit: "kg", value: mass },
+              { label: "Momentum", symbol: "p", tip: "p = mv", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
+              ...chargeReadings,
+              { label: "Kinetic energy", symbol: "K", tip: "K = ½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
+              ...(point ? [] : [{ label: "Inertia", symbol: "I", unit: "kg·m²", value: inertia, shown: { text: inertiaText(inertia ?? 0, hasFields), unit: "kg·m²" } }]),
+            ]} />
+            {forces.length > 0 && <ReadoutCard kind="forces" title="Forces" share={0.58} readings={forces} />}
           </>
         )}
       </div>
@@ -298,7 +406,7 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
         <table className="event-table is-empty">
           {head}
           <tbody>
-            <tr><td colSpan={7}>{selectedEntityId === null || runEntryCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</td></tr>
+            <tr><td colSpan={7}>{selectedEntityId === null ? "No target entered yet" : runEntryCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</td></tr>
             {[0, 1].map((row) => <tr key={row} aria-hidden="true"><td colSpan={7}><span className="ghost-line" /></td></tr>)}
           </tbody>
         </table>
@@ -322,25 +430,14 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
   );
 });
 
-// The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, a quiet sheet and one line.
-export function SimulationNotes({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
-  if (diagnostics.length === 0) {
-    return (
-      <div className="notes-empty">
-        <svg viewBox="0 0 64 64" width={64} height={64} aria-hidden="true">
-          <rect className="notes-sheet" x={14} y={8} width={36} height={48} rx={4} />
-          <path className="notes-rule" d="M22,22H42M22,30H42M22,38H32" />
-          <circle className="notes-seal" cx={44} cy={44} r={10} />
-          <path className="notes-check" d="M39.5,44.5L43,48L49,40.5" />
-        </svg>
-        <p>No notes</p>
-      </div>
-    );
-  }
+// The Notes tab: the learner's own text, for this visit.
+export function NotesPage() {
+  const notes = useStore(labStore, (state) => state.notes);
+  const setNotes = useStore(labStore, (state) => state.setNotes);
 
   return (
-    <ul className="lab-diagnostics">
-      {diagnostics.map((item, index) => <li key={index}>{describeDiagnostic(item)}</li>)}
-    </ul>
+    <div className="notes-page">
+      <textarea aria-label="Notes" placeholder="What did you see?" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
+    </div>
   );
 }

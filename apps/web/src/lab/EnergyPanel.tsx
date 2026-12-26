@@ -1,4 +1,4 @@
-import { Fragment, useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
 import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannelId, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
@@ -151,7 +151,6 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
         <div>
           {swatch !== undefined && <span className="readouts-swatch" style={{ background: swatch }} aria-hidden="true" />}
           <strong>{bodyId === undefined ? "Scene" : objectName(bodyId)}</strong>
-          <span>Total = {shown.filter(({ id }) => id !== "total" && id !== "work").map(({ id, label }, index) => <Fragment key={id}>{index > 0 && " + "}{label}</Fragment>)}</span>
         </div>
         <div className="readouts-clock">
           <span>Time <b>{waiting ? "—" : measureText(reading.timeSeconds / timeUnit.seconds, 2, hasFields)}</b> {timeUnit.symbol}</span>

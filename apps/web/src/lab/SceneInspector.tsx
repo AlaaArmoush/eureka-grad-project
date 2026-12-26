@@ -133,14 +133,13 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
             }}
             onReset={() => setEnvironmentError(null)}
           >
-            <h3 className="property-group-title">Physics</h3>
             <NumberField label="Gravity" unit="m/s²" name="environment-gravity" defaultValue={gravityStrength} rule="nonnegative" />
-            <NumberField label="Linear drag b" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
+            <NumberField label="Linear drag" unit="kg/s" name="environment-drag" defaultValue={props.editableScene.environment.linearDragKilogramsPerSecond} rule="nonnegative" />
             <Tooltip text="Off: moving bodies pass through each other.">
               {(tip) => (
                 <label className="property-check" {...tip.anchor}>
                   <input type="checkbox" name="environment-collide" aria-describedby={tip.describedBy} defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
-                  <span><strong>Body collisions</strong></span>
+                  <strong>Body collisions</strong>
                 </label>
               )}
             </Tooltip>
@@ -159,7 +158,7 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
         </section>
       </div>
       <div id="inspector-display" className="display-panel" role="tabpanel" aria-labelledby="inspector-tab-display" hidden={activeTab !== "display"}>
-        <h3>Viewport overlays</h3>
+        <h3 className="visually-hidden">Viewport overlays</h3>
         <div className="display-options">
           {OVERLAY_KEYS.map((key) => (
             <Tooltip key={key} text={OVERLAY_OPTIONS[key].description}>

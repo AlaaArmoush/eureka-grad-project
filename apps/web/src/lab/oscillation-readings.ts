@@ -33,7 +33,7 @@ export interface PendulumOscillator extends HeldBody {
 
 export type Oscillator = SpringOscillator | PendulumOscillator;
 
-export interface SwingSample {
+interface SwingSample {
   readonly timeSeconds: number;
   // Metres from equilibrium along a spring; radians from vertical for a pendulum, positive to the right.
   readonly displacement: number;
@@ -41,19 +41,13 @@ export interface SwingSample {
 
 export interface SwingRecord {
   readonly oscillator: Oscillator;
-  readonly tickSeconds: number;
-  readonly samples: readonly SwingSample[];
-  // When the body last passed equilibrium in the positive direction, oldest first: enough passes to time TIMED_SWINGS.
-  readonly passTimesSeconds: readonly number[];
-  // Complete swings since the first of this run's passes.
+  // The time the last full swing took.
+  readonly periodSeconds: number | undefined;
+  // Complete swings since the run began, each back to where the body started.
   readonly fullSwings: number;
 }
 
-// The graph shows this much of a run, 30 s of an everyday scene; older samples are dropped.
-export const SWING_HISTORY_TICKS = 1800;
-// Timing this many swings and dividing is how a period is measured by hand.
-export const TIMED_SWINGS = 10;
-// A pass counts only after the body went at least this far below equilibrium (metres or radians), and at least this
+// A pass counts only after the body went at least this far from equilibrium (metres or radians), and at least this
 // share of its largest swing: one at rest, or damped until it looks still, is not counted.
 const PASS_DEPTH = 1e-6;
 const PASS_DEPTH_SHARE = 0.01;
@@ -126,12 +120,20 @@ export interface SwingRecorder {
 
 export type SwingRecorderState = ReadonlyMap<string, LiveRecord>;
 
-export interface LiveRecord extends SwingRecord {
-  readonly samples: SwingSample[];
-  passTimesSeconds: number[];
+interface LiveRecord extends SwingRecord {
+  periodSeconds: number | undefined;
   fullSwings: number;
-  // Far enough below equilibrium since the last pass, so the next pass counts.
-  below: boolean;
+  last: SwingSample | undefined;
+  // When it last passed equilibrium in the positive direction.
+  lastPassSeconds: number | undefined;
+  // The side it went far enough to since the last pass, so the next pass counts.
+  side: -1 | 0 | 1;
+  // Half swings: how many passes either way, the wait before the first, the last one's time and the time between the last two.
+  passes: number;
+  startSeconds: number | undefined;
+  firstWaitSeconds: number;
+  lastEitherSeconds: number;
+  halfSeconds: number | undefined;
   largestDisplacement: number;
 }
 
@@ -141,26 +143,50 @@ function swingSettings(oscillator: Oscillator): string {
   return [...own, oscillator.massKilograms, oscillator.anchorMeters.x, oscillator.anchorMeters.y].map((value) => value.toFixed(9)).join();
 }
 
-// Count a pass from negative to positive displacement, timed by a straight line within the tick.
+// Count each pass through equilibrium, timed by a straight line within the tick; the period is timed on the positive ones.
 function recordPass(record: LiveRecord, sample: SwingSample): void {
-  const before = record.samples.at(-1);
+  const before = record.last;
+  record.startSeconds ??= sample.timeSeconds;
+  record.largestDisplacement = Math.max(record.largestDisplacement, Math.abs(sample.displacement));
+  const depth = Math.max(PASS_DEPTH, PASS_DEPTH_SHARE * record.largestDisplacement);
 
-  if (record.below && before !== undefined && sample.displacement >= 0) {
-    record.below = false;
+  if (before === undefined && Math.abs(sample.displacement) <= depth) {
+    // It starts at equilibrium, which is a pass.
+    record.passes = 1;
+    record.lastEitherSeconds = sample.timeSeconds;
+  } else if (before !== undefined && record.side !== 0 && sample.displacement * record.side <= 0) {
+    // A pendulum going over the top jumps between 180° and −180° without passing its lowest point: half a turn, but not a pass to time.
+    const overTop = record.oscillator.kind === "pendulum" && Math.abs(sample.displacement - before.displacement) >= Math.PI;
+    const share = overTop ? 1 : -before.displacement / (sample.displacement - before.displacement);
+    const passSeconds = before.timeSeconds + share * (sample.timeSeconds - before.timeSeconds);
 
-    // A pendulum going over the top jumps from −180° to 180° without passing its lowest point.
-    if (record.oscillator.kind === "spring" || sample.displacement - before.displacement < Math.PI) {
-      const share = -before.displacement / (sample.displacement - before.displacement);
-      record.fullSwings += record.passTimesSeconds.length === 0 ? 0 : 1;
-      record.passTimesSeconds = [...record.passTimesSeconds, before.timeSeconds + share * (sample.timeSeconds - before.timeSeconds)].slice(-TIMED_SWINGS - 1);
+    if (record.side < 0 && !overTop) {
+      record.periodSeconds = record.lastPassSeconds === undefined ? undefined : passSeconds - record.lastPassSeconds;
+      record.lastPassSeconds = passSeconds;
     }
+
+    if (record.passes === 0) {
+      record.firstWaitSeconds = passSeconds - record.startSeconds;
+    } else {
+      record.halfSeconds = passSeconds - record.lastEitherSeconds;
+    }
+
+    record.passes += 1;
+    record.lastEitherSeconds = passSeconds;
+    record.side = 0;
   }
 
-  record.largestDisplacement = Math.max(record.largestDisplacement, Math.abs(sample.displacement));
-  record.below ||= sample.displacement < -Math.max(PASS_DEPTH, PASS_DEPTH_SHARE * record.largestDisplacement);
+  if (Math.abs(sample.displacement) > depth) {
+    record.side = sample.displacement < 0 ? -1 : 1;
+  }
+
+  if (record.halfSeconds !== undefined) {
+    const sincePass = Math.min(sample.timeSeconds - record.lastEitherSeconds, record.halfSeconds);
+    record.fullSwings = Math.max(record.fullSwings, Math.floor((record.passes - 1 + (record.firstWaitSeconds + sincePass) / record.halfSeconds) / 2));
+  }
 }
 
-const copyRecords = (records: SwingRecorderState): Map<string, LiveRecord> => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record, samples: record.samples.slice(), passTimesSeconds: record.passTimesSeconds.slice() }]));
+const copyRecords = (records: SwingRecorderState): Map<string, LiveRecord> => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record }]));
 
 export function createSwingRecorder(): SwingRecorder {
   let records = new Map<string, LiveRecord>();
@@ -171,30 +197,24 @@ export function createSwingRecorder(): SwingRecorder {
       const previous: typeof records = snapshot.tick === 0 ? new Map() : records;
       records = new Map(oscillatorsOf(scene).map((oscillator) => {
         const kept = previous.get(oscillator.bodyId);
-        const timing = { passTimesSeconds: [], fullSwings: 0, below: false, largestDisplacement: 0 };
+        const timing = { periodSeconds: undefined, lastPassSeconds: undefined, fullSwings: 0, side: 0 as const, passes: 0, startSeconds: undefined, firstWaitSeconds: 0, lastEitherSeconds: 0, halfSeconds: undefined, largestDisplacement: 0 };
         const retimed = kept !== undefined && kept.oscillator !== oscillator && swingSettings(kept.oscillator) !== swingSettings(oscillator);
-        return [oscillator.bodyId, { samples: [], ...timing, ...kept, ...(retimed ? timing : {}), oscillator, tickSeconds: scene.numericalProfile.fixedTimeStepSeconds }];
+        return [oscillator.bodyId, { last: undefined, ...timing, ...kept, ...(retimed ? timing : {}), oscillator }];
       }));
 
       for (const record of records.values()) {
-        const { oscillator, samples } = record;
-        const body = snapshot.bodies.find((candidate) => candidate.id === oscillator.bodyId);
+        const body = snapshot.bodies.find((candidate) => candidate.id === record.oscillator.bodyId);
 
         if (body === undefined) {
           continue;
         }
 
-        const sample = { timeSeconds: snapshot.simulationTimeSeconds, displacement: displacementOf(oscillator, body.pose.positionMeters) };
+        const sample = { timeSeconds: snapshot.simulationTimeSeconds, displacement: displacementOf(record.oscillator, body.pose.positionMeters) };
         recordPass(record, sample);
-        samples.push(sample);
-
-        while (samples[0] !== undefined && samples[0].timeSeconds < snapshot.simulationTimeSeconds - SWING_HISTORY_TICKS * record.tickSeconds) {
-          samples.shift();
-        }
+        record.last = sample;
       }
     },
-    read: () => new Map([...records].map(([bodyId, record]) => [bodyId, { ...record, samples: record.samples.slice() }])),
-    // Samples are never changed once taken, so the lists are copied and the samples shared.
+    read: () => copyRecords(records),
     save: () => copyRecords(records),
     load: (saved) => {
       records = copyRecords(saved);

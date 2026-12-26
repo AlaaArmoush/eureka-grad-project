@@ -1,8 +1,8 @@
-// The forces on one moving body for its free-body diagram and Inspector readouts, from the engine's latest tick.
+// The forces on one moving body for its free-body diagram and Readouts, from the engine's latest tick.
 // Contact pushes and rope and rod tensions come from the snapshot; weight, fields, springs and drives follow from their
 // formulas at the snapshot's positions, velocities and time. Before the first tick there is no engine
 // data, so only the weight and the field forces are known. No React, Pixi or engine.
-import type { DynamicBody, SceneDefinition, Snapshot, SnapshotBody, Vector2 } from "@eureka/contracts";
+import type { DynamicBody, SceneDefinition, Snapshot, SnapshotBody, SpringJoint, Vector2 } from "@eureka/contracts";
 import { sampleField } from "@eureka/engine";
 import { ropeOverPulley } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
@@ -73,6 +73,15 @@ export function fieldForces(scene: SceneDefinition, bodies: readonly SnapshotBod
   ];
 }
 
+// How hard a spring pulls its two ends together, F = k(d − L0) + c·(how fast it is getting longer); negative when it pushes.
+export function springPullNewtons(spring: SpringJoint, a: SnapshotBody, b: SnapshotBody): number {
+  const [from, to] = [a.pose.positionMeters, b.pose.positionMeters];
+  const [velocityA, velocityB] = [a.velocity.linearMetersPerSecond, b.velocity.linearMetersPerSecond];
+  const along = toward(from, to);
+  const stretchSpeed = (velocityB.x - velocityA.x) * along.x + (velocityB.y - velocityA.y) * along.y;
+  return spring.stiffnessNewtonsPerMeter * (Math.hypot(to.x - from.x, to.y - from.y) - spring.restLengthMeters) + spring.dampingNewtonSecondsPerMeter * stretchSpeed;
+}
+
 // engineCurrent is false while a paused edit is waiting, because the last tick then describes the old scene.
 export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: DynamicBody, engineCurrent: boolean): FreeBodyReading {
   const gravity = scene.environment.gravityMetersPerSecondSquared;
@@ -87,8 +96,9 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
   }
 
   const positionOf = (id: string): Vector2 | undefined => snapshot.bodies.find((candidate) => candidate.id === id)?.pose.positionMeters;
-  const centre = positionOf(body.id) ?? body.pose.positionMeters;
-  const velocity = snapshot.bodies.find((candidate) => candidate.id === body.id)?.velocity.linearMetersPerSecond ?? { x: 0, y: 0 };
+  const self = snapshot.bodies.find((candidate) => candidate.id === body.id) ?? body;
+  const centre = self.pose.positionMeters;
+  const velocity = self.velocity.linearMetersPerSecond;
   const tickSeconds = scene.numericalProfile.fixedTimeStepSeconds;
   let normal = { x: 0, y: 0 };
   let friction = { x: 0, y: 0 };
@@ -179,11 +189,7 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
       continue;
     }
 
-    // F = k(d − L0) + c·(how fast the spring is getting longer).
-    const distance = Math.hypot(other.pose.positionMeters.x - centre.x, other.pose.positionMeters.y - centre.y);
-    const otherVelocity = other.velocity.linearMetersPerSecond;
-    const stretchSpeed = (otherVelocity.x - velocity.x) * inward.x + (otherVelocity.y - velocity.y) * inward.y;
-    const pull = joint.stiffnessNewtonsPerMeter * (distance - joint.restLengthMeters) + joint.dampingNewtonSecondsPerMeter * stretchSpeed;
+    const pull = springPullNewtons(joint, self, other);
     spring = add(spring, scale(inward, pull));
     springs.push(pull);
   }
