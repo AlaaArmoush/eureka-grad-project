@@ -61,6 +61,8 @@ interface Surface {
   readonly shape: LineShape | ArcShape | DiscShape | BoxShape;
   // The largest number in the shape, which sets how coarsely it is rounded.
   readonly largestMeters: number;
+  // No part of a line, disc or box is farther than this from its centre, with a margin. Not used for arcs.
+  readonly reachMeters: number;
   // Zero blocks light.
   readonly reflectivity: number;
   // Only on a sensor.
@@ -105,7 +107,8 @@ interface Tally {
 
 function makeSurface(objectId: string, shape: Surface["shape"], reflectivity: number, reading?: SensorReading, focalLengthMeters?: number): Surface {
   const sizeMeters = shape.kind === "line" ? shape.halfMeters : shape.kind === "box" ? Math.max(shape.halfWidth, shape.halfHeight) : shape.kind === "disc" ? shape.radiusMeters : shape.sizeMeters;
-  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reflectivity, reading, focalLengthMeters };
+  const reachMeters = (shape.kind === "box" ? Math.hypot(shape.halfWidth, shape.halfHeight) : sizeMeters) * (1 + 1e-6) + 1e-6;
+  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reachMeters, reflectivity, reading, focalLengthMeters };
 }
 
 // Lenses come first, so light goes through one before it meets what the lens lies on, and through it again on the way back.
@@ -201,6 +204,15 @@ function findNearest(ray: RayState, surfaces: readonly Surface[], pieces: readon
   for (const surface of surfaces) {
     const { shape } = surface;
     const slack = ROUNDING * Math.max(ray.largestMeters, surface.largestMeters);
+    // Most surfaces are off the ray's line, behind it or past what it has already met, and need no closer look. Arcs are
+    // always looked at, so that no rounding of theirs near a tangent comes out differently.
+    const towardX = shape.centre.x - ray.x;
+    const towardY = shape.centre.y - ray.y;
+    const along = towardX * ray.directionX + towardY * ray.directionY;
+    const reach = surface.reachMeters + 2 * slack;
+    if (shape.kind !== "arc" && (Math.abs(towardX * ray.directionY - towardY * ray.directionX) > reach || along < -reach || along > nearest.meters + reach)) {
+      continue;
+    }
     if (shape.kind === "arc") {
       meetArc(ray, surface, shape, slack, nearest);
     } else if (surface === ray.left) {
