@@ -1214,7 +1214,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onRename={challengeActive ? undefined : renameEntity} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onRename={challengeActive ? undefined : renameEntity} />
           </div>
         </main>
         </TimelineProvider>

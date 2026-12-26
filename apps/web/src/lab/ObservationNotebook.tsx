@@ -364,13 +364,12 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
 }
 
 // A hit row has a button beside its name that opens that impact in the Collisions tab.
-const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, grid, onOpenImpact, onChoose }: {
+const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, grid, onOpenImpact }: {
   entry: RunEntry;
   previousSeconds: number | undefined;
   timescale: number;
   grid: GridFrame;
   onOpenImpact: (contactId: string) => void;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
@@ -384,7 +383,6 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
   };
   const open = hit === undefined || striker === undefined ? undefined : () => {
     labStore.getState().selectEntity(striker.id);
-    onChoose?.();
     onOpenImpact(hit.contact.id);
   };
 
@@ -405,13 +403,12 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
 });
 
 // The Events tab: the run's hits and target entries for the selection, one row each with the hit's measured speeds and bounce.
-// The log keeps the newest event in view while scrolled to the bottom.
-export const EventLog = memo(function EventLog({ entries, runEntryCount, selectedEntityId, onOpenImpact, onChoose }: {
+// The log keeps the newest event in view while scrolled to the bottom, except under the pointer, where rows must hold still.
+export const EventLog = memo(function EventLog({ entries, runEntryCount, selectedEntityId, onOpenImpact }: {
   entries: readonly RunEntry[];
   runEntryCount: number;
   selectedEntityId: string | null;
   onOpenImpact: (contactId: string) => void;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
@@ -423,7 +420,7 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
   useLayoutEffect(() => {
     const log = logRef.current;
 
-    if (log !== null && following.current) {
+    if (log !== null && following.current && !log.matches(":hover")) {
       log.scrollTop = log.scrollHeight;
     }
   }, [entries.length]);
@@ -455,7 +452,7 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
         <tbody>
           {entries.map((entry, index) => {
             const previous = entries[index - 1];
-            return <EventRow key={"contact" in entry ? entry.contact.id : entry.id} entry={entry} previousSeconds={previous === undefined ? undefined : timeOf(previous)} timescale={timescale} grid={grid} onOpenImpact={onOpenImpact} onChoose={onChoose} />;
+            return <EventRow key={"contact" in entry ? entry.contact.id : entry.id} entry={entry} previousSeconds={previous === undefined ? undefined : timeOf(previous)} timescale={timescale} grid={grid} onOpenImpact={onOpenImpact} />;
           })}
         </tbody>
       </table>
