@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "edges-miss-the-focus",
+  "revision": 1,
+  "topic": "optics",
+  "order": 8,
+  "title": "Why the edges miss the focus",
+  "question": "Do the outer rays of a wide beam cross where the middle ones do?",
+  "summary": "Parallel rays come back off a concave mirror of radius 40 cm. Only the width of the beam changes, so its outer rays meet the mirror farther from the axis.",
+  "prediction": {
+    "prompt": "In setup B the beam is 40 cm wide. Where do its outer rays cross the axis?",
+    "choices": [
+      "At 20 cm from the mirror, together with the middle rays",
+      "Nearer the mirror than the middle rays, about 17 cm from it",
+      "Farther from the mirror than the middle rays, about 23 cm from it"
+    ],
+    "answerIndex": 1,
+    "reason": "A parallel ray at height y crosses the axis at R − R² / (2√(R² − y²)) from the mirror. Close to the axis that is R/2 = 20 cm. At y = 20 cm, the edge of the 40 cm beam, it is 16.9 cm: the edges miss the focus. In the 8 cm beam y is only 4 cm, and the outer rays cross at 19.9 cm, almost together with the middle ones."
+  },
+  "scenarioReference": "T07-F 4 (wide beam)",
+  "primary": {
+    "key": "width",
+    "label": "Beam width",
+    "options": [
+      {
+        "value": "8",
+        "label": "8 cm"
+      },
+      {
+        "value": "40",
+        "label": "40 cm"
+      }
+    ]
+  },
+  "reference": "8",
+  "comparison": "40",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "edges-miss-the-focus-{width}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "beam",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.5,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "rayCount": 10,
+        "beamWidthMeters": 0.08,
+        "spreadRadians": 0
+      },
+      {
+        "id": "mirror",
+        "kind": "mirror",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 3.141592653589793,
+        "lengthMeters": 0.44,
+        "radiusMeters": 0.4
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "width",
+      "path": "optics.0.beamWidthMeters",
+      "scale": 0.01,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.66,
+      "right": 0.1,
+      "bottom": 0.31,
+      "top": 0.31
+    },
+    "pixelsPerMeter": 600
+  }
+}

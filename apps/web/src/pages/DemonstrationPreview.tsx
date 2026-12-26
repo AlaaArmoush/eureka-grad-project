@@ -1,5 +1,5 @@
 import { useId } from "react";
-import type { Body, FieldRegion, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { Body, FieldRegion, Joint, OpticalTrace, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
 import { isPlanet, isPoint, isSatellite, particleOf } from "../lab/field-objects.js";
 import { gridStepMeters, gridUnit, lengthText, readoutText, speedMeasure } from "../lab/length-units.js";
@@ -9,13 +9,17 @@ import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 import { timeText } from "../lab/timescale.js";
+import { isLightPicture } from "../lab/light-readings.js";
 import { ballMarks, ionLabel, ownArt, WASHES, type ArtPiece } from "./preview-art.js";
+import { PreviewLight } from "./PreviewLight.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";
   readonly scene: SceneDefinition;
   // Present only after the setup has been run; before that the picture shows the starting scene.
   readonly balls?: readonly PreviewBall[] | undefined;
+  // A light question's rays, present once they may be shown.
+  readonly trace?: OpticalTrace | undefined;
 }
 
 const CANVAS_WIDTH = 960;
@@ -325,10 +329,12 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
   readonly width: number;
 }) {
   // Fit the requested view inside the fixed picture, keeping its left and bottom edges where they are.
+  // Light has no ground to stand on, so its picture is centred instead.
+  const centred = setups[0] !== undefined && isLightPicture(setups[0].scene);
   const scale = Math.min(width / view.widthMeters, CANVAS_HEIGHT / view.heightMeters);
   const height = CANVAS_HEIGHT;
-  const xMin = view.centerWorldMeters.x - view.widthMeters / 2;
-  const yMax = view.centerWorldMeters.y - view.heightMeters / 2 + CANVAS_HEIGHT / scale;
+  const xMin = view.centerWorldMeters.x - (centred ? width / scale : view.widthMeters) / 2;
+  const yMax = view.centerWorldMeters.y + (centred ? CANVAS_HEIGHT / scale / 2 : CANVAS_HEIGHT / scale - view.heightMeters / 2);
   const shown = { widthMeters: width / scale, heightMeters: CANVAS_HEIGHT / scale };
   const toX = (x: number): number => (x - xMin) * scale;
   const toY = (y: number): number => (yMax - y) * scale;
@@ -408,6 +414,7 @@ function PreviewPicture({ setups, view, label, runId, width, timescaleSeconds, s
           </g>
         );
       }))}
+      {setups.map((setup) => setup.scene.optics !== undefined && <PreviewLight key={setup.key} scene={setup.scene} trace={setup.trace} scale={scale} reach={shown.widthMeters + shown.heightMeters} toX={toX} toY={toY} />)}
       {/* Launched objects last, on top of the paths: waiting at their start before a run, travelling their engine path after it. */}
       {setups.map((setup) => (setup.scene.joints ?? []).map((joint) => (
         <PreviewJoint key={`${setup.key}-${joint.id}`} joint={joint} setup={setup} toX={toX} toY={toY} run={joint.kind === "pin" ? undefined : motions.get(`${setup.key}-${joint.bodyAId}`) ?? motions.get(`${setup.key}-${joint.bodyBId}`)} />

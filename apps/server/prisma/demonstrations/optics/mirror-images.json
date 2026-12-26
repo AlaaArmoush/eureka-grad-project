@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "mirror-images",
+  "revision": 1,
+  "topic": "optics",
+  "order": 7,
+  "title": "A mirror that makes images",
+  "question": "Where is the image of a lamp that is nearer to a concave mirror than its focus?",
+  "summary": "A small lamp stands on the axis of a concave mirror of radius 40 cm, so its focus is 20 cm from the mirror. The lamp sends a narrow bunch of rays.",
+  "prediction": {
+    "prompt": "In setup B the lamp is 10 cm from the mirror. Where do the reflected rays meet, or seem to come from?",
+    "choices": [
+      "20 cm behind the mirror",
+      "20 cm in front of the mirror, at the focus",
+      "10 cm behind the mirror, as far as the lamp is in front"
+    ],
+    "answerIndex": 0,
+    "reason": "Near its axis the mirror follows the lens equation, 1/f = 1/dₒ + 1/dᵢ, with f = R/2 = 20 cm. At 60 cm, dᵢ = 30 cm: the rays really meet in front of the mirror. At 10 cm, dᵢ = −20 cm: the rays spread, and traced backwards they meet 20 cm behind the mirror, in a virtual image. A flat mirror would put it only 10 cm behind."
+  },
+  "scenarioReference": "T07-F 4 (curved mirror)",
+  "primary": {
+    "key": "distance",
+    "label": "Lamp distance",
+    "options": [
+      {
+        "value": "60",
+        "label": "60 cm"
+      },
+      {
+        "value": "10",
+        "label": "10 cm"
+      }
+    ]
+  },
+  "reference": "60",
+  "comparison": "10",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "virtualRays": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "mirror-images-{distance}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "lamp",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.6,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "rayCount": 5,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0.3141592653589793
+      },
+      {
+        "id": "mirror",
+        "kind": "mirror",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 3.141592653589793,
+        "lengthMeters": 0.3,
+        "radiusMeters": 0.4
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "distance",
+      "path": "optics.0.centerMeters.x",
+      "scale": -0.01,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.76,
+      "right": 0.3,
+      "bottom": 0.22,
+      "top": 0.22
+    },
+    "pixelsPerMeter": 600
+  }
+}

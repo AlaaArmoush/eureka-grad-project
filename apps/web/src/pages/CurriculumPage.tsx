@@ -9,6 +9,7 @@ import { TOPIC_TITLES, type TopicPage } from "../navigation.js";
 import { runPreview, type PreviewEnergy } from "../lab/demonstration-preview.js";
 import { DemonstrationPreview } from "./DemonstrationPreview.js";
 import { initialState, type InvestigationState } from "./investigation-state.js";
+import { isLightPicture, traceScene } from "../lab/light-readings.js";
 
 function OptionSelect({ control, value, label, onChange }: {
   readonly control: DemonstrationControl;
@@ -62,11 +63,14 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
     ]),
     [definition, state.reference, state.comparison, state.shared],
   );
+  // A light question has no run: predicting shows the light, and the picture then follows the settings.
+  const isLight = isLightPicture(sceneA);
   // Re-simulate whenever a setting changes after the first run, so exploring never needs a second page.
   const balls = useMemo(
-    () => hasRun ? { A: runPreview(sceneA, definition.framing.runSeconds), B: runPreview(sceneB, definition.framing.runSeconds) } : null,
-    [hasRun, sceneA, sceneB, definition],
+    () => hasRun && !isLight ? { A: runPreview(sceneA, definition.framing.runSeconds), B: runPreview(sceneB, definition.framing.runSeconds) } : null,
+    [hasRun, isLight, sceneA, sceneB, definition],
   );
+  const traces = useMemo(() => hasRun && isLight ? { A: traceScene(sceneA), B: traceScene(sceneB) } : null, [hasRun, isLight, sceneA, sceneB]);
   const identical = state.reference === state.comparison;
   const answered = state.choice !== null;
   const correct = state.choice === definition.prediction.answerIndex;
@@ -80,8 +84,8 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
             <button
               className="open-lab"
               type="button"
-              data-tip={identical ? "Opens the one setup in the lab" : "Opens setups A and B together in the lab"}
-              onClick={() => onOpen(identical ? { groupId: definition.id, parameters: parametersA } : { groupId: definition.id, parameters: parametersA, comparison: parametersB })}
+              data-tip={identical ? "Opens the one setup in the lab" : isLight ? "Opens setup B in the lab" : "Opens setups A and B together in the lab"}
+              onClick={() => onOpen(isLight ? { groupId: definition.id, parameters: parametersB } : identical ? { groupId: definition.id, parameters: parametersA } : { groupId: definition.id, parameters: parametersA, comparison: parametersB })}
             >
               <FlaskConical size={14} />Open in lab
             </button>
@@ -96,13 +100,14 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
       <figure className="investigation-figure">
         <DemonstrationPreview
           setups={[
-            { key: "A", scene: sceneA, balls: balls?.A },
-            { key: "B", scene: sceneB, balls: balls?.B },
+            { key: "A", scene: sceneA, balls: balls?.A, trace: traces?.A },
+            { key: "B", scene: sceneB, balls: balls?.B, trace: traces?.B },
           ]}
           view={view}
-          layout={definition.framing.layout}
+          // Two sets of mirrors or lenses over each other could not be told apart.
+          layout={isLight ? "sideBySide" : definition.framing.layout}
           timescaleSeconds={definition.framing.timescaleSeconds}
-          label={`${definition.title}: setup A and setup B, drawn to scale${hasRun ? ", with their flight paths" : ""}`}
+          label={`${definition.title}: setup A and setup B, drawn to scale${hasRun ? isLight ? ", with their rays" : ", with their flight paths" : ""}`}
           runId={`${state.runCount}-${sceneA.id}-${sceneB.id}`}
           requested
         />
@@ -148,16 +153,18 @@ export function InvestigationPanel({ definition, state, index, total, onChange, 
                   type="radio"
                   name={`${definition.id}-prediction`}
                   checked={state.choice === choiceIndex}
-                  onChange={() => onChange({ choice: choiceIndex })}
+                  onChange={() => onChange(isLight ? { choice: choiceIndex, runCount: 1 } : { choice: choiceIndex })}
                 />
                 {choice}
               </label>
             ))}
           </div>
-          <button className="run-both" type="button" onClick={() => onChange({ runCount: state.runCount + 1 })}>
-            {hasRun ? <RotateCcw size={15} /> : <Play size={15} />}
-            <span>{hasRun ? "Run again" : "Run"}</span>
-          </button>
+          {!isLight && (
+            <button className="run-both" type="button" onClick={() => onChange({ runCount: state.runCount + 1 })}>
+              {hasRun ? <RotateCcw size={15} /> : <Play size={15} />}
+              <span>{hasRun ? "Run again" : "Run"}</span>
+            </button>
+          )}
         </div>
       </fieldset>
 
@@ -247,6 +254,7 @@ const TOPIC_CARDS: Readonly<Record<TopicPage, { readonly kicker: string; readonl
   oscillations: { kicker: "Topic 4 · Mechanics", blurb: "What sets the beat of a swing: springs, pendulums, damping and pushing in time.", previewId: "pull-it-further" },
   energyMeasurement: { kicker: "Topic 5 · Mechanics", blurb: "Where energy is and where it goes: falling and rolling, friction heat, springs, the work of a force and long runs.", previewId: "spring-squash" },
   fields: { kicker: "Topic 6 · Fields", blurb: "Pushes and pulls across empty space: charged balls, satellites, atoms, and particles in electric and magnetic fields.", previewId: "circle-without-work" },
+  optics: { kicker: "Topic 7 · Light", blurb: "Where light goes: mirrors, glass, prisms, lenses, and the images they make.", previewId: "a-stronger-lens" },
 };
 
 // The topic card shows a real run, so the topic is recognisable before it is opened: its preview question when it is published, else the first.
@@ -264,11 +272,13 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
     const sceneB = definition.buildScene(parametersB);
     const view = unionFrames([definition.frame(parametersA), definition.frame(parametersB)]);
     const runSeconds = definition.framing.runSeconds;
+    const isLight = isLightPicture(sceneA);
+    const setup = (key: "A" | "B", scene: SceneDefinition) => isLight ? { key, scene, trace: traceScene(scene) } : { key, scene, balls: runPreview(scene, runSeconds) };
 
     return {
-      setups: [{ key: "A" as const, scene: sceneA, balls: runPreview(sceneA, runSeconds) }, { key: "B" as const, scene: sceneB, balls: runPreview(sceneB, runSeconds) }],
+      setups: [setup("A", sceneA), setup("B", sceneB)],
       view,
-      layout: definition.framing.layout,
+      layout: isLight ? "sideBySide" as const : definition.framing.layout,
       timescaleSeconds: definition.framing.timescaleSeconds,
     };
   }, [definition]);
@@ -301,7 +311,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
         <span className="topic-kicker">{card.kicker}</span>
         <strong>{TOPIC_TITLES[topic]}</strong>
         <span>{card.blurb}</span>
-        <span className="topic-meta">{demonstrations.length} questions to predict, run and compare</span>
+        <span className="topic-meta">{demonstrations.length} questions to predict, {topic === "optics" ? "see" : "run"} and compare</span>
         <span className="topic-start">Start exploring <ArrowRight size={14} /></span>
       </span>
     </button>
@@ -309,7 +319,7 @@ function TopicCard({ topic, demonstrations, onOpen }: { readonly topic: TopicPag
 }
 
 // While another page is showing it is left alone, so a running lab does not redraw it; becoming visible redraws it with fresh props.
-export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onOpenFields, onShowTopics }: {
+export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen, topic = "projectiles", catalogue, onRetry, error, onOpen, onRestoreDemonstration, onReturnToLab, onOpenProjectiles, onOpenCollisions, onOpenRotationFriction, onOpenOscillations, onOpenEnergyMeasurement, onOpenFields, onOpenOptics, onShowTopics }: {
   readonly visible: boolean;
   readonly topicOpen: boolean;
   // The open topic page; Projectiles when not given.
@@ -327,6 +337,7 @@ export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen,
   onOpenOscillations?: (() => void) | undefined;
   onOpenEnergyMeasurement?: (() => void) | undefined;
   onOpenFields?: (() => void) | undefined;
+  onOpenOptics?: (() => void) | undefined;
   onShowTopics(): void;
 }) {
   const headingRef = useRef<HTMLHeadingElement>(null);
@@ -336,6 +347,7 @@ export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen,
   const oscillations = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "oscillations") : [], [catalogue]);
   const energyMeasurement = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "energyMeasurement") : [], [catalogue]);
   const fields = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "fields") : [], [catalogue]);
+  const optics = useMemo(() => catalogue.status === "ready" ? catalogue.demonstrations.filter((item) => item.topic === "optics") : [], [catalogue]);
   const topics = [
     { topic: "projectiles", demonstrations: projectiles, onOpenTopic: onOpenProjectiles },
     { topic: "collisions", demonstrations: collisions, onOpenTopic: onOpenCollisions },
@@ -343,6 +355,7 @@ export const CurriculumPage = memo(function CurriculumPage({ visible, topicOpen,
     { topic: "oscillations", demonstrations: oscillations, onOpenTopic: onOpenOscillations },
     { topic: "energyMeasurement", demonstrations: energyMeasurement, onOpenTopic: onOpenEnergyMeasurement },
     { topic: "fields", demonstrations: fields, onOpenTopic: onOpenFields },
+    { topic: "optics", demonstrations: optics, onOpenTopic: onOpenOptics },
   ] as const;
 
   useEffect(() => {

@@ -1,0 +1,132 @@
+{
+  "schemaVersion": 1,
+  "id": "into-the-glass",
+  "revision": 1,
+  "topic": "optics",
+  "order": 2,
+  "title": "Into the glass and out again",
+  "question": "Light goes into a glass block at a slant. In which direction does it come out?",
+  "summary": "A laser shines onto a glass block with parallel faces, 20 cm thick, refractive index 1.5. Turning the block changes the angle at which the light meets it.",
+  "prediction": {
+    "prompt": "With setup B (45° in), which way does the light leave the far side of the block?",
+    "choices": [
+      "At 28.1° to the normal, the angle it has inside the glass",
+      "In the same direction as it came in, but shifted sideways",
+      "Along the same line as before, as if the glass were not there"
+    ],
+    "answerIndex": 1,
+    "reason": "Snell's law at the first face: sin 45° = 1.5 sin r, so r = 28.1° inside. At the second face the same law works backwards, 1.5 sin 28.1° = sin 45°, so the light leaves at 45° again, in its first direction. It is shifted by d sin(45° − 28.1°) / cos 28.1° = 6.58 cm, for d = 20 cm. At 0° it goes straight through with no shift."
+  },
+  "scenarioReference": "T07-F 1 (glass slab)",
+  "primary": {
+    "key": "angle",
+    "label": "Angle in",
+    "options": [
+      {
+        "value": "0",
+        "label": "0°"
+      },
+      {
+        "value": "30",
+        "label": "30°"
+      },
+      {
+        "value": "45",
+        "label": "45°"
+      },
+      {
+        "value": "60",
+        "label": "60°"
+      }
+    ]
+  },
+  "reference": "0",
+  "comparison": "45",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "normals": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "into-the-glass-{angle}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "laser",
+        "kind": "light",
+        "centerMeters": {
+          "x": 0,
+          "y": 0.36
+        },
+        "angleRadians": -1.5707963267948966,
+        "rayCount": 1,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0
+      },
+      {
+        "id": "glass",
+        "kind": "glass",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "shape": {
+          "kind": "block",
+          "widthMeters": 0.5,
+          "heightMeters": 0.2
+        },
+        "refractiveIndex": 1.5
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "angle",
+      "path": "optics.1.angleRadians",
+      "scale": 0.017453292519943295,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.55,
+      "right": 0.55,
+      "bottom": 0.35,
+      "top": 0.55
+    },
+    "pixelsPerMeter": 600
+  }
+}

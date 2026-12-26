@@ -155,8 +155,9 @@ function findReferenceProblems(demonstration: SavedDemonstration): readonly Diag
     }
   });
 
-  if (!demonstration.scene.bodies.some((body) => body.kind === "dynamic")) {
-    report("OUT_OF_RANGE", "scene.bodies", "A demonstration needs at least one launched ball.");
+  // A question about light needs no run.
+  if (!demonstration.scene.bodies.some((body) => body.kind === "dynamic") && !demonstration.scene.optics?.length) {
+    report("OUT_OF_RANGE", "scene.bodies", "A demonstration needs at least one launched ball or an optical object.");
   }
 
   const margins = demonstration.framing.marginsMeters;

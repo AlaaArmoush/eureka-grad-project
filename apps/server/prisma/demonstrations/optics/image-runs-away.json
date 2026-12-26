@@ -1,0 +1,128 @@
+{
+  "schemaVersion": 1,
+  "id": "image-runs-away",
+  "revision": 1,
+  "topic": "optics",
+  "order": 6,
+  "title": "The image that runs away",
+  "question": "A lamp moves towards a lens. Where does its image go?",
+  "summary": "A small lamp on the axis of a converging lens with a focal length of 20 cm. Its image is where the rays meet again after the lens, or where they seem to come from.",
+  "prediction": {
+    "prompt": "With the starting setups (the lamp moves from 60 cm to 30 cm from the lens), what happens to the image?",
+    "choices": [
+      "It comes closer to the lens, following the lamp",
+      "It stays 20 cm from the lens, at the focal point",
+      "It moves away from the lens, from 30 cm to 60 cm"
+    ],
+    "answerIndex": 2,
+    "reason": "1/f = 1/dₒ + 1/dᵢ with f = 20 cm gives dᵢ = 30 cm for the lamp at 60 cm, 40 cm at 40 cm and 60 cm at 30 cm: the nearer the lamp, the farther the image. Inside the focal length, at 10 cm, dᵢ = −20 cm. The rays spread after the lens and only seem to come from a virtual image, 20 cm from the lens on the lamp's side."
+  },
+  "scenarioReference": "T07-F 4 (thin lens)",
+  "primary": {
+    "key": "distance",
+    "label": "Lamp distance",
+    "options": [
+      {
+        "value": "60",
+        "label": "60 cm"
+      },
+      {
+        "value": "40",
+        "label": "40 cm"
+      },
+      {
+        "value": "30",
+        "label": "30 cm"
+      },
+      {
+        "value": "10",
+        "label": "10 cm"
+      }
+    ]
+  },
+  "reference": "60",
+  "comparison": "30",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "virtualRays": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "image-runs-away-{distance}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "lamp",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.6,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "rayCount": 5,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0.4188790204786391
+      },
+      {
+        "id": "lens",
+        "kind": "lens",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "heightMeters": 0.3,
+        "focalLengthMeters": 0.2
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "distance",
+      "path": "optics.0.centerMeters.x",
+      "scale": -0.01,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.72,
+      "right": 0.86,
+      "bottom": 0.25,
+      "top": 0.25
+    },
+    "pixelsPerMeter": 600
+  }
+}

@@ -1,0 +1,119 @@
+{
+  "schemaVersion": 1,
+  "id": "a-stronger-lens",
+  "revision": 1,
+  "topic": "optics",
+  "order": 5,
+  "title": "A stronger lens",
+  "question": "A lens has half the focal length of another. Where do parallel rays meet?",
+  "summary": "A beam of parallel rays goes through a thin converging lens. A shorter focal length means a stronger lens, one that bends the rays more.",
+  "prediction": {
+    "prompt": "With the starting setups (A: f = 40 cm, B: f = 20 cm), where do the rays of B meet, compared with A?",
+    "choices": [
+      "Twice as far from the lens, at 80 cm",
+      "Twice as near to the lens, at 20 cm",
+      "In the same place, but in a narrower spot"
+    ],
+    "answerIndex": 1,
+    "reason": "Rays that arrive parallel to the axis meet at the focal point, one focal length behind the lens: 40 cm for A and 20 cm for B. In 1/f = 1/dₒ + 1/dᵢ the object is very far away, so 1/dₒ is zero and dᵢ = f. A ray at height y is turned until its slope changes by y / f, so half the f bends every ray twice as much."
+  },
+  "scenarioReference": "T07-F 4 (thin lens)",
+  "primary": {
+    "key": "focal",
+    "label": "Focal length",
+    "options": [
+      {
+        "value": "40",
+        "label": "40 cm"
+      },
+      {
+        "value": "20",
+        "label": "20 cm"
+      }
+    ]
+  },
+  "reference": "40",
+  "comparison": "20",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "a-stronger-lens-{focal}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "beam",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.25,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "rayCount": 5,
+        "beamWidthMeters": 0.18,
+        "spreadRadians": 0
+      },
+      {
+        "id": "lens",
+        "kind": "lens",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "heightMeters": 0.3,
+        "focalLengthMeters": 0.2
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "focal",
+      "path": "optics.1.focalLengthMeters",
+      "scale": 0.01,
+      "offset": 0
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.4,
+      "right": 0.6,
+      "bottom": 0.25,
+      "top": 0.25
+    },
+    "pixelsPerMeter": 600
+  }
+}
