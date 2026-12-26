@@ -567,6 +567,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-well { position: relative; width: 100%; max-width: 22px; border-radius: 99px; background: var(--bg-4); }
 .energy-well::before { position: absolute; left: -3px; right: -3px; bottom: var(--zero); height: 1px; background: var(--line-3); content: none; }
 .energy-well i { position: absolute; left: 0; right: 0; background: var(--channel); border-radius: 99px; }
+/* Every well is as tall, whether a number above needs a second line or not. */
+.energy-columns:has(b small) b { display: grid; align-content: end; min-height: 34px; }
 .energy-name { color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .energy-name sub { font-size: .75em; line-height: 0; }
 .energy-tab .is-kinetic { --channel: var(--kinetic); }
@@ -598,12 +600,13 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .event-table.is-empty tr:nth-child(3) { opacity: .3; }
 .event-limit { margin: 0; padding: 6px 12px; color: var(--text-3); font-size: 12px; }
 /* Collisions: the impact list beside the chosen impact, each scrolling on its own inside the drawer. */
-.collisions-panel { display: grid; grid-template-columns: minmax(170px, 220px) minmax(0, 1fr); height: 100%; }
+.collisions-panel { display: grid; grid-template-columns: minmax(200px, 250px) minmax(0, 1fr); height: 100%; }
 .impact-list { display: grid; align-content: start; gap: 1px; margin: 0; padding: 8px; border-right: 1px solid var(--line); list-style: none; overflow-y: auto; }
-.impact-list button { display: grid; gap: 1px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); text-align: left; font-size: 13px; line-height: 1.3; }
+.impact-list button { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 1px 8px; width: 100%; padding: 7px 8px; border: 0; border-radius: var(--r-sm); background: transparent; color: var(--text); text-align: left; font-size: 13px; line-height: 1.3; }
 .impact-list button:hover { background: var(--bg-3); }
 .impact-list button[aria-pressed="true"] { background: var(--accent-wash); color: var(--accent-2); }
-.impact-list strong { font-weight: 500; overflow-wrap: anywhere; }
+.impact-list strong { display: grid; font-weight: 500; }
+.impact-list strong > span { overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .impact-list i { display: inline-block; width: 8px; height: 8px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--series, var(--line-3)); vertical-align: middle; }
 .impact-list span { color: var(--text-3); font-size: 12px; }
 [data-theme="dark"] :is(.impact-list i, .collision-swatch) { box-shadow: 0 0 0 1px var(--text-3); }
@@ -614,7 +617,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-heading span { color: var(--text-3); font-size: 12px; font-weight: 500; }
 .collision-detail { display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 16px; height: 100%; }
 .collision-figure { display: grid; align-content: start; gap: 8px; margin: 0; }
-.collision-diagram { display: block; width: 100%; height: auto; border: 1px solid #e6d9b8; background-color: #fff6df; background-image: linear-gradient(#70a6b833 1px, transparent 1px), linear-gradient(90deg, #70a6b833 1px, transparent 1px); background-size: 20px 20px; background-position: -1px -1px; border-radius: 16px; border-color: transparent; }
+.collision-diagram { display: block; width: 100%; height: auto; border: 1px solid transparent; background-color: var(--block); background-image: linear-gradient(var(--line) 1px, transparent 1px), linear-gradient(90deg, var(--line) 1px, transparent 1px); background-size: 20px 20px; background-position: -1px -1px; border-radius: 16px; border-color: transparent; }
 .diagram-body { fill: var(--series); fill-opacity: .22; stroke: var(--series); stroke-width: 2; }
 .diagram-fixed { fill: color-mix(in srgb, var(--series, #8f9d95) 30%, #fff); stroke: var(--series, #6f8078); stroke-width: 1.5; }
 .diagram-arrow { fill: none; stroke: var(--series); stroke-width: 2.5; stroke-linecap: round; stroke-linejoin: round; }
@@ -635,24 +638,27 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .collision-numbers { display: flex; flex-direction: column; min-width: 0; gap: 6px; }
 .collision-scroll { overflow-x: auto; }
 .collision-table { width: 100%; border-collapse: collapse; }
-.collision-table th, .collision-table td { height: 20px; padding: 0 8px; text-align: left; white-space: nowrap; }
+.collision-table th, .collision-table td { height: 21px; padding: 0 8px; text-align: left; white-space: nowrap; }
 .collision-table thead th { border-bottom: 1px solid var(--line); color: var(--text-3); font-weight: 500; height: 24px; border-bottom-color: transparent; font-size: 12.5px; }
 .collision-table tbody + tbody > tr:first-child > * { border-top: 1px solid var(--line); }
 .collision-table .is-group-start { border-left: 1px solid var(--line); border-left-color: transparent; }
 .collision-table tbody th { font-weight: 500; vertical-align: middle; }
 .collision-table td { font-weight: 500; }
+/* What the hit left is what one reads first; what was before stands back. */
+.collision-table tbody tr:first-child > td:not([rowspan], .is-static) { padding-top: 3px; color: var(--text-3); font-weight: 400; }
+.collision-table tbody tr:last-child > td { padding-bottom: 3px; font-weight: 600; }
 .collision-table td small { color: var(--text-3); font-size: 12px; font-weight: 400; }
 .collision-table th small { color: var(--text-3); font-weight: 400; }
 .collision-table .key-line { display: inline-block; margin-right: 8px; vertical-align: middle; }
 .collision-table td.is-static { color: var(--text-3); font-weight: 400; }
-.collision-table tbody.is-total :is(th, td) { color: var(--text); font-weight: 600; }
+.collision-table tbody.is-total th { font-weight: 600; }
 .collision-swatch { display: inline-block; width: 10px; height: 10px; margin-right: 8px; border-radius: 50%; background: var(--series); }
 .collision-swatch.is-static { height: 6px; border-radius: 2px; }
-.collision-facts { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: auto 0 0; gap: 10px; padding-top: 0; border-top: 0; }
+.collision-facts { display: grid; grid-template-columns: repeat(4, minmax(min-content, 1fr)); margin: auto 0 0; gap: 10px; padding-top: 0; border-top: 0; }
 .collision-facts div { display: grid; align-content: start; gap: 2px; padding: 0 12px; border-left: 1px solid var(--line); }
 .collision-facts div:first-child { padding-left: 0; border-left: 0; }
-.collision-facts dt { display: flex; align-items: center; gap: 8px; color: var(--text-3); font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
-.collision-facts dd { color: var(--text); font-weight: 600; margin: 0; font-size: 19px; line-height: 1.25; letter-spacing: -.02em; }
+.collision-facts dt { display: flex; align-items: center; gap: 8px; white-space: nowrap; color: var(--text-3); font-size: 12.5px; font-weight: 500; letter-spacing: 0; text-transform: none; }
+.collision-facts dd { color: var(--text); font-weight: 600; margin: 0; font-size: 17px; line-height: 1.25; letter-spacing: -.02em; white-space: nowrap; }
 .collision-facts dd.is-loss { color: #b4573a; }
 /* Notes: one page to write on. */
 .notes-page { height: 100%; padding: 4px 14px 14px; }
@@ -1035,9 +1041,6 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-solid { fill: var(--bg-4); stroke: var(--line-3); }
 [data-theme="dark"] .preview-track { stroke: #b3c0ea; }
 [data-theme="dark"] .preview-rope, [data-theme="dark"] .preview-pin { stroke: var(--text-2); }
-[data-theme="dark"] .collision-diagram { filter: brightness(.86); }
-[data-theme="dark"] .diagram-push { stroke: #20302c; }
-[data-theme="dark"] .diagram-point { fill: #20302c; }
 [data-theme="dark"] .collision-facts dd.is-loss { color: var(--red); }
 [data-theme="dark"] .event-log { --hit: var(--amber); }
 [data-theme="dark"] .readout-card.is-position { --card: var(--violet); }
@@ -1179,7 +1182,7 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .event-table tbody td:last-child { border-radius: 0 12px 12px 0; }
 .event-table.is-empty tbody tr td { background: transparent; }
 .collisions-panel > :first-child { padding: 0 0 0 14px; border-right-color: transparent; }
-.collision-facts div, .collision-facts div:first-child { gap: 0; padding: 6px 14px 7px; border-left: 0; border-radius: 14px; background: var(--block); }
+.collision-facts div, .collision-facts div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 5px 12px 6px; border-left: 0; border-radius: 14px; background: var(--block); }
 .placement-submenu button.select { height: 34px; }
 .object-menu, .select-list { padding: 6px; border-color: transparent; border-radius: 14px; }
 .object-menu button, .select-list li { border-radius: 9px; }
@@ -1190,7 +1193,18 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 @container (min-width: 641px) and (max-width: 1180px) {
   .collisions-panel { grid-template-columns: 200px minmax(0, 1fr); }
 }
+/* A wide window shows larger readings rather than emptier boxes. */
+@container (min-width: 1500px) {
+  .drawer-body { --drawer-min-height: 234px; }
+  .readout-card { grid-template-columns: 104px minmax(min-content, 1fr); }
+  .readout-card:has(> svg) { --dial: 120px; }
+  .direction-dial { width: 104px; height: 104px; }
+  .readout-rows dt { font-size: 14px; }
+  .readout-rows dd { font-size: 25px; }
+  .readout-rows small { font-size: 14px; }
+}
 @container (max-width: 1180px) {
+  .energy-name > span { display: none; }
   .drawer-body { --drawer-min-height: 204px; }
   .collision-table :is(th, td) { padding: 0 4px; }
   .readout-cards { gap: 8px; }

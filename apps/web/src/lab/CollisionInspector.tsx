@@ -25,13 +25,24 @@ function formatValue(value: number | undefined): string {
   return Number(text) === 0 ? "0" : text;
 }
 
+// The same decimals for every number of a column, four digits for its largest, so that before and after compare at a glance.
+// Undefined where the column needs powers of ten.
+function alignedText(value: number, largest: number): string | undefined {
+  if (!(largest >= 0.01 && largest < 1e5)) {
+    return undefined;
+  }
+
+  const text = value.toFixed(Math.max(0, Math.min(4, 3 - Math.floor(Math.log10(largest)))));
+  return Number(text) === 0 ? "0" : text.replace("-", "−");
+}
+
 // `scale` is the largest such vector in the impact: beside it, rounding reads 0.
 function formatVector(vector: Vector2 | undefined, scale: number): string {
   if (vector === undefined) {
     return "Unavailable";
   }
 
-  const text = (part: number) => formatValue(componentOf(part, scale, labStore.getState().grid.hasFields));
+  const text = (part: number) => alignedText(part, scale) ?? formatValue(componentOf(part, scale, labStore.getState().grid.hasFields));
   return `(${text(vector.x)}, ${text(vector.y)})`;
 }
 
@@ -239,7 +250,7 @@ export function CollisionInspector({ collision }: { collision: RecordedCollision
   const topMomentum = largest(motions.map(momentum));
   // Energy goes with the square of the speed, so its rounding is far smaller.
   const topEnergy = Math.max(0, ...motions.map((motion) => kineticEnergy(motion) ?? 0));
-  const energyText = (energy: number | undefined) => formatValue(energy === undefined ? undefined : componentOf(energy, 1e-9 * topEnergy, labStore.getState().grid.hasFields));
+  const energyText = (energy: number | undefined) => (energy === undefined ? undefined : alignedText(energy, topEnergy)) ?? formatValue(energy === undefined ? undefined : componentOf(energy, 1e-9 * topEnergy, labStore.getState().grid.hasFields));
   const speedUnit = inKilometers ? 1000 : 1;
   const velocityText = ({ x, y }: Vector2) => formatVector({ x: x / speedUnit, y: y / speedUnit }, topSpeed / speedUnit);
   const spinText = (motion: MotionReading) => formatValue(componentOf(motion.velocity.angularRadiansPerSecond, topSpeed, labStore.getState().grid.hasFields));
@@ -353,7 +364,10 @@ const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, times
   return (
     <li>
       <button type="button" aria-pressed={isChosen} onClick={() => { choose(contact.id); onChoose?.(); }}>
-        <strong><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)} ↔ <i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</strong>
+        <strong>
+          <span><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)}</span>
+          <span><i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</span>
+        </strong>
         <span>{timeText(contact.timeSeconds, timescale)}</span>
       </button>
     </li>
