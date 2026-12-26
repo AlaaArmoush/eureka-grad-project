@@ -355,7 +355,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             Cancel
           </button>
 
-          <button type="submit">Place ball</button>
+          <button type="submit">Place</button>
         </div>
       </form>
     ),
@@ -430,7 +430,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             Cancel
           </button>
 
-          <button type="submit">Place box</button>
+          <button type="submit">Place</button>
         </div>
       </form>
     ),
@@ -514,7 +514,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             Cancel
           </button>
 
-          <button type="submit">Place platform</button>
+          <button type="submit">Place</button>
         </div>
       </form>
     ),
@@ -603,7 +603,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             Cancel
           </button>
 
-          <button type="submit">Place ramp</button>
+          <button type="submit">Place</button>
         </div>
       </form>
     ),
@@ -662,7 +662,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             Cancel
           </button>
 
-          <button type="submit">Place target</button>
+          <button type="submit">Place</button>
         </div>
       </form>
     ),

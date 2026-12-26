@@ -456,7 +456,7 @@ export function NotesPage() {
 
   return (
     <div className="notes-page">
-      <textarea aria-label="Notes" placeholder="What did you see?" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
+      <textarea aria-label="Notes" placeholder="Write your notes here…" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
     </div>
   );
 }
