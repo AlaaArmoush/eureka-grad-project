@@ -3,6 +3,7 @@
 // turned with the element, so they are shaded alike on both sides of the axis.
 import type { GlassElement, LensElement, LightElement, MirrorElement, OpticalElement } from "@eureka/contracts";
 import { beside, circle, clamp, clip, DEGREE, rect, type Point, type Shape } from "./geometry.js";
+import { lightColors } from "./light-colors.js";
 import { mix, TONES } from "./palette.js";
 import { dot, fill, line, type Piece } from "./pieces.js";
 
@@ -31,7 +32,7 @@ export function lightLook({ rayCount, beamWidthMeters, spreadRadians }: LightEle
 }
 
 // A red tube with grips, a warning sign and a steel nose, whose tip is where the beam starts.
-export function laserPieces(length: number, on: boolean): Piece[] {
+export function laserPieces(length: number, on: boolean, wavelengthMeters?: LightElement["wavelengthMeters"]): Piece[] {
   const { lit, rim, side } = TONES.red;
   const half = length * .165;
   const at = (share: number) => -length * share;
@@ -62,7 +63,7 @@ export function laserPieces(length: number, on: boolean): Piece[] {
     fill(both([[at(.24), -half * .62], [at(.15), -half * .62], [at(.03), -half * .3], [0, -half * .3]]), STEEL.rim),
     fill(both([[at(.24), -half * .2], [at(.04), -half * .14]]), STEEL.lit),
     line([[at(.215), -half * .98], [at(.215), half * .98]], STEEL.lit, length * .035),
-    dot(at(.02), 0, half * .34, on ? LIGHT.core : STEEL.dark),
+    dot(at(.02), 0, half * .34, on ? wavelengthMeters === undefined ? LIGHT.core : lightColors(wavelengthMeters).body : STEEL.dark),
   ];
 }
 
@@ -299,7 +300,7 @@ export function opticPieces(element: OpticalElement, pixelsPerMeter: number): Pi
       const look = lightLook(element);
       const spacing = element.beamWidthMeters * pixelsPerMeter / Math.max(1, element.rayCount - 1);
       const openings = spacing < 7 ? [] : Array.from({ length: element.rayCount }, (_, index) => (index - (element.rayCount - 1) / 2) * spacing);
-      return look === "laser" ? laserPieces(length, on) : look === "lamp" ? lampPieces(length, on) : beamPieces(beamHalf(element, length, pixelsPerMeter), length, on, openings);
+      return look === "laser" ? laserPieces(length, on, element.wavelengthMeters) : look === "lamp" ? lampPieces(length, on) : beamPieces(beamHalf(element, length, pixelsPerMeter), length, on, openings);
     }
     case "mirror": return mirrorPieces(element, pixelsPerMeter);
     case "lens": return lensPieces(element, pixelsPerMeter);

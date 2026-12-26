@@ -1,13 +1,14 @@
 // The Inspector's forms for optical elements, and the mirror switch of balls and boxes. Each saves when a field is left and also
 // reaches a playing run. A value out of its range is brought to the nearest one that works.
 import { useState, type FocusEvent, type RefObject } from "react";
-import type { OpticalElement } from "@eureka/contracts";
+import type { GlassElement, LightElement, OpticalElement } from "@eureka/contracts";
+import { LASER_COLORS } from "./art/light-colors.js";
 import type { LabController } from "./controller.js";
 import { fieldText, withoutNoise } from "./length-units.js";
 import { describeProblem, LAB_NOT_READY, objectName, shortened } from "./lab-messages.js";
 import { NumberField } from "./NumberField.js";
 import { LIGHT_SIZE_METERS } from "./art/optics.js";
-import { alwaysOn, opticKind, wrapAngle } from "./optic-objects.js";
+import { alwaysOn, COLOR_SPREADS, opticKind, wrapAngle } from "./optic-objects.js";
 import { Select } from "./Select.js";
 
 interface Props {
@@ -16,10 +17,31 @@ interface Props {
 
 const MIRROR_SHAPES = [{ value: "flat", label: "Flat" }, { value: "curved", label: "Curved" }];
 const LENS_KINDS = [{ value: "converging", label: "Converging" }, { value: "diverging", label: "Diverging" }];
+const NO_SPREAD = { value: "none", label: "None", dispersionMetersSquared: undefined };
+const SPREADS = [NO_SPREAD, { value: "ordinary", label: "Ordinary", dispersionMetersSquared: COLOR_SPREADS.ordinary }, { value: "strong", label: "Strong", dispersionMetersSquared: COLOR_SPREADS.strong }];
 const MOST_RAYS = 201;
 const DEGREES = 180 / Math.PI;
 
 const clamp = (value: number, low: number, high: number): number => Math.min(high, Math.max(low, value));
+
+// A scene may hold a value that is not in the list; it stays until another is chosen.
+const OWN = "own";
+const colorOptions = ({ wavelengthMeters }: LightElement) => LASER_COLORS.some((color) => color.wavelengthMeters === wavelengthMeters) || typeof wavelengthMeters !== "number" ? LASER_COLORS : [{ value: OWN, label: `${shortened(wavelengthMeters * 1e9)} nm`, wavelengthMeters }, ...LASER_COLORS];
+const spreadOptions = ({ dispersionMetersSquared = 0 }: GlassElement) => dispersionMetersSquared === 0 || SPREADS.some((spread) => spread.dispersionMetersSquared === dispersionMetersSquared) ? SPREADS : [{ value: OWN, label: "Its own", dispersionMetersSquared }, ...SPREADS];
+const colorOf = (light: LightElement) => colorOptions(light).find(({ wavelengthMeters }) => wavelengthMeters === light.wavelengthMeters);
+const spreadOf = (glass: GlassElement) => spreadOptions(glass).find(({ dispersionMetersSquared }) => (dispersionMetersSquared ?? 0) === (glass.dispersionMetersSquared ?? 0)) ?? NO_SPREAD;
+
+function withField<Element extends object, Name extends keyof Element>(element: Element, name: Name, value: Element[Name] | undefined): Element {
+  const next = { ...element };
+
+  if (value === undefined) {
+    delete next[name];
+  } else {
+    next[name] = value;
+  }
+
+  return next;
+}
 
 // The element the form asks for. `read` gives a field in SI, and `text` a choice.
 function asked(element: OpticalElement, read: (name: string, present: number) => number, text: (name: string) => string): OpticalElement {
@@ -39,8 +61,9 @@ function asked(element: OpticalElement, read: (name: string, present: number) =>
       const nextSpread = kind === "point-lamp" ? clamp(read("edit-spread", spread), 1, 360) : spread;
       const size = turned.sizeMeters ?? LIGHT_SIZE_METERS;
       const nextSize = positive("edit-size", size);
+      const color = kind === "laser" ? colorOptions(turned).find(({ value }) => value === text("edit-color")) : undefined;
       return {
-        ...turned,
+        ...(color === undefined ? turned : withField(turned, "wavelengthMeters", color.wavelengthMeters)),
         ...(nextSize === size ? {} : { sizeMeters: nextSize }),
         ...(kind === "laser" ? {} : { rayCount: clamp(Math.round(read("edit-rays", turned.rayCount)), 2, MOST_RAYS) }),
         ...(kind === "light-beam" ? { beamWidthMeters: positive("edit-beam-width", turned.beamWidthMeters) } : {}),
@@ -76,10 +99,11 @@ function asked(element: OpticalElement, read: (name: string, present: number) =>
     }
     case "glass": {
       const { shape } = turned;
+      const spread = spreadOptions(turned).find(({ value }) => value === text("edit-color-spread")) ?? spreadOf(turned);
       const apex = shape.kind === "prism" ? withoutNoise(shape.apexRadians * DEGREES) : 0;
       const nextApex = shape.kind === "prism" ? clamp(read("edit-apex", apex), 1, 170) : 0;
       return {
-        ...turned,
+        ...(spread === spreadOf(turned) ? turned : withField(turned, "dispersionMetersSquared", spread.dispersionMetersSquared)),
         refractiveIndex: Math.max(1, read("edit-index", turned.refractiveIndex)),
         shape: shape.kind === "block"
           ? { kind: "block", widthMeters: positive("edit-width", shape.widthMeters), heightMeters: positive("edit-height", shape.heightMeters) }
@@ -123,6 +147,12 @@ export function OpticProperties({ element, targets, controllerRef, commitOnBlur 
       <fieldset className="property-group" aria-label="Optics">
         <NumberField label="Angle" unit="°" name="edit-angle" defaultValue={withoutNoise(element.angleRadians * DEGREES)} />
         {element.kind === "light" && <NumberField label="Size" quantity="size" name="edit-size" defaultValue={shortened(element.sizeMeters ?? LIGHT_SIZE_METERS)} rule="positive" />}
+        {element.kind === "light" && opticKind(element) === "laser" && (
+          <label>
+            <span>Colour</span>
+            <Select name="edit-color" defaultValue={colorOf(element)?.value ?? "yellow"} options={colorOptions(element)} onChange={(_color, form) => form?.requestSubmit()} />
+          </label>
+        )}
         {element.kind === "light" && opticKind(element) !== "laser" && <NumberField label="Rays" name="edit-rays" defaultValue={element.rayCount} rule="positive" />}
         {element.kind === "light" && opticKind(element) === "light-beam" && <NumberField label="Beam width" quantity="size" name="edit-beam-width" defaultValue={shortened(element.beamWidthMeters)} rule="positive" />}
         {element.kind === "light" && opticKind(element) === "point-lamp" && <NumberField label="Spread" unit="°" name="edit-spread" defaultValue={withoutNoise(element.spreadRadians * DEGREES)} rule="positive" />}
@@ -161,6 +191,10 @@ export function OpticProperties({ element, targets, controllerRef, commitOnBlur 
               </>
             )}
             <NumberField label="Refractive index" name="edit-index" defaultValue={element.refractiveIndex} rule="positive" step={0.1} />
+            <label>
+              <span>Colour spread</span>
+              <Select name="edit-color-spread" defaultValue={spreadOf(element).value} options={spreadOptions(element)} onChange={(_spread, form) => form?.requestSubmit()} />
+            </label>
           </>
         )}
         {element.kind === "light" && (

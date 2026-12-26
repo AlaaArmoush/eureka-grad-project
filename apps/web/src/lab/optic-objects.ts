@@ -21,6 +21,9 @@ export function opticKind(element: OpticalElement): OpticKind {
   }
 }
 
+// Cauchy's B of crown glass and of dense flint, in m².
+export const COLOR_SPREADS = { ordinary: 4.2e-15, strong: 1.34e-14 } as const;
+
 // The centred box that holds an element at angle 0.
 function boxOf(element: OpticalElement): { readonly widthMeters: number; readonly heightMeters: number } {
   switch (element.kind) {
@@ -73,8 +76,8 @@ function newElement(kind: OpticKind, id: string, centerMeters: Vector2): Optical
     case "flat-mirror": return { ...facing, kind: "mirror", lengthMeters: 2 };
     case "curved-mirror": return { ...facing, kind: "mirror", lengthMeters: 2, radiusMeters: 5 };
     case "lens": return { ...at, kind: "lens", heightMeters: 2, focalLengthMeters: 2 };
-    case "glass-block": return { ...at, kind: "glass", shape: { kind: "block", widthMeters: 2, heightMeters: 1 }, refractiveIndex: 1.5 };
-    case "prism": return { ...at, kind: "glass", shape: { kind: "prism", sideMeters: 2, apexRadians: Math.PI / 3 }, refractiveIndex: 1.5 };
+    case "glass-block": return { ...at, kind: "glass", shape: { kind: "block", widthMeters: 2, heightMeters: 1 }, refractiveIndex: 1.5, dispersionMetersSquared: COLOR_SPREADS.ordinary };
+    case "prism": return { ...at, kind: "glass", shape: { kind: "prism", sideMeters: 2, apexRadians: Math.PI / 3 }, refractiveIndex: 1.5, dispersionMetersSquared: COLOR_SPREADS.strong };
     case "sensor": return { ...at, kind: "sensor", lengthMeters: 1 };
   }
 }
@@ -254,6 +257,8 @@ export function drawnOptics(scene: SceneDefinition, poseOf: (id: string) => { re
 
 // Rays that stand for a lamp's or beam's light when a sensor measures it, far more than are drawn.
 const MEASURED_RAYS = 201;
+// And for the colours of a white laser, evenly from 700 to 400 nm.
+const MEASURED_COLORS = 101;
 
 // The light on each sensor, where 1 is all the light of one lamp. Each lamp is followed by itself, so all have the whole trace's limit.
 export function sensorLight(scene: SceneDefinition, bodies: readonly SnapshotBody[]): ReadonlyMap<string, number> {
@@ -262,8 +267,10 @@ export function sensorLight(scene: SceneDefinition, bodies: readonly SnapshotBod
 
   for (const lamp of light.size === 0 ? [] : optics) {
     if (lamp.kind === "light" && lamp.off !== true) {
-      const alone = optics.flatMap((element): OpticalElement[] => element.kind !== "light" ? [element] : element === lamp ? [lamp.rayCount === 1 ? lamp : { ...lamp, rayCount: MEASURED_RAYS }] : []);
-      traceOptics({ ...scene, optics: alone }, bodies).sensors.forEach(({ sensorId, power }) => light.set(sensorId, (light.get(sensorId) ?? 0) + power));
+      const shone: LightElement[] = lamp.rayCount > 1 ? [{ ...lamp, rayCount: MEASURED_RAYS }]
+        : lamp.wavelengthMeters === "white" ? Array.from({ length: MEASURED_COLORS }, (_, index) => ({ ...lamp, wavelengthMeters: (700 - 300 * index / (MEASURED_COLORS - 1)) * 1e-9 })) : [lamp];
+      const alone = optics.flatMap((element): OpticalElement[] => element.kind !== "light" ? [element] : element === lamp ? shone : []);
+      traceOptics({ ...scene, optics: alone }, bodies).sensors.forEach(({ sensorId, power }) => light.set(sensorId, (light.get(sensorId) ?? 0) + power / (lamp.rayCount === 1 ? shone.length : 1)));
     }
   }
 

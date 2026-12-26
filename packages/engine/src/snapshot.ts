@@ -8,7 +8,7 @@ import { failure, type EngineFailure } from "./diagnostics.js";
 import { observeRods, observeRopes, type JointState, type WeldCluster } from "./constraints.js";
 
 // A new name whenever results can change: a restart state is accepted only from the same build.
-export const ENGINE_BUILD = "optics-v1";
+export const ENGINE_BUILD = "optics-v2";
 
 // What a snapshot is read from: the world after a tick, and what the run recorded and added up.
 export interface SnapshotSource {

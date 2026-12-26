@@ -238,6 +238,8 @@ export interface LightElement extends OpticalElementProperties {
   readonly beamWidthMeters: number;
   // Total angle between the outer rays; zero: parallel.
   readonly spreadRadians: number;
+  // From 380 to 750 nm, or white: all colors at once. Missing means the yellow 589.3 nm.
+  readonly wavelengthMeters?: number | "white";
   // How long the device behind the start of the light is; display only. Missing means 1 m.
   readonly sizeMeters?: number;
   // Missing means on.
@@ -282,8 +284,11 @@ export interface GlassPrismShape {
 export interface GlassElement extends OpticalElementProperties {
   readonly kind: "glass";
   readonly shape: GlassBlockShape | GlassPrismShape;
-  // At least 1; outside is air, 1.
+  // At least 1, for light of 589.3 nm; outside is air, 1.
   readonly refractiveIndex: number;
+  // Cauchy's B, how strongly colors split: at wavelength λ the index is refractiveIndex + B·(1/λ² − 1/(589.3 nm)²), at least 1 for all
+  // visible light. Missing means 0.
+  readonly dispersionMetersSquared?: number;
 }
 
 // A screen: absorbs and measures the light that reaches it.
@@ -357,6 +362,7 @@ export type RayHit =
 
 export interface TracedRay {
   readonly lightId: string;
+  readonly wavelengthMeters: number;
   // In order from the light; each segment with an end stops at the hit of the same index.
   readonly segments: readonly RaySegment[];
   readonly hits: readonly RayHit[];
@@ -367,7 +373,8 @@ export interface TracedRay {
 
 // Where all light goes at one moment. Not part of a snapshot, restart state or energy ledger.
 export interface OpticalTrace {
-  // Lights in scene order, each light's rays from the clockwise side to the counterclockwise side.
+  // Lights in scene order, each light's rays from the clockwise side to the counterclockwise side. White light has
+  // seven rays of equal power in place of each, from red to violet: 700, 650, …, 400 nm.
   readonly rays: readonly TracedRay[];
   // Every sensor, also one that no light reaches.
   readonly sensors: readonly { readonly sensorId: string; readonly power: number }[];

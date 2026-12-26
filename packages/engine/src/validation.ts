@@ -1,10 +1,10 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type Material, type OpticalElement, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
+import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type LightElement, type Material, type OpticalElement, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
-import { glassOverlaps, placeGlass, type GlassPiece } from "./glass.js";
+import { glassOverlaps, indexAt, placeGlass, type GlassPiece } from "./glass.js";
 
 function checkId(value: string, path: string): EngineFailure | undefined {
   if (value.trim().length === 0) {
@@ -187,6 +187,15 @@ function validateRegions(regions: readonly FieldRegion[], path: string, entityId
   return undefined;
 }
 
+// Visible light.
+const SHORTEST_WAVELENGTH_METERS = 380e-9;
+const LONGEST_WAVELENGTH_METERS = 750e-9;
+
+function validateWavelength({ id, wavelengthMeters }: LightElement, path: string): EngineFailure | undefined {
+  return wavelengthMeters === undefined || wavelengthMeters === "white" ? undefined : checkFinite(wavelengthMeters, path) ??
+    (wavelengthMeters < SHORTEST_WAVELENGTH_METERS || wavelengthMeters > LONGEST_WAVELENGTH_METERS ? failure("OUT_OF_RANGE", path, "A wavelength must be visible, from 380 to 750 nm.", id) : undefined);
+}
+
 function validateOpticalElement(element: OpticalElement, path: string): EngineFailure | undefined {
   const placeFailure = validateVector(element.centerMeters, `${path}.centerMeters`) ?? checkFinite(element.angleRadians, `${path}.angleRadians`);
   if (placeFailure !== undefined) {
@@ -199,6 +208,7 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
         checkNonnegative(element.beamWidthMeters, `${path}.beamWidthMeters`) ??
         checkNonnegative(element.spreadRadians, `${path}.spreadRadians`) ??
         (element.sizeMeters === undefined ? undefined : checkPositive(element.sizeMeters, `${path}.sizeMeters`)) ??
+        validateWavelength(element, `${path}.wavelengthMeters`) ??
         (element.spreadRadians > 2 * Math.PI ? failure("OUT_OF_RANGE", `${path}.spreadRadians`, "A light cannot spread over more than a full circle.", element.id) : undefined);
 
     case "mirror": {
@@ -214,14 +224,16 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
       return checkPositive(element.lengthMeters, `${path}.lengthMeters`);
 
     case "glass": {
-      const { shape, refractiveIndex } = element;
+      const { shape, refractiveIndex, dispersionMetersSquared = 0 } = element;
       const shapeFailure = shape.kind === "block"
         ? checkPositive(shape.widthMeters, `${path}.shape.widthMeters`) ?? checkPositive(shape.heightMeters, `${path}.shape.heightMeters`)
         : checkPositive(shape.sideMeters, `${path}.shape.sideMeters`) ?? checkPositive(shape.apexRadians, `${path}.shape.apexRadians`) ??
           (shape.apexRadians >= Math.PI ? failure("OUT_OF_RANGE", `${path}.shape.apexRadians`, "An apex angle must be less than half a turn.", element.id) : undefined);
       return shapeFailure ??
         checkFinite(refractiveIndex, `${path}.refractiveIndex`) ??
-        (refractiveIndex < 1 ? failure("OUT_OF_RANGE", `${path}.refractiveIndex`, "A refractive index must be at least one.", element.id) : undefined);
+        (refractiveIndex < 1 ? failure("OUT_OF_RANGE", `${path}.refractiveIndex`, "A refractive index must be at least one.", element.id) : undefined) ??
+        checkNonnegative(dispersionMetersSquared, `${path}.dispersionMetersSquared`) ??
+        (indexAt(element, LONGEST_WAVELENGTH_METERS) < 1 || !Number.isFinite(indexAt(element, SHORTEST_WAVELENGTH_METERS)) ? failure("OUT_OF_RANGE", `${path}.dispersionMetersSquared`, "The refractive index must stay at least one for all visible light.", element.id) : undefined);
     }
 
     case "lens":

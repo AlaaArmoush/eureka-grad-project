@@ -305,6 +305,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, runEven
         ...(opticKind(shown) === "laser" ? [] : [number("Rays", "", shown.rayCount)]),
         ...(shown.beamWidthMeters > 0 ? [length("Beam width", "", shown.beamWidthMeters)] : []),
         ...(shown.spreadRadians > 0 ? [number("Spread", "", shown.spreadRadians * 180 / Math.PI, "°", 1)] : []),
+        ...(opticKind(shown) === "laser" && shown.wavelengthMeters !== "white" ? [number("Wavelength", "λ", (shown.wavelengthMeters ?? 589.3e-9) * 1e9, "nm", 1)] : []),
       ];
       case "mirror": return [
         length("Length", "", shown.lengthMeters),
