@@ -363,7 +363,7 @@ export function App() {
   // Any mounted controller can run its scene on the real engine.
   const playbackReady = playbackState !== null;
   // Undo and Redo change the setup, or take back what was added during a run, so never while it plays or in a challenge.
-  const historyAvailable = playbackReady && !playbackState.playing && !challengeActive;
+  const historyAvailable = playbackReady && !challengeActive;
 
   // Keep the imperative handle and clear toolbar availability when it is released.
   const setActiveController = useCallback((controller: LabController | null) => {
@@ -669,7 +669,7 @@ export function App() {
 
       event.preventDefault();
 
-      // With nothing to step to, the key does nothing, as in other editors; during a run the lab says to press Reset.
+      // With nothing to step to, the key does nothing, as in other editors.
       if (redo ? playbackState.canRedo : playbackState.canUndo) {
         handleHistory(redo ? "redo" : "undo");
       }

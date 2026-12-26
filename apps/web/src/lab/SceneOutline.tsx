@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
-import { ChevronDown, ChevronRight, Layers, Search } from "../icons.js";
+import { ChevronDown, ChevronRight, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
@@ -139,7 +139,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
   // Something picked elsewhere comes into view, in the middle of the list.
   useLayoutEffect(() => {
     const list = listRef.current;
-    const row = revealedId === undefined || !props.shown ? null : list?.querySelector(`[data-tip="${CSS.escape(revealedId)}"]`);
+    const row = revealedId === undefined || !props.shown ? null : list?.querySelector(`[data-id="${CSS.escape(revealedId)}"]`);
 
     if (list === null || row === null || row === undefined) {
       return;
@@ -215,7 +215,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                     props.onRename(entity.id, text);
 
                     if (byKey) {
-                      requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`button[data-tip="${CSS.escape(entity.id)}"]`)?.focus());
+                      requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`button[data-id="${CSS.escape(entity.id)}"]`)?.focus());
                     }
                   }} />
                   <small>{objectSummary(entity, props.hasBegun)}</small>
@@ -223,20 +223,23 @@ export const SceneOutline = memo(function SceneOutline(props: {
               </div>
             </li>
           ) : (
-            <li key={entity.id}>
+            <li
+              key={entity.id}
+              onContextMenu={(event) => {
+                event.preventDefault();
+
+                if (!props.selectedEntityIds.includes(entity.id)) {
+                  labStore.getState().selectEntity(entity.id);
+                }
+
+                props.onContextMenu({ entityId: entity.id, clientX: event.clientX, clientY: event.clientY, positionMeters: null });
+              }}
+            >
               <button
                 type="button"
-                data-tip={entity.id}
+                data-id={entity.id}
+                data-tip={objectName(entity.id)}
                 aria-pressed={props.selectedEntityIds.includes(entity.id)}
-                onContextMenu={(event) => {
-                  event.preventDefault();
-
-                  if (!props.selectedEntityIds.includes(entity.id)) {
-                    labStore.getState().selectEntity(entity.id);
-                  }
-
-                  props.onContextMenu({ entityId: entity.id, clientX: event.clientX, clientY: event.clientY, positionMeters: null });
-                }}
                 onDoubleClick={() => {
                   labStore.getState().selectEntity(entity.id);
                   labStore.getState().requestCamera({ kind: "object", entityId: entity.id });
@@ -259,6 +262,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                   <small>{objectSummary(entity, props.hasBegun)}</small>
                 </span>
               </button>
+              {props.onStartRename && <button type="button" className="rename-button" aria-label="Rename" data-tip="Rename" onClick={() => props.onStartRename?.(entity.id)}><Pencil size={15} /></button>}
             </li>
           );
         })}

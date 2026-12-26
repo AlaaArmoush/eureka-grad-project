@@ -629,8 +629,9 @@ function advanceWorldSubstep(substepStartSeconds: number, substepEndSeconds: num
   const freePins = context.links.filter(isPinnedOffCentre).filter((link) => isFree(link.bodyA) && !onTouchingBody(link));
   if (freeLengths.length > 0 || freePins.length > 0) {
     const endPositions = new Map<string, { x: number; y: number }>();
+    const aimedIds = new Set([...freeLengths, ...freePins].flatMap(({ bodyIds }) => bodyIds));
     for (const body of sortedBodies) {
-      if (isFree(body) && [...freeLengths, ...freePins].some(({ bodyIds }) => bodyIds.includes(body.id))) {
+      if (isFree(body) && aimedIds.has(body.id)) {
         endPositions.set(body.id, { ...smoothMotion(body, durationSeconds, settings, collectBodyForces(body, durationSeconds, context)).positionMeters });
       }
     }

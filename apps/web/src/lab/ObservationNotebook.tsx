@@ -1,5 +1,5 @@
 import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
-import { ChevronRight } from "../icons.js";
+import { ChevronRight, Pencil } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
@@ -290,6 +290,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
                 : renamingId === selectedEntityId ? <NameInput name={objectName(selectedEntityId)} onDone={(text) => { setRenamingId(null); if (text !== null) onRename(selectedEntityId, text); }} />
                   : <button type="button" className="name-button" onClick={() => setRenamingId(selectedEntityId)}>{objectName(selectedEntityId)}</button>}
           </strong>
+          {selectedEntityId !== null && onRename !== undefined && renamingId !== selectedEntityId && <button type="button" className="rename-button" aria-label="Rename" data-tip="Rename" onClick={() => setRenamingId(selectedEntityId)}><Pencil size={15} /></button>}
           {selectedEntityId !== null && body === undefined && joint === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
@@ -455,7 +456,7 @@ export function NotesPage() {
 
   return (
     <div className="notes-page">
-      <textarea aria-label="Notes" placeholder="What did you see?" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
+      <textarea aria-label="Notes" placeholder="Write your notes here…" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
     </div>
   );
 }
