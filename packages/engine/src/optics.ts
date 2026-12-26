@@ -579,7 +579,8 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
 }
 
 // Shapes and mirror surfaces come from the scene, current positions from the bodies. The scene must be a valid one.
-export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBody[]): OpticalTrace {
+// A light that turns on at a target is dark unless that target's ID is among the entered ones.
+export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBody[], enteredTargetIds?: ReadonlySet<string>): OpticalTrace {
   const sensors: SensorReading[] = [];
   const surfaces = layOutSurfaces(scene, bodies, sensors);
   const pieces = (scene.optics ?? []).filter((element) => element.kind === "glass").map(placeGlass);
@@ -588,7 +589,7 @@ export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBod
   const rays: TracedRay[] = [];
 
   for (const light of scene.optics ?? []) {
-    if (light.kind !== "light" || light.off) {
+    if (light.kind !== "light" || light.off || (light.turnsOnAt !== undefined && !enteredTargetIds?.has(light.turnsOnAt))) {
       continue;
     }
     const { centerMeters, angleRadians, rayCount, beamWidthMeters, spreadRadians } = light;

@@ -330,7 +330,7 @@ export function PropertiesPanel(props: {
         <PointProperties key={`${selectedPoint.id}-${editableScene.revision}`} objectId={selectedPoint.id} point={selectedPoint} playing={playing} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}
       {selectedDefinition?.kind === "optic" && (
-        <OpticProperties key={`${selectedDefinition.id}-${editableScene.revision}`} element={selectedDefinition.element} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+        <OpticProperties key={`${selectedDefinition.id}-${editableScene.revision}`} element={selectedDefinition.element} targets={editableScene.triggers} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}
       {selectedDefinition?.kind === "region" && (
         <RegionProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} region={selectedDefinition.region} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />

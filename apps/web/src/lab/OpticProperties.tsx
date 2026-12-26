@@ -4,10 +4,10 @@ import { useState, type FocusEvent, type RefObject } from "react";
 import type { OpticalElement } from "@eureka/contracts";
 import type { LabController } from "./controller.js";
 import { fieldText, withoutNoise } from "./length-units.js";
-import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
+import { describeProblem, LAB_NOT_READY, objectName, shortened } from "./lab-messages.js";
 import { NumberField } from "./NumberField.js";
 import { LIGHT_SIZE_METERS } from "./art/optics.js";
-import { opticKind, wrapAngle } from "./optic-objects.js";
+import { alwaysOn, opticKind, wrapAngle } from "./optic-objects.js";
 import { Select } from "./Select.js";
 
 interface Props {
@@ -91,7 +91,7 @@ function asked(element: OpticalElement, read: (name: string, present: number) =>
 }
 
 // The caller keys the form by element and scene revision, so an accepted edit starts it fresh.
-export function OpticProperties({ element, controllerRef, commitOnBlur }: Props & { readonly element: OpticalElement; commitOnBlur(event: FocusEvent<HTMLFormElement>): void }) {
+export function OpticProperties({ element, targets, controllerRef, commitOnBlur }: Props & { readonly element: OpticalElement; readonly targets: readonly { readonly id: string }[]; commitOnBlur(event: FocusEvent<HTMLFormElement>): void }) {
   const [error, setError] = useState<string | null>(null);
 
   function save(next: OpticalElement): void {
@@ -175,6 +175,14 @@ export function OpticProperties({ element, controllerRef, commitOnBlur }: Props 
               save(next);
             }} />
             <strong>On</strong>
+          </label>
+        )}
+        {element.kind === "light" && (targets.length > 0 || element.turnsOnAt !== undefined) && (
+          <label>
+            <span>Turns on</span>
+            <Select value={element.turnsOnAt ?? ""} options={[{ value: "", label: "Always" }, ...targets.map(({ id }) => ({ value: id, label: `${objectName(id)} is hit` }))]} onChange={(turnsOnAt) => {
+              save(turnsOnAt === "" ? alwaysOn(element) : { ...element, turnsOnAt });
+            }} />
           </label>
         )}
       </fieldset>

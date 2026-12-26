@@ -1,6 +1,6 @@
 // Optical elements as the editor sees them: what a new one starts with, how large it counts as, and the edits only they have.
 // Everything here turns one scene into another; the controller sends the difference to the engine.
-import type { GlassElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
+import type { GlassElement, LightElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { traceOptics, validateScene } from "@eureka/engine";
 import { LIGHT_SIZE_METERS } from "./art/optics.js";
 
@@ -268,4 +268,50 @@ export function sensorLight(scene: SceneDefinition, bodies: readonly SnapshotBod
   }
 
   return light;
+}
+
+// The light without a target to wait for.
+export function alwaysOn(light: LightElement): LightElement {
+  const copy: LightElement & { turnsOnAt?: string } = { ...light };
+  delete copy.turnsOnAt;
+  return copy;
+}
+
+const litLists = new WeakMap<readonly OpticalElement[], { readonly waiting: string; readonly list: readonly OpticalElement[] }>();
+
+// The scene as its light stands: a light that waits for a target is off until a body has entered it, and an ordinary light after.
+// The same list comes back while the same lights wait, so light is not followed again for nothing.
+export function litScene(scene: SceneDefinition, entered: ReadonlySet<string>): SceneDefinition {
+  const { optics } = scene;
+
+  if (optics?.some((element) => element.kind === "light" && element.turnsOnAt !== undefined) !== true) {
+    return scene;
+  }
+
+  const waiting = JSON.stringify(optics.flatMap((element) => element.kind === "light" && element.turnsOnAt !== undefined && !entered.has(element.turnsOnAt) ? [element.id] : []));
+  let lit = litLists.get(optics);
+
+  if (lit?.waiting !== waiting) {
+    lit = { waiting, list: optics.map((element) => {
+      if (element.kind !== "light" || element.turnsOnAt === undefined) {
+        return element;
+      }
+
+      return entered.has(element.turnsOnAt) ? alwaysOn(element) : { ...alwaysOn(element), off: true };
+    }) };
+    litLists.set(optics, lit);
+  }
+
+  return { ...scene, optics: lit.list };
+}
+
+// A light cannot wait for a target that is gone.
+export function withoutLostTargets(scene: SceneDefinition): SceneDefinition {
+  const isLost = (element: OpticalElement) => element.kind === "light" && element.turnsOnAt !== undefined && !scene.triggers.some(({ id }) => id === element.turnsOnAt);
+
+  if (scene.optics?.some(isLost) !== true) {
+    return scene;
+  }
+
+  return { ...scene, optics: scene.optics.map((element) => element.kind === "light" && isLost(element) ? alwaysOn(element) : element) };
 }

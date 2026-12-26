@@ -70,7 +70,7 @@ import {
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
-import { editOpticInScene, fitOptics, isOpticKind, lightStep, setMirroredInScene, stepLight, type LightStep } from "./optic-objects.js";
+import { editOpticInScene, fitOptics, isOpticKind, lightStep, setMirroredInScene, stepLight, withoutLostTargets, type LightStep } from "./optic-objects.js";
 import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
 import { liftRiders } from "./lifting.js";
 import { namedThings, renameInScene, typedName, withName } from "./names.js";
@@ -414,10 +414,6 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "setRegions", regions: structuredClone(after.regions ?? []) });
   }
 
-  if (!same(before.optics ?? [], after.optics ?? [])) {
-    payloads.push({ kind: "setOptics", optics: structuredClone(after.optics ?? []) });
-  }
-
   // A ball that is held or let go becomes another kind of body.
   const replacedIds = new Set([...previousEntities].flatMap(([id, previous]) => !nextIds.has(id) || nextEntities.some((entity) => entity.id === id && entity.kind !== previous.kind) ? [id] : []));
   const isKept = (joint: Joint, others: readonly Joint[]): boolean => !jointBodyIds(joint).some((id) => replacedIds.has(id)) && others.some((other) => same(other, joint));
@@ -518,6 +514,11 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
   if (!same(keptDrives, drives)) {
     payloads.push({ kind: "setDrives", drives: structuredClone(drives) });
+  }
+
+  // After the objects, so that a light may name a target added by the same edit.
+  if (!same(before.optics ?? [], after.optics ?? [])) {
+    payloads.push({ kind: "setOptics", optics: structuredClone(after.optics ?? []) });
   }
 
   return payloads;
@@ -787,13 +788,18 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let runEvents: TargetEnteredEvent[] = [];
   let activePull: PullSettings | null = null;
 
+  let publishedEventCount = 0;
+
   function publishRunEvents(): void {
+    publishedEventCount = runEvents.length;
     consumeRunEvents?.(runEvents.slice());
   }
 
   // The hits come from the contacts, so the engine's own reports of a ball on a surface are left out.
   function recordRunEvents(snapshot: Snapshot): void {
-    const entries = snapshot.events.filter((event) => event.kind === "targetEntered").slice(0, roomLeft());
+    // A target's first entry is listed however full the list is: a light may turn on by it.
+    const entries = snapshot.events.filter((event) => event.kind === "targetEntered")
+      .filter((event, index) => index < roomLeft() || !runEvents.some(({ targetId }) => targetId === event.targetId));
 
     if (entries.length > 0) {
       runEvents.push(...structuredClone(entries));
@@ -805,7 +811,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let lastTouches = new Map<string, Touch>();
 
   // How many more events and hits the run may list.
-  const roomLeft = (): number => RUN_EVENT_LIMIT - runEvents.length - runCollisions.length;
+  const roomLeft = (): number => Math.max(0, RUN_EVENT_LIMIT - runEvents.length - runCollisions.length);
 
   function publishRunCollisions(): void {
     consumeRunCollisions?.(runCollisions.slice());
@@ -1612,6 +1618,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     keepCheckpoint();
+
+    // The panels wait, but a light on the canvas cannot.
+    if (runEvents.length !== publishedEventCount && world.optics?.some((element) => element.kind === "light" && element.turnsOnAt !== undefined) === true) {
+      publishRunEvents();
+    }
+
     publishSeek(settleRequested);
     settleRequested = false;
     return { ok: true };
@@ -2048,7 +2060,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return asked;
     }
 
-    const built = { ...asked, value: { ...asked.value, scene: fitOptics(base, asked.value.scene) } };
+    const built = { ...asked, value: { ...asked.value, scene: withoutLostTargets(fitOptics(base, asked.value.scene)) } };
 
     if (coversRoom(base, built.value.scene)) {
       return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "bodies", message: "A planet can't cover other objects." }] };

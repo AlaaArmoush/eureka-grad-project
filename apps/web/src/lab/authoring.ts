@@ -970,7 +970,11 @@ export function pasteEntitiesInScene(scene: SceneDefinition, copies: CopiedGroup
     pasted = { ...pasted, joints: [...(pasted.joints ?? []), withName(copy, copiedName(pasted, joint.name))] };
   }
 
-  return { scene: { ...pasted, revision: scene.revision + 1 }, entityIds: [...newIds.values()] };
+  // A light copied together with its target turns on at the copy.
+  const copiedIds = new Set(newIds.values());
+  const optics = pasted.optics?.map((element) => element.kind === "light" && element.turnsOnAt !== undefined && copiedIds.has(element.id) ? { ...element, turnsOnAt: newId(element.turnsOnAt) } : element);
+
+  return { scene: { ...pasted, ...(optics === undefined ? {} : { optics }), revision: scene.revision + 1 }, entityIds: [...newIds.values()] };
 }
 
 // The middle of the copies' centres.

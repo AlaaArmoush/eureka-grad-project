@@ -129,7 +129,7 @@ export const SCENE = record({
     magneticFieldTeslas: optional(NUMBER),
   }))),
   optics: optional(listOf(variants("kind", {
-    light: record({ kind: exactly("light"), id: TEXT, name: optional(TEXT), centerMeters: VECTOR, angleRadians: NUMBER, rayCount: NUMBER, beamWidthMeters: NUMBER, spreadRadians: NUMBER, sizeMeters: optional(NUMBER), off: optional(exactly(true)) }),
+    light: record({ kind: exactly("light"), id: TEXT, name: optional(TEXT), centerMeters: VECTOR, angleRadians: NUMBER, rayCount: NUMBER, beamWidthMeters: NUMBER, spreadRadians: NUMBER, sizeMeters: optional(NUMBER), off: optional(exactly(true)), turnsOnAt: optional(TEXT) }),
     mirror: record({ kind: exactly("mirror"), id: TEXT, name: optional(TEXT), centerMeters: VECTOR, angleRadians: NUMBER, lengthMeters: NUMBER, radiusMeters: optional(NUMBER), reflectivity: optional(NUMBER) }),
     lens: record({ kind: exactly("lens"), id: TEXT, name: optional(TEXT), centerMeters: VECTOR, angleRadians: NUMBER, heightMeters: NUMBER, focalLengthMeters: NUMBER }),
     glass: record({

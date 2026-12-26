@@ -242,6 +242,8 @@ export interface LightElement extends OpticalElementProperties {
   readonly sizeMeters?: number;
   // Missing means on.
   readonly off?: true;
+  // A target's ID: the light stays dark until a body has entered it in this run.
+  readonly turnsOnAt?: string;
 }
 
 // Reflects on both sides, so the back of a concave mirror is a convex one.

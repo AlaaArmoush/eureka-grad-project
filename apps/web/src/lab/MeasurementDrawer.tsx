@@ -110,7 +110,7 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
   const impacts = useMemo(() => impactsInvolving(collisions, selectedEntityId), [collisions, selectedEntityId]);
   // With nothing selected the hits stay in Collisions, or they would bury the target entries.
   const entries = useMemo(() => runEntries(selectedEntityId === null ? [] : impacts, runEvents.filter((event) => selectedEntityId === null || event.bodyId === selectedEntityId || event.targetId === selectedEntityId)), [impacts, runEvents, selectedEntityId]);
-  const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} scene={scene} editsQueued={editsQueued} onRename={onRename} swing={[...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedId || oscillator.jointId === selectedId)} /> };
+  const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} scene={scene} runEvents={runEvents} editsQueued={editsQueued} onRename={onRename} swing={[...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedId || oscillator.jointId === selectedId)} /> };
   const instruments: Instrument[] = [
     readouts,
     { id: "events", label: "Events", count: entries.length, content: () => <EventLog entries={entries} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} onOpenImpact={openImpact} /> },

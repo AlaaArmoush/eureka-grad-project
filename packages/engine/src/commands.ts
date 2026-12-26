@@ -105,8 +105,12 @@ export function findReferenceFailure(
     case "setRegions":
       return findTakenId(payload.regions, "payload.regions", world.optics, world);
 
-    case "setOptics":
-      return findTakenId(payload.optics, "payload.optics", world.regions, world);
+    case "setOptics": {
+      const index = payload.optics.findIndex((element) => element.kind === "light" && element.turnsOnAt !== undefined && !world.targets.some(({ id }) => id === element.turnsOnAt));
+      return index === -1
+        ? findTakenId(payload.optics, "payload.optics", world.regions, world)
+        : failure("UNKNOWN_ENTITY_ID", `payload.optics[${index}].turnsOnAt`, "The light turns on at a target that does not exist.", payload.optics[index]?.id);
+    }
 
     case "addEntity":
       return hasEntity(world, payload.entity.id) || [...world.regions, ...world.optics].some(({ id }) => id === payload.entity.id)
@@ -483,6 +487,15 @@ function applyCommand(
       world.joints = world.joints.filter((state) => state.joint.id !== id);
       world.bodies = world.bodies.filter((body) => body.id !== id);
       world.targets = world.targets.filter((target) => target.id !== id);
+      // a light that waited for a removed target is an ordinary light again
+      if (world.optics.some((element) => element.kind === "light" && element.turnsOnAt === id)) {
+        world.optics = world.optics.map((element) => {
+          if (element.kind !== "light" || element.turnsOnAt !== id) return element;
+          const light: typeof element & { turnsOnAt?: string } = { ...element };
+          delete light.turnsOnAt;
+          return light;
+        });
+      }
       // a removed body takes its scheduled pushes with it
       world.sinusoidalForces = world.sinusoidalForces.filter(
         (force) => force.bodyId !== id,

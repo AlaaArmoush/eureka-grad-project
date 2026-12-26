@@ -232,7 +232,8 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
 }
 
 // Adds each element's ID to the ones already taken.
-function validateOptics(optics: readonly OpticalElement[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+// Without targetIds, what a light turns on at is checked later, against the world.
+function validateOptics(optics: readonly OpticalElement[], path: string, entityIds: Set<string>, targetIds?: ReadonlySet<string>): EngineFailure | undefined {
   const pieces: GlassPiece[] = [];
   for (const [index, element] of optics.entries()) {
     const elementPath = `${path}[${index}]`;
@@ -240,7 +241,8 @@ function validateOptics(optics: readonly OpticalElement[], path: string, entityI
       checkId(element.id, `${elementPath}.id`) ??
       checkName(element.name, `${elementPath}.name`) ??
       (entityIds.has(element.id) ? failure("DUPLICATE_ENTITY_ID", `${elementPath}.id`, `Entity ID "${element.id}" is duplicated.`, element.id) : undefined) ??
-      validateOpticalElement(element, elementPath);
+      validateOpticalElement(element, elementPath) ??
+      (element.kind === "light" && element.turnsOnAt !== undefined && targetIds?.has(element.turnsOnAt) === false ? failure("UNKNOWN_ENTITY_ID", `${elementPath}.turnsOnAt`, `Target "${element.turnsOnAt}" does not exist.`, element.id) : undefined);
 
     if (elementFailure !== undefined) {
       return elementFailure;
@@ -493,7 +495,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds, new Set(scene.triggers.map(({ id }) => id))) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
