@@ -309,8 +309,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-bar button:hover:enabled { background: var(--bg-3); color: var(--text); }
 .playback-bar button.select { padding-left: 10px; border-color: var(--line-2); }
 .playback-bar .run-button { padding: 0 14px; margin-right: 4px; color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgb(23 107 99 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.12); min-width: 96px; font-size: 14px; }
-.playback-bar .run-button:not(.is-running) svg { color: var(--sun); }
-[data-theme="dark"] .playback-bar .run-button:not(.is-running) svg { color: inherit; }
+/* Yellow stands out less from the green than the white word, so the triangle is drawn larger to look as large. */
+.playback-bar .run-button:not(.is-running) svg { width: 18px; height: 18px; margin: -2px; color: var(--sun); }
+[data-theme="dark"] .playback-bar .run-button:not(.is-running) svg { width: 14px; height: 14px; margin: 0; color: inherit; }
 .playback-bar .run-button:hover:enabled { color: var(--on-accent); background: var(--accent-2); border-color: var(--accent-2); }
 /* While running, the same button turns into a quiet Pause, so the state is visible at a glance. */
 .playback-bar .run-button.is-running, .playback-bar .run-button.is-running:hover:enabled { color: var(--accent-2); background: var(--accent-wash); border-color: var(--accent-line); box-shadow: none; }
