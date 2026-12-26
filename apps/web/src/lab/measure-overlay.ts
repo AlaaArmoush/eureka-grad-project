@@ -3,15 +3,18 @@ import { Container, Graphics, type Text } from "pixi.js";
 import type { Vector2 } from "@eureka/contracts";
 import { clipLine, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { dimensionNormal, endPosition, formatLength, lengthDecimals, rulerReading, snapPoint, type Dimension, type MeasureEnd, type SnapBody, type SnapKind } from "./measure-readings.js";
-import { sceneColors } from "./materials.js";
 import { gridStepMeters } from "./length-units.js";
-import { clearDrawing, notebookLabel } from "./sketchbook.js";
+import { Quantity } from "./arrow-labels.js";
+import { guidePieces, snapMarkPieces } from "./art/notes.js";
+import { inksAt, type Inks } from "./art/palette.js";
+import { dot, fill, line, paintPieces } from "./art/pieces.js";
+import { rect, type Point } from "./art/geometry.js";
+import { clearDrawing, notebookLabel, tintLabel } from "./sketchbook.js";
 import { labStore, type LabEditorState } from "./store.js";
 
 const SNAP_PIXELS = 10;
 const GRAB_PIXELS = 7;
 const NEW_OFFSET_PIXELS = 28;
-const DASH_PIXELS = 6;
 
 // What the overlay needs from the renderer: the shown scene's bodies where they are now, and a redraw.
 export interface MeasureHost {
@@ -39,7 +42,7 @@ export interface MeasureOverlay {
 interface Geometry {
   readonly a: Vector2;
   readonly b: Vector2;
-  readonly screen: { readonly a: Vector2; readonly b: Vector2; readonly a2: Vector2; readonly b2: Vector2; readonly label: Vector2; readonly labelHalfWidth: number };
+  readonly screen: { readonly a: Vector2; readonly b: Vector2; readonly a2: Vector2; readonly b2: Vector2; readonly grip: Vector2; readonly label: Vector2; readonly labelHalfWidth: number };
 }
 
 interface Drag {
@@ -56,6 +59,9 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   const graphic = new Container({ eventMode: "none" });
   graphic.addChild(lines);
   const labels: Text[] = [];
+  // The legs' names: across and up.
+  const legs = [new Quantity("Δx"), new Quantity("Δy")] as const;
+  graphic.addChild(...legs);
   const geometry = new Map<string, Geometry>();
   // The last place each attached end was seen, so a body that vanishes leaves its end there.
   const lastSeen = new Map<string, Vector2>();
@@ -69,21 +75,19 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   const state = () => labStore.getState();
   const toolKind = () => state().activeTool.kind;
 
-  function label(text: string, position: Vector2, rotation = 0, size = 14, color: number = sceneColors.ink): Text {
+  function label(text: string, position: Vector2, color: number, halo: number): Text {
     let item = labels[usedLabels];
 
     if (item === undefined) {
-      item = notebookLabel("", color, size);
+      item = notebookLabel("", color, 17);
       item.anchor.set(0.5);
       labels.push(item);
       graphic.addChild(item);
     }
     usedLabels += 1;
     item.text = text;
-    item.style.fill = color;
-    item.style.fontSize = size;
+    tintLabel(item, color, halo);
     item.position.set(position.x, position.y);
-    item.rotation = rotation;
     item.visible = true;
     return item;
   }
@@ -105,38 +109,28 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     return { end: snap.attached === undefined ? { world: snap.world } : { world: snap.world, attached: snap.attached }, kind: snap.kind };
   }
 
-  function marker(at: Vector2, kind: SnapKind): void {
-    switch (kind) {
-      case "centre": lines.circle(at.x, at.y, 5); break;
-      case "corner": lines.rect(at.x - 5, at.y - 5, 10, 10); break;
-      case "midpoint": lines.poly([{ x: at.x, y: at.y - 6 }, { x: at.x + 6, y: at.y + 5 }, { x: at.x - 6, y: at.y + 5 }]); break;
-      case "surface": lines.moveTo(at.x - 5, at.y - 5).lineTo(at.x + 5, at.y + 5).moveTo(at.x + 5, at.y - 5).lineTo(at.x - 5, at.y + 5); break;
-      case "grid": lines.moveTo(at.x - 6, at.y).lineTo(at.x + 6, at.y).moveTo(at.x, at.y - 6).lineTo(at.x, at.y + 6); break;
-    }
-    lines.stroke({ color: sceneColors.ink, width: 1.75, cap: "round", join: "round" });
+  function marker(at: Vector2, kind: SnapKind, inks: Inks): void {
+    paintPieces(lines, snapMarkPieces(at.x, at.y, kind, inks));
   }
 
   function dashed(start: Vector2, end: Vector2, viewport: ViewportTransform): void {
     const [from, to] = clipLine([start, end], viewport)[0] ?? [];
 
-    if (from === undefined || to === undefined) {
-      return;
+    if (from !== undefined && to !== undefined) {
+      const inks = inksAt(viewport.pixelsPerMeter);
+      paintPieces(lines, guidePieces([[from.x, from.y], [to.x, to.y]], inks.muted, inks.halo, 1.8, 6, 5));
     }
-
-    const length = Math.hypot(to.x - from.x, to.y - from.y);
-
-    for (let along = 0; along < length; along += DASH_PIXELS * 2) {
-      const end = Math.min(along + DASH_PIXELS, length);
-      lines.moveTo(from.x + (to.x - from.x) * along / length, from.y + (to.y - from.y) * along / length).lineTo(from.x + (to.x - from.x) * end / length, from.y + (to.y - from.y) * end / length);
-    }
-    lines.stroke({ color: sceneColors.muted, width: 1.25, alpha: 0.7, cap: "round" });
   }
 
-  // Extension lines from both points, the dimension line between them with an arrow at each end, the distance written along it, and on request the level and plumb legs.
-  function drawDimension(id: string | null, a: Vector2, b: Vector2, offsetMeters: number, color: number, legs: boolean, grip: boolean, viewport: ViewportTransform): void {
+  // Extension lines from both points, the dimension line between them, broken for the distance and marked once a unit, with an
+  // arrow at each end, and on request the level and plumb legs.
+  function drawDimension(id: string | null, a: Vector2, b: Vector2, offsetMeters: number, active: boolean, showLegs: boolean, grip: boolean, viewport: ViewportTransform): void {
     const { distance, dx, dy } = rulerReading(a, b);
     const { unit } = state().grid;
-    const decimals = lengthDecimals(viewport.pixelsPerMeter * unit.meters);
+    const unitPixels = viewport.pixelsPerMeter * unit.meters;
+    const decimals = lengthDecimals(unitPixels);
+    const inks = inksAt(viewport.pixelsPerMeter);
+    const color = active ? inks.ink : inks.muted;
     const normal = dimensionNormal(a, b);
     const pointA = worldToScreen(a, viewport);
     const pointB = worldToScreen(b, viewport);
@@ -149,47 +143,63 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
       if (length > 1) {
         const ux = (to.x - from.x) / length;
         const uy = (to.y - from.y) / length;
-        const gap = Math.min(3, length);
-        lines.moveTo(from.x + ux * gap, from.y + uy * gap).lineTo(to.x + ux * 5, to.y + uy * 5);
+        const gap = Math.min(4, length);
+        paintPieces(lines, [line([[from.x + ux * gap, from.y + uy * gap], [to.x + ux * 6, to.y + uy * 6]], color, 1.3)]);
       }
     }
-    lines.stroke({ color, width: 1, alpha: 0.75, cap: "round" });
 
     const span = Math.hypot(lineB.x - lineA.x, lineB.y - lineA.y);
     const along = span === 0 ? { x: 1, y: 0 } : { x: (lineB.x - lineA.x) / span, y: (lineB.y - lineA.y) / span };
     const across = { x: -along.y, y: along.x };
-    lines.moveTo(lineA.x, lineA.y).lineTo(lineB.x, lineB.y).stroke({ color, width: 1.5, cap: "round" });
+    const middle = { x: (lineA.x + lineB.x) / 2, y: (lineA.y + lineB.y) / 2 };
+    const text = label(`${formatLength(distance / unit.meters, decimals)} ${unit.symbol}`, middle, color, inks.halo);
+    const room = Math.min(span * 0.32, Math.abs(along.x) > 0.26 ? (text.width / 2 + 6) / Math.abs(along.x) : 17);
+    const at = (away: number, off = 0): Point => [lineA.x + along.x * away + across.x * off, lineA.y + along.y * away + across.y * off];
+    const halves = [[at(0), at(span / 2 - room)], [at(span / 2 + room), at(span)]];
+    paintPieces(lines, [...halves.map((half) => line(half, inks.halo, 5)), ...halves.map((half) => line(half, color, 2))]);
 
-    if (span > 4) {
-      const size = Math.min(9, span / 3);
-      for (const [tip, direction] of [[lineA, 1], [lineB, -1]] as const) {
-        const base = { x: tip.x + along.x * size * direction, y: tip.y + along.y * size * direction };
-        lines.poly([tip, { x: base.x + across.x * size * 0.3, y: base.y + across.y * size * 0.3 }, { x: base.x - across.x * size * 0.3, y: base.y - across.y * size * 0.3 }]).fill({ color });
+    // Only marks that can be told apart, and only as many as a canvas holds.
+    if (unitPixels > 7 && span / unitPixels < 200) {
+      for (let away = unitPixels; away < span - 2; away += unitPixels) {
+        if (Math.abs(away - span / 2) > room + 4) {
+          paintPieces(lines, [line([at(away), at(away, -5)], color, 1.3)]);
+        }
       }
     }
 
-    // Upright text along the line, on the side it faces.
-    let turn = Math.atan2(along.y, along.x);
-    turn = turn > Math.PI / 2 || turn <= -Math.PI / 2 ? turn + Math.PI : turn;
-    const middle = { x: (lineA.x + lineB.x) / 2, y: (lineA.y + lineB.y) / 2 };
-    const labelAt = { x: middle.x + Math.sin(turn) * 11, y: middle.y - Math.cos(turn) * 11 };
-    const text = label(`${formatLength(distance / unit.meters, decimals)} ${unit.symbol}`, labelAt, turn, 14, color);
-
-    if (id !== null) {
-      geometry.set(id, { a, b, screen: { a: pointA, b: pointB, a2: lineA, b2: lineB, label: labelAt, labelHalfWidth: text.width / 2 } });
+    if (span > 4) {
+      const size = Math.min(9, span / 3);
+      paintPieces(lines, [fill([at(0), at(size, 3.6), at(size, -3.6)], color), fill([at(span), at(span - size, 3.6), at(span - size, -3.6)], color)]);
     }
 
-    if (legs && Math.abs(pointB.x - pointA.x) > 3 && Math.abs(pointB.y - pointA.y) > 3) {
+    // The grip that slides the line stands beyond the distance, on the side away from what is measured.
+    const out = offsetMeters < 0 ? -1 : 1;
+    const outward = { x: normal.x * out, y: -normal.y * out };
+    const clear = Math.abs(outward.x) * (text.width / 2 + 8) + Math.abs(outward.y) * 18;
+    const gripAt = { x: middle.x + outward.x * clear, y: middle.y + outward.y * clear };
+
+    if (id !== null) {
+      geometry.set(id, { a, b, screen: { a: pointA, b: pointB, a2: lineA, b2: lineB, grip: gripAt, label: middle, labelHalfWidth: text.width / 2 } });
+    }
+
+    if (showLegs && Math.abs(pointB.x - pointA.x) > 3 && Math.abs(pointB.y - pointA.y) > 3) {
       const corner = worldToScreen({ x: b.x, y: a.y }, viewport);
       const mid = { x: (pointA.x + pointB.x) / 2, y: (pointA.y + pointB.y) / 2 };
       dashed(pointA, corner, viewport);
       dashed(corner, pointB, viewport);
-      label(`\u0394x ${formatLength(dx / unit.meters, decimals)}`, { x: (pointA.x + corner.x) / 2, y: corner.y + (corner.y >= mid.y ? 12 : -12) }, 0, 12, sceneColors.muted);
-      label(`\u0394y ${formatLength(dy / unit.meters, decimals)}`, { x: corner.x + (corner.x >= mid.x ? 30 : -30), y: (corner.y + pointB.y) / 2 }, 0, 12, sceneColors.muted);
+      const [acrossLeg, upLeg] = legs;
+
+      for (const [leg, value] of [[acrossLeg, dx], [upLeg, dy]] as const) {
+        leg.colour(inks.muted, { text: inks.ink, halo: inks.halo });
+        leg.text = `${formatLength(value / unit.meters, decimals)} ${unit.symbol}`;
+        leg.visible = true;
+      }
+      acrossLeg.position.set((pointA.x + corner.x) / 2, corner.y + (corner.y >= mid.y ? 16 : -16));
+      upLeg.position.set(corner.x + (corner.x >= mid.x ? 1 : -1) * (upLeg.boxWidth / 2 + 10), (corner.y + pointB.y) / 2);
     }
 
     if (grip) {
-      lines.rect(middle.x - 4, middle.y - 4, 8, 8).fill({ color: sceneColors.paper }).stroke({ color, width: 1.5 });
+      paintPieces(lines, [fill(rect(gripAt.x, gripAt.y, 13, 13, 3), inks.ink), fill(rect(gripAt.x, gripAt.y, 7.5, 7.5, 1.5), inks.halo)]);
     }
   }
 
@@ -212,9 +222,9 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
         continue;
       }
 
-      const { a, b, a2, b2, label: labelAt, labelHalfWidth } = known.screen;
+      const { a, b, a2, b2, grip, label: labelAt, labelHalfWidth } = known.screen;
 
-      if (dimension.id === selectedId && Math.hypot((a2.x + b2.x) / 2 - global.x, (a2.y + b2.y) / 2 - global.y) <= GRAB_PIXELS + 2) {
+      if (dimension.id === selectedId && Math.hypot(grip.x - global.x, grip.y - global.y) <= GRAB_PIXELS + 2) {
         return { id: dimension.id, part: "offset" };
       }
 
@@ -238,6 +248,8 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
       clearDrawing(lines);
       usedLabels = 0;
       geometry.clear();
+      legs.forEach((leg) => { leg.visible = false; });
+      const inks = inksAt(viewport.pixelsPerMeter);
       const bodies = dimensions.length === 0 && toolKind() !== "ruler" ? [] : host.bodies();
       // An end whose body is gone is detached where it was last seen.
       let detached = dimensions;
@@ -257,13 +269,13 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
           return position;
         }) as [Vector2, Vector2];
         const active = dimension.id === selectedId;
-        const color = active || dimension.id === hoveredId ? sceneColors.ink : sceneColors.muted;
-        drawDimension(dimension.id, a, b, dimension.offsetMeters, color, active || dimension.id === hoveredId, active, viewport);
+        const lit = active || dimension.id === hoveredId;
+        drawDimension(dimension.id, a, b, dimension.offsetMeters, lit, lit, active, viewport);
 
         for (const [end, point] of [[dimension.start, a], [dimension.end, b]] as const) {
           if (end.attached !== undefined) {
             const at = worldToScreen(point, viewport);
-            lines.circle(at.x, at.y, 2.5).fill({ color });
+            paintPieces(lines, [dot(at.x, at.y, lit ? 4.5 : 4, lit ? inks.ink : inks.muted)]);
           }
         }
       }
@@ -274,11 +286,11 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
 
         if (start !== undefined) {
           const at = worldToScreen(start, viewport);
-          lines.circle(at.x, at.y, 3).fill({ color: sceneColors.ink });
-          drawDimension(null, start, target.end.world, NEW_OFFSET_PIXELS / viewport.pixelsPerMeter, sceneColors.ink, false, false, viewport);
+          paintPieces(lines, [dot(at.x, at.y, 4.5, inks.ink)]);
+          drawDimension(null, start, target.end.world, NEW_OFFSET_PIXELS / viewport.pixelsPerMeter, true, false, false, viewport);
         }
         if (target.kind !== undefined) {
-          marker(worldToScreen(target.end.world, viewport), target.kind);
+          marker(worldToScreen(target.end.world, viewport), target.kind, inks);
         }
       }
 

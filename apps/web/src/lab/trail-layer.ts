@@ -2,7 +2,8 @@
 // every body's line on the GPU and adds only the new piece. The line is cut into chunks of fixed size: new joins go to the newest
 // chunk, erasing blanks the oldest one, and the two rounded ends are written again behind the newest join. Pixi's own line builder
 // makes the triangles, so the result is the same as one stroke through all the points; their order does not matter in one colour.
-import { Buffer, BufferUsage, buildLine, Container, Geometry, Mesh, Texture } from "pixi.js";
+// Each trail is two such lines, a halo and its colour, and one dot for every equal piece of time, all dots drawn as particles.
+import { Buffer, BufferUsage, buildLine, Container, Geometry, Mesh, Particle, ParticleContainer, Texture } from "pixi.js";
 import type { Vector2 } from "@eureka/contracts";
 
 const CHUNK_VERTICES = 2048;
@@ -10,6 +11,12 @@ const CHUNK_VERTICES = 2048;
 const MINIMUM_TRIANGLE = 1e-4 * 1e-4;
 // A pair of vertices, one on each side of the line, as four numbers.
 const PAIR = 4;
+// Dots are this far apart at a flight's top speed, and one that would touch the last is left out.
+const DOT_SPACING_PIXELS = 40;
+const DOT_CLEAR_PIXELS = 9;
+const DOT_RADIUS_PIXELS = 3.3;
+const DOT_HALO_PIXELS = 4.6;
+const DOT_TEXTURE_PIXELS = 32;
 
 export interface TrailPoint {
   readonly tick: number;
@@ -23,6 +30,7 @@ export interface Trail {
   readonly from: number;
   readonly to: number;
   readonly color: number;
+  readonly halo: number;
   readonly alpha: number;
 }
 
@@ -30,8 +38,10 @@ export interface Trail {
 export interface TrailPen {
   readonly unitMeters: number;
   readonly zeroMeters: Vector2;
-  // The line's width in that unit.
+  // The widths of the line and of its halo in that unit.
   readonly width: number;
+  readonly haloWidth: number;
+  readonly pixelsPerUnit: number;
 }
 
 export interface TrailLayer {
@@ -72,6 +82,21 @@ interface TrailLine {
   draw(trail: Trail, pen: TrailPen): void;
   clear(): void;
   destroy(): void;
+}
+
+// The dots of one trail. Its interval only shrinks as the flight gets faster, so dots are added and never move.
+interface TrailDots {
+  particles: Particle[];
+  // Draws the dots up to the trail's end; true when they are not the ones drawn last.
+  draw(trail: Trail, pen: TrailPen): boolean;
+  clear(): boolean;
+}
+
+interface TrailDot {
+  readonly tick: number;
+  readonly x: number;
+  readonly y: number;
+  readonly parts: readonly [Particle, Particle];
 }
 
 // The index of the first point later than the tick; the points are in tick order.
@@ -222,7 +247,7 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
   const chunks: TrailChunk[] = [];
   const spareChunks: TrailChunk[] = [];
   let drawnColor = 0;
-  let drawnPen: TrailPen = { unitMeters: 1, zeroMeters: { x: 0, y: 0 }, width: 0 };
+  let drawnPen: TrailPen = { unitMeters: 1, zeroMeters: { x: 0, y: 0 }, width: 0, haloWidth: 0, pixelsPerUnit: 1 };
   // Room each chunk keeps for the two ends, which are rounder the wider the line is in the pen's unit.
   let endVertices = 0;
   let drawnStart: TrailPoint | undefined;
@@ -364,41 +389,190 @@ function createTrailLine(uvBuffer: Buffer): TrailLine {
   return { root, draw, clear, destroy };
 }
 
+function createTrailDots(texture: Texture): TrailDots {
+  let dots: TrailDot[] = [];
+  let points: readonly TrailPoint[] | undefined;
+  let anchorTick = 0;
+  // In the pen's unit for each tick, over all that is recorded up to the scanned tick.
+  let topSpeed = 0;
+  let scannedTick = -Infinity;
+  let unit = 0;
+  // What the dots drawn now were made with.
+  let madeFor = "";
+  // The next tick to try a dot at.
+  let nextTick = 0;
+
+  const state: TrailDots = { particles: [], draw, clear };
+
+  function clear(): boolean {
+    const had = dots.length > 0;
+    dots = [];
+    state.particles = [];
+    madeFor = "";
+    return had;
+  }
+
+  function scan(trail: Trail, { unitMeters }: TrailPen): void {
+    if (trail.points !== points || unit !== unitMeters) {
+      points = trail.points;
+      unit = unitMeters;
+      anchorTick = points[0]?.tick ?? 0;
+      topSpeed = 0;
+      scannedTick = -Infinity;
+    }
+
+    for (let index = Math.max(1, firstPointAfter(points, scannedTick)); index < points.length; index += 1) {
+      const [before, point] = [points[index - 1] as TrailPoint, points[index] as TrailPoint];
+      const away = Math.hypot(point.positionMeters.x - before.positionMeters.x, point.positionMeters.y - before.positionMeters.y) / unitMeters;
+      topSpeed = Math.max(topSpeed, away / Math.max(1, point.tick - before.tick));
+      scannedTick = point.tick;
+    }
+  }
+
+  function draw(trail: Trail, pen: TrailPen): boolean {
+    scan(trail, pen);
+    const { from, to, color, halo, alpha } = trail;
+    const first = trail.points[from];
+    const last = trail.points[to - 1];
+
+    if (first === undefined || last === undefined || topSpeed === 0) {
+      return clear();
+    }
+
+    const interval = 2 ** Math.max(0, Math.ceil(Math.log2(DOT_SPACING_PIXELS / (topSpeed * pen.pixelsPerUnit))));
+    const key = `${interval} ${pen.pixelsPerUnit} ${pen.zeroMeters.x} ${pen.zeroMeters.y} ${color} ${halo} ${alpha} ${anchorTick}`;
+    let changed = false;
+
+    // A seek backwards, or a tail that has to come back, starts again.
+    if (key !== madeFor || (dots[0]?.tick ?? Infinity) > first.tick + interval) {
+      changed = clear();
+      madeFor = key;
+      nextTick = anchorTick + Math.ceil((first.tick - anchorTick) / interval) * interval;
+    }
+
+    while ((dots[0]?.tick ?? Infinity) < first.tick) {
+      dots.shift();
+      changed = true;
+    }
+
+    while ((dots.at(-1)?.tick ?? -Infinity) > last.tick) {
+      dots.pop();
+      changed = true;
+    }
+
+    nextTick = Math.min(nextTick, anchorTick + (Math.floor((last.tick - anchorTick) / interval) + 1) * interval);
+
+    for (let index = firstPointAfter(trail.points, nextTick - 1); nextTick <= last.tick; nextTick += interval) {
+      while ((trail.points[index]?.tick ?? Infinity) < nextTick) {
+        index += 1;
+      }
+
+      const end = pointAt(trail.points, index, pen);
+      const endTick = (trail.points[index] as TrailPoint).tick;
+      const start = endTick === nextTick ? end : pointAt(trail.points, index - 1, pen);
+      const share = endTick === nextTick ? 0 : (nextTick - (trail.points[index - 1] as TrailPoint).tick) / (endTick - (trail.points[index - 1] as TrailPoint).tick);
+      const x = start.x + (end.x - start.x) * share;
+      const y = start.y + (end.y - start.y) * share;
+      const before = dots.at(-1);
+
+      if (before !== undefined && Math.hypot(x - before.x, y - before.y) * pen.pixelsPerUnit < DOT_CLEAR_PIXELS) {
+        continue;
+      }
+
+      const part = (radius: number, tint: number) => {
+        const size = 2 * radius / DOT_TEXTURE_PIXELS / pen.pixelsPerUnit;
+        return new Particle({ texture, x, y, tint, alpha, scaleX: size, scaleY: size, anchorX: 0.5, anchorY: 0.5 });
+      };
+      dots.push({ tick: nextTick, x, y, parts: [part(DOT_HALO_PIXELS, halo), part(DOT_RADIUS_PIXELS, color)] });
+      changed = true;
+    }
+
+    if (changed) {
+      state.particles = dots.flatMap(({ parts }) => parts);
+    }
+
+    return changed;
+  }
+
+  return state;
+}
+
+// A white disc to tint.
+function createDotTexture(): Texture {
+  const canvas = document.createElement("canvas");
+  canvas.width = canvas.height = DOT_TEXTURE_PIXELS;
+  const context = canvas.getContext("2d");
+
+  if (context !== null) {
+    context.fillStyle = "#fff";
+    context.arc(DOT_TEXTURE_PIXELS / 2, DOT_TEXTURE_PIXELS / 2, DOT_TEXTURE_PIXELS / 2 - 1, 0, 2 * Math.PI);
+    context.fill();
+  }
+
+  return Texture.from(canvas);
+}
+
 export function createTrailLayer(): TrailLayer {
   const graphic = new Container({ label: "projectile-trails", eventMode: "none" });
-  const lines = new Map<string, TrailLine>();
+  const linesLayer = new Container({ eventMode: "none" });
+  const dotTexture = createDotTexture();
+  const dotLayer = new ParticleContainer({ texture: dotTexture, eventMode: "none" });
+  graphic.addChild(linesLayer, dotLayer);
   // Trails are plain colour, so every vertex reads the same corner of a white texture.
   const uvBuffer = new Buffer({ data: new Float32Array(2 * CHUNK_VERTICES), usage: BufferUsage.VERTEX | BufferUsage.COPY_DST });
+
+  function createParts() {
+    const halo = createTrailLine(uvBuffer);
+    const line = createTrailLine(uvBuffer);
+    return { root: new Container({ eventMode: "none", children: [halo.root, line.root] }), halo, line, dots: createTrailDots(dotTexture) };
+  }
+
+  const lines = new Map<string, ReturnType<typeof createParts>>();
   // Lines whose trail is gone, for the next ones.
-  const spareLines = [createTrailLine(uvBuffer)];
-  graphic.addChild(...spareLines.map((line) => line.root));
+  const spareLines = [createParts()];
+  linesLayer.addChild(...spareLines.map((parts) => parts.root));
 
   function draw(trails: readonly Trail[], pen: TrailPen): void {
     const shownIds = new Set(trails.map((trail) => trail.id));
+    let dotsChanged = false;
 
-    for (const [id, line] of lines) {
+    for (const [id, parts] of lines) {
       if (!shownIds.has(id)) {
-        line.clear();
-        spareLines.push(line);
+        parts.halo.clear();
+        parts.line.clear();
+        dotsChanged = parts.dots.clear() || dotsChanged;
+        spareLines.push(parts);
         lines.delete(id);
       }
     }
 
     trails.forEach((trail, index) => {
-      const line = lines.get(trail.id) ?? spareLines.pop() ?? createTrailLine(uvBuffer);
-      lines.set(trail.id, line);
+      const parts = lines.get(trail.id) ?? spareLines.pop() ?? createParts();
+      lines.set(trail.id, parts);
 
-      if (graphic.children[index] !== line.root) {
-        graphic.addChildAt(line.root, index);
+      if (linesLayer.children[index] !== parts.root) {
+        linesLayer.addChildAt(parts.root, index);
       }
 
-      line.draw(trail, pen);
+      parts.halo.draw({ ...trail, color: trail.halo }, { ...pen, width: pen.haloWidth });
+      parts.line.draw(trail, pen);
+      dotsChanged = parts.dots.draw(trail, pen) || dotsChanged;
     });
+
+    if (dotsChanged) {
+      dotLayer.particleChildren = [...lines.values()].flatMap((parts) => parts.dots.particles);
+      dotLayer.update();
+    }
   }
 
   function destroy(): void {
-    [...lines.values(), ...spareLines].forEach((line) => line.destroy());
+    [...lines.values(), ...spareLines].forEach(({ halo, line }) => {
+      halo.destroy();
+      line.destroy();
+    });
     lines.clear();
+    dotLayer.destroy();
+    dotTexture.destroy(true);
     uvBuffer.destroy();
   }
 

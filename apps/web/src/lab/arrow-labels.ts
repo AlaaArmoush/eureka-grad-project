@@ -1,10 +1,10 @@
 // The numbers beside the selected body's arrows. The renderer names each arrow and its text; this finds every number a place close to
 // its arrow's tip and keeps it there. It also steadies the arrows of a run, so that a touch of a few ticks does not blink. Paused,
 // stepped or moved along the timeline, everything is shown exactly as it is, at once.
-import { Container, Graphics, type Text } from "pixi.js";
+import { Container, type Text } from "pixi.js";
 import type { Vector2 } from "@eureka/contracts";
-import { sceneColors } from "./materials.js";
-import { clearDrawing, type LabelBox } from "./sketchbook.js";
+import type { Inks } from "./art/palette.js";
+import { notebookLabel, tintLabel, type LabelBox } from "./sketchbook.js";
 
 // In a run an arrow comes once it has been there this long, and goes once it has been missing this long.
 const ARRIVE_MILLISECONDS = 100;
@@ -16,8 +16,11 @@ const PATIENCE_MILLISECONDS = { bad: 400, taken: 50, none: 150, leftOut: 400 };
 const GAP_PIXELS = 4;
 // A label clears the edge of a body its arrow ends in, if that is no further than this from the tip.
 const CLEAR_BODY_PIXELS = 20;
-const FULL_TEXT_PIXELS = 14;
-const SMALLEST_TEXT_PIXELS = 11;
+const FULL_TEXT_PIXELS = 16;
+const SMALLEST_TEXT_PIXELS = 12;
+// Between a symbol and its value, and how much of each text's width is its halo.
+const SYMBOL_GAP_PIXELS = 5;
+const HALO_PIXELS = 4;
 
 // The places by an arrow, best first: how far along it, as a share of its length, and to which side; without a side, past the tip.
 const SPOTS = [
@@ -39,7 +42,7 @@ const LEFT_OUT = 90;
 const CLEARLY_WORSE = 3;
 // From the edge of a small body to its list, past the arrows it has.
 const LIST_GAP_PIXELS = 18;
-const LIST_LINE_PIXELS = 14;
+const LIST_LINE_PIXELS = 17;
 
 interface Tag {
   readonly start: Vector2;
@@ -81,7 +84,7 @@ export interface Obstacles {
   readonly bodies: readonly LabelBox[];
   // Numbers of the page, and readings that are not an arrow's; the latter must stay free.
   readonly numbers: readonly LabelBox[];
-  readonly readings: readonly Text[];
+  readonly readings: readonly Quantity[];
   // Set beside a small body: its numbers then stand in a list next to it, which moves with it and keeps its order.
   readonly listBeside: { readonly x: number; readonly y: number; readonly reach: number } | undefined;
 }
@@ -108,13 +111,89 @@ function lineMeetsBox(a: Vector2, b: Vector2, x: number, y: number, halfWidth: n
   return from <= to;
 }
 
+// A quantity, centred on its position: its symbol in its own colour, then value and unit in ink, each on a halo. Only the value
+// is written again as it changes.
+export class Quantity extends Container {
+  boxWidth = 0;
+  boxHeight = 0;
+  private readonly symbol: Text;
+  private readonly below: Text;
+  private readonly amount: Text;
+  private pixels = FULL_TEXT_PIXELS;
+
+  constructor(symbol: string, below = "") {
+    super({ eventMode: "none" });
+    this.symbol = notebookLabel(symbol);
+    this.below = notebookLabel(below);
+    this.amount = notebookLabel("");
+    this.symbol.style.fontWeight = "700";
+    this.below.style.fontWeight = "700";
+
+    for (const text of [this.below, this.symbol, this.amount]) {
+      text.anchor.set(0, 0.5);
+      this.addChild(text);
+    }
+
+    this.below.visible = below !== "";
+    this.setTextPixels(FULL_TEXT_PIXELS, true);
+  }
+
+  get text(): string {
+    return this.amount.text;
+  }
+
+  set text(value: string) {
+    if (this.amount.text !== value) {
+      this.amount.text = value;
+      this.arrange();
+    }
+  }
+
+  setSubscript(below: string): void {
+    if (this.below.text !== below) {
+      this.below.text = below;
+      this.below.visible = below !== "";
+      this.arrange();
+    }
+  }
+
+  setTextPixels(pixels: number, always = false): void {
+    if (this.pixels === pixels && !always) {
+      return;
+    }
+
+    this.pixels = pixels;
+    this.symbol.style.fontSize = pixels;
+    this.amount.style.fontSize = pixels;
+    this.below.style.fontSize = Math.round(pixels * 0.75);
+    this.arrange();
+  }
+
+  colour(color: number, { text, halo }: { readonly text: number; readonly halo: Inks["halo"] }): void {
+    tintLabel(this.symbol, color, halo);
+    tintLabel(this.below, color, halo);
+    tintLabel(this.amount, text, halo);
+  }
+
+  private arrange(): void {
+    const symbolWidth = this.symbol.width - HALO_PIXELS;
+    const belowWidth = this.below.visible ? this.below.width - HALO_PIXELS : 0;
+    const amountWidth = this.amount.text === "" ? 0 : this.amount.width - HALO_PIXELS + SYMBOL_GAP_PIXELS;
+    this.boxWidth = symbolWidth + belowWidth + amountWidth + HALO_PIXELS;
+    this.boxHeight = this.amount.height;
+    const left = -this.boxWidth / 2;
+    this.symbol.position.set(left, 0);
+    this.below.position.set(left + symbolWidth, this.pixels / 4);
+    this.amount.position.set(left + symbolWidth + belowWidth + SYMBOL_GAP_PIXELS, 0);
+  }
+}
+
 // The labels are given in the order in which they choose their places.
-export function createArrowLabels(labels: readonly Text[]) {
-  const patches = new Graphics();
-  const layer = new Container({ eventMode: "none", children: [patches, ...labels] });
+export function createArrowLabels(labels: readonly Quantity[]) {
+  const layer = new Container({ eventMode: "none", children: [...labels] });
   const steadied = new Map<string, Steadied>();
-  const places = new Map<Text, Place>();
-  const tags = new Map<Text, Tag>();
+  const places = new Map<Quantity, Place>();
+  const tags = new Map<Quantity, Tag>();
   let frame: ArrowFrame = { playing: false, bodyId: null, tick: 0, size: 1 };
   let now = 0;
   let elapsed = 0;
@@ -122,7 +201,6 @@ export function createArrowLabels(labels: readonly Text[]) {
   let running = false;
 
   for (const label of labels) {
-    label.anchor.set(0.5);
     label.visible = false;
   }
 
@@ -185,7 +263,7 @@ export function createArrowLabels(labels: readonly Text[]) {
   }
 
   // Asks for a place for the label of the arrow from start to tip.
-  function add(label: Text, tag: Tag): void {
+  function add(label: Quantity, tag: Tag): void {
     tags.set(label, tag);
   }
 
@@ -207,7 +285,7 @@ export function createArrowLabels(labels: readonly Text[]) {
   }
 
   // The label's place, moved on when it has been clearly worse than another for long enough. Undefined before its first one.
-  function choosePlace(label: Text, offsetOf: (spot: Spot) => Vector2, costAt: (spot: Spot) => number): Place | undefined {
+  function choosePlace(label: Quantity, offsetOf: (spot: Spot) => Vector2, costAt: (spot: Spot) => number): Place | undefined {
     const place = places.get(label);
     const cost = place === undefined ? Infinity : place.spot === undefined ? LEFT_OUT : costAt(place.spot);
 
@@ -257,28 +335,25 @@ export function createArrowLabels(labels: readonly Text[]) {
   function drawList({ x, y, reach }: NonNullable<Obstacles["listBeside"]>, canvasWidth: number): void {
     const shown = labels.filter((label) => {
       label.visible = tags.has(label);
-      label.style.fontSize = SMALLEST_TEXT_PIXELS;
+      label.setTextPixels(SMALLEST_TEXT_PIXELS);
       return label.visible;
     });
-    const widest = Math.max(0, ...shown.map((label) => label.width));
+    const widest = Math.max(0, ...shown.map((label) => label.boxWidth));
     const isRight = x + reach + LIST_GAP_PIXELS + widest < canvasWidth;
 
     for (const [line, label] of shown.entries()) {
-      label.position.set(x + (isRight ? 1 : -1) * (reach + LIST_GAP_PIXELS + label.width / 2), y + (line - 0.5) * LIST_LINE_PIXELS);
-      patches.roundRect(label.x - label.width / 2 - 3, label.y - LIST_LINE_PIXELS / 2, label.width + 6, LIST_LINE_PIXELS, 3).fill({ color: sceneColors.paper, alpha: 0.75 });
+      label.position.set(x + (isRight ? 1 : -1) * (reach + LIST_GAP_PIXELS + label.boxWidth / 2), y + (line - 0.5) * LIST_LINE_PIXELS);
     }
   }
 
   function draw(obstacles: Obstacles): void {
-    clearDrawing(patches);
-
     if (obstacles.listBeside !== undefined) {
       places.clear();
       drawList(obstacles.listBeside, obstacles.width);
       return;
     }
 
-    const placed: LabelBox[] = obstacles.readings.map(({ x, y, width, height }) => ({ x, y, width, height }));
+    const placed: LabelBox[] = obstacles.readings.map(({ x, y, boxWidth, boxHeight }) => ({ x, y, width: boxWidth, height: boxHeight }));
     const textPixels = Math.max(SMALLEST_TEXT_PIXELS, Math.round(FULL_TEXT_PIXELS * frame.size));
 
     for (const [index, label] of labels.entries()) {
@@ -292,13 +367,10 @@ export function createArrowLabels(labels: readonly Text[]) {
 
       const { start } = tag;
       // The labels still to be placed can make room, but one that need not move is better.
-      const waiting = running ? labels.slice(index + 1).flatMap((other) => other.visible && tags.has(other) ? [{ x: other.x, y: other.y, width: other.width, height: other.height }] : []) : [];
+      const waiting = running ? labels.slice(index + 1).flatMap((other) => other.visible && tags.has(other) ? [{ x: other.x, y: other.y, width: other.boxWidth, height: other.boxHeight }] : []) : [];
 
-      if (label.style.fontSize !== textPixels) {
-        label.style.fontSize = textPixels;
-      }
-
-      const { width, height } = label;
+      label.setTextPixels(textPixels);
+      const { boxWidth: width, boxHeight: height } = label;
       const offsetOf = (spot: Spot) => offsetAt(tag, spot, width / 2, height / 2);
       const costAt = (spot: Spot): number => {
         const offset = offsetOf(spot);
@@ -326,7 +398,6 @@ export function createArrowLabels(labels: readonly Text[]) {
       label.position.set(start.x + offset.x + place.glide.x, start.y + offset.y + place.glide.y);
       // Where it is going, so the next ones do not make room for one that is leaving.
       placed.push({ x: start.x + offset.x, y: start.y + offset.y, width, height });
-      patches.roundRect(label.x - width / 2 - 3, label.y - height / 2, width + 6, height, 4).fill({ color: sceneColors.paper, alpha: 0.9 });
     }
   }
 

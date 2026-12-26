@@ -6,7 +6,6 @@ import {
   Circle,
   Container,
   Graphics,
-  type Text,
   type FederatedPointerEvent,
 } from "pixi.js";
 import {
@@ -23,15 +22,18 @@ import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScen
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
 import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
-import { bodyPigment, circleReachPixels, mixColors, particleDetail, sceneColors } from "./materials.js";
+import { bodyPigment, circleReachPixels, particleDetail, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
 import { BACKDROP_COLORS, createBackdrop } from "./backdrop.js";
-import { inksAt, lookAt } from "./art/palette.js";
 import { cursorCss, type CursorName } from "./cursors.js";
-import { clearDrawing, createNotebookGrid, notebookLabel, type LabelBox } from "./sketchbook.js";
-import { createArrowLabels } from "./arrow-labels.js";
+import { clearDrawing, createNotebookGrid, notebookLabel, tintLabel, sameValues, type LabelBox } from "./sketchbook.js";
+import { createArrowLabels, Quantity } from "./arrow-labels.js";
+import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, toneNear, type ArrowKind } from "./art/notes.js";
+import { circle, rect, type Point } from "./art/geometry.js";
+import { inksAt, lineTone, lookAt } from "./art/palette.js";
+import { line, paintPieces } from "./art/pieces.js";
 import { createEntityVisual } from "./entity-visuals.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
@@ -69,18 +71,14 @@ const DOT_BODY_PIXELS = 3;
 // A component shorter than this is all arrowhead.
 const SHORTEST_COMPONENT_PIXELS = 10;
 // Dash and gap lengths of a Curriculum question's setup A path.
-const REFERENCE_DASH_PIXELS = 8;
-const REFERENCE_GAP_PIXELS = 6;
 
 // A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
 const MARQUEE_MINIMUM_PIXELS = 4;
 // How firmly an object is drawn while it is held on a surface before it is placed, or in the hand inside another.
 const HELD_ALPHA = 0.8;
-const MARQUEE_DASH_PIXELS = 6;
-const MARQUEE_GAP_PIXELS = 4;
 
-// The symbol written at the tip of each free-body arrow.
-const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], string> = { gravity: "mg", normal: "N", friction: "f", tension: "T", spring: "Fs", drive: "F", electric: "Fe", magnetic: "Fb", planet: "Fg" };
+// The symbol and subscript written at the tip of each free-body arrow.
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], readonly [string, string?]> = { gravity: ["mg"], normal: ["N"], friction: ["f"], tension: ["T"], spring: ["F", "s"], drive: ["F"], electric: ["F", "e"], magnetic: ["F", "b"], planet: ["F", "g"] };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -96,8 +94,6 @@ const TRAIL_AFTER_FLIGHT_TICKS = 180;
 const TRAIL_FADE_TICKS = 90;
 // After a flight the trail follows a touch this long, so a bounce or a short ride joins it to the next flight.
 const TRAIL_TOUCH_TICKS = 90;
-// A trail is its body's colour lightened, not see-through, so a path run over again gets no darker.
-const TRAIL_PAPER_SHARE = 0.3;
 // One notch of the wheel zooms by 30%.
 const ZOOM_PER_NOTCH = 1.3;
 // A trackpad pinch sends ctrl with small pixel steps; these many make the view grow as the fingers spread.
@@ -297,7 +293,6 @@ function idealPositionMeters(scene: SceneDefinition, projectile: DynamicCircleBo
   };
 }
 
-// Draw an open-headed arrow between two screen positions.
 // Shortest distance from a point to the segment a–b.
 function distanceToSegment(point: Vector2, a: Vector2, b: Vector2): number {
   const abX = b.x - a.x;
@@ -309,40 +304,8 @@ function distanceToSegment(point: Vector2, a: Vector2, b: Vector2): number {
   return Math.hypot(point.x - (a.x + along * abX), point.y - (a.y + along * abY));
 }
 
-function drawVelocityArrow(graphic: Graphics, start: Vector2, tip: Vector2, widthPixels: number, color: number = sceneColors.velocity): void {
-  const lengthPixels = Math.hypot(tip.x - start.x, tip.y - start.y);
-
-  if (lengthPixels === 0) {
-    return;
-  }
-
-  // Keep the head inside short arrows without moving the tip.
-  const headLengthPixels = Math.min(8, lengthPixels / 2);
-  const reverseAngle = Math.atan2(start.y - tip.y, start.x - tip.x);
-
-  const leftWingTip = {
-    x: tip.x + headLengthPixels * Math.cos(reverseAngle - 0.45),
-    y: tip.y + headLengthPixels * Math.sin(reverseAngle - 0.45),
-  };
-
-  const rightWingTip = {
-    x: tip.x + headLengthPixels * Math.cos(reverseAngle + 0.45),
-    y: tip.y + headLengthPixels * Math.sin(reverseAngle + 0.45),
-  };
-
-  // Back the coloured stroke with paper for contrast.
-  for (const stroke of [
-    { color: sceneColors.paper, width: 4 },
-    { color, width: widthPixels },
-  ]) {
-    graphic
-      .moveTo(start.x, start.y)
-      .lineTo(tip.x, tip.y)
-      .moveTo(leftWingTip.x, leftWingTip.y)
-      .lineTo(tip.x, tip.y)
-      .lineTo(rightWingTip.x, rightWingTip.y)
-      .stroke({ ...stroke, cap: "round", join: "round" });
-  }
+function drawArrow(graphic: Graphics, start: Vector2, tip: Vector2, color: number, halo: number, kind: ArrowKind, size = 1): void {
+  paintPieces(graphic, arrowPieces([start.x, start.y], [tip.x, tip.y], color, halo, kind, size));
 }
 
 export function mountLabRenderer(
@@ -394,13 +357,14 @@ export function mountLabRenderer(
   const trailLayer = createTrailLayer();
   const trailGraphic = trailLayer.graphic;
   const challengePathGraphic = new Graphics({ label: "challenge-paths", eventMode: "none" });
-  const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 13);
+  const referenceLabel = notebookLabel("Setup A", sceneColors.trail, 16);
   referenceLabel.anchor.set(0.5, 1);
   const challengePathLayer = new Container({ eventMode: "none", children: [challengePathGraphic, referenceLabel] });
+  let challengePathsFor: readonly unknown[] = [];
   const velocityGraphic = new Graphics({ label: "selected-projectile-velocity", eventMode: "none" });
-  const velocityLabel = notebookLabel("", sceneColors.velocity, 14);
+  const velocityLabel = new Quantity("v");
   const componentsGraphic = new Graphics({ label: "selected-projectile-velocity-components", eventMode: "none" });
-  const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.75, eventMode: "none" });
+  const launchGraphic = new Graphics({ label: "launch-arrows", alpha: 0.8, eventMode: "none" });
   const pullGraphic = new Graphics({ label: "pointer-pull-spring", eventMode: "none" });
   const marqueeGraphic = new Graphics({ label: "selection-rectangle", eventMode: "none" });
   const jointLayer = new Container({ label: "joints", eventMode: "none" });
@@ -408,25 +372,14 @@ export function mountLabRenderer(
   let jointDrawings: { readonly joint: Joint; readonly graphic: Graphics; place: readonly number[] }[] = [];
   let drawnJoints: SceneDefinition["joints"];
   const protractorGraphic = new Graphics();
-  const protractorReading = notebookLabel("", sceneColors.trail, 18);
-  protractorReading.anchor.set(0.5);
+  const protractorReading = new Quantity("θ");
   const protractorLayer = new Container({ eventMode: "none", children: [protractorGraphic, protractorReading] });
   const vectorGraphic = new Graphics({ eventMode: "none" });
-  const momentumLabel = notebookLabel("", sceneColors.momentum, 14);
-  const spinLabel = notebookLabel("", sceneColors.velocity, 14);
-  const normalLabel = notebookLabel("", sceneColors.normal, 14);
+  const momentumLabel = new Quantity("p");
+  const spinLabel = new Quantity("ω");
+  const normalLabel = new Quantity("n");
   const forceGraphic = new Graphics({ eventMode: "none" });
-  const forceLabels: Record<FreeBodyForce["kind"], Text> = {
-    gravity: notebookLabel("", sceneColors.gravity, 14),
-    normal: notebookLabel("", sceneColors.normal, 14),
-    friction: notebookLabel("", sceneColors.friction, 14),
-    tension: notebookLabel("", sceneColors.tension, 14),
-    spring: notebookLabel("", sceneColors.spring, 14),
-    drive: notebookLabel("", sceneColors.drive, 14),
-    electric: notebookLabel("", sceneColors.electric, 14),
-    magnetic: notebookLabel("", sceneColors.magnetic, 14),
-    planet: notebookLabel("", sceneColors.planet, 14),
-  };
+  const forceLabels = Object.fromEntries(Object.entries(FORCE_SYMBOLS).map(([kind, [symbol, below]]) => [kind, new Quantity(symbol, below)])) as Record<FreeBodyForce["kind"], Quantity>;
   // They sit above all the arrows, so an arrow that crosses a label passes behind its text.
   const arrowLabels = createArrowLabels([velocityLabel, ...Object.values(forceLabels), momentumLabel, spinLabel, normalLabel]);
   // The selected body's velocity as its arrows show it this frame.
@@ -455,7 +408,7 @@ export function mountLabRenderer(
   let fittedCamera: CameraPose | null = null;
   let movingCamera = false;
   // When each reading last changed and whose it was; one held back is written by a later frame, at the latest the first after a pause.
-  const lastReadings = new Map<Text, { readonly of: string | null; readonly at: number }>();
+  const lastReadings = new Map<{ text: string }, { readonly of: string | null; readonly at: number }>();
   let readingDue = false;
   // The targets entered in this run, so they stay coloured after that tick.
   let enteredTargetIds: ReadonlySet<string> = new Set();
@@ -820,6 +773,7 @@ export function mountLabRenderer(
     trailZero = zeroMeters;
     const { tick } = currentSnapshot;
     const { tailTicks } = trailFactsOf(currentScene);
+    const inks = inksAt(viewport.pixelsPerMeter);
 
     trailLayer.draw(currentScene.bodies.flatMap((body) => (trails.get(body.id) ?? []).flatMap(({ startTick, points, seenTick, endTick }): Trail[] => {
       const alpha = Math.min(1, 1 - (tick - endTick - TRAIL_AFTER_FLIGHT_TICKS) / TRAIL_FADE_TICKS);
@@ -831,91 +785,69 @@ export function mountLabRenderer(
       // Start at the body's position at oldestTick: its last point at or before that tick.
       const oldestTick = Math.max(firstKeptTick(), tick - (tailTicks.get(body.id) ?? Infinity));
       const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, tick)) - 1);
-      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: mixColors(bodyPigment(body, colourIndex(body.id)).edge, sceneColors.paper, TRAIL_PAPER_SHARE), alpha }];
-    })), { unitMeters: unit.meters, zeroMeters, width: 1.5 / scale });
+      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: lineTone(toneNear(bodyPigment(body, colourIndex(body.id)).fill), inks), halo: inks.halo, alpha }];
+    })), { unitMeters: unit.meters, zeroMeters, width: 2 / scale, haloWidth: 4 / scale, pixelsPerUnit: scale });
   }
 
   // Draw the challenge's ghost of the previous attempt faintly and the current attempt's path solid, from the shared store.
   function redrawChallengePaths(viewport: ViewportTransform, state: LabEditorState): void {
-    clearDrawing(challengePathGraphic);
     challengePathGraphic.visible = state.overlayVisibility.trail;
     const { live, ghosts, references = [] } = state.challengeOverlay;
+    const { centerWorldMeters, pixelsPerMeter, widthPixels, heightPixels } = viewport;
+    const inputs = [state.challengeOverlay, live.length, centerWorldMeters.x, centerWorldMeters.y, pixelsPerMeter, widthPixels, heightPixels, state.overlayVisibility.trail, shownScene()];
+
+    if (sameValues(inputs, challengePathsFor)) {
+      return;
+    }
+
+    challengePathsFor = inputs;
+    clearDrawing(challengePathGraphic);
     referenceLabel.visible = false;
-
-    const strokePath = (points: readonly Vector2[], alpha: number, width: number): void => {
-      const [first, ...rest] = points;
-
-      if (first === undefined || rest.length === 0) {
-        return;
-      }
-
-      const start = worldToScreen(first, viewport);
-      challengePathGraphic.moveTo(start.x, start.y);
-
-      for (const point of rest) {
-        const screen = worldToScreen(point, viewport);
-        challengePathGraphic.lineTo(screen.x, screen.y);
-      }
-
-      challengePathGraphic.stroke({ color: sceneColors.trail, width, alpha, cap: "round", join: "round" });
-    };
+    const inks = inksAt(pixelsPerMeter);
+    const onScreen = (points: readonly Vector2[]): Point[] => points.map((point) => {
+      const { x, y } = worldToScreen(point, viewport);
+      return [x, y];
+    });
+    const solid = (points: readonly Vector2[], color: number, width: number, alpha = 1) => paintPieces(challengePathGraphic, [line(onScreen(points), color, width, { alpha })]);
 
     for (const ghost of ghosts) {
-      strokePath(ghost, 0.3, 1.5);
+      solid(ghost, inks.path, 2, 0.32);
     }
 
-    strokePath(live, 0.9, 2);
+    solid(live, inks.halo, 7);
+    solid(live, inks.path, 3.6);
+    const targets = sceneObjects(shownScene()).flatMap((entity) => entity.kind === "target" ? [{ ...entity.pose.positionMeters, radiusMeters: entity.shape.radiusMeters }] : []);
 
-    // Setup A's paths: dashed, so they never read as a trail of the run on screen.
-    for (const reference of references) {
-      let drawing = true;
-      let left = REFERENCE_DASH_PIXELS;
+    // Setup A's paths: dashed, so they never read as a trail of the run on screen. They stop at the target they lead to.
+    const stopped = references.map((reference) => {
+      const reached = reference.findIndex((point) => targets.some((target) => Math.hypot(point.x - target.x, point.y - target.y) <= target.radiusMeters));
+      return reached < 0 ? reference : reference.slice(0, reached + 1);
+    });
 
+    for (const reference of stopped) {
       for (const [index, point] of reference.entries()) {
         const previous = reference[index - 1];
+        const [from, to] = previous === undefined ? [] : clipLine([worldToScreen(previous, viewport), worldToScreen(point, viewport)], viewport)[0] ?? [];
 
-        if (previous === undefined) {
-          continue;
-        }
-
-        const [from, to] = clipLine([worldToScreen(previous, viewport), worldToScreen(point, viewport)], viewport)[0] ?? [];
-
-        if (from === undefined || to === undefined) {
-          continue;
-        }
-
-        const length = Math.hypot(to.x - from.x, to.y - from.y);
-        let done = 0;
-
-        while (done < length) {
-          const step = Math.min(left, length - done);
-          const at = (distance: number) => ({ x: from.x + (to.x - from.x) * distance / length, y: from.y + (to.y - from.y) * distance / length });
-
-          if (drawing) {
-            const start = at(done);
-            const end = at(done + step);
-            challengePathGraphic.moveTo(start.x, start.y).lineTo(end.x, end.y);
-          }
-
-          done += step;
-          left -= step;
-
-          if (left <= 0) {
-            drawing = !drawing;
-            left = drawing ? REFERENCE_DASH_PIXELS : REFERENCE_GAP_PIXELS;
-          }
+        if (from !== undefined && to !== undefined) {
+          paintPieces(challengePathGraphic, [line([[from.x, from.y], [to.x, to.y]], inks.halo, 5.6)]);
         }
       }
     }
 
-    if (references.length > 0) {
-      challengePathGraphic.stroke({ color: sceneColors.trail, width: 1.5, alpha: 0.6, cap: "round" });
+    for (const reference of stopped) {
+      const shown = reference.flatMap((point) => {
+        const screen = worldToScreen(point, viewport);
+        return screen.x > -widthPixels && screen.x < 2 * widthPixels && screen.y > -heightPixels && screen.y < 2 * heightPixels ? [[screen.x, screen.y] as const] : [];
+      });
+      paintPieces(challengePathGraphic, guidePieces(shown, inks.path, inks.halo, 2.2, 9, 7).slice(1));
     }
 
-    const labelled = [...references].sort((a, b) => b.length - a.length)[0]?.at(-1);
+    const labelled = [...stopped].sort((a, b) => b.length - a.length)[0]?.at(-1);
 
     if (labelled !== undefined && state.overlayVisibility.trail) {
       const end = worldToScreen(labelled, viewport);
+      tintLabel(referenceLabel, inks.ink, inks.halo);
       referenceLabel.position.set(end.x, end.y - 10);
       referenceLabel.visible = true;
     }
@@ -989,7 +921,7 @@ export function mountLabRenderer(
     const start = arrowStart(selectedBody, snapshotBody.pose.positionMeters, velocity, viewport);
     const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
     const { text, unit } = speedMeasure(Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y), isSatellite(selectedBody), 2, state.grid.hasFields);
-    return { start, tip, label: `v ${text} ${unit}` };
+    return { start, tip, label: `${text} ${unit}` };
   }
 
   // Arrows start at the body's centre, but outside a charge's sign and a satellite's wings, so they never cover them.
@@ -1009,7 +941,10 @@ export function mountLabRenderer(
     const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
-      drawVelocityArrow(velocityGraphic, arrow.start, arrow.tip, 1.8);
+      const inks = inksAt(viewport.pixelsPerMeter);
+      drawArrow(velocityGraphic, arrow.start, arrow.tip, inks.velocity, inks.halo, "velocity", arrowSize(state.selectedEntityId, viewport));
+      velocityLabel.colour(inks.velocity, { text: inks.ink, halo: inks.halo });
+      velocityLabel.setSubscript(currentSnapshot.tick === 0 ? "0" : "");
       labelArrow(velocityLabel, arrow.label, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport));
     }
   }
@@ -1024,8 +959,11 @@ export function mountLabRenderer(
       const corner = { x: arrow.tip.x, y: arrow.start.y };
 
       if (hasComponents(arrow.start, arrow.tip)) {
-        drawVelocityArrow(componentsGraphic, arrow.start, corner, 1);
-        drawVelocityArrow(componentsGraphic, corner, arrow.tip, 1);
+        const inks = inksAt(viewport.pixelsPerMeter);
+        const size = arrowSize(state.selectedEntityId, viewport);
+        paintPieces(componentsGraphic, rightAngle([corner.x, corner.y], Math.sign(corner.x - arrow.start.x), Math.sign(arrow.tip.y - corner.y), inks.velocity, inks.halo));
+        drawArrow(componentsGraphic, arrow.start, corner, inks.velocity, inks.halo, "component", size);
+        drawArrow(componentsGraphic, corner, arrow.tip, inks.velocity, inks.halo, "component", size);
       }
     }
   }
@@ -1081,7 +1019,8 @@ export function mountLabRenderer(
       const start = arrowStart(ball, ball.pose.positionMeters, velocity, viewport);
       // Screen y points down, so the velocity's y is flipped.
       const tip = { x: start.x + velocity.x / speed * lengthPixels, y: start.y - velocity.y / speed * lengthPixels };
-      drawVelocityArrow(launchGraphic, start, tip, 1.5, bodyPigment(ball, colourIndex(ball.id)).edge);
+      const inks = inksAt(viewport.pixelsPerMeter);
+      drawArrow(launchGraphic, start, tip, lineTone(toneNear(bodyPigment(ball, colourIndex(ball.id)).fill), inks), inks.halo, "velocity", arrowSize(ball.id, viewport));
     }
   }
 
@@ -1365,41 +1304,22 @@ export function mountLabRenderer(
       };
     }
 
-    // Arcs are drawn as short lines, so they need no second angle convention.
-    function arc(fromDegrees: number, toDegrees: number, distance: number): Vector2[] {
-      const steps = Math.max(1, Math.ceil(Math.abs(toDegrees - fromDegrees) / 3));
-      return Array.from({ length: steps + 1 }, (_, index) => at((fromDegrees + (toDegrees - fromDegrees) * index / steps) * Math.PI / 180, distance));
-    }
-
     const degrees = angle * 180 / Math.PI;
-    // A mark every 10°, longer every 30°.
-    for (let mark = -90; mark <= 90; mark += 10) {
-      const inner = at(mark * Math.PI / 180, radius + 4);
-      const outer = at(mark * Math.PI / 180, radius + (mark % 30 === 0 ? 11 : 7));
-      protractorGraphic.moveTo(inner.x, inner.y).lineTo(outer.x, outer.y);
-    }
-    protractorGraphic.stroke({ color: sceneColors.ink, width: 1.25, alpha: 0.5, cap: "round" });
-
-    // Straight down, dashed.
-    for (let distance = 0; distance < radius + 14; distance += 8) {
-      const from = at(0, distance);
-      const to = at(0, distance + 4);
-      protractorGraphic.moveTo(from.x, from.y).lineTo(to.x, to.y);
-    }
-    protractorGraphic.stroke({ color: sceneColors.ink, width: 1.25, alpha: 0.6, cap: "round" });
-
-    protractorGraphic.poly([pivot, ...arc(0, degrees, radius)]).fill({ color: sceneColors.trail, alpha: 0.16 });
-    protractorGraphic.poly(arc(0, degrees, radius), false).stroke({ color: sceneColors.trail, width: 3, cap: "round", join: "round" });
+    const inks = inksAt(viewport.pixelsPerMeter);
+    paintPieces(protractorGraphic, protractorPieces((turn, distance) => {
+      const point = at(turn * Math.PI / 180, distance);
+      return [point.x, point.y];
+    }, radius, degrees, inks));
 
     const shown = degrees.toFixed(1);
-    setReading(protractorReading, `θ ${Number(shown) === 0 ? "0.0" : shown.replace("-", "−")}°`);
+    protractorReading.colour(inks.path, { text: inks.ink, halo: inks.halo });
+    setReading(protractorReading, `${Number(shown) === 0 ? "0.0" : shown.replace("-", "−")}°`);
     const holder = shownBody(oscillator.anchorBodyId);
     const halfHeightMeters = holder?.shape.kind === "box" ? (Math.abs(holder.shape.widthMeters * Math.sin(anchor.angleRadians)) + Math.abs(holder.shape.heightMeters * Math.cos(anchor.angleRadians))) / 2 : 0;
     // On the side the rod is not: above the fixed body, or below the scale once the ball is higher than the pivot.
     const below = at(0, radius + 30);
     const place = Math.abs(degrees) > 90 ? below : { x: pivot.x, y: pivot.y - halfHeightMeters * viewport.pixelsPerMeter - 16 };
     protractorReading.position.set(place.x, place.y);
-    protractorGraphic.roundRect(protractorReading.x - protractorReading.width / 2 - 5, protractorReading.y - protractorReading.height / 2 + 1, protractorReading.width + 10, protractorReading.height - 2, 5).fill({ color: sceneColors.paper, alpha: 0.9 });
     protractorLayer.visible = true;
   }
 
@@ -1432,8 +1352,11 @@ export function mountLabRenderer(
       // Screen y points down, so the force's y is flipped.
       const start = { x: centre.x + shown.x / shownNewtons * gap, y: centre.y - shown.y / shownNewtons * gap };
       const tip = { x: start.x + shown.x * pixelsPerNewton, y: start.y - shown.y * pixelsPerNewton };
-      drawVelocityArrow(forceGraphic, start, tip, 2, sceneColors[kind]);
-      labelArrow(forceLabels[kind], `${FORCE_SYMBOLS[kind]} ${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, start, tip, bodyReach - gap);
+      const inks = inksAt(viewport.pixelsPerMeter);
+      const color = inks[kind === "planet" ? "gravity" : kind];
+      drawArrow(forceGraphic, start, tip, color, inks.halo, "force", arrowSize(body.id, viewport));
+      forceLabels[kind].colour(color, { text: inks.ink, halo: inks.halo });
+      labelArrow(forceLabels[kind], `${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, start, tip, bodyReach - gap);
     }
   }
 
@@ -1473,7 +1396,7 @@ export function mountLabRenderer(
     return joint === undefined || isAxle(scene, joint) || (item !== undefined && item.kind !== "region" && joint.kind !== "pin") ? undefined : joint;
   }
 
-  function setReading(label: Text, text: string, everyMilliseconds = READING_MILLISECONDS): void {
+  function setReading(label: { text: string }, text: string, everyMilliseconds = READING_MILLISECONDS): void {
     if (label.text === text) {
       return;
     }
@@ -1491,7 +1414,7 @@ export function mountLabRenderer(
     label.text = text;
   }
 
-  function labelArrow(label: Text, text: string, start: Vector2, tip: Vector2, reach: number): void {
+  function labelArrow(label: Quantity, text: string, start: Vector2, tip: Vector2, reach: number): void {
     if (isDrawnBelow(labStore.getState().selectedEntityId, NUMBERS_BODY_PIXELS, getViewport())) {
       return;
     }
@@ -1565,9 +1488,11 @@ export function mountLabRenderer(
         const from = arrowStart(selected, motion.pose.positionMeters, velocity, viewport);
         const beside = { x: from.x + along.y * shift, y: from.y - along.x * shift };
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
-        drawVelocityArrow(vectorGraphic, beside, tip, 4 * size, sceneColors.momentum);
+        const inks = inksAt(viewport.pixelsPerMeter);
+        drawArrow(vectorGraphic, beside, tip, inks.momentum, inks.halo, "momentum", size);
+        momentumLabel.colour(inks.momentum, { text: inks.ink, halo: inks.halo });
 
-        labelArrow(momentumLabel, `p ${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
+        labelArrow(momentumLabel, `${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
       }
 
       const spin = motion.velocity.angularRadiansPerSecond;
@@ -1577,15 +1502,13 @@ export function mountLabRenderer(
         // Off the canvas once the body is larger than it.
         const radius = Math.min(reach, viewport.widthPixels + viewport.heightPixels) + 8;
         // Screen y points down, so anticlockwise (positive) spin decreases the screen angle.
-        const turn = shownSpin > 0 ? -1 : 1;
-        const from = -Math.PI / 4;
-        const to = from + turn * 1.5 * Math.PI;
-        const end = { x: start.x + radius * Math.cos(to), y: start.y + radius * Math.sin(to) };
-        const tail = { x: end.x + turn * 12 * Math.sin(to), y: end.y - turn * 12 * Math.cos(to) };
-        vectorGraphic.moveTo(start.x + radius * Math.cos(from), start.y + radius * Math.sin(from)).arc(start.x, start.y, radius, from, to, shownSpin > 0).stroke({ color: sceneColors.velocity, width: 1.5 });
-        drawVelocityArrow(vectorGraphic, tail, end, 1.5);
+        const inks = inksAt(viewport.pixelsPerMeter);
+        const { pieces, end: [endX, endY] } = spinPieces(start.x, start.y, radius, shownSpin > 0 ? -1 : 1, inks.velocity, inks.halo, size);
+        paintPieces(vectorGraphic, pieces);
+        const end = { x: endX, y: endY };
+        spinLabel.colour(inks.velocity, { text: inks.ink, halo: inks.halo });
 
-        labelArrow(spinLabel, `ω ${shownSpin.toFixed(2)} rad/s`, start, end, 0);
+        labelArrow(spinLabel, `${shownSpin.toFixed(2)} rad/s`, start, end, 0);
       }
     }
 
@@ -1595,12 +1518,16 @@ export function mountLabRenderer(
       const bFixed = currentScene.bodies.some((body) => body.id === inspectedContact.bodyBId && body.kind === "static");
       const sign = bFixed ? -1 : 1;
       const tip = { x: point.x + sign * inspectedContact.normal.x * 40, y: point.y - sign * inspectedContact.normal.y * 40 };
-      vectorGraphic.circle(point.x, point.y, 5).stroke({ color: sceneColors.normal, width: 2 });
-      drawVelocityArrow(vectorGraphic, point, tip, 1.5, sceneColors.normal);
-      labelArrow(normalLabel, "n", point, tip, 0);
+      const inks = inksAt(viewport.pixelsPerMeter);
+      vectorGraphic.circle(point.x, point.y, 8).stroke({ color: inks.halo, width: 6 });
+      vectorGraphic.circle(point.x, point.y, 8).stroke({ color: inks.normal, width: 3.2 });
+      drawArrow(vectorGraphic, point, tip, inks.normal, inks.halo, "normal");
+      normalLabel.colour(inks.normal, { text: inks.ink, halo: inks.halo });
+      labelArrow(normalLabel, "", point, tip, 0);
     }
   }
 
+  const placingFrame = new Graphics({ eventMode: "none" });
   // The object the Place tool would add, drawn faintly under the pointer before the click.
   const placementPreview = new Container({ label: "placement-preview", eventMode: "none" });
   let previewPointerPixels: Vector2 | null = null;
@@ -1647,9 +1574,45 @@ export function mountLabRenderer(
     return preview;
   }
 
+  // A dashed frame round the object to be placed, and a dashed drop to the first surface below it.
+  function drawPlacingFrame({ shape }: EditorObject, centre: Vector2, angleRadians: number, viewport: ViewportTransform): void {
+    clearDrawing(placingFrame);
+
+    if (shape.kind !== "box" && shape.kind !== "circle") {
+      return;
+    }
+
+    const scale = viewport.pixelsPerMeter;
+    const inks = inksAt(scale);
+    const outline = shape.kind === "circle"
+      ? circle(centre.x, centre.y, shape.radiusMeters * scale + 6)
+      : rect(centre.x, centre.y, shape.widthMeters * scale + 12, shape.heightMeters * scale + 12, 0, -angleRadians);
+    paintPieces(placingFrame, guidePieces([...outline, outline[0] as Point], inks.ink, inks.halo, 2.4, 9, 7));
+    const bottom = Math.max(...outline.map(([, y]) => y));
+    const floors = shownScene().bodies.flatMap((body) => {
+      if (body.kind !== "static" || body.shape.kind !== "box") {
+        return [];
+      }
+
+      const at = worldToScreen(body.pose.positionMeters, viewport);
+      const corners = rect(at.x, at.y, body.shape.widthMeters * scale, body.shape.heightMeters * scale, 0, -body.pose.angleRadians);
+      return corners.flatMap(([x, y], index) => {
+        const [toX, toY] = corners[(index + 1) % corners.length] as Point;
+        const level = x === toX ? Infinity : y + (toY - y) * (centre.x - x) / (toX - x);
+        return (centre.x - x) * (centre.x - toX) <= 0 && level > bottom ? [level] : [];
+      });
+    });
+    const floor = Math.min(...floors);
+
+    if (floor < viewport.heightPixels) {
+      paintPieces(placingFrame, guidePieces([[centre.x, bottom], [centre.x, floor - 4]], inks.muted, inks.halo, 1.6, 3, 6));
+    }
+  }
+
   function redrawPlacementPreview(viewport: ViewportTransform): void {
     const shown = panState === null ? aimPlacement(viewport) : null;
     placementPreview.visible = shown !== null;
+    placingFrame.visible = shown !== null;
 
     if (shown === null) {
       return;
@@ -1659,6 +1622,8 @@ export function mountLabRenderer(
     const position = worldToScreen(positionMeters, viewport);
     placementPreview.alpha = shown.held.snap === null ? 0.45 : HELD_ALPHA;
     shown.visual.update(viewport.pixelsPerMeter, angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels, false);
+
+    drawPlacingFrame(shown.entity, position, angleRadians, viewport);
 
     if (shown.pin !== null) {
       drawPinRing(shown.pin.clear(), position);
@@ -1671,7 +1636,7 @@ export function mountLabRenderer(
   // Two short strokes along every surface a held object touches, and a pale copy where one pushed into others will land.
   const contactGraphic = new Graphics();
   const landingCopies = new Container({ alpha: 0.4 });
-  const landingLayer = new Container({ label: "landing", eventMode: "none", children: [landingCopies, contactGraphic] });
+  const landingLayer = new Container({ label: "landing", eventMode: "none", children: [landingCopies, contactGraphic, placingFrame] });
   // One copy for every held object, at its distance from the one in the hand. Only that one may turn.
   let landingVisuals: { readonly held: HeldObject; readonly copies: readonly { readonly visual: ReturnType<typeof createEntityVisual>; readonly shift: Vector2; readonly angleRadians: number | null }[] } | null = null;
 
@@ -1693,8 +1658,9 @@ export function mountLabRenderer(
 
       for (const [end, way] of [[a, -1], [b, 1]] as const) {
         const stroke = [gap, gap + 14].map((far) => ({ x: end.x + along.x * way * far, y: end.y + along.y * way * far }));
-        strokeClipped(contactGraphic, stroke, viewport, { color: sceneColors.paper, width: 6.4 });
-        strokeClipped(contactGraphic, stroke, viewport, { color: sceneColors.ink, width: 3 });
+        const inks = inksAt(viewport.pixelsPerMeter);
+        const points = stroke.map(({ x, y }): Point => [x, y]);
+        paintPieces(contactGraphic, [line(points, inks.halo, 6.4), line(points, inks.ink, 3)]);
       }
     }
 
@@ -1757,7 +1723,7 @@ export function mountLabRenderer(
   }
 
   // The next step of a pin, rope, spring or rod, beside the pointer (at the centre of the view when there is none, as for the keyboard).
-  const stepLabel = notebookLabel("", sceneColors.ink, 15);
+  const stepLabel = notebookLabel("", sceneColors.ink, 16);
   stepLabel.visible = false;
 
   function redrawStepLabel(viewport: ViewportTransform, { activeTool }: LabEditorState): void {
@@ -1769,6 +1735,8 @@ export function mountLabRenderer(
     }
 
     const at = previewPointerPixels ?? { x: viewport.widthPixels / 2, y: viewport.heightPixels / 2 };
+    const inks = inksAt(viewport.pixelsPerMeter);
+    tintLabel(stepLabel, inks.ink, inks.halo);
     stepLabel.text = step;
     stepLabel.position.set(Math.max(8, Math.min(viewport.widthPixels - stepLabel.width - 8, at.x + 16)), Math.max(8, Math.min(viewport.heightPixels - stepLabel.height - 8, at.y + 18)));
   }
@@ -1784,6 +1752,9 @@ export function mountLabRenderer(
     const geometry = body?.kind === "static" && body.shape.kind === "track" ? trackWorldPoints(body.shape, body.pose) : undefined;
     return body === undefined || geometry === undefined ? undefined : { body, geometry };
   }
+
+  // What each handle shows now, so it is painted again only on a change.
+  const handleLooks = new WeakMap<Graphics, string>();
 
   // Squares mark the ends and circles the corners; the picked one is filled.
   function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
@@ -1810,15 +1781,15 @@ export function mountLabRenderer(
       const screen = worldToScreen(point, viewport);
       handle.position.set(screen.x, screen.y);
       handle.cursor = canvasCursor("bend");
-      handle.clear();
+      const inks = inksAt(viewport.pixelsPerMeter);
+      const square = index === 0 || index === points.length - 1;
+      const picked = state.selectedTrackPoint === index;
+      const look = `${square} ${picked} ${inks.ink} ${inks.halo}`;
 
-      if (index === 0 || index === points.length - 1) {
-        handle.rect(-5, -5, 10, 10);
-      } else {
-        handle.circle(0, 0, 5.5);
+      if (handleLooks.get(handle) !== look) {
+        handleLooks.set(handle, look);
+        paintPieces(handle.clear(), handlePieces(square, picked, inks));
       }
-
-      handle.fill({ color: state.selectedTrackPoint === index ? sceneColors.ink : sceneColors.paper }).stroke({ color: sceneColors.ink, width: 1.3 });
     });
   }
 
@@ -1904,35 +1875,16 @@ export function mountLabRenderer(
     const width = Math.abs(marquee.currentPixels.x - marquee.startPixels.x);
     const height = Math.abs(marquee.currentPixels.y - marquee.startPixels.y);
     const touching = marquee.currentPixels.x < marquee.startPixels.x;
-    const color = touching ? sceneColors.ground : sceneColors.velocity;
-    marqueeGraphic.rect(x, y, width, height).fill({ color, alpha: 0.1 });
+    const inks = inksAt(getViewport().pixelsPerMeter);
+    const color = touching ? inks.gravity : inks.velocity;
+    marqueeGraphic.roundRect(x, y, width, height, 6).fill({ color, alpha: 0.12 });
 
     if (!touching) {
-      marqueeGraphic.rect(x, y, width, height).stroke({ color, width: 1, alpha: 0.8 });
+      marqueeGraphic.roundRect(x, y, width, height, 6).stroke({ color, width: 2.4 });
       return;
     }
 
-    const corners = [{ x, y }, { x: x + width, y }, { x: x + width, y: y + height }, { x, y: y + height }, { x, y }];
-
-    for (let side = 0; side < 4; side += 1) {
-      const from = corners[side];
-      const to = corners[side + 1];
-
-      if (from === undefined || to === undefined) {
-        continue;
-      }
-
-      const length = Math.hypot(to.x - from.x, to.y - from.y);
-      const at = (distance: number) => ({ x: from.x + (to.x - from.x) * distance / length, y: from.y + (to.y - from.y) * distance / length });
-
-      for (let done = 0; done < length; done += MARQUEE_DASH_PIXELS + MARQUEE_GAP_PIXELS) {
-        const start = at(done);
-        const end = at(Math.min(done + MARQUEE_DASH_PIXELS, length));
-        marqueeGraphic.moveTo(start.x, start.y).lineTo(end.x, end.y);
-      }
-    }
-
-    marqueeGraphic.stroke({ color, width: 1, alpha: 0.8 });
+    paintPieces(marqueeGraphic, dashPieces([[x, y], [x + width, y], [x + width, y + height], [x, y + height], [x, y]], 9, 6, color, 2.4));
   }
 
   // Release of a selection rectangle: a click on empty canvas clears; a drag selects what it holds or touches.
