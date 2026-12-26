@@ -238,6 +238,8 @@ export interface LightElement extends OpticalElementProperties {
   readonly beamWidthMeters: number;
   // Total angle between the outer rays; zero: parallel.
   readonly spreadRadians: number;
+  // How long the device behind the start of the light is; display only. Missing means 1 m.
+  readonly sizeMeters?: number;
   // Missing means on.
   readonly off?: true;
 }

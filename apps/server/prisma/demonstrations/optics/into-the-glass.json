@@ -88,7 +88,8 @@
         "angleRadians": -1.5707963267948966,
         "rayCount": 1,
         "beamWidthMeters": 0,
-        "spreadRadians": 0
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
       },
       {
         "id": "glass",

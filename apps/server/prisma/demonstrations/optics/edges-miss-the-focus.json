@@ -79,7 +79,8 @@
         "angleRadians": 0,
         "rayCount": 10,
         "beamWidthMeters": 0.08,
-        "spreadRadians": 0
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
       },
       {
         "id": "mirror",

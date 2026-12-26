@@ -80,7 +80,8 @@
         "angleRadians": 0,
         "rayCount": 5,
         "beamWidthMeters": 0,
-        "spreadRadians": 0.3141592653589793
+        "spreadRadians": 0.3141592653589793,
+        "sizeMeters": 0.1
       },
       {
         "id": "mirror",

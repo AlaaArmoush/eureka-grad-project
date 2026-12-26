@@ -11,8 +11,6 @@ const LABEL_PIXELS = 36;
 const NARROW_RADIANS = 25 * Math.PI / 180;
 const BEYOND_RADIANS = 0.5;
 const WIDEST_RADIANS = 75 * Math.PI / 180;
-// Lamps are drawn small here, or they would hide an image that forms just behind them.
-const LAMP_SIZE = 0.6;
 
 export function PreviewLight({ scene, trace, scale, reach, toX, toY }: {
   readonly scene: SceneDefinition;
@@ -27,7 +25,7 @@ export function PreviewLight({ scene, trace, scale, reach, toX, toY }: {
   const optics = scene.optics ?? [];
   const pixel = ({ x, y }: Vector2) => `${toX(x).toFixed(1)},${toY(y).toFixed(1)}`;
   const element = (item: (typeof optics)[number]) => (
-    <g key={item.id} transform={`translate(${toX(item.centerMeters.x)} ${toY(item.centerMeters.y)}) rotate(${-item.angleRadians * 180 / Math.PI})${item.kind === "light" && item.spreadRadians > 0 ? ` scale(${LAMP_SIZE})` : ""}`}>
+    <g key={item.id} transform={`translate(${toX(item.centerMeters.x)} ${toY(item.centerMeters.y)}) rotate(${-item.angleRadians * 180 / Math.PI})`}>
       {/* A lamp or laser is dark until its rays may be shown. */}
       <PieceArt pieces={opticPieces(item.kind === "light" && trace === undefined ? { ...item, off: true } : item, scale)} />
     </g>

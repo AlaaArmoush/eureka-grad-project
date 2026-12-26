@@ -2,6 +2,7 @@
 // Everything here turns one scene into another; the controller sends the difference to the engine.
 import type { GlassElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { traceOptics, validateScene } from "@eureka/engine";
+import { LIGHT_SIZE_METERS } from "./art/optics.js";
 
 export const OPTIC_KINDS = ["laser", "light-beam", "point-lamp", "flat-mirror", "curved-mirror", "lens", "glass-block", "prism", "sensor"] as const;
 export type OpticKind = (typeof OPTIC_KINDS)[number];
@@ -20,13 +21,14 @@ export function opticKind(element: OpticalElement): OpticKind {
   }
 }
 
-// The size a light's device counts as when it is boxed or framed; it has no size of its own.
-const LIGHT_SIZE_METERS = 0.1;
-
 // The centred box that holds an element at angle 0.
 function boxOf(element: OpticalElement): { readonly widthMeters: number; readonly heightMeters: number } {
   switch (element.kind) {
-    case "light": return { widthMeters: LIGHT_SIZE_METERS, heightMeters: Math.max(LIGHT_SIZE_METERS, element.beamWidthMeters) };
+    case "light": {
+      // The device lies behind the light's start, which is the middle of the box.
+      const { sizeMeters = LIGHT_SIZE_METERS, beamWidthMeters } = element;
+      return { widthMeters: 2 * sizeMeters, heightMeters: Math.max(0.4 * sizeMeters, beamWidthMeters) };
+    }
     case "lens": return { widthMeters: 0, heightMeters: element.heightMeters };
     case "sensor": return { widthMeters: 0, heightMeters: element.lengthMeters };
     case "mirror": {

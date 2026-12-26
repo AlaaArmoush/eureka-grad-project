@@ -6,6 +6,7 @@ import type { LabController } from "./controller.js";
 import { fieldText, withoutNoise } from "./length-units.js";
 import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
 import { NumberField } from "./NumberField.js";
+import { LIGHT_SIZE_METERS } from "./art/optics.js";
 import { opticKind, wrapAngle } from "./optic-objects.js";
 import { Select } from "./Select.js";
 
@@ -36,8 +37,11 @@ function asked(element: OpticalElement, read: (name: string, present: number) =>
       const kind = opticKind(turned);
       const spread = withoutNoise(turned.spreadRadians * DEGREES);
       const nextSpread = kind === "point-lamp" ? clamp(read("edit-spread", spread), 1, 360) : spread;
+      const size = turned.sizeMeters ?? LIGHT_SIZE_METERS;
+      const nextSize = positive("edit-size", size);
       return {
         ...turned,
+        ...(nextSize === size ? {} : { sizeMeters: nextSize }),
         ...(kind === "laser" ? {} : { rayCount: clamp(Math.round(read("edit-rays", turned.rayCount)), 2, MOST_RAYS) }),
         ...(kind === "light-beam" ? { beamWidthMeters: positive("edit-beam-width", turned.beamWidthMeters) } : {}),
         ...(nextSpread === spread ? {} : { spreadRadians: nextSpread / DEGREES }),
@@ -118,6 +122,7 @@ export function OpticProperties({ element, controllerRef, commitOnBlur }: Props 
     >
       <fieldset className="property-group" aria-label="Optics">
         <NumberField label="Angle" unit="°" name="edit-angle" defaultValue={withoutNoise(element.angleRadians * DEGREES)} />
+        {element.kind === "light" && <NumberField label="Size" quantity="size" name="edit-size" defaultValue={shortened(element.sizeMeters ?? LIGHT_SIZE_METERS)} rule="positive" />}
         {element.kind === "light" && opticKind(element) !== "laser" && <NumberField label="Rays" name="edit-rays" defaultValue={element.rayCount} rule="positive" />}
         {element.kind === "light" && opticKind(element) === "light-beam" && <NumberField label="Beam width" quantity="size" name="edit-beam-width" defaultValue={shortened(element.beamWidthMeters)} rule="positive" />}
         {element.kind === "light" && opticKind(element) === "point-lamp" && <NumberField label="Spread" unit="°" name="edit-spread" defaultValue={withoutNoise(element.spreadRadians * DEGREES)} rule="positive" />}

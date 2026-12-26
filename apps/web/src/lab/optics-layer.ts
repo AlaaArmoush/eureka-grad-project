@@ -2,7 +2,7 @@
 // Rays are one mesh of soft-edged strips and the light between them another, both cut to the canvas first, so they stay right at any zoom
 // and light that goes on for ever costs no more than light that ends.
 // Over them come the marks: normals and angles, the dashed lines back to where light seems to come from, focal points and sensor numbers.
-import type { Body, OpticalElement, OpticalTrace, RayHit, SceneDefinition, TracedRay, Vector2 } from "@eureka/contracts";
+import type { Body, LightElement, OpticalElement, OpticalTrace, RayHit, SceneDefinition, TracedRay, Vector2 } from "@eureka/contracts";
 import { traceOptics } from "@eureka/engine";
 import { BufferImageSource, Container, Graphics, Mesh, MeshGeometry, Texture, type Text } from "pixi.js";
 import { clamp } from "./art/geometry.js";
@@ -684,7 +684,7 @@ export function createOpticsLayer() {
   }
 
   // As bright as its power over its width. Where two neighbours cross, the light between them is two triangles.
-  function drawFill(lights: ReadonlyMap<string, Filled>, viewport: ViewportTransform, lamps: ReadonlySet<string>): void {
+  function drawFill(lights: ReadonlyMap<string, Filled>, viewport: ViewportTransform, lamps: ReadonlyMap<string, LightElement>): void {
     const { widthPixels, heightPixels, pixelsPerMeter, centerWorldMeters } = viewport;
     const before = laid;
     laid = new Map();
@@ -701,7 +701,8 @@ export function createOpticsLayer() {
       const [positions, uvs]: [number[], number[]] = [[], []];
       laid.set(lightId, { of, positions, uvs });
       const shot = shootReach(lightId, viewport);
-      const bulb = lamps.has(lightId) ? .9 * bulbRadius(viewport.pixelsPerMeter) : 0;
+      const lamp = lamps.get(lightId);
+      const bulb = lamp === undefined ? 0 : .9 * bulbRadius(lamp, viewport.pixelsPerMeter);
 
       for (const run of runs) {
         const done = run.map(() => 0);
@@ -749,7 +750,7 @@ export function createOpticsLayer() {
     return Math.hypot(viewport.widthPixels, viewport.heightPixels) * share ** 1.6;
   }
 
-  function drawRays({ rays: all }: OpticalTrace, viewport: ViewportTransform, lights: ReadonlyMap<string, Light>, lamps: ReadonlySet<string>): void {
+  function drawRays({ rays: all }: OpticalTrace, viewport: ViewportTransform, lights: ReadonlyMap<string, Light>, lamps: ReadonlyMap<string, LightElement>): void {
     const strips: Strip[] = [];
     const reaches = new Map([...lights.keys()].map((id) => [id, shootReach(id, viewport)]));
     const scale = viewport.pixelsPerMeter;
@@ -783,7 +784,8 @@ export function createOpticsLayer() {
         if (part !== undefined) {
           const [enter, to] = part;
           // Within a bulb there is only its glow, or the rays would hide it.
-          const from = index === 0 && lamps.has(lightId) ? Math.min(Math.max(enter, .9 * bulbRadius(scale)), to) : enter;
+          const lamp = index === 0 ? lamps.get(lightId) : undefined;
+          const from = lamp === undefined ? enter : Math.min(Math.max(enter, .9 * bulbRadius(lamp, scale)), to);
           const before = done;
           const strip = (a: number, b: number, strength: number) => strips.push([x + a * dx, y + a * dy, x + b * dx, y + b * dy, size * GLOW_PIXELS, place(strength * shareAt(before + a)), place(strength * shareAt(before + b))]);
 
@@ -1086,7 +1088,7 @@ export function createOpticsLayer() {
 
     const shining = new Map(optics.flatMap((element) => element.kind === "light" && element.off !== true ? [[element.id, element]] : []));
     const counts = new Map([...shining].map(([id, { rayCount }]) => [id, rayCount]));
-    const lamps = new Set(optics.flatMap((element) => element.kind === "light" && lightLook(element) === "lamp" ? [element.id] : []));
+    const lamps = new Map(optics.flatMap((element) => element.kind === "light" && lightLook(element) === "lamp" ? [[element.id, element]] : []));
     drawFill(lights, viewport, lamps);
     drawRays(trace, viewport, shining, lamps);
 

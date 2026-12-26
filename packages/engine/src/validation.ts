@@ -198,6 +198,7 @@ function validateOpticalElement(element: OpticalElement, path: string): EngineFa
       return checkSafeInteger(element.rayCount, `${path}.rayCount`, 1) ??
         checkNonnegative(element.beamWidthMeters, `${path}.beamWidthMeters`) ??
         checkNonnegative(element.spreadRadians, `${path}.spreadRadians`) ??
+        (element.sizeMeters === undefined ? undefined : checkPositive(element.sizeMeters, `${path}.sizeMeters`)) ??
         (element.spreadRadians > 2 * Math.PI ? failure("OUT_OF_RANGE", `${path}.spreadRadians`, "A light cannot spread over more than a full circle.", element.id) : undefined);
 
     case "mirror": {

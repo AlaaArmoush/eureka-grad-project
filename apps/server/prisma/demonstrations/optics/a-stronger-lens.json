@@ -79,7 +79,8 @@
         "angleRadians": 0,
         "rayCount": 5,
         "beamWidthMeters": 0.18,
-        "spreadRadians": 0
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
       },
       {
         "id": "lens",

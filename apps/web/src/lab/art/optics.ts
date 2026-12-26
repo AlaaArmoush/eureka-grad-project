@@ -1,5 +1,5 @@
 // The light things as pieces, drawn at angle 0: the axis points right, y is down and the element's own centre is at the origin.
-// What light meets is drawn at its true size and place; housings, holders and thickness keep a size that suits the screen. They are
+// Everything is drawn at its true size, and grows and shrinks with the zoom like any other object. The pieces are
 // turned with the element, so they are shaded alike on both sides of the axis.
 import type { GlassElement, LensElement, LightElement, MirrorElement, OpticalElement } from "@eureka/contracts";
 import { beside, circle, clamp, clip, DEGREE, rect, type Point, type Shape } from "./geometry.js";
@@ -13,13 +13,11 @@ export const GLASS = { fill: 0x74c3ff, edge: 0xb4e2ff, deep: 0x3f8df0 };
 const STEEL = { dark: 0x2d3350, side: TONES.slate.side, rim: TONES.slate.rim, lit: 0xc9d2e2 };
 const BRASS = TONES.amber;
 
-// Below this many pixels a metre the whole lab is small, and what has a size of its own on screen shrinks with it.
-const ROOM_PIXELS_PER_METER = 24;
-const shrunk = (pixelsPerMeter: number) => clamp(pixelsPerMeter / ROOM_PIXELS_PER_METER, .3, 1);
-// How long a laser is.
-const deviceLength = (pixelsPerMeter: number) => clamp(pixelsPerMeter * .17, 52, 104) * shrunk(pixelsPerMeter);
-// Half the thickness of a mirror or sensor `length` pixels long.
-const halfThickness = (length: number, pixelsPerMeter: number) => Math.min(clamp(pixelsPerMeter * .016, 4.2, 6.5) * shrunk(pixelsPerMeter), Math.max(1, length * .12));
+export const LIGHT_SIZE_METERS = 1;
+// How long a laser or lamp is.
+const deviceLength = ({ sizeMeters = LIGHT_SIZE_METERS }: LightElement, pixelsPerMeter: number) => Math.max(6, sizeMeters * pixelsPerMeter);
+// Half the thickness of a mirror or sensor `length` pixels long, never so thin that it cannot be told from a line.
+const halfThickness = (length: number) => Math.max(length * .025, Math.min(3.5, Math.max(1, length * .12)));
 
 const flipped = (shape: Shape): Point[] => shape.map(([x, y]): Point => [x, -y]).reverse();
 // A shape alike on both sides of the axis, from its upper half listed left to right.
@@ -103,7 +101,7 @@ const bulbShape = (radius: number): Point[] => both([
 
 const LAMP_RADIUS = .27;
 // How far a lamp's bulb reaches round the point its rays start from.
-export const bulbRadius = (pixelsPerMeter: number): number => LAMP_RADIUS * deviceLength(pixelsPerMeter);
+export const bulbRadius = (lamp: LightElement, pixelsPerMeter: number): number => LAMP_RADIUS * deviceLength(lamp, pixelsPerMeter);
 
 export function lampPieces(length: number, on: boolean): Piece[] {
   const radius = length * LAMP_RADIUS;
@@ -169,7 +167,7 @@ function holders(way: Shape, half: number, color: { readonly lit: number; readon
 // Polished on both sides, because both reflect: a bright silver strip held in brass.
 function mirrorPieces(element: MirrorElement, pixelsPerMeter: number): Piece[] {
   const way = mirrorLine(element, pixelsPerMeter);
-  const half = halfThickness(element.lengthMeters * pixelsPerMeter, pixelsPerMeter);
+  const half = halfThickness(element.lengthMeters * pixelsPerMeter);
   return [
     line(way, 0x5a7cc4, 2 * half, { flatEnds: true }),
     line(way, 0xa9c8f5, 1.35 * half, { flatEnds: true }),
@@ -251,7 +249,7 @@ function glassPieces(element: GlassElement, pixelsPerMeter: number): Piece[] {
   const weight = clamp(least * .022, 1, 2.4);
   // Denser glass is deeper in colour.
   const depth = clamp((element.refractiveIndex - 1) * .16, 0, .24);
-  const bevel = clamp(least * .09, 0, 12);
+  const bevel = least * .09;
   const pieces = [fill(shape, mix(GLASS.fill, GLASS.deep, 2 * depth), { alpha: .3 + depth })];
 
   if (least > 22) {
@@ -279,8 +277,8 @@ function glassPieces(element: GlassElement, pixelsPerMeter: number): Piece[] {
 }
 
 // Dark cells in a steel frame, like a solar panel seen from its edge.
-function sensorPieces(length: number, pixelsPerMeter: number): Piece[] {
-  const half = halfThickness(length, pixelsPerMeter) * 1.35;
+function sensorPieces(length: number): Piece[] {
+  const half = halfThickness(length) * 1.35;
   const count = Math.round(clamp(length / (half * 3.2), 1, 40));
   const step = length / count;
   const gap = Math.min(half * .4, step * .15);
@@ -296,7 +294,7 @@ function sensorPieces(length: number, pixelsPerMeter: number): Piece[] {
 export function opticPieces(element: OpticalElement, pixelsPerMeter: number): Piece[] {
   switch (element.kind) {
     case "light": {
-      const length = deviceLength(pixelsPerMeter);
+      const length = deviceLength(element, pixelsPerMeter);
       const on = element.off !== true;
       const look = lightLook(element);
       const spacing = element.beamWidthMeters * pixelsPerMeter / Math.max(1, element.rayCount - 1);
@@ -306,7 +304,7 @@ export function opticPieces(element: OpticalElement, pixelsPerMeter: number): Pi
     case "mirror": return mirrorPieces(element, pixelsPerMeter);
     case "lens": return lensPieces(element, pixelsPerMeter);
     case "glass": return glassPieces(element, pixelsPerMeter);
-    case "sensor": return sensorPieces(element.lengthMeters * pixelsPerMeter, pixelsPerMeter);
+    case "sensor": return sensorPieces(element.lengthMeters * pixelsPerMeter);
   }
 }
 
@@ -316,11 +314,11 @@ export function opticOutline(element: OpticalElement, pixelsPerMeter: number): S
 
   switch (element.kind) {
     case "light": {
-      const length = deviceLength(pixelsPerMeter);
+      const length = deviceLength(element, pixelsPerMeter);
       const look = lightLook(element);
 
       if (look === "lamp") {
-        const radius = bulbRadius(pixelsPerMeter) + gap;
+        const radius = bulbRadius(element, pixelsPerMeter) + gap;
         return both([[-length * .72 - gap, -length * .15 - gap], [-length * .4, -length * .15 - gap], ...Array.from({ length: 25 }, (_, index): Point => [radius * Math.cos((222 + index * 5.75) * DEGREE), radius * Math.sin((222 + index * 5.75) * DEGREE)])]);
       }
 
@@ -330,7 +328,7 @@ export function opticOutline(element: OpticalElement, pixelsPerMeter: number): S
     case "mirror":
     case "sensor": {
       const way: Point[] = element.kind === "mirror" ? mirrorLine(element, pixelsPerMeter) : [[0, -element.lengthMeters * pixelsPerMeter / 2], [0, element.lengthMeters * pixelsPerMeter / 2]];
-      const half = Math.max(9, 1.8 * halfThickness(element.lengthMeters * pixelsPerMeter, pixelsPerMeter) + gap);
+      const half = Math.max(9, 1.8 * halfThickness(element.lengthMeters * pixelsPerMeter) + gap);
       const longer = (last: boolean): Point => {
         const [x, y] = (last ? way.at(-1) : way[0]) ?? [0, 0];
         const angle = endAngle(way, last);
