@@ -130,7 +130,7 @@ function dragOut(press: PointerEvent<HTMLElement>): void {
       labStore.setState({ carriesFromLibrary: false });
 
       if (isDropped) {
-        setActiveTool({ kind: "move" });
+        setActiveTool({ kind: "select" });
       }
     }
   };
@@ -143,7 +143,7 @@ function dragOut(press: PointerEvent<HTMLElement>): void {
     isOut = true;
 
     if (labStore.getState().activeTool.kind === "place") {
-      setActiveTool({ kind: "move" });
+      setActiveTool({ kind: "select" });
     }
 
     const submit = pressed.closest("li")?.querySelector<HTMLButtonElement>("button[type=submit]");

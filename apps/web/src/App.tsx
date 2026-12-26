@@ -47,7 +47,7 @@ import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { OpticalElement, ChallengeDefinition, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { ChallengeDefinition, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -717,7 +717,7 @@ export function App() {
 
       // The first press puts down what is being placed.
       if (activeTool.kind === "place") {
-        setActiveTool({ kind: "move" });
+        setActiveTool({ kind: "select" });
       } else {
         selectEntity(null);
       }
@@ -835,16 +835,16 @@ export function App() {
     return true;
   }, [reportLabResult, challengeActive]);
 
-  const handleOpticTurn = useCallback((element: OpticalElement) => {
+  const handleReshape = useCallback((object: EditorObject) => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be changed.");
       return;
     }
 
-    const result = controllerRef.current?.editOptic(element);
+    const result = controllerRef.current?.reshapeObject(object);
 
     if (result !== undefined) {
-      reportLabResult("Couldn't turn that", result);
+      reportLabResult("Couldn't change that", result);
     }
   }, [reportLabResult, challengeActive]);
 
@@ -1189,7 +1189,7 @@ export function App() {
                       onPlacementRequested={handlePlacementRequested}
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
-                      onOpticTurn={handleOpticTurn}
+                      onReshape={handleReshape}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper, until an object is picked and waits for its place. */}
                     {!placing && sceneObjects(editableScene).length === 0 && (

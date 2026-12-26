@@ -1,6 +1,6 @@
 import { memo, useCallback, useRef, useState } from "react";
 import { createPortal } from "react-dom";
-import { Hand, Minus, MousePointer2, Move, Plus, Scan, Trash2 } from "../icons.js";
+import { Hand, Minus, MousePointer2, Plus, Scan, Trash2 } from "../icons.js";
 import { useStore } from "zustand";
 import { FAMILIAR_SIZES, gridStepMeters, lengthText } from "./length-units.js";
 import { ObjectMenu } from "./ObjectMenu.js";
@@ -40,8 +40,7 @@ export const CanvasTools = memo(function CanvasTools() {
   const closeMenu = useCallback(() => setMenuPlace(null), []);
   const requestCamera = labStore.getState().requestCamera;
   const tools = [
-    { kind: "select", label: "Select objects", Icon: MousePointer2 },
-    { kind: "move", label: "Move objects", Icon: Move },
+    { kind: "select", label: "Select and move", Icon: MousePointer2 },
     { kind: "pan", label: "Pan canvas", Icon: Hand },
     { kind: "delete", label: "Delete objects", Icon: Trash2 },
     { kind: "ruler", label: "Ruler", Icon: RulerIcon },
@@ -52,7 +51,7 @@ export const CanvasTools = memo(function CanvasTools() {
       <div className="canvas-toolbar" aria-label="Canvas tools">
         <div className="canvas-tool-group">
           {tools.map(({ kind, label, Icon }) => (
-            <button key={kind} type="button" className="tool-btn" aria-label={label} data-tip={kind === "move" ? `${label}. Hold Alt to place freely` : label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
+            <button key={kind} type="button" className="tool-btn" aria-label={label} data-tip={kind === "select" ? `${label}. Hold Alt to place freely` : label} aria-pressed={activeTool.kind === kind} onClick={() => labStore.getState().setActiveTool({ kind: activeTool.kind === kind ? "select" : kind })}><Icon size={14} /></button>
           ))}
         </div>
         <span className="toolbar-divider" />

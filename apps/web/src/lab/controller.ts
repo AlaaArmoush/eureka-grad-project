@@ -62,6 +62,7 @@ import {
   updateMovingBoxInScene,
   liftedOut,
   updateStaticBodyInScene,
+  reshapeObjectInScene,
   reshapeTrackInScene,
   updateTrackInScene,
   updateTargetInScene,
@@ -257,6 +258,8 @@ export interface LabController {
 
   updateTrackProperties(trackId: string, properties: TrackProperties): EngineResult<SceneDraftChange>;
   reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange>;
+  // An object as its grips on the canvas left it: its size, place and angle as one edit. Only an optical element's reaches a playing run.
+  reshapeObject(object: EditorObject): EngineResult<SceneDraftChange>;
   updateTargetProperties(
     targetId: string,
     properties: TargetPlacementProperties,
@@ -2685,6 +2688,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }, undefined, true);
   }
 
+  function reshapeObject(object: EditorObject): EngineResult<SceneDraftChange> {
+    return object.kind === "optic" ? editOptic(object.element) : applyGrowth((base) => hasEntity(base, object.id)
+      ? { ok: true, value: reshapeObjectInScene(base, object) }
+      : missingEntity("entityId", object.id));
+  }
+
   function updateTargetProperties(targetId: string, properties: TargetPlacementProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.triggers.some((trigger) => trigger.id === targetId)
       ? { ok: true, value: updateTargetInScene(base, targetId, properties) }
@@ -2850,6 +2859,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateStaticBodyProperties,
       updateTrackProperties,
       reshapeTrack,
+      reshapeObject,
       updateTargetProperties,
       updateDrive,
       updateSpringProperties,

@@ -1,7 +1,7 @@
 import type { OpticalElement, Body, DynamicBody, DynamicCircleBody, Joint, RopeJoint, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
 
 import { createOpticsLayer } from "./optics-layer.js";
-import { editOpticInScene, fitOptics, litScene, opticObject, wrapAngle } from "./optic-objects.js";
+import { editOpticInScene, fitOptics, litScene, opticObject } from "./optic-objects.js";
 import { opticOutline } from "./art/optics.js";
 import {
   Application,
@@ -20,10 +20,11 @@ import {
 } from "./coordinates.js";
 
 import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "./store.js";
-import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeTrackBody, ropeLengthMeters, ropeOverPulley, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
+import { ballGrowth, entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeObjectInScene, reshapeTrackBody, ropeLengthMeters, ropeOverPulley, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
+import { liftRiders } from "./lifting.js";
 import { hasGravity, isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
-import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
+import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, sizeText, speedMeasure } from "./length-units.js";
 import { bodyTone, circleReachPixels, particleDetail } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
@@ -34,7 +35,7 @@ import { clearDrawing, createNotebookGrid, notebookLabel, tintLabel, sameValues,
 import { createArrowLabels, Quantity } from "./arrow-labels.js";
 import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, type ArrowKind } from "./art/notes.js";
 import { circle, rect, type Point } from "./art/geometry.js";
-import { inksAt, lineTone, lookAt } from "./art/palette.js";
+import { inksAt, lineTone, lookAt, type Inks } from "./art/palette.js";
 import { line, paintPieces } from "./art/pieces.js";
 import { createJointLayer, type Eye, type JointShape, type JointView } from "./joint-layer.js";
 import { axlePieces, placingPieces, pullPieces } from "./art/joints.js";
@@ -44,7 +45,8 @@ import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } f
 import { createFieldOverlay } from "./field-overlay.js";
 import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
-import { createSnapping, holdObject, type HeldObject } from "./snapping.js";
+import { canTurn, CORNERS, gripAngle, gripPlace, gripsOf, placeInWorld, resized, sizesOf, turnedBy, turnedTo, type Grip } from "./resizing.js";
+import { createSnapping, holdObject, settleSize, type HeldObject } from "./snapping.js";
 import { groupsOf, isGroundPlane, ownScene, roomsOf, SIZE_NAMES, sizeOfFixed, widestViewMeters, type ViewFrame } from "./sizes.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
@@ -85,6 +87,16 @@ const TOOLS_HEIGHT_PIXELS = 64;
 
 // A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
 const MARQUEE_MINIMUM_PIXELS = 4;
+// How near a press must be to a grip.
+const GRIP_REACH_PIXELS = 11;
+// How far a grip stands out from a side this many pixels from the middle: on the selection's line, and clear of a small object.
+const gripOutPixels = (half: number): number => Math.max(5, Math.min(12, 45 - half));
+// The grip that turns an object stands this far from it.
+const TURN_STEM_PIXELS = 30;
+// The grips of the selected object show while the pointer is on it or this near, which takes in the grips themselves.
+const GRIPS_NEAR_PIXELS = 52;
+// Turning goes in whole degrees, and this near to level, upright or halfway it goes there.
+const EVEN_TURN_DEGREES = 3;
 // How firmly an object is drawn while it is held on a surface before it is placed, or in the hand inside another.
 const HELD_ALPHA = 0.8;
 
@@ -206,11 +218,29 @@ export interface ContextMenuRequest {
 }
 
 export interface PullHandlers {
-  // "notRunning" means the Move tool should move the starting position as before.
+  // "notRunning" when the run has stopped since the press.
   start(bodyId: string, localAnchorMeters: Vector2, targetMeters: Vector2): "started" | "notRunning" | "rejected";
   move(targetMeters: Vector2): boolean;
   release(): void;
+  pause(): void;
   isPlaying(): boolean;
+}
+
+// A grip being dragged; `grip` is null for the one that turns.
+interface GripDrag {
+  readonly pointerId: number;
+  readonly grip: Grip | null;
+  // The scene and the object as they were at the press.
+  readonly scene: SceneDefinition;
+  readonly start: EditorObject;
+  readonly startPixels: Vector2;
+  // From the place the grip stands for to the pointer, and to the grip as it is drawn.
+  readonly heldPixels: Vector2;
+  readonly outPixels: Vector2;
+  // Where the turning grip stands, along the object's axes.
+  readonly turnSide: Vector2;
+  readonly startDegrees: number;
+  object: EditorObject;
 }
 
 interface PanState {
@@ -335,7 +365,7 @@ export function mountLabRenderer(
   onTrackReshape: (entityId: string, change: TrackReshape) => boolean,
   pullHandlers: PullHandlers,
   onContextMenuRequested: (request: ContextMenuRequest) => void,
-  onOpticTurn: (element: OpticalElement) => void,
+  onReshape: (object: EditorObject) => void,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -419,20 +449,29 @@ export function mountLabRenderer(
   const trackHandles: Graphics[] = [];
   let panState: PanState | null = null;
   let dragState: DragState | null = null;
+  // A ball or box pressed while the scene runs: it goes on moving, and is pulled once the pointer moves.
+  let pressedBody: { readonly item: RenderItem; readonly pointerId: number; readonly startPixels: Vector2; readonly localAnchorMeters: Vector2 } | null = null;
   let marquee: Marquee | null = null;
   let pullState: PullState | null = null;
   // A track point being dragged, and the scene with the track as it would look, until the pointer is let go.
   let trackHandleDrag: { readonly entityId: string; readonly index: number; readonly pointerId: number; preview: Body | null } | null = null;
   let trackDragScene: SceneDefinition | null = null;
-  // An optical element being turned by its handle, as it last fitted.
-  let opticTurn: { readonly pointerId: number; readonly side: number; element: OpticalElement } | null = null;
-  // A round grip on a short stem above the selected element.
+  let gripDrag: GripDrag | null = null;
+  // Where the pointer is over the canvas, and whether that shows the grips.
+  let pointerAt: Vector2 | null = null;
+  let showsGrips = false;
+  // Square grips that resize the selected object, reused between selections, and a round one on a short stem that turns it.
+  const sizeGripLayer = new Container();
+  const sizeGrips: Graphics[] = [];
+  let shownGrips: readonly Grip[] = [];
   const rotateStem = new Graphics({ eventMode: "none" });
   const rotateGrip = new Graphics({ eventMode: "static" });
   rotateGrip.hitArea = new Circle(0, 0, 13);
+  let stemFor: readonly unknown[] = [];
   const rotateReading = notebookLabel("", undefined, 16);
   rotateReading.anchor.set(0.5);
-  const rotateLayer = new Container({ children: [rotateStem, rotateGrip, rotateReading] });
+  const rotateLayer = new Container({ children: [rotateStem, rotateGrip] });
+  const gripLayer = new Container({ children: [rotateLayer, sizeGripLayer, rotateReading] });
   // The last press on an object or on empty paper (null), to tell a double-click from two single ones.
   let lastPress: { readonly entityId: string | null; readonly time: number; readonly x: number; readonly y: number } | null = null;
   // A newly loaded scene is fitted on the next draw.
@@ -725,7 +764,7 @@ export function mountLabRenderer(
     const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
     const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
 
-    const isHandle = hit === rotateGrip || trackHandles.some((handle) => handle === hit);
+    const isHandle = hit === rotateGrip || sizeGrips.some((grip) => grip === hit) || trackHandles.some((handle) => handle === hit);
     const entityId = isHandle ? labStore.getState().selectedEntityId : jointOver(point, item)?.id ?? item?.entityId ?? null;
 
     if (entityId !== null && !labStore.getState().selectedEntityIds.includes(entityId)) {
@@ -742,6 +781,12 @@ export function mountLabRenderer(
 
     const state = labStore.getState();
 
+    if (event.key === "Escape" && (gripDrag !== null || trackHandleDrag !== null || dragState !== null)) {
+      event.preventDefault();
+      cancelActiveDrag();
+      return;
+    }
+
     if (event.key === "Escape" && measureOverlay.escape()) {
       event.preventDefault();
       return;
@@ -754,7 +799,7 @@ export function mountLabRenderer(
 
     if (event.key === "Escape" && state.activeTool.kind === "place") {
       event.preventDefault();
-      state.setActiveTool({ kind: "move" });
+      state.setActiveTool({ kind: "select" });
       return;
     }
 
@@ -877,7 +922,7 @@ export function mountLabRenderer(
 
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: EditorObject): Body["pose"] | undefined {
-    return previewScene !== null || entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
+    return previewScene !== null || (gripDrag !== null && gripDrag.start.kind !== "optic") || entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
   // Every body draws its own trail in its own colour, selected or not.
@@ -1049,7 +1094,7 @@ export function mountLabRenderer(
     const speed = Math.hypot(velocity.x, velocity.y);
     const lengthPixels = motionArrowPixels(speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond, arrowSize(selectedBody.id, viewport), viewport);
     // Screen y points down, so the velocity's y is flipped.
-    const start = arrowStart(selectedBody, snapshotBody.pose.positionMeters, velocity, viewport);
+    const start = arrowStart(selectedBody, renderItems.get(selectedBody.id)?.positionMeters ?? snapshotBody.pose.positionMeters, velocity, viewport);
     const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
     const { text, unit } = speedMeasure(Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y), isSatellite(selectedBody), 2, state.grid.hasFields);
     return { start, tip, label: `${text} ${unit}` };
@@ -1534,7 +1579,7 @@ export function mountLabRenderer(
     const motion = previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selectedEntityId);
 
     if (selected !== undefined && motion !== undefined && !waits(selected.id)) {
-      const start = worldToScreen(motion.pose.positionMeters, viewport);
+      const start = worldToScreen(renderItems.get(selected.id)?.positionMeters ?? motion.pose.positionMeters, viewport);
       const reach = bodyReachPixels(selected.id, viewport);
       const size = arrowSize(selected.id, viewport);
       const isCrowded = isDrawnBelow(selected.id, overlayVisibility.velocity ? CROWDED_BODY_PIXELS : DOT_BODY_PIXELS, viewport);
@@ -1553,7 +1598,7 @@ export function mountLabRenderer(
         }
 
         const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT_PIXELS, y: 0 }, true)?.shown.x ?? 0;
-        const from = arrowStart(selected, motion.pose.positionMeters, velocity, viewport);
+        const from = arrowStart(selected, renderItems.get(selected.id)?.positionMeters ?? motion.pose.positionMeters, velocity, viewport);
         const beside = { x: from.x + along.y * shift, y: from.y - along.x * shift };
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
         const inks = inksAt(viewport.pixelsPerMeter);
@@ -1689,7 +1734,7 @@ export function mountLabRenderer(
     const { positionMeters, angleRadians, isGliding } = shown.held.show(performance.now());
     const position = worldToScreen(positionMeters, viewport);
     placementPreview.alpha = shown.held.snap === null ? 0.45 : HELD_ALPHA;
-    shown.visual.update(viewport.pixelsPerMeter, angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels, false);
+    shown.visual.update(viewport.pixelsPerMeter, angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels);
 
     drawPlacingFrame(shown.entity, position, angleRadians, viewport);
 
@@ -1755,7 +1800,7 @@ export function mountLabRenderer(
 
     for (const { visual, shift, angleRadians } of landingVisuals.copies) {
       const position = worldToScreen({ x: snap.positionMeters.x + shift.x, y: snap.positionMeters.y + shift.y }, viewport);
-      visual.update(viewport.pixelsPerMeter, angleRadians ?? snap.angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels, false);
+      visual.update(viewport.pixelsPerMeter, angleRadians ?? snap.angleRadians, false, false, false, position, viewport.widthPixels, viewport.heightPixels);
     }
   }
 
@@ -1842,9 +1887,14 @@ export function mountLabRenderer(
   // What each handle shows now, so it is painted again only on a change.
   const handleLooks = new WeakMap<Graphics, string>();
 
+  // The one selected object, while the tool and the challenge let it be changed by its grips.
+  function reshapableId({ activeTool, selectedEntityIds, selectedEntityId, challengeOverlay }: LabEditorState): string | null {
+    return activeTool.kind === "select" && selectedEntityIds.length === 1 && challengeOverlay.locked !== true ? selectedEntityId : null;
+  }
+
   // Squares mark the ends and circles the corners; the picked one is filled.
   function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
-    const editable = (state.activeTool.kind === "select" || state.activeTool.kind === "move") && state.selectedEntityIds.length === 1 ? editableTrack(state.selectedEntityId) : undefined;
+    const editable = editableTrack(reshapableId(state));
     const points = editable === undefined ? [] : editable.geometry.points;
 
     while (trackHandles.length < points.length) {
@@ -1867,22 +1917,14 @@ export function mountLabRenderer(
       const screen = worldToScreen(point, viewport);
       handle.position.set(screen.x, screen.y);
       handle.cursor = canvasCursor("bend");
-      const inks = inksAt(viewport.pixelsPerMeter);
-      const square = index === 0 || index === points.length - 1;
-      const picked = state.selectedTrackPoint === index;
-      const look = `${square} ${picked} ${inks.ink} ${inks.halo}`;
-
-      if (handleLooks.get(handle) !== look) {
-        handleLooks.set(handle, look);
-        paintPieces(handle.clear(), handlePieces(square, picked, inks));
-      }
+      paintHandle(handle, index === 0 || index === points.length - 1, state.selectedTrackPoint === index, inksAt(viewport.pixelsPerMeter));
     });
   }
 
   function startTrackHandleDrag(index: number, event: FederatedPointerEvent): void {
     const selected = labStore.getState().selectedEntityId;
 
-    if (event.button !== 0 || !event.isPrimary || panState !== null || trackHandleDrag !== null || selected === null) {
+    if (event.button !== 0 || !event.isPrimary || panState !== null || trackHandleDrag !== null || gripDrag !== null || selected === null) {
       return;
     }
 
@@ -2031,113 +2073,379 @@ export function mountLabRenderer(
     return drag.fittedMeters;
   }
 
-  // The one selected optical element and its handle's place, or nothing while the tool or the selection has none.
-  function turnable(viewport: ViewportTransform, state: LabEditorState): { readonly element: OpticalElement; readonly side: number; readonly grip: Vector2; readonly from: Vector2 } | undefined {
-    const id = (state.activeTool.kind === "select" || state.activeTool.kind === "move") && state.selectedEntityIds.length === 1 ? state.selectedEntityId : null;
-    const element = shownScene().optics?.find((candidate) => candidate.id === id);
-    const item = element === undefined ? undefined : renderItems.get(element.id);
+  // The selected object as it is drawn now, when its grips are shown.
+  function gripped(viewport: ViewportTransform, state: LabEditorState): EditorObject | undefined {
+    if (gripDrag !== null) {
+      return gripDrag.object;
+    }
 
-    if (element === undefined || item === undefined || dragState !== null) {
+    const id = reshapableId(state);
+    const item = id === null || dragState !== null || pullState !== null ? undefined : renderItems.get(id);
+    const object = item === undefined ? undefined : sceneObjects(shownScene()).find((candidate) => candidate.id === id);
+
+    if (item === undefined || object === undefined) {
       return undefined;
     }
 
-    const centre = worldToScreen(item.positionMeters, viewport);
-    // Off the axis, out of the light's path, on the side that is up; a turn under way keeps the side it began on.
-    const side = opticTurn?.side ?? (Math.cos(item.angleRadians) < -1e-9 ? -1 : 1);
-    const reach = Math.max(0, ...opticOutline(element, viewport.pixelsPerMeter).map(([, y]) => -side * y));
-    const angle = item.angleRadians + side * Math.PI / 2;
-    const out = (pixels: number): Vector2 => ({ x: centre.x + pixels * Math.cos(angle), y: centre.y - pixels * Math.sin(angle) });
-    return { element, side, from: out(reach), grip: out(reach + 30) };
+    const { positionMeters, angleRadians } = item;
+    const { x, y } = halfPixels(object, viewport);
+    return Math.max(x, y) < DOT_BODY_PIXELS / 2 ? undefined : object.kind === "optic" || object.kind === "region" || object.kind === "target" ? object : { ...object, pose: { positionMeters, angleRadians } };
   }
 
-  function redrawRotateHandle(viewport: ViewportTransform, state: LabEditorState): void {
-    const shown = turnable(viewport, state);
-    rotateLayer.visible = shown !== undefined;
-
-    if (shown === undefined) {
-      return;
+  // Half as wide and half as high as an object is drawn, along its own axes.
+  function halfPixels(object: EditorObject, viewport: ViewportTransform): Vector2 {
+    if (object.kind === "optic") {
+      const outline = opticOutline(object.element, viewport.pixelsPerMeter);
+      const across = (axis: 0 | 1) => (Math.max(...outline.map((point) => point[axis])) - Math.min(...outline.map((point) => point[axis]))) / 2;
+      return { x: across(0), y: across(1) };
     }
 
-    const { element, from, grip } = shown;
+    const { shape } = object;
+    const reach = shape.kind === "circle" ? Math.max(shape.radiusMeters * viewport.pixelsPerMeter, bodyReachPixels(object.id, viewport)) : 0;
+    return shape.kind === "box" ? { x: shape.widthMeters * viewport.pixelsPerMeter / 2, y: shape.heightMeters * viewport.pixelsPerMeter / 2 } : shape.kind === "circle" ? { x: reach, y: reach } : { x: Infinity, y: Infinity };
+  }
+
+  // Along an object's axes, with y up, from pixels to the screen.
+  const onScreen = (own: Vector2, angle: number): Vector2 => {
+    const { x, y } = turnedBy(own, angle);
+    return { x, y: -y };
+  };
+
+  // How far a grip stands out from its place, so that a small object stays free to be pressed.
+  function gripOut({ x, y }: Grip, half: Vector2, object: EditorObject, viewport: ViewportTransform): Vector2 {
+    // A planet or ball too small to see is drawn larger than it is.
+    const drawn = object.shape.kind === "circle" ? (half.x - object.shape.radiusMeters * viewport.pixelsPerMeter) * Math.SQRT1_2 : 0;
+    return { x: x * (gripOutPixels(half.x) + drawn), y: y * (gripOutPixels(half.y) + drawn) };
+  }
+
+  // The grips there is room for: a thin object keeps those at its ends and on its long sides, a small one those at its corners.
+  function roomyGrips(object: EditorObject, half: Vector2): readonly Grip[] {
+    const grips = gripsOf(object);
+    const isShort = (pixels: number) => pixels + gripOutPixels(pixels) < 3 * GRIP_REACH_PIXELS;
+    const [narrow, low] = [isShort(half.x), isShort(half.y)];
+    return grips.length < 8 ? grips : grips.filter(({ x, y }) => x !== 0 && y !== 0 ? narrow === low : !(narrow && low));
+  }
+
+  // On which side the turning grip stands, along the object's own axes. A moving body's arrows leave it up, down and mostly to the
+  // right, so there it is the corner that is up on the left; elsewhere it is the side that is up, off a light's path.
+  function turnSideOf(object: EditorObject): Vector2 {
+    const angle = gripAngle(object);
+
+    if (object.kind !== "dynamic") {
+      return { x: 0, y: Math.cos(angle) < -1e-9 ? -1 : 1 };
+    }
+
+    const upLeft = (corner: Grip) => {
+      const { x, y } = turnedBy(corner, angle);
+      return y - x;
+    };
+    return CORNERS.reduce((best, corner) => upLeft(corner) > upLeft(best) + 1e-9 ? corner : best);
+  }
+
+  // The stem of the turning grip on screen, from the object to the grip.
+  function turnStem(object: EditorObject, half: Vector2, viewport: ViewportTransform): { readonly from: Vector2; readonly grip: Vector2 } | undefined {
+    const centre = worldToScreen(object.pose.positionMeters, viewport);
+
+    if (object.shape.kind === "track") {
+      // It turns about its start, so the grip stands past its other end.
+      const end = trackLinePixels(object.shape, object.pose.angleRadians, viewport.pixelsPerMeter).at(-1) ?? { x: 0, y: 0 };
+      const length = Math.hypot(end.x, end.y) || 1;
+      const past = (pixels: number) => ({ x: centre.x + end.x * (1 + pixels / length), y: centre.y + end.y * (1 + pixels / length) });
+      return { from: past(0), grip: past(TURN_STEM_PIXELS) };
+    }
+
+    if (!canTurn(object) || (object.kind === "static" && isGroundPlane(object))) {
+      return undefined;
+    }
+
+    const side = gripDrag?.turnSide ?? turnSideOf(object);
+    // A circle's grips do not turn with it, but this one follows the hand.
+    const angle = gripAngle(object) + (gripDrag === null || object.shape.kind !== "circle" ? 0 : object.pose.angleRadians - gripDrag.start.pose.angleRadians);
+    let foot: Vector2;
+    let start: Vector2;
+
+    if (object.kind === "optic") {
+      foot = { x: 0, y: side.y * Math.max(0, ...opticOutline(object.element, viewport.pixelsPerMeter).map(([, y]) => -side.y * y)) };
+      start = foot;
+    } else {
+      const out = gripOut(side as Grip, half, object, viewport);
+      const place = gripPlace(object, side as Grip);
+      foot = { x: place.x * viewport.pixelsPerMeter + out.x, y: place.y * viewport.pixelsPerMeter + out.y };
+      // From the selection's line, also where no other grip stands.
+      start = { x: place.x * viewport.pixelsPerMeter + 5 * side.x, y: place.y * viewport.pixelsPerMeter + 5 * side.y };
+    }
+
+    const length = TURN_STEM_PIXELS / Math.hypot(side.x, side.y);
+    const [from, grip] = [start, { x: foot.x + side.x * length, y: foot.y + side.y * length }].map((own) => {
+      const { x, y } = onScreen(own, angle);
+      return { x: centre.x + x, y: centre.y + y };
+    }) as [Vector2, Vector2];
+    return { from, grip };
+  }
+
+  const STRETCHES = ["stretch0", "stretch135", "stretch90", "stretch45"] as const;
+
+  // The pointer over a grip: a double arrow along the way it goes.
+  function gripCursor(object: EditorObject, grip: Grip): string {
+    const { x, y } = gripPlace(object, grip);
+    const angle = grip.x !== 0 && grip.y !== 0 ? Math.atan2(grip.y, grip.x) : Math.atan2(y, x);
+    return canvasCursor(STRETCHES[((Math.round((angle + gripAngle(object)) / (Math.PI / 4)) % 4) + 4) % 4] ?? "stretch0");
+  }
+
+  function isPointerBeside(object: EditorObject, viewport: ViewportTransform): boolean {
+    if (pointerAt === null) {
+      return false;
+    }
+
+    // A track and a light device do not lie evenly around their own point.
+    if (object.shape.kind === "track" || object.kind === "optic") {
+      const { minX, maxX, minY, maxY } = renderItems.get(object.id)?.graphic.getBounds() ?? { minX: 0, maxX: 0, minY: 0, maxY: 0 };
+      return pointerAt.x > minX - GRIPS_NEAR_PIXELS && pointerAt.x < maxX + GRIPS_NEAR_PIXELS && pointerAt.y > minY - GRIPS_NEAR_PIXELS && pointerAt.y < maxY + GRIPS_NEAR_PIXELS;
+    }
+
+    const centre = worldToScreen(object.pose.positionMeters, viewport);
+    const own = turnedBy({ x: pointerAt.x - centre.x, y: centre.y - pointerAt.y }, -gripAngle(object));
+    const half = halfPixels(object, viewport);
+    return Math.abs(own.x) < half.x + GRIPS_NEAR_PIXELS && Math.abs(own.y) < half.y + GRIPS_NEAR_PIXELS;
+  }
+
+  // The selected object while its grips show: with the pointer at it, or one of them in the hand.
+  function grippedAtPointer(viewport: ViewportTransform, state: LabEditorState): EditorObject | undefined {
+    const object = pointerAt === null && gripDrag === null ? undefined : gripped(viewport, state);
+    return object !== undefined && (gripDrag !== null || isPointerBeside(object, viewport)) ? object : undefined;
+  }
+
+  function followPointer(at: Vector2 | null): void {
+    pointerAt = at;
+
+    if ((grippedAtPointer(getViewport(), labStore.getState()) !== undefined) !== showsGrips) {
+      requestRender();
+    }
+  }
+
+  // A finger that is lifted leaves the grips where they are, since it cannot hover.
+  function forgetPointer(event: PointerEvent): void {
+    if (event.pointerType !== "touch") {
+      followPointer(null);
+    }
+  }
+
+  function redrawGrips(viewport: ViewportTransform, state: LabEditorState): void {
+    const object = grippedAtPointer(viewport, state);
+    showsGrips = object !== undefined;
+    const half = object === undefined ? { x: 0, y: 0 } : halfPixels(object, viewport);
     const inks = inksAt(viewport.pixelsPerMeter);
-    rotateStem.clear().moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.halo, width: 5 }).moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.ink, width: 2 });
-    paintPieces(rotateGrip.clear(), handlePieces(false, opticTurn !== null, inks));
-    rotateGrip.position.set(grip.x, grip.y);
-    rotateGrip.cursor = canvasCursor("bend");
-    rotateReading.visible = opticTurn !== null;
-    rotateReading.text = `${Math.round(element.angleRadians * 180 / Math.PI) + 0}°`.replace("-", "−");
-    tintLabel(rotateReading, inks.ink, inks.halo);
-    // Past the grip, clear of the element.
-    const out = 26 / Math.hypot(grip.x - from.x, grip.y - from.y);
-    rotateReading.position.set(grip.x + (grip.x - from.x) * out, grip.y + (grip.y - from.y) * out);
-  }
+    // Only the grip in the hand stays while it is dragged.
+    shownGrips = object === undefined ? [] : gripDrag === null ? roomyGrips(object, half) : gripDrag.grip === null ? [] : [gripDrag.grip];
 
-  function startOpticTurn(event: FederatedPointerEvent): void {
-    const shown = turnable(getViewport(), labStore.getState());
+    while (sizeGrips.length < shownGrips.length) {
+      const index = sizeGrips.length;
+      const graphic = new Graphics({ eventMode: "static" });
+      graphic.hitArea = new Circle(0, 0, GRIP_REACH_PIXELS);
+      graphic.on("pointerdown", (event: FederatedPointerEvent) => startGripDrag(shownGrips[index] ?? null, event));
+      sizeGripLayer.addChild(graphic);
+      sizeGrips.push(graphic);
+    }
 
-    if (event.button !== 0 || !event.isPrimary || panState !== null || opticTurn !== null || shown === undefined) {
+    sizeGrips.forEach((graphic, index) => {
+      const grip = shownGrips[index];
+      graphic.visible = object !== undefined && grip !== undefined;
+
+      if (object !== undefined && grip !== undefined) {
+        const at = gripPixels(object, grip, half, viewport);
+        graphic.position.set(at.x, at.y);
+        // Turned with the side it stands on.
+        graphic.rotation = -gripAngle(object);
+        graphic.cursor = gripCursor(object, grip);
+        paintHandle(graphic, true, gripDrag !== null, inks);
+      }
+    });
+
+    const stem = object === undefined || (gripDrag !== null && gripDrag.grip !== null) ? undefined : turnStem(object, half, viewport);
+    rotateLayer.visible = stem !== undefined;
+
+    if (stem !== undefined) {
+      const { from, grip } = stem;
+      const madeFor = [from.x, from.y, grip.x, grip.y, inks.ink, inks.halo];
+
+      if (!sameValues(madeFor, stemFor)) {
+        stemFor = madeFor;
+        rotateStem.clear().moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.halo, width: 5 }).moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.ink, width: 2 });
+      }
+
+      rotateGrip.position.set(grip.x, grip.y);
+      rotateGrip.cursor = canvasCursor("bend");
+      paintHandle(rotateGrip, false, gripDrag !== null, inks);
+    }
+
+    rotateReading.visible = gripDrag !== null;
+
+    if (object === undefined || gripDrag === null) {
       return;
     }
 
-    opticTurn = { pointerId: event.pointerId, side: shown.side, element: shown.element };
+    // Past the grip, clear of the object.
+    const centre = worldToScreen(object.pose.positionMeters, viewport);
+    const at = gripDrag.grip === null ? stem?.grip ?? centre : gripPixels(object, gripDrag.grip, half, viewport);
+    const away = gripDrag.grip === null ? { x: at.x - (stem?.from.x ?? 0), y: at.y - (stem?.from.y ?? 0) } : { x: at.x - centre.x, y: at.y - centre.y };
+    const length = Math.hypot(away.x, away.y) || 1;
+    const { symbol, meters } = gripDrag.grip === null ? { symbol: "", meters: [] } : sizesOf(object, gripDrag.grip);
+    rotateReading.text = gripDrag.grip === null
+      ? `${Math.round(object.pose.angleRadians * 180 / Math.PI) + 0}°`.replace("-", "−")
+      : symbol + sizesText(meters, state.grid);
+    tintLabel(rotateReading, inks.ink, inks.halo);
+    const { width, height } = rotateReading;
+    const clear = (along: number, size: number, limit: number, from: number) => Math.max(size / 2 + 8, Math.min(limit - size / 2 - 8, from + along / length * (18 + size / 2)));
+
+    // Straight above and below a moving body stand its weight and normal force, so there it is written beside the grip.
+    if (object.kind === "dynamic" && Math.abs(away.x) < 0.3 * length) {
+      rotateReading.position.set(Math.min(viewport.widthPixels - width / 2 - 8, at.x + 56 + width / 2), at.y);
+      return;
+    }
+
+    rotateReading.position.set(clear(away.x, width, viewport.widthPixels, at.x), clear(away.y, height, viewport.heightPixels, at.y));
+  }
+
+  // Sizes without idle zeros, and one unit for both when they share it: 3.59 × 2 m.
+  function sizesText(meters: readonly number[], grid: LabEditorState["grid"]): string {
+    const texts = meters.map((size) => sizeText(size, grid).replace(/\.?0+(?= )(?<=\.\d*)/, ""));
+    const unit = texts[0]?.slice(texts[0].lastIndexOf(" ")) ?? "";
+    return texts.length > 1 && texts.every((text) => text.endsWith(unit)) ? texts.map((text) => text.slice(0, -unit.length)).join(" × ") + unit : texts.join(" × ");
+  }
+
+  function paintHandle(graphic: Graphics, square: boolean, picked: boolean, inks: Inks): void {
+    const look = `${square} ${picked} ${inks.ink} ${inks.halo}`;
+
+    if (handleLooks.get(graphic) !== look) {
+      handleLooks.set(graphic, look);
+      paintPieces(graphic.clear(), handlePieces(square, picked, inks));
+    }
+  }
+
+  // Where a grip is drawn.
+  function gripPixels(object: EditorObject, grip: Grip, half: Vector2, viewport: ViewportTransform): Vector2 {
+    const at = worldToScreen(placeInWorld(object, gripPlace(object, grip)), viewport);
+    const out = gripDrag?.outPixels ?? onScreen(gripOut(grip, half, object, viewport), gripAngle(object));
+    return { x: at.x + out.x, y: at.y + out.y };
+  }
+
+  function startGripDrag(grip: Grip | null, event: FederatedPointerEvent): void {
+    const viewport = getViewport();
+    const state = labStore.getState();
+    const pressed = gripped(viewport, state);
+
+    if (event.button !== 0 || !event.isPrimary || panState !== null || gripDrag !== null || pressed === undefined) {
+      return;
+    }
+
     event.stopPropagation();
+
+    // As when a place or an angle is typed: what moves stops first. Light can change while it plays.
+    if (pressed.kind !== "optic" && pullHandlers.isPlaying()) {
+      pullHandlers.pause();
+    }
+
+    const start = gripped(viewport, state) ?? pressed;
+    const at = grip === null ? worldToScreen(start.pose.positionMeters, viewport) : worldToScreen(placeInWorld(start, gripPlace(start, grip)), viewport);
+    gripDrag = {
+      pointerId: event.pointerId,
+      grip,
+      scene: start.kind === "optic" ? shownScene() : placedScene(),
+      start,
+      startPixels: { x: event.global.x, y: event.global.y },
+      heldPixels: { x: event.global.x - at.x, y: event.global.y - at.y },
+      outPixels: grip === null ? { x: 0, y: 0 } : onScreen(gripOut(grip, halfPixels(start, viewport), start, viewport), gripAngle(start)),
+      turnSide: turnSideOf(start),
+      startDegrees: start.pose.angleRadians * 180 / Math.PI,
+      object: start,
+    };
     requestRender();
   }
 
-  // The element follows the pointer as a preview; the engine hears of it once, when the pointer is let go.
-  function moveOpticTurn(event: FederatedPointerEvent): void {
-    if (opticTurn === null || opticTurn.pointerId !== event.pointerId) {
+  // The object follows the pointer as a preview; the engine hears of it once, when the pointer is let go.
+  function moveGrip(event: FederatedPointerEvent): void {
+    const drag = gripDrag;
+
+    if (drag === null || drag.pointerId !== event.pointerId) {
       return;
     }
 
     if ((event.buttons & 1) === 0) {
-      cancelOpticTurn();
+      cancelGripDrag();
+      return;
+    }
+
+    const { global, shiftKey, altKey } = event;
+    const { start, scene, grip } = drag;
+
+    if (drag.object === start && Math.hypot(global.x - drag.startPixels.x, global.y - drag.startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
       return;
     }
 
     const viewport = getViewport();
-    const centre = worldToScreen(opticTurn.element.centerMeters, viewport);
-    const step = (event.shiftKey ? 15 : 1) * Math.PI / 180;
-    // The handle stands a quarter turn off the axis; the screen's y points down.
-    const angleRadians = wrapAngle(Math.round((Math.atan2(centre.y - event.global.y, event.global.x - centre.x) - opticTurn.side * Math.PI / 2) / step) * step);
-    const base = previewScene ?? currentScene;
-    const last = editOpticInScene(base, opticTurn.element);
-    trackDragScene = fitOptics(last, editOpticInScene(last, { ...opticTurn.element, angleRadians }));
-    opticTurn.element = trackDragScene.optics?.find(({ id }) => id === opticTurn?.element.id) ?? opticTurn.element;
+    let object: EditorObject;
+
+    if (grip === null) {
+      const centre = worldToScreen(start.pose.positionMeters, viewport);
+      // The screen's y points down.
+      const swept = (Math.atan2(centre.y - global.y, global.x - centre.x) - Math.atan2(-drag.heldPixels.y, drag.heldPixels.x)) * 180 / Math.PI;
+      const step = shiftKey ? 15 : 1;
+      const even = Math.round((drag.startDegrees + swept) / 45) * 45;
+      const isEven = !shiftKey && !altKey && Math.abs(drag.startDegrees + swept - even) <= EVEN_TURN_DEGREES;
+      object = turnedTo(start, isEven ? even : Math.round((drag.startDegrees + swept) / step) * step);
+    } else {
+      const hand = screenToWorld({ x: global.x - drag.heldPixels.x, y: global.y - drag.heldPixels.y }, viewport);
+      object = resized(start, grip, hand, {
+        keepsShape: shiftKey,
+        growth: start.kind === "dynamic" ? ballGrowth(scene, start) : { x: 0, y: 0 },
+        settle: (from, wanted, make) => settleSize(scene, from, wanted, viewport.pixelsPerMeter, altKey, make),
+      });
+    }
+
+    if (object.kind === "optic" && drag.object.kind === "optic") {
+      // Glass goes only as far as it fits.
+      const last = editOpticInScene(scene, drag.object.element);
+      trackDragScene = fitOptics(last, editOpticInScene(last, object.element));
+    } else {
+      const next = reshapeObjectInScene(scene, object).scene;
+      const lifted = liftRiders(scene, next);
+      trackDragScene = lifted.ok ? lifted.value : next;
+    }
+
+    drag.object = sceneObjects(trackDragScene).find(({ id }) => id === start.id) ?? object;
     syncRenderItems();
     requestRender();
   }
 
-  function cancelOpticTurn(): void {
-    if (opticTurn === null) {
+  function cancelGripDrag(): void {
+    if (gripDrag === null) {
       return;
     }
 
-    opticTurn = null;
+    gripDrag = null;
     trackDragScene = null;
     syncRenderItems();
     requestRender();
   }
 
-  function finishOpticTurn(event: FederatedPointerEvent): void {
-    const turn = opticTurn;
+  function finishGripDrag(event: FederatedPointerEvent): void {
+    const drag = gripDrag;
 
-    if (turn === null || turn.pointerId !== event.pointerId) {
+    if (drag === null || drag.pointerId !== event.pointerId) {
       return;
     }
 
-    opticTurn = null;
+    gripDrag = null;
     trackDragScene = null;
-    const before = (previewScene ?? currentScene).optics?.find(({ id }) => id === turn.element.id);
 
-    if (before !== undefined && before.angleRadians !== turn.element.angleRadians) {
-      onOpticTurn(turn.element);
+    if (JSON.stringify(drag.object) !== JSON.stringify(drag.start)) {
+      onReshape(drag.object);
     }
 
     syncRenderItems();
     requestRender();
   }
-  rotateGrip.on("pointerdown", startOpticTurn);
+  rotateGrip.on("pointerdown", (event: FederatedPointerEvent) => startGripDrag(null, event));
 
   const fieldOverlay = createFieldOverlay({ shown: shownScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes });
   const measureOverlay = createMeasureOverlay({
@@ -2153,7 +2461,7 @@ export function mountLabRenderer(
   ];
   const arrowOverlays: readonly Overlay[] = [
     { graphic: trackHandleLayer, draw: redrawTrackHandles },
-    { graphic: rotateLayer, draw: redrawRotateHandle },
+    { graphic: gripLayer, draw: redrawGrips },
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: landingLayer, draw: redrawLanding },
     { graphic: ropePreview, draw: redrawRopePreview },
@@ -2257,14 +2565,14 @@ export function mountLabRenderer(
 
     // Apply editor choices without changing the physical snapshot.
     const { activeTool } = editorState;
-    const toolCursor = canvasCursor(
+    const toolCursor = gripDrag !== null && gripDrag.grip !== null ? gripCursor(gripDrag.object, gripDrag.grip) : canvasCursor(
       panState !== null || dragState !== null || pullState !== null ? "hold" :
-        trackHandleDrag !== null || opticTurn !== null ? "bend" :
+        trackHandleDrag !== null || gripDrag !== null ? "bend" :
           activeTool.kind === "place" ? activeTool.entityKind === "pin" || "firstBodyId" in activeTool ? "tie" : "place" :
             activeTool.kind,
     );
     // Over an object, Select shows that it can be pressed.
-    const itemCursor = activeTool.kind === "select" && panState === null && dragState === null && pullState === null ? canvasCursor("link") : toolCursor;
+    const itemCursor = activeTool.kind === "select" && panState === null && dragState === null && pullState === null && trackHandleDrag === null && gripDrag === null ? canvasCursor("link") : toolCursor;
     background.cursor = toolCursor;
 
     const viewport = getViewport();
@@ -2292,7 +2600,6 @@ export function mountLabRenderer(
         worldToScreen(item.positionMeters, viewport),
         width,
         height,
-        editorState.activeTool.kind === "move",
         drawnShare(item.entityId, viewport),
       );
     }
@@ -2491,6 +2798,7 @@ export function mountLabRenderer(
     // Discard pointer work and events from the previous scene.
     dragState = null;
     trackHandleDrag = null;
+    gripDrag = null;
     trackDragScene = null;
     pullState = null;
     enteredTargetIds = new Set();
@@ -2669,38 +2977,33 @@ export function mountLabRenderer(
     event.stopPropagation();
   }
 
-  // Returns false when the Move tool should move the starting position instead.
-  function startPull(item: RenderItem, event: FederatedPointerEvent): boolean {
-    const isBall = currentScene.bodies.some((body) => body.id === item.entityId && body.kind === "dynamic");
-
-    if (!isBall) {
-      return false;
-    }
-
-    if (pullState !== null) {
-      return true;
-    }
-
+  function pressBody(item: RenderItem, event: FederatedPointerEvent): void {
     const pointerWorld = screenToWorld(event.global, getViewport());
     // Store the grab point relative to the ball, undoing the ball's rotation.
     const offsetX = pointerWorld.x - item.positionMeters.x;
     const offsetY = pointerWorld.y - item.positionMeters.y;
     const cosine = Math.cos(item.angleRadians);
     const sine = Math.sin(item.angleRadians);
-    const localAnchorMeters = { x: cosine * offsetX + sine * offsetY, y: -sine * offsetX + cosine * offsetY };
-    const outcome = pullHandlers.start(item.entityId, localAnchorMeters, pointerWorld);
+    pressedBody = {
+      item, pointerId: event.pointerId, startPixels: { x: event.global.x, y: event.global.y },
+      localAnchorMeters: { x: cosine * offsetX + sine * offsetY, y: -sine * offsetX + cosine * offsetY },
+    };
+    event.stopPropagation();
+  }
 
-    if (outcome === "notRunning") {
-      return false;
+  function startPull(event: FederatedPointerEvent): void {
+    if (pressedBody === null || Math.hypot(event.global.x - pressedBody.startPixels.x, event.global.y - pressedBody.startPixels.y) < MARQUEE_MINIMUM_PIXELS) {
+      return;
     }
 
-    if (outcome === "started") {
-      pullState = { entityId: item.entityId, pointerId: event.pointerId, localAnchorMeters, targetMeters: pointerWorld };
+    const { item: { entityId }, pointerId, localAnchorMeters } = pressedBody;
+    const targetMeters = screenToWorld(event.global, getViewport());
+    pressedBody = null;
+
+    if (pullHandlers.start(entityId, localAnchorMeters, targetMeters) === "started") {
+      pullState = { entityId, pointerId, localAnchorMeters, targetMeters };
       requestRender();
     }
-
-    event.stopPropagation();
-    return true;
   }
 
   // The ball moves only through the engine; here we just send the new target.
@@ -2711,7 +3014,7 @@ export function mountLabRenderer(
       return;
     }
 
-    if (labStore.getState().activeTool.kind !== "move" || (event.buttons & 1) === 0) {
+    if (labStore.getState().activeTool.kind !== "select" || (event.buttons & 1) === 0) {
       cancelActiveDrag();
       return;
     }
@@ -2771,8 +3074,7 @@ export function mountLabRenderer(
       return;
     }
 
-    // The Move tool takes the body by its pin.
-    if ((item.kind === "region" || activeTool.kind === "select") && pressJoint(event, item)) {
+    if (pressJoint(event, item)) {
       return;
     }
 
@@ -2784,8 +3086,8 @@ export function mountLabRenderer(
       return;
     }
 
-    // Pressing a member of a group with the Move tool keeps the group, and it drags together.
-    if (activeTool.kind === "move" && others.length > 0 && picked.includes(item.entityId)) {
+    // Pressing a member of a group keeps the group, and it drags together.
+    if (others.length > 0 && picked.includes(item.entityId)) {
       store.selectEntities([...others, item.entityId]);
     } else {
       store.selectEntity(item.entityId);
@@ -2815,14 +3117,23 @@ export function mountLabRenderer(
       return;
     }
 
-    if (activeTool.kind === "move" && !startPull(item, event)) {
+    const body = currentScene.bodies.find(({ id }) => id === item.entityId);
+
+    // The ground fills the view, so it has to be selected before it can be dragged.
+    if (store.challengeOverlay.locked === true || (body !== undefined && isGroundPlane(body) && !picked.includes(item.entityId))) {
+      return;
+    }
+
+    if (body?.kind === "dynamic" && pullHandlers.isPlaying()) {
+      pressBody(item, event);
+    } else {
       startDrag(item, event);
     }
   }
 
   function previewDrag(event: FederatedPointerEvent): void {
-    if (opticTurn !== null) {
-      moveOpticTurn(event);
+    if (gripDrag !== null) {
+      moveGrip(event);
       return;
     }
 
@@ -2836,10 +3147,15 @@ export function mountLabRenderer(
       return;
     }
 
+    if (pressedBody !== null && pressedBody.pointerId === event.pointerId) {
+      startPull(event);
+      return;
+    }
+
     if (dragState === null || dragState.pointerId !== event.pointerId) {
       return;
     }
-    if (labStore.getState().activeTool.kind !== "move" || (event.buttons & 1) === 0) {
+    if (labStore.getState().activeTool.kind !== "select" || (event.buttons & 1) === 0) {
       cancelActiveDrag();
       return;
     }
@@ -2904,7 +3220,8 @@ export function mountLabRenderer(
 
   function cancelActiveDrag(): void {
     cancelTrackHandleDrag();
-    cancelOpticTurn();
+    cancelGripDrag();
+    pressedBody = null;
 
     // Ending a pull removes the force; the ball keeps moving.
     if (pullState !== null) {
@@ -2931,6 +3248,15 @@ export function mountLabRenderer(
     }
   }
   function finishDrag(event: FederatedPointerEvent): void {
+    // A click that drags nothing leaves only what was clicked of a group selected.
+    const clicked = pressedBody?.item.entityId;
+    pressedBody = null;
+
+    if (clicked !== undefined) {
+      labStore.getState().selectEntity(clicked);
+      return;
+    }
+
     if (pullState !== null && pullState.pointerId === event.pointerId) {
       cancelActiveDrag();
       return;
@@ -2956,6 +3282,11 @@ export function mountLabRenderer(
 
     if (held === null || (x === completedDrag.acceptedPositionMeters.x && y === completedDrag.acceptedPositionMeters.y && held.angleRadians === completedDrag.acceptedAngleRadians)) {
       putBack(completedDrag);
+
+      if (held === null) {
+        labStore.getState().selectEntity(completedDrag.entityId);
+      }
+
       requestRender();
       return;
     }
@@ -3381,8 +3712,10 @@ export function mountLabRenderer(
     application.stage.eventMode = "static";
     application.stage.on("globalpointermove", (event) => {
       isAltHeld = event.altKey;
+      followPointer({ x: event.global.x, y: event.global.y });
       previewDrag(event);
     });
+    application.stage.on("pointerdowncapture", (event) => followPointer({ x: event.global.x, y: event.global.y }));
     // Where no body was clicked, a joint can be selected; the other tools are handled in the capture below.
     background.on("pointerdown", (event) => {
       if (event.button !== 0 || !event.isPrimary) {
@@ -3396,7 +3729,7 @@ export function mountLabRenderer(
       const { activeTool } = labStore.getState();
 
       // A double-click on empty paper goes back to the whole scene.
-      if ((activeTool.kind === "select" || activeTool.kind === "move") && isDoublePress(null, event)) {
+      if (activeTool.kind === "select" && isDoublePress(null, event)) {
         travelToScene();
         return;
       }
@@ -3516,9 +3849,9 @@ export function mountLabRenderer(
     application.stage.on("pointerup", finishPan);
     application.stage.on("pointerupoutside", finishPan);
     application.stage.on("pointercancel", finishPan);
-    application.stage.on("pointerup", finishOpticTurn);
-    application.stage.on("pointerupoutside", finishOpticTurn);
-    application.stage.on("pointercancel", cancelOpticTurn);
+    application.stage.on("pointerup", finishGripDrag);
+    application.stage.on("pointerupoutside", finishGripDrag);
+    application.stage.on("pointercancel", cancelGripDrag);
     application.stage.on("pointerup", finishTrackHandleDrag);
     application.stage.on("pointerupoutside", finishTrackHandleDrag);
     application.stage.on("pointercancel", cancelTrackHandleDrag);
@@ -3536,6 +3869,7 @@ export function mountLabRenderer(
     host.addEventListener("auxclick", preventMiddleMouseDefault);
     host.addEventListener("keydown", handleCanvasKey);
     host.addEventListener("pointerleave", hidePlacementPreview);
+    host.addEventListener("pointerleave", forgetPointer);
     host.addEventListener("pointerleave", measureOverlay.pointerLeave);
     host.addEventListener("contextmenu", handleContextMenu);
     window.addEventListener("blur", cancelInteractions);
@@ -3574,7 +3908,7 @@ export function mountLabRenderer(
       if (marquee !== null && state.activeTool !== previousState.activeTool) {
         marquee = null;
       }
-      if ((dragState !== null && state.selectedEntityId !== dragState.entityId) || (pullState !== null && state.selectedEntityId !== pullState.entityId)) {
+      if ((dragState !== null && state.selectedEntityId !== dragState.entityId) || (gripDrag !== null && state.selectedEntityId !== gripDrag.start.id) || (pullState !== null && state.selectedEntityId !== pullState.entityId)) {
         cancelActiveDrag();
       }
 
@@ -3631,6 +3965,7 @@ export function mountLabRenderer(
     host.removeEventListener("auxclick", preventMiddleMouseDefault);
     host.removeEventListener("keydown", handleCanvasKey);
     host.removeEventListener("pointerleave", hidePlacementPreview);
+    host.removeEventListener("pointerleave", forgetPointer);
     host.removeEventListener("pointerleave", measureOverlay.pointerLeave);
     host.removeEventListener("contextmenu", handleContextMenu);
     window.removeEventListener("blur", cancelInteractions);

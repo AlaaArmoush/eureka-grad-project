@@ -327,7 +327,7 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
         return true;
       }
 
-      if (tool !== "select" && tool !== "move") {
+      if (tool !== "select") {
         return false;
       }
 
@@ -354,7 +354,7 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
       }
 
       if (drag === null) {
-        const next = buttons === 0 && (toolKind() === "select" || toolKind() === "move") ? hit(global)?.id ?? null : null;
+        const next = buttons === 0 && toolKind() === "select" ? hit(global)?.id ?? null : null;
 
         if (next !== hoveredId) {
           hoveredId = next;

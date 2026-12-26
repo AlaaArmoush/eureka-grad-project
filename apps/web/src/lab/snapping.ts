@@ -2,10 +2,12 @@
 // placement and draws the answer: near a surface the object lies on it exactly, and pushed well into one it stays in the hand,
 // pale, while the answer is the free place it lands in. For each neighbour it lists every place where the two just touch, takes
 // the best one no other neighbour is in the way of, and has the engine's own contact geometry confirm it. It reads the scene only.
+// An object being resized is caught by the same surfaces.
 import type { Body, BoxShape, Pose, SceneDefinition, TrackShape, Vector2 } from "@eureka/contracts";
 import { surfaceContactGeometry } from "@eureka/engine";
 import { boxLift, jointBodyIds } from "./authoring.js";
-import { hasGravity, isParticle, isPlanet, isPoint, ROOM_REACH_METERS } from "./field-objects.js";
+import { hasGravity, isParticle, isPlanet, isPoint, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
+import { gridStepMeters } from "./length-units.js";
 import { boxCorners, toWorld } from "./measure-readings.js";
 import { isGroundPlane } from "./sizes.js";
 import { trackLine } from "./tracks.js";
@@ -365,6 +367,66 @@ function contactMark(held: Placed, other: Placed, tolerance: number): ContactMar
   const along = direction(first.angle);
   const sorted = isRound ? found : [...found].sort((a, b) => dot(a.point, along) - dot(b.point, along));
   return { from: sorted[0]!.point, to: sorted.at(-1)!.point, angleRadians: first.angle };
+}
+
+// ---------- Sizes ----------
+
+// How near a round size or a surface catches an object being resized.
+const ROUND_PIXELS = 5;
+const SMALLEST_PIXELS = 4;
+
+// The size an object takes for the one the hand asks for: a round number, the nearest surface its side comes up to, and never past
+// a surface it may not stand in. `make` gives the object at a size; as it grows it only gains room, so the size at which it touches
+// something is found by halving.
+export function settleSize(scene: SceneDefinition, from: number, wanted: number, pixelsPerMeter: number, freely: boolean, make: (meters: number) => EditorObject): number {
+  const clean = (meters: number): number => Number(meters.toPrecision(12));
+  const finest = 10 ** Math.floor(Math.log10(2 / pixelsPerMeter));
+  const half = gridStepMeters(pixelsPerMeter) / 2;
+  const asked = Math.max(wanted, Math.min(from, SMALLEST_PIXELS / pixelsPerMeter));
+  const even = Math.round(asked / half) * half;
+  const round = clean(!freely && even > 0 && Math.abs(even - asked) * pixelsPerMeter <= ROUND_PIXELS ? even : Math.max(Math.round(asked / finest), 1) * finest);
+  const isSolid = (object: EditorObject): object is Body => object.kind === "dynamic" || object.kind === "static";
+  const before = make(from);
+
+  if (!isSolid(before) || asked <= from) {
+    return asked <= from ? Math.min(from, round) : round;
+  }
+
+  const near = freely ? 0 : BESIDE.near / pixelsPerMeter;
+  const furthest = make(asked + near) as Body;
+  const { middle, reach } = roundOf(furthest);
+  let caught = Infinity;
+
+  for (const other of scene.bodies) {
+    const { middle: otherMiddle, reach: otherReach } = roundOf(other);
+    const isApart = (meters: number) => areApart(make(meters) as Body, other, slackAt(before.pose.positionMeters));
+
+    if (other.id === before.id || isPoint(other) || distance(middle, otherMiddle) > reach + otherReach || areApart(furthest, other, slackAt(before.pose.positionMeters)) || !isApart(from)) {
+      continue;
+    }
+
+    // What stands on it is lifted instead.
+    if (other.kind === "dynamic" && dot(surfaceContactGeometry({ id: "", radiusMeters: 0, positionMeters: other.pose.positionMeters }, before).normal, upAt(scene, other.pose.positionMeters)) > 0.1) {
+      continue;
+    }
+
+    let [low, high] = [from, asked + near];
+
+    for (let step = 0; step < 60; step += 1) {
+      const size = (low + high) / 2;
+      [low, high] = isApart(size) ? [size, high] : [low, size];
+    }
+
+    const plain = Number(low.toPrecision(9));
+    const touching = isApart(plain) ? plain : low;
+
+    // Only a moving object and a fixed one may not overlap.
+    if (other.kind !== before.kind || touching >= asked - near) {
+      caught = Math.min(caught, touching);
+    }
+  }
+
+  return caught === Infinity ? round : caught;
 }
 
 // ---------- The search ----------

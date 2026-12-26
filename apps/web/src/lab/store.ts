@@ -57,6 +57,8 @@ export interface ChallengeOverlay {
   readonly ghosts: readonly (readonly Vector2[])[];
   // A Curriculum question's setup A paths, shown dashed beside setup B; missing outside a question.
   readonly references?: readonly (readonly Vector2[])[];
+  // A challenge is open: nothing on the canvas can be edited.
+  readonly locked?: true;
 }
 
 // The inspector's three panels; the store owns which one is showing so selection can bring the Properties panel forward.
@@ -158,7 +160,6 @@ export interface LabEditorState {
 
 export type LabTool =
   | { readonly kind: "select" }
-  | { readonly kind: "move" }
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
