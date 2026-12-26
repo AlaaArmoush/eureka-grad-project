@@ -4,13 +4,13 @@ import type { Body, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { Container, Graphics, Matrix, Sprite, Texture } from "pixi.js";
 import { inksAt, mix } from "./art/palette.js";
 import { paintPieces } from "./art/pieces.js";
-import { earthPieces, groundTop, spineSide, wallLook, wallTop } from "./art/surfaces.js";
+import { earthPieces, groundTop, railSize, spineSide, wallLook, wallTop } from "./art/surfaces.js";
 import { worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
 import { bodyTone, drawnRadiusPixels, groundColors, isQuay, trackColors } from "./materials.js";
 import { isGroundPlane } from "./sizes.js";
 import { sameValues } from "./sketchbook.js";
-import { trackLinePixels } from "./tracks.js";
+import { trackLengthMeters, trackLinePixels } from "./tracks.js";
 
 export interface Posed {
   readonly entityId: string;
@@ -94,7 +94,8 @@ export function createShadowLayer() {
       const bottom = center.y + body.shape.heightMeters * scale / 2;
       const [left, right] = [Math.max(-24, center.x - half), Math.min(width + 24, center.x + half)];
 
-      if (bottom < height && left < right) {
+      // From farther away the ground is only a line, with no earth to fill the canvas.
+      if (bottom < height && left < right && 2 * half >= width) {
         const colors = groundColors(body, inksAt(scale).dark);
         inputs = [left, right, height - top, Math.max(left, Math.min(right, center.x + 240)), colors.soil, colors.layer];
         earth.position.set(0, top);
@@ -178,6 +179,7 @@ export function createShadowLayer() {
       } else {
         const line = trackLinePixels(body.shape, item.angleRadians, scale).map(({ x, y }) => [at.x + x, at.y + y] as const);
         const below = spineSide(line);
+        const size = railSize(trackLengthMeters(body.shape) * scale);
         const { top } = trackColors(body, dark);
 
         for (const [index, [x, y]] of line.entries()) {
@@ -189,8 +191,8 @@ export function createShadowLayer() {
 
           const [a, b] = x < next[0] ? [[x, y] as const, next] : [next, [x, y] as const];
           // The shadow lies on the rail where the rail is under the riding line; the spine hangs a little lower.
-          addFace(a[0], a[1], b[0], b[1], 0, below * 4.3, top, true);
-          addCaster(a[0], b[0], (place) => a[1] + (b[1] - a[1]) * (place - a[0]) / (b[0] - a[0]) + 19, true);
+          addFace(a[0], a[1], b[0], b[1], 0, below * 4.3 * size, top, true);
+          addCaster(a[0], b[0], (place) => a[1] + (b[1] - a[1]) * (place - a[0]) / (b[0] - a[0]) + 19 * size, true);
         }
       }
     }

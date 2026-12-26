@@ -4,7 +4,7 @@ import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, TARGET_TONES, wheelPieces, type TargetState } from "./art/objects.js";
 import { DEGREE } from "./art/geometry.js";
 import { inksAt, lineTone } from "./art/palette.js";
-import { spineSide } from "./art/surfaces.js";
+import { railSize, spineSide } from "./art/surfaces.js";
 import { SharedDrawing } from "./art-cache.js";
 import { notebookLabel, sameValues, tintLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
@@ -96,7 +96,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   let hitFor: readonly unknown[] = [];
 
   // An ink line on a pale one, so it shows on anything.
-  function paintSelection(paint: EntityPaint, color: number, halo: number): void {
+  function paintSelection(paint: EntityPaint, color: number, halo: number, scale: number): void {
     const ink = (path: () => Graphics) => {
       path().stroke({ color: halo, width: 6.5, join: "round" });
       path().stroke({ color, width: 2.8, join: "round" });
@@ -116,9 +116,11 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
       ink(() => selection.rect(left - gap, top - gap, right - left + 2 * gap, bottom - top + 2 * gap));
     } else {
       // The selection hugs the rail above and the spine under it.
+      const size = entity.shape.kind === "track" ? railSize(trackLengthMeters(entity.shape) * scale) : 1;
+
       for (const line of paint.lines) {
         const below = spineSide(line.map(({ x, y }) => [x, y] as const));
-        ink(() => selection.poly([...offsetLine(line, below * 8), ...offsetLine(line, -below * 23).reverse()].flatMap(({ x, y }) => [x, y])));
+        ink(() => selection.poly([...offsetLine(line, below * 8), ...offsetLine(line, -below * (4 + 19 * size)).reverse()].flatMap(({ x, y }) => [x, y])));
       }
     }
   }
@@ -233,7 +235,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     if (paint !== undefined && !sameValues(look, paintedFor)) {
       paintEntity(geometry, entity, paint, target, pigment, tone ?? TARGET_TONES[target], pulley, scale, angle);
       selection.clear();
-      if (selected) paintSelection(paint, moveMode ? inks.velocity : inks.ink, inks.halo);
+      if (selected) paintSelection(paint, moveMode ? inks.velocity : inks.ink, inks.halo, scale);
     }
     paintedFor = look;
     // Only the geometry rotates. Labels and their pixel offsets remain upright.

@@ -156,25 +156,28 @@ export function earthPieces(left: number, right: number, depth: number, fault: n
 // Which side of a track the spine is on: the lower one, taken as a whole.
 export const spineSide = (points: Shape): 1 | -1 => beside(points, 1).reduce((sum, [, y], index) => sum + y - (points[index]?.[1] ?? y), 0) >= 0 ? 1 : -1;
 
+// A track drawn short has a thinner rail, so it stays a track.
+export const railSize = (lengthPixels: number): number => Math.max(.12, Math.min(1, lengthPixels / 120));
+
 // A roller-coaster rail with a braced spine under it. The upper edge of the rail is the track itself.
-export function railPieces(points: Shape, look: TrackLook): Piece[] {
+export function railPieces(points: Shape, look: TrackLook, size = 1): Piece[] {
   const below = spineSide(points);
-  const rail = beside(points, below * 3.5);
-  const spine = beside(points, below * 16);
+  const rail = beside(points, below * 3.5 * size);
+  const spine = beside(points, below * 16 * size);
   const [first, last] = [rail[0], rail.at(-1)];
 
   if (first === undefined || last === undefined || points.length < 2) {
     return [];
   }
 
-  const pieces = walk(rail, 17).filter(({ x, y }) => Math.hypot(x - last[0], y - last[1]) > 6).map(({ x, y, along: [ux, uy] }) => line([[x - ux * 7, y - uy * 7], [x - uy * below * 12.5, y + ux * below * 12.5], [x + ux * 7, y + uy * 7]], look.brace, 2.3));
+  const pieces = walk(rail, 17 * size).filter(({ x, y }) => Math.hypot(x - last[0], y - last[1]) > 6 * size).map(({ x, y, along: [ux, uy] }) => line([[x - ux * 7 * size, y - uy * 7 * size], [x - uy * below * 12.5 * size, y + ux * below * 12.5 * size], [x + ux * 7 * size, y + uy * 7 * size]], look.brace, 2.3 * size));
   return [
     ...pieces,
-    line([first, spine[0] ?? first], look.brace, 2.3),
-    line([last, spine.at(-1) ?? last], look.brace, 2.3),
-    line(spine, look.low, 5.6),
-    line(beside(points, below * 15), look.brace, 1.8),
-    line(rail, look.low, 7),
-    line(beside(points, below * 2), look.top, 3.2),
+    line([first, spine[0] ?? first], look.brace, 2.3 * size),
+    line([last, spine.at(-1) ?? last], look.brace, 2.3 * size),
+    line(spine, look.low, 5.6 * size),
+    line(beside(points, below * 15 * size), look.brace, 1.8 * size),
+    line(rail, look.low, 7 * size),
+    line(beside(points, below * 2 * size), look.top, 3.2 * size),
   ];
 }

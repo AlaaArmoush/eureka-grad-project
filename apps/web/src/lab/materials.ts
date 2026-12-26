@@ -6,10 +6,11 @@ import { paintHugePlanet, paintOwn, paintPin, paintRegion } from "./field-paint.
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { isGroundPlane } from "./sizes.js";
+import { trackLengthMeters } from "./tracks.js";
 import { BODY_TONES, TARGET_TONES, targetPieces, toneOfColor, type TargetState } from "./art/objects.js";
 import { lineTone, TONES, inksAt, type Tone } from "./art/palette.js";
 import { paintPieces } from "./art/pieces.js";
-import { groundLook, quayPieces, railPieces, timberPieces, trackLook, wallLook, wallPieces, type Edges } from "./art/surfaces.js";
+import { groundLook, quayPieces, railPieces, railSize, timberPieces, trackLook, wallLook, wallPieces, type Edges } from "./art/surfaces.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -397,9 +398,11 @@ export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPain
       else if (isPlanet(entity)) paintHugePlanet(g, entity, paint.part, pigment);
       else paintHugeCircle(g, paint.part, tone.rim, 1, tone.side);
       break;
-    case "track":
-      for (const line of entity.kind === "static" ? paint.lines : []) paintPieces(g, railPieces(line.map(({ x, y }) => [x, y] as const), trackColors(entity as Body, dark)));
+    case "track": {
+      const size = entity.shape.kind === "track" ? railSize(trackLengthMeters(entity.shape) * pixelsPerMeter) : 1;
+      for (const line of paint.lines) paintPieces(g, railPieces(line.map(({ x, y }) => [x, y] as const), trackColors(entity as Body, dark), size));
       break;
+    }
     case "box":
       if (entity.kind === "static") paintSurface(g, entity, paint.box, dark, angle);
       // A crate too large to be drawn whole is one flat colour with its edge.

@@ -1117,8 +1117,8 @@ export function mountLabRenderer(
         kind: "pin", selected, pivot,
         centre: axle || centre === null || Math.hypot(centre.x - pivot.x, centre.y - pivot.y) <= 1 ? null : centre,
         axleRadius: axle ? axleRadiusPixels(shownBody(joint.bodyId), viewport) : null,
-        // A smaller pin in a body drawn small.
-        size: Math.max(0.5, Math.min(1, bodyReachPixels(joint.bodyId, viewport) / 30)),
+        // A smaller pin in a body drawn small or thin.
+        size: Math.max(0.35, Math.min(1, thicknessPixels(shownBody(joint.bodyId), viewport) / 24)),
       };
     }
 
@@ -1129,11 +1129,11 @@ export function mountLabRenderer(
     }
 
     const reaches = [joint.bodyAId, joint.bodyBId].map((id) => bodyReachPixels(id, viewport));
-    return tiedShape(joint.kind, path, selected, reaches, [0, 1]);
+    return tiedShape(joint.kind, path, selected, reaches, [0, 1], joint.kind === "spring" ? joint.restLengthMeters * viewport.pixelsPerMeter : undefined);
   }
 
   // How thick a rope, spring or rod is beside bodies that reach this far, with rings at the ends tied to one (`tied`).
-  function tiedShape(kind: "rope" | "spring" | "rod", path: readonly Vector2[], selected: boolean, reaches: readonly number[], tied: readonly number[]): JointShape {
+  function tiedShape(kind: "rope" | "spring" | "rod", path: readonly Vector2[], selected: boolean, reaches: readonly number[], tied: readonly number[], restPixels = Infinity): JointShape {
     const smallest = Math.min(...reaches);
     const ends = [path[0], path.at(-1)];
     const eyes = tied.flatMap((end): Eye[] => {
@@ -1142,10 +1142,16 @@ export function mountLabRenderer(
     });
 
     if (kind === "spring") {
-      return { kind, path, selected, eyes, half: smallest < 6 ? 5 : smallest < 16 ? 9 : 13 };
+      // A spring drawn short has fewer turns, the same however it is pressed.
+      return { kind, path, selected, eyes, turns: Math.max(3, Math.min(9, Math.round(restPixels / 6))), half: smallest < 6 ? 5 : smallest < 16 ? 9 : 13 };
     }
 
     return { kind, path, selected, eyes, width: kind === "rod" ? smallest < 6 ? 4 : smallest < 16 ? 7 : 11 : smallest < 8 ? 3 : smallest < 16 ? 4.5 : 6 };
+  }
+
+  function thicknessPixels(body: Body | undefined, { pixelsPerMeter }: ViewportTransform): number {
+    const shape = body?.shape;
+    return shape?.kind === "circle" ? 2 * shape.radiusMeters * pixelsPerMeter : shape?.kind === "box" ? Math.min(shape.widthMeters, shape.heightMeters) * pixelsPerMeter : Infinity;
   }
 
   function axleRadiusPixels(pulley: Body | undefined, viewport: ViewportTransform): number {

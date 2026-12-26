@@ -104,7 +104,7 @@ export function coilStrands(length: number, half: number, turns: number) {
     return [lead + pitch * a + bulge * (1 - Math.cos(2 * Math.PI * a)) * .5, half * Math.sin(2 * Math.PI * a)];
   });
   return {
-    wire: Math.max(2.2, Math.min(4.4, pitch * .3)),
+    wire: Math.max(1.5, Math.min(4.4, pitch * .3)),
     leads: [[[0, 0], [lead, 0]], [[length - lead, 0], [length, 0]]] as const,
     behind: Array.from({ length: turns }, (_, index) => run(index + .25, index + .75)),
     front: Array.from({ length: turns + 1 }, (_, index) => run(index - (index > 0 ? .25 : 0), index === turns ? turns : index + .25)),

@@ -1020,7 +1020,6 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
   --wrong-line: #a88474;
   --shadow-pop: 0 2px 6px rgb(20 28 25 / 0.25), 0 10px 28px rgb(20 28 25 / 0.3);
 }
-[data-theme="dark"] [data-pixi-host] canvas { filter: brightness(.86); }
 [data-theme="dark"] .prediction-step, [data-theme="dark"] .rail-number:has(svg) { color: var(--on-accent); }
 [data-theme="dark"] .run-both .prediction-step { background: rgb(42 52 48 / 0.14); color: inherit; }
 [data-theme="dark"] .canvas-notice.is-error { border-color: var(--wrong-line); color: var(--text); background: var(--wrong); }
@@ -1146,7 +1145,7 @@ body, .eureka-app { background: var(--bg-1); }
 :is(.playback-bar .run-button:not(.is-running), .run-both, .property-editor-inline__actions button[type="submit"], .placement-submenu__actions button[type="submit"], .site-dialog .dialog-primary, .challenge-actions .challenge-launch, .challenge-card .tool-btn):hover:enabled { border-color: var(--accent-2); background: var(--accent-2); color: var(--on-accent); }
 :is(.curriculum-actions, .question-nav) .tool-btn { border-radius: 99px; box-shadow: none; }
 .canvas-tools > * { border-radius: 99px; }
-[data-theme="dark"] .color-swatches .color-swatch { border-color: rgb(235 231 220 / .35); filter: brightness(.86) saturate(.85); }
+[data-theme="dark"] .color-swatches .color-swatch { border-color: rgb(235 231 220 / .35); }
 :is(.lab-layout, .curriculum-shell) { box-shadow: 0 10px 30px rgb(24 40 34 / .16); }
 .scene-dock-tabs, .inspector-heading, .drawer-strip { align-items: center; }
 .scene-dock-tabs, .drawer-strip { padding: 0 10px; }

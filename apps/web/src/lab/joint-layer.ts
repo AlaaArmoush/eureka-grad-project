@@ -16,13 +16,12 @@ export interface Eye {
 
 export type JointShape = { readonly selected: boolean } & (
   | { readonly kind: "rope"; readonly path: readonly Vector2[]; readonly width: number; readonly eyes: readonly Eye[] }
-  | { readonly kind: "spring"; readonly path: readonly Vector2[]; readonly half: number; readonly eyes: readonly Eye[] }
+  | { readonly kind: "spring"; readonly path: readonly Vector2[]; readonly half: number; readonly turns: number; readonly eyes: readonly Eye[] }
   | { readonly kind: "rod"; readonly path: readonly Vector2[]; readonly width: number; readonly eyes: readonly Eye[] }
   // `centre` is the body's, joined to the pivot by a thin arm when it is elsewhere. A pulley turns on a bolt.
   | { readonly kind: "pin"; readonly pivot: Vector2; readonly centre: Vector2 | null; readonly axleRadius: number | null; readonly size: number }
 );
 
-const SPRING_TURNS = 9;
 // Points of a strand, then of the fan that rounds each of its ends.
 const ALONG = 11;
 const CAP = 7;
@@ -147,7 +146,7 @@ export function createJointLayer(renderer: () => Renderer) {
     const ends = new Container();
     root.addChild(selection, plain, body, ends);
     let rope: { readonly mesh: MeshRope; readonly knots: readonly [Sprite, Sprite]; points: Point[] } | undefined;
-    let spring: { readonly behind: ReturnType<typeof strandMesh>; readonly front: ReturnType<typeof strandMesh>; made: string } | undefined;
+    let spring: { readonly behind: ReturnType<typeof strandMesh>; readonly front: ReturnType<typeof strandMesh>; readonly turns: number; made: string } | undefined;
     let rod: { readonly graphic: Graphics; made: string } | undefined;
     let dots: Graphics[] = [];
 
@@ -204,10 +203,20 @@ export function createJointLayer(renderer: () => Renderer) {
       }
     }
 
-    function showSpring(a: Vector2, b: Vector2, half: number, inks: Inks): void {
+    function showSpring(a: Vector2, b: Vector2, half: number, turns: number, inks: Inks): void {
+      if (spring !== undefined && spring.turns !== turns) {
+        for (const { mesh } of [spring.behind, spring.front]) {
+          const { geometry } = mesh;
+          mesh.destroy();
+          geometry.destroy(true);
+        }
+
+        spring = undefined;
+      }
+
       if (spring === undefined) {
         // The two straight leads are the first strands behind.
-        spring = { behind: strandMesh(SPRING_TURNS + 2), front: strandMesh(SPRING_TURNS + 1), made: "" };
+        spring = { behind: strandMesh(turns + 2), front: strandMesh(turns + 1), turns, made: "" };
         body.addChild(spring.behind.mesh, spring.front.mesh);
       }
 
@@ -221,7 +230,7 @@ export function createJointLayer(renderer: () => Renderer) {
       }
 
       spring.made = made;
-      const { wire, leads, behind, front } = coilStrands(length, half, SPRING_TURNS);
+      const { wire, leads, behind, front } = coilStrands(length, half, turns);
       const colours = springColours(inks);
 
       for (const [part, strands, halfOf, colour] of [
@@ -314,7 +323,7 @@ export function createJointLayer(renderer: () => Renderer) {
       } else if (shape.kind === "rope") {
         showRope(shape.path, shape.width, inks);
       } else if (shape.kind === "spring") {
-        showSpring(a, b, shape.half, inks);
+        showSpring(a, b, shape.half, shape.turns, inks);
       } else {
         showRod(a, b, shape.width, inks);
       }
