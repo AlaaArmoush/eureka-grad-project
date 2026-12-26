@@ -126,7 +126,7 @@ const BUGGY_PARTS = [
   pressed(buggyBox("front-mount", -WHEEL.x, 1.49, 0.44, 0.1, 1.2, HEAVY, SMOOTH)),
   pressed(buggyBox("back-mount", WHEEL.x, 1.49, 0.44, 0.1, 1.2, HEAVY, SMOOTH)),
   pressed(buggyBox("bumper", -1.65, 1.65, 0.2, 0.42, 0.3, HEAVY, SMOOTH), 1),
-  pressed(buggyBox("tailgate", 1.63, 1.89, 0.16, 0.7, 0.5, CARRIER, SMOOTH), 1),
+  pressed(buggyBox("tailgate", 1.63, 1.89, 0.16, 0.7, 0.5, CARRIER, SMOOTH), -1),
   pressed(buggyBox("body", -0.8, 1.88, 1.5, 0.36, 0.3, CARRIER, SMOOTH)),
   pressed(buggyBox("bed", 0.74, 1.73, 1.54, 0.06, 0.1, HEAVY, SMOOTH)),
   pressed(buggyBox("window", -0.5, 2.2, 0.7, 0.28, 0.1, TRACK, STICKY)),
