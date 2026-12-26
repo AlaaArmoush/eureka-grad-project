@@ -377,6 +377,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-empty strong { color: var(--text); font-size: 13px; font-weight: 600; }
 /* Two fields across, each under its name, in groups that differ only by the space between them. */
 .property-group { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 6px 12px; min-width: 0; margin: 0 0 11px; padding: 0; border: 0; }
+/* A field alone in its group has its name beside it, so the row is whole. */
+.property-group:has(> label:only-child) > label { grid-column: 1 / -1; grid-template-columns: subgrid; align-items: center; }
 .property-editor-inline input:disabled { opacity: .55; cursor: not-allowed; }
 .coordinate-editor { position: relative; margin: 0; }
 .coordinate-editor input:disabled { opacity: .55; cursor: not-allowed; }
@@ -415,6 +417,21 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-editor-inline label.property-check { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; height: 25px; align-self: end; color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .property-editor-inline label.is-wide { grid-column: 1 / -1; height: 22px; }
 .property-check strong { display: flex; align-items: center; min-height: 16px; font-weight: 500; }
+/* A joint and what it holds; JointFigure.tsx has the sizes. */
+.joint-figure { position: relative; display: flex; justify-content: center; width: 220px; margin: 6px auto 16px; }
+.joint-figure > svg { position: absolute; top: 0; left: 0; overflow: visible; pointer-events: none; }
+.joint-figure button { position: relative; display: grid; flex: none; justify-items: center; align-content: start; gap: 4px; width: 84px; padding: 0; border: 0; border-radius: 12px; background: none; color: var(--text); }
+.joint-tile { display: grid; width: 42px; height: 42px; place-items: center; border-radius: 12px; background: var(--bg-3); }
+.joint-figure button:hover .joint-tile { background: var(--bg-4); }
+.joint-name { display: -webkit-box; max-width: 100%; overflow: hidden; font-size: 12px; font-weight: 600; line-height: 15px; overflow-wrap: anywhere; text-wrap: balance; -webkit-box-orient: vertical; -webkit-line-clamp: 5; }
+.joint-figure button.joint-pulley { position: absolute; top: 0; left: 68px; }
+.joint-pulley .joint-tile { background: none; }
+.joint-pulley .joint-name { -webkit-line-clamp: 2; }
+.joint-figure.is-pin button { width: 168px; }
+.joint-pin { position: absolute; pointer-events: none; }
+.joint-length { position: absolute; top: 0; left: 50%; translate: -50% 0; color: var(--text-2); font-size: 11px; line-height: 13px; white-space: nowrap; }
+.joint-pulley ~ .joint-length { top: 80px; }
+@container inspector (max-width: 254px) { .joint-figure { zoom: .78; } }
 .joined-group { margin: 0 0 11px; }
 .joined-group h3 { margin-bottom: 4px; font-size: 12px; }
 .joined-group ul { display: flex; flex-wrap: wrap; gap: 6px; margin: 0; padding: 0; list-style: none; }
@@ -637,6 +654,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .readout-card { border-left: 0; border-top: 1px solid var(--line); }
   .readout-card:first-child { border-top: 0; }
   .readouts { overflow-y: auto; }
+}
+@container (min-width: 761px) {
+  /* A joint has few values, so its boxes are as wide as one of a ball's four. */
+  .is-joint .readout-card { max-width: calc(25% - 8px); }
 }
 /* Three narrow columns: the tables keep the room and the diagrams step aside. */
 @container (min-width: 761px) and (max-width: 1000px) {

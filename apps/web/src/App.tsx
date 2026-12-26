@@ -713,7 +713,15 @@ export function App() {
           return;
         }
       }
-      labStore.getState().selectEntity(null);
+
+      const { activeTool, setActiveTool, selectEntity } = labStore.getState();
+
+      // The first press puts down what is being placed.
+      if (activeTool.kind === "place") {
+        setActiveTool({ kind: "move" });
+      } else {
+        selectEntity(null);
+      }
     }
     window.addEventListener("keydown", handleEscKey);
     return () => {
