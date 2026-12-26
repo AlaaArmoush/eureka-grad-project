@@ -57,14 +57,15 @@ import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanVie
 // Keep velocity arrows readable without changing physical values.
 export const VELOCITY_ARROW_SCALE = {
   pixelsPerMeterPerSecond: 6,
-  minimumLengthPixels: 24,
   maximumLengthPixels: 144,
   pixelsPerNewtonSecond: 6,
 } as const;
 
 // Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
-// so lengths compare within one body at any mass or zoom, and the labels give the sizes.
+// so lengths compare within one body at any mass or zoom until one would be too short to read, and the labels give the sizes.
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
+// No arrow is drawn shorter than this, however weak what it shows or small its body: a stub shows no direction.
+const READABLE_ARROW_PIXELS = 40;
 // How far beside the velocity arrow the momentum arrow runs.
 const MOMENTUM_SHIFT_PIXELS = 11;
 const SMALL_BODY_PIXELS = 40;
@@ -1072,8 +1073,8 @@ export function mountLabRenderer(
 
   // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
   function motionArrowPixels(naturalPixels: number, size: number, viewport: ViewportTransform): number {
-    const maximumLengthPixels = Math.min(VELOCITY_ARROW_SCALE.maximumLengthPixels * size, Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
-    return Math.min(maximumLengthPixels, Math.max(VELOCITY_ARROW_SCALE.minimumLengthPixels * size, naturalPixels * size));
+    const maximumLengthPixels = Math.min(Math.max(READABLE_ARROW_PIXELS, VELOCITY_ARROW_SCALE.maximumLengthPixels * size), Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
+    return Math.min(maximumLengthPixels, Math.max(READABLE_ARROW_PIXELS, naturalPixels * size));
   }
 
   // Settles what the arrows and labels of the selected body start from in this frame.
@@ -1190,7 +1191,7 @@ export function mountLabRenderer(
       const speed = Math.hypot(velocity.x, velocity.y);
 
       // An atom's arrows would stand in a room that has its own clock.
-      if (ball.id === selectedEntityId || speed === 0 || (isParticle(ball) && waits(ball.id))) {
+      if (ball.id === selectedEntityId || speed === 0 || isDrawnBelow(ball.id, DOT_BODY_PIXELS, viewport) || (isParticle(ball) && waits(ball.id))) {
         continue;
       }
 
@@ -1468,7 +1469,8 @@ export function mountLabRenderer(
     for (const { kind, shown, shownNewtons, size } of arrows) {
       // Screen y points down, so the force's y is flipped.
       const start = { x: centre.x + shown.x / shownNewtons * gap, y: centre.y - shown.y / shownNewtons * gap };
-      const tip = { x: start.x + shown.x * pixelsPerNewton, y: start.y - shown.y * pixelsPerNewton };
+      const lengthPixels = Math.max(READABLE_ARROW_PIXELS, shownNewtons * pixelsPerNewton);
+      const tip = { x: start.x + shown.x / shownNewtons * lengthPixels, y: start.y - shown.y / shownNewtons * lengthPixels };
       const inks = inksAt(viewport.pixelsPerMeter);
       const color = inks[kind === "planet" ? "gravity" : kind];
       drawArrow(forceGraphic, start, tip, color, inks.halo, "force", arrowSize(body.id, viewport));
