@@ -1175,7 +1175,13 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 #inspector-properties input[type="checkbox"] { width: 30px; height: 18px; background-image: radial-gradient(circle, #fff 0 6.2px, transparent 6.9px); background-size: 18px 18px; }
 #inspector-properties input[type="checkbox"]:checked { background-position: 12px 0; }
 .bodies button .object-icon, .is-renaming .object-icon, .object-tool-button .object-icon { box-sizing: content-box; margin: 0; padding: 6px; border-radius: 10px; background: var(--bg-3); }
-.bodies button[aria-pressed="true"] .object-icon, .bodies li:hover button .object-icon, .object-tool-button:hover .object-icon { background: var(--bg-2); }
+/* One highlight at a time: a row lights up whole and its picture's tile goes; in the library's grid only the tile lights up. */
+.bodies button[aria-pressed="true"] .object-icon, .is-renaming .object-icon, .bodies li:hover button .object-icon, .object-tool-button:is(:hover, [aria-expanded="true"], [aria-pressed="true"], [aria-checked="true"]) .object-icon { background: transparent; }
+.tools:not(:has(.placement-submenu)) .object-tool-button:is(:hover, [aria-pressed="true"], [aria-checked="true"]) { background: transparent; }
+.tools:not(:has(.placement-submenu)) .object-tool-button[aria-selected="true"] { box-shadow: none; }
+.tools:not(:has(.placement-submenu)) .object-tool-button[aria-selected="true"] .object-icon { box-shadow: inset 0 0 0 1.5px var(--accent-line); }
+.tools:not(:has(.placement-submenu)) .object-tool-button:hover .object-icon { background: var(--bg-4); }
+.tools:not(:has(.placement-submenu)) .object-tool-button:is([aria-pressed="true"], [aria-checked="true"]) .object-icon { background: var(--accent-wash); }
 .playback-bar button:not(.run-button, .select, .timescale-suggestion) { width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .playback-bar .run-button, .playback-bar button.select { height: 34px; }
 .direction-dial circle:first-of-type { stroke: transparent; fill: var(--results); }
