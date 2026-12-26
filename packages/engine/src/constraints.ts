@@ -903,10 +903,15 @@ export function applySprings(springs: readonly LinkedJoint<SpringState>[], secon
   return lostJoules;
 }
 
-// Give each rod and taut rope, before the drift, the impulse that keeps its length through the drift (RATTLE). Pulling
-// the ends back only afterwards would cut the corner of a swing each substep and lose energy. Ropes over a pulley are
-// left to the solve after the drift. endPositions: where free flight ends, which the pulls then move.
-export function aimLengths(links: readonly LinkedJoint<RopeState | RodState>[], bodies: readonly MutableBodyState[], endPositions: Map<string, { x: number; y: number }>, seconds: number): void {
+export function isPinnedOffCentre(link: LinkedJoint): link is LinkedJoint<PinState> {
+  return isKind(link, "pin") && Math.hypot(link.state.localAnchorMeters.x, link.state.localAnchorMeters.y) > 1e-9;
+}
+
+// Give each rod and taut rope, before the drift, the impulse that keeps its length through the drift (RATTLE), and each
+// pin the one that brings its point back to the anchor. Pulling back only afterwards would cut the corner of a swing
+// each substep and lose energy. Ropes over a pulley and pins at the centre are left to the solve after the drift.
+// endPositions: where free flight ends, which the pulls then move.
+export function aimJoints(links: readonly LinkedJoint<RopeState | RodState>[], pins: readonly LinkedJoint<PinState>[], bodies: readonly MutableBodyState[], endPositions: Map<string, { x: number; y: number }>, seconds: number): void {
   const endOf = (body: MutableBodyState, point: Vector2) => {
     const known = endPositions.get(body.id);
     if (known !== undefined) {
@@ -932,7 +937,27 @@ export function aimLengths(links: readonly LinkedJoint<RopeState | RodState>[], 
     }];
   });
 
+  const pinned = pins.map(({ state, bodyA }) => {
+    const side = prepareSide(bodyA, pinPoint(state, bodyA));
+    return { state, side, mass: pointMassOf(side), startAngle: bodyA.pose.angleRadians, end: endOf(bodyA, bodyA.pose.positionMeters) };
+  });
+
   for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    for (const { state, side, mass: { k11, k12, k22, determinant }, startAngle, end } of pinned) {
+      const turn = side.velocity.angularRadiansPerSecond * seconds;
+      // Turned too far in one substep, as for a rope below.
+      if (determinant <= 0 || Math.abs(turn) > 1) {
+        continue;
+      }
+      const arm = rotate(state.localAnchorMeters, startAngle + turn);
+      const wantedX = (state.joint.anchorMeters.x - end.x - arm.x) / seconds;
+      const wantedY = (state.joint.anchorMeters.y - end.y - arm.y) / seconds;
+      const impulseX = (k22 * wantedX - k12 * wantedY) / determinant;
+      const impulseY = (k11 * wantedY - k12 * wantedX) / determinant;
+      pushSide(side, impulseX, impulseY);
+      end.x += impulseX * side.inverseMassPerKilogram * seconds;
+      end.y += impulseY * side.inverseMassPerKilogram * seconds;
+    }
     for (const row of lines) {
       const { state, ends, end1, end2, mates } = row;
       const { one, two, directionX, directionY, denominator } = ends;
