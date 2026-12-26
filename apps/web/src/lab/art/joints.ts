@@ -65,7 +65,7 @@ export function rodPieces(length: number, width: number, { dark, halo }: Inks): 
 export const ropeColours = ({ dark }: Inks) => dark ? { edge: 0x6b4430, mid: 0xc98f5a, lit: 0xf0c58a } : { edge: 0x8a5636, mid: 0xd9a066, lit: 0xf6d49b };
 
 // One slanted strand of laid rope; `thick` is the width of the rope.
-function strand(x: number, y: number, angle: number, thick: number, scale: number, inks: Inks): Piece[] {
+export function strand(x: number, y: number, angle: number, thick: number, scale: number, inks: Inks): Piece[] {
   const { edge, mid, lit } = ropeColours(inks);
   const leaf = (length: number, breadth: number, down = 0) => Array.from({ length: 14 }, (_, index): Point => {
     const [u, v] = [length * thick * scale * Math.cos(index * 2 * Math.PI / 14), breadth * thick * scale * Math.sin(index * 2 * Math.PI / 14)];

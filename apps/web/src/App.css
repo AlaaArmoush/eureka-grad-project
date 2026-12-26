@@ -8,13 +8,6 @@
   unicode-range: U+0000-00B6, U+00B8-00FF, U+2000-206F;
 }
 @font-face {
-  font-family: Kalam;
-  src: url("/fonts/kalam-latin.woff2") format("woff2");
-  font-style: normal;
-  font-weight: 400;
-  font-display: swap;
-}
-@font-face {
   font-family: "Eureka Plex Sans";
   src: url("/fonts/ibm-plex-sans-regular.woff2") format("woff2");
   font-style: normal;
@@ -1051,8 +1044,6 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .overlay-key-equipotentials { border-color: var(--text-2); }
 [data-theme="dark"] .overlay-key-events { border-color: var(--series-a); }
 /* The same pastel pictures as in light mode; a see-through tint turns muddy on a dark panel. */
-[data-theme="dark"] .object-icon { stroke: color-mix(in oklab, currentColor 62%, #b9b6a6); }
-[data-theme="dark"] .object-icon [fill-opacity]:not([stroke="none"]) { fill-opacity: 1; fill: color-mix(in oklab, currentColor 38%, #b9b6a6); }
 [data-theme="dark"] .preview-ball, [data-theme="dark"] .preview-landing circle, [data-theme="dark"] .preview-landing .preview-apex { stroke: var(--bg-2); }
 [data-theme="dark"] .preview-landing .preview-apex { fill: var(--bg-2); }
 [data-theme="dark"] .preview-landing text, [data-theme="dark"] .preview-start text { stroke: var(--bg-2); }

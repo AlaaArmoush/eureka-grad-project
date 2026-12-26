@@ -2,6 +2,7 @@ import { useState, type PointerEvent } from "react";
 import { toneOfColor } from "./art/objects.js";
 import { cssColor } from "./object-style.js";
 
+// A swatch stores `color` and shows `shown`, the colour the canvas draws it in.
 const SWATCHES = [
   { name: "Orange", color: "#f36b3f" },
   { name: "Amber", color: "#e0a21a" },
@@ -11,7 +12,7 @@ const SWATCHES = [
   { name: "Violet", color: "#8a63d2" },
   { name: "Pink", color: "#d9478f" },
   { name: "Slate", color: "#4b5563" },
-];
+].map((swatch) => ({ ...swatch, shown: cssColor(toneOfColor(parseInt(swatch.color.slice(1), 16)).rim) }));
 
 type Hsv = readonly [hue: number, saturation: number, value: number];
 
@@ -56,8 +57,8 @@ export function ColorField({ color, original, onChange }: { color: string | unde
     <fieldset className="property-group color-field" aria-label="Colour">
       <div className="color-swatches">
         <button type="button" className="color-swatch" style={{ background: original }} aria-label="Original colour" aria-pressed={color === undefined} data-tip="Original colour" onClick={() => { onChange(undefined); setHexText(original); setHsv(hexToHsv(original)); }} />
-        {SWATCHES.filter((swatch) => cssColor(toneOfColor(parseInt(swatch.color.slice(1), 16)).rim) !== original).map((swatch) => (
-          <button key={swatch.color} type="button" className="color-swatch" style={{ background: swatch.color }} aria-label={swatch.name} aria-pressed={color === swatch.color} data-tip={swatch.name} onClick={() => { onChange(swatch.color); setHexText(swatch.color); setHsv(hexToHsv(swatch.color)); }} />
+        {SWATCHES.filter((swatch) => swatch.shown !== original).map((swatch) => (
+          <button key={swatch.color} type="button" className="color-swatch" style={{ background: swatch.shown }} aria-label={swatch.name} aria-pressed={color === swatch.color} data-tip={swatch.name} onClick={() => { onChange(swatch.color); setHexText(swatch.color); setHsv(hexToHsv(swatch.color)); }} />
         ))}
         <button type="button" className="color-swatch is-custom" aria-label="Any colour" aria-expanded={open} data-tip="Any colour" onClick={() => setOpen(!open)} />
       </div>

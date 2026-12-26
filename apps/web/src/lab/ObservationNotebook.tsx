@@ -8,7 +8,7 @@ import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravit
 import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
 import { freeBodyFor, springPullNewtons } from "./free-body.js";
 import { swatchColor } from "./materials.js";
-import { cssColor, objectFills } from "./object-style.js";
+import { cssColor, jointColors } from "./object-style.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { ownScene } from "./sizes.js";
 import { labStore } from "./store.js";
@@ -283,7 +283,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
       <header className="readouts-head">
         <div>
           {/* The object's own colour, as in the scene list. */}
-          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(objectFills[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
+          {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(jointColors[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
           <strong>
             {selectedEntityId === null ? "No object selected"
               : onRename === undefined ? objectName(selectedEntityId)

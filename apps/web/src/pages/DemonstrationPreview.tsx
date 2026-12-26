@@ -1,15 +1,15 @@
 import { useId } from "react";
 import type { Body, FieldRegion, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { ropeOverPulley, springZigzag } from "../lab/authoring.js";
-import { ionLabel, WASHES, type ArtPiece } from "../lab/field-art.js";
 import { isPlanet, isPoint, isSatellite, particleOf } from "../lab/field-objects.js";
 import { gridStepMeters, gridUnit, lengthText, readoutText, speedMeasure } from "../lab/length-units.js";
-import { ballMarks, bodyPigment, circlePaint, circleReachPixels, HUGE_PIXELS, ownArt, sceneColors } from "../lab/materials.js";
+import { bodyPigment, circlePaint, circleReachPixels, HUGE_PIXELS, sceneColors } from "../lab/materials.js";
 import { cssColor } from "../lab/object-style.js";
 import { trackLinePixels } from "../lab/tracks.js";
 import type { CameraView } from "../lab/coordinates.js";
 import type { PreviewBall } from "../lab/demonstration-preview.js";
 import { timeText } from "../lab/timescale.js";
+import { ballMarks, ionLabel, ownArt, WASHES, type ArtPiece } from "./preview-art.js";
 
 export interface PreviewSetup {
   readonly key: "A" | "B";

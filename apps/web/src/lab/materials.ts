@@ -1,9 +1,9 @@
 import type { Body, FieldRegion, Vector2 } from "@eureka/contracts";
 import type { Graphics } from "pixi.js";
-import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, type ArtPiece } from "./field-art.js";
+import { CHARGE_MARK_REACH, SATELLITE_SPAN } from "./field-art.js";
 import { PARTICLE_TONES } from "./art/fields.js";
 import { paintHugePlanet, paintOwn, paintPin, paintRegion } from "./field-paint.js";
-import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
+import { isPlanet, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { isGroundPlane } from "./sizes.js";
 import { trackLengthMeters } from "./tracks.js";
@@ -118,60 +118,16 @@ export function hugeCirclePart(center: Vector2, radius: number, reach: number): 
   return { area: [...edge, at(reach, 3 * reach), at(-reach, 3 * reach)], edge, center, radius };
 }
 
-// Pencil and pigment belong to the renderer; collision geometry stays exact.
+// The colours that say what a body or a region is.
 export const sceneColors = {
-  paper: 0xfff3d7,
-  ink: 0x354b53,
-  muted: 0x61747a,
-  grid: 0x70a6b8,
-  fineGrid: 0x8db6c0,
-  axisX: 0xc44f36,
-  axisY: 0x2264b0,
-  projectile: 0xf36b3f,
-  target: 0x087c56,
-  reference: 0xc1402c,
-  velocity: 0x2466da,
-  momentum: 0xc26a12,
-  trail: 0x7751b5,
-  ground: 0x207949,
-  ramp: 0x965d06,
-  platform: 0x08758d,
-  track: 0x3f4fa6,
-  normal: 0x8f639a,
-  gravity: 0x207949,
-  friction: 0xc1402c,
-  tension: 0x08758d,
-  spring: 0xb3387f,
-  drive: 0x7751b5,
-  electric: 0x0b7f91,
-  magnetic: 0x3f4fa6,
-  planet: 0x207949,
-  electricRegion: 0x0b7f91,
-  magneticRegion: 0x6a4fb0,
   positive: PARTICLES.proton.color,
   negative: PARTICLES.electron.color,
+  electricRegion: 0x0b7f91,
+  magneticRegion: 0x6a4fb0,
   planetBody: 0x4d9fd0,
   planetGround: 0x66bd7d,
   satelliteBody: 0xe0a63c,
 } as const;
-
-// Small, fixed irregularities suggest pencil pressure without animation or drift.
-// Endpoints are exact, including arrow tips and the top of a collision surface.
-export function pencilLine(g: Graphics, x1: number, y1: number, x2: number, y2: number, color: number, width = 1.2, alpha = .85): void {
-  const length = Math.hypot(x2 - x1, y2 - y1);
-  if (length < .01) return;
-  const normalX = -(y2 - y1) / length;
-  const normalY = (x2 - x1) / length;
-  g.moveTo(x1, y1).lineTo(x2, y2).stroke({ color, width: width + 1.6, alpha: alpha * .12, cap: "round" });
-  const segments = Math.max(2, Math.ceil(length / 18));
-  g.moveTo(x1, y1);
-  for (let index = 1; index <= segments; index++) {
-    const amount = index / segments;
-    const pressure = index === segments ? 0 : Math.sin(index * 2.17) * .38;
-    g.lineTo(x1 + (x2 - x1) * amount + normalX * pressure, y1 + (y2 - y1) * amount + normalY * pressure);
-  }
-  g.stroke({ color, width, alpha, cap: "round", join: "round" });
-}
 
 // One pigment per ball, so several balls in a scene can be told apart. The first is the original orange.
 export interface BallPigment {
@@ -202,7 +158,7 @@ function lightness(color: number): number {
   return ((color >> 16 & 255) * .2126 + (color >> 8 & 255) * .7152 + (color & 255) * .0722) / 255;
 }
 
-// A chosen colour gives the same shade, highlight and pencil edge as the built-in pigments; the edge stays dark enough to read on paper.
+// A chosen colour gives the same shade, highlight and edge as the built-in pigments; the edge stays dark enough to read on a light picture.
 export function colorPigment(text: string): BallPigment {
   const fill = parseInt(text.slice(1), 16);
   return { fill, shade: mixColors(fill, 0x1a0f10, .45), light: mixColors(fill, 0xffffff, .6), edge: mixColors(fill, 0, Math.max(.26, 1 - .45 / Math.max(lightness(fill), .01))) };
@@ -354,22 +310,6 @@ function paintSign(g: Graphics, charge: number, radius: number): void {
   g.moveTo(-reach, 0).lineTo(reach, 0);
   if (charge > 0) g.moveTo(0, -reach).lineTo(0, reach);
   g.stroke({ color: 0xffffff, width: Math.max(1.2, radius * .26), cap: "round" });
-}
-
-// The whole drawing of a particle, satellite or planet; undefined for what is drawn as a ball.
-export function ownArt(entity: Body, { radius, ring }: { readonly radius: number; readonly ring?: number }, pigment: BallPigment): ArtPiece[] | undefined {
-  const particle = particleOf(entity);
-  return particle !== undefined ? particleArt(particle, radius, ring === undefined ? undefined : radius + ring, pigment)
-    : isSatellite(entity) ? satelliteArt(radius, pigment)
-    : isPlanet(entity) && radius >= 5 ? planetArt(radius, pigment, entity.color === undefined)
-    : undefined;
-}
-
-// What goes around a ball: its spread charge, and the pin of one held in place.
-export function ballMarks(entity: Body, radius: number, pigment: BallPigment): ArtPiece[] {
-  const charge = entity.chargeCoulombs ?? 0;
-  const held = isFixedBall(entity);
-  return radius < 5 || isPoint(entity) || isPlanet(entity) || particleOf(entity) !== undefined ? [] : [...(charge === 0 ? [] : chargeMarks(radius, charge, pigment.edge, held)), ...(held ? pinArt(radius) : [])];
 }
 
 // What is not one of the shared drawings of moving things: the fixed things, targets, fields, particles, and the marks on a charged body.

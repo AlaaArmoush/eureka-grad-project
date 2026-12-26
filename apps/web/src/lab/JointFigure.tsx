@@ -1,10 +1,16 @@
 import type { Body, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { useStore } from "zustand";
-import { ropeLengthMeters, ropeOverPulley, springZigzag } from "./authoring.js";
+import { coilPieces, ICON_BOX, movePieces, PIN_POINT, ropeWayPieces } from "./art/icons.js";
+import type { Point } from "./art/geometry.js";
+import { rodPieces } from "./art/joints.js";
+import { pulleyPieces } from "./art/objects.js";
+import { inksAt } from "./art/palette.js";
+import type { Piece } from "./art/pieces.js";
+import { ropeLengthMeters, ropeOverPulley } from "./authoring.js";
 import { objectName } from "./lab-messages.js";
 import { sizeText } from "./length-units.js";
 import { ObjectIcon } from "./ObjectIcons.js";
-import { cssColor, objectFills } from "./object-style.js";
+import { PieceArt } from "./PieceArt.js";
 import { OutlineIcon } from "./SceneOutline.js";
 import { labStore } from "./store.js";
 
@@ -16,12 +22,15 @@ const NAME_WIDTH = 84;
 // From the middle to an end, for a spring at its natural length and for every rope and rod.
 const REACH = 54;
 const PULLEY_DROP = 64;
-const PIN_ICON = 20;
+const PIN_ICON = 24;
+const WHEEL = 12;
 
-const pathOf = (points: readonly Vector2[]) => `M${points.map(({ x, y }) => `${x.toFixed(1)},${y.toFixed(1)}`).join("L")}`;
-
-function hanging(from: Vector2, to: Vector2, sag: number): string {
-  return `M${from.x},${from.y}Q${(from.x + to.x) / 2},${(from.y + to.y) / 2 + 2 * sag} ${to.x},${to.y}`;
+// Points of a rope hanging by `sag` between two places.
+function hanging(from: Vector2, to: Vector2, sag: number): Point[] {
+  return Array.from({ length: 25 }, (_, index): Point => {
+    const along = index / 24;
+    return [from.x + (to.x - from.x) * along, from.y + (to.y - from.y) * along + 4 * sag * along * (1 - along)];
+  });
 }
 
 // Where a pin goes through its body, as shares of the body's half width and half height.
@@ -40,7 +49,6 @@ export function JointFigure({ joint, scene, bodies }: { readonly joint: Joint; r
   const grid = useStore(labStore, (state) => state.grid);
   const find = (id: string) => bodies.find((body) => body.id === id);
 
-  // The rope over a pulley is this drawing's own, so the pulley is only its wheel.
   const end = (body: Body, isPulley = false) => (
     <button key={body.id} type="button" className={isPulley ? "joint-pulley" : undefined} onClick={(event) => {
       labStore.getState().selectEntity(body.id);
@@ -50,7 +58,8 @@ export function JointFigure({ joint, scene, bodies }: { readonly joint: Joint; r
         document.getElementById("inspector-tab-properties")?.focus();
       }
     }}>
-      <span className="joint-tile">{isPulley ? <ObjectIcon kind="wheel" size={ICON} /> : <OutlineIcon entity={body} scene={scene} ballColours={ballColours} size={ICON} />}</span>
+      {/* The wheel itself is under the rope, in the drawing behind. */}
+      <span className="joint-tile">{!isPulley && <OutlineIcon entity={body} scene={scene} ballColours={ballColours} size={ICON} />}</span>
       <span className="joint-name">{objectName(body.id)}</span>
     </button>
   );
@@ -63,11 +72,11 @@ export function JointFigure({ joint, scene, bodies }: { readonly joint: Joint; r
     }
 
     const place = pinPlace(body, joint.anchorMeters);
-    // The body's drawing fills two thirds of its icon, and the pin's point is at 12, 21.5 of 24.
+    // The body's drawing fills about three quarters of its icon.
     return (
       <div className="joint-figure is-pin" role="group" aria-label="Holds">
         {end(body)}
-        <span className="joint-pin" style={{ left: WIDTH / 2 + place.x * ICON / 3 - PIN_ICON / 2, top: TILE / 2 - place.y * ICON / 3 - PIN_ICON * 21.5 / 24 }}><ObjectIcon kind="pin" size={PIN_ICON} /></span>
+        <span className="joint-pin" style={{ left: WIDTH / 2 + place.x * ICON * .375 - PIN_ICON * PIN_POINT.x / ICON_BOX, top: TILE / 2 - place.y * ICON * .375 - PIN_ICON * PIN_POINT.y / ICON_BOX }}><ObjectIcon kind="pin" size={PIN_ICON} /></span>
       </div>
     );
   }
@@ -87,24 +96,38 @@ export function JointFigure({ joint, scene, bodies }: { readonly joint: Joint; r
   const reach = joint.kind === "spring" && now !== undefined ? REACH * Math.max(0.78, Math.min(1.22, now / joint.restLengthMeters)) : REACH;
   const y = TILE / 2 + (pulley === undefined ? 0 : PULLEY_DROP);
   const [left, right] = [{ x: WIDTH / 2 - reach, y }, { x: WIDTH / 2 + reach, y }];
-  let path: string;
+  const inks = inksAt(60);
+  let link: Piece[];
 
   if (joint.kind === "spring") {
-    path = pathOf(springZigzag({ x: left.x + TILE / 2, y }, { x: right.x - TILE / 2, y }, 6));
+    link = movePieces(coilPieces(2 * reach - TILE, 6, 7, inks), left.x + TILE / 2, y);
+  } else if (joint.kind === "rod") {
+    // Its two ends show clear of the tiles.
+    link = movePieces(rodPieces(2 * reach - TILE - 12, 7, inks), left.x + TILE / 2 + 6, y);
   } else {
     const slack = rope === undefined || now === undefined || rope.lengthMeters - now <= 1e-3 * rope.lengthMeters ? 0 : Math.sqrt((rope.lengthMeters / now) ** 2 - 1);
     const sag = Math.min(24, slack * REACH);
-    const radius = ICON * 9 / 24;
     // The shared path counts y upwards.
-    const over = pulley === undefined ? undefined : ropeOverPulley({ x: WIDTH / 2, y: -TILE / 2 }, radius, "clockwise", { x: left.x, y: -y }, { x: right.x, y: -y });
+    const over = pulley === undefined ? undefined : ropeOverPulley({ x: WIDTH / 2, y: -TILE / 2 }, WHEEL, "clockwise", { x: left.x, y: -y }, { x: right.x, y: -y });
     const [from, to] = [over?.tangentA, over?.tangentB].map((point) => point === undefined ? undefined : { x: point.x, y: -point.y });
-    path = from === undefined || to === undefined ? hanging(left, right, sag)
-      : `${hanging(left, from, sag / 2)}A${radius},${radius} 0 0 1 ${to.x},${to.y}${hanging(to, right, sag / 2).replace("M", "L")}`;
+    let way: Point[];
+
+    if (from === undefined || to === undefined) {
+      way = hanging(left, right, sag);
+    } else {
+      // Over the top of the wheel, clockwise on screen.
+      const [first, last] = [from, to].map((point) => Math.atan2(point.y - TILE / 2, point.x - WIDTH / 2)) as [number, number];
+      const turn = (last - first + 2 * Math.PI) % (2 * Math.PI);
+      const around = Array.from({ length: 17 }, (_, index): Point => [WIDTH / 2 + WHEEL * Math.cos(first + turn * index / 16), TILE / 2 + WHEEL * Math.sin(first + turn * index / 16)]);
+      way = [...hanging(left, from, sag / 2), ...around.slice(1, -1), ...hanging(to, right, sag / 2)];
+    }
+
+    link = [...(pulley === undefined ? [] : movePieces(pulleyPieces(WHEEL, .4, true, false, inks.ink), WIDTH / 2, TILE / 2)), ...ropeWayPieces(way, 4.5, inks)];
   }
 
   return (
     <div className="joint-figure" role="group" aria-label="Joins" style={{ gap: 2 * reach - NAME_WIDTH, paddingTop: y - TILE / 2 }}>
-      <svg className="object-icon" width={WIDTH} height={y + TILE / 2} fill="none" stroke="currentColor" strokeLinecap="round" strokeLinejoin="round" style={{ color: cssColor(objectFills[joint.kind]) }} aria-hidden="true"><path d={path} strokeWidth={joint.kind === "rod" ? 5 : 2} /></svg>
+      <svg width={WIDTH} height={y + TILE / 2} aria-hidden="true"><PieceArt pieces={link} /></svg>
       {pulley !== undefined && end(pulley, true)}
       {(isTurned ? [b, a] : [a, b]).map((body) => end(body))}
       {/* A rod is always as long as its field says. */}
