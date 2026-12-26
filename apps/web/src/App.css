@@ -159,7 +159,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* ── Lab: one window whose panels meet at single dividers ──────── */
 .lab-shell { padding: 0 8px 8px; }
 /* On short screens the canvas is about a screen tall, less the bars and a peek of the measurements, and the page scrolls; taller screens fit the window (below). */
-.lab-layout { --scene-width: 232px; --inspector-width: 284px; --scene-column: 0px; --inspector-column: var(--inspector-width); --canvas-height: clamp(380px, calc(100dvh - 270px), 1000px); overflow: clip; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg-2); border-color: transparent; box-shadow: none; }
+/* The docks start at their narrowest, so the canvas is as wide as it can be; dragging makes them wider. */
+.lab-layout { --scene-width: 208px; --inspector-width: 264px; --scene-column: 0px; --inspector-column: var(--inspector-width); --canvas-height: clamp(380px, calc(100dvh - 270px), 1000px); overflow: clip; border: 1px solid var(--line-2); border-radius: var(--r-lg); background: var(--bg-2); border-color: transparent; box-shadow: none; }
 /* Scene, canvas column and inspector in one row; closed docks ease their column to 0 so the canvas glides. */
 .lab-top { position: relative; display: grid; grid-template-columns: var(--scene-column) minmax(0, 1fr) var(--inspector-column); align-items: stretch; transition: grid-template-columns 280ms var(--ease-out); }
 .lab-layout.scene-open { --scene-column: var(--scene-width); }
@@ -704,11 +705,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 }
 
 /* ── Responsive lab ────────────────────────────────────────────── */
-@media (min-width: 1800px) {
-  .lab-layout { --scene-width: 248px; --inspector-width: 304px; }
-}
 @media (max-width: 1250px) {
-  .lab-layout { --scene-width: 208px; --inspector-width: 264px; }
   .playback-bar { gap: 8px; }
   }
 /* Narrower windows float the docks over the canvas, top to bottom, instead of giving them columns. */
@@ -1149,12 +1146,16 @@ body, .eureka-app { background: var(--bg-1); }
 [data-theme="dark"] .color-swatches .color-swatch { border-color: rgb(235 231 220 / .35); }
 :is(.lab-layout, .curriculum-shell) { box-shadow: 0 10px 30px rgb(24 40 34 / .16); }
 .scene-dock-tabs, .inspector-heading, .drawer-strip { align-items: center; }
-.scene-dock-tabs, .drawer-strip { padding: 0 10px; }
+.drawer-strip { padding: 0 10px; }
+/* Tight enough for both tabs and the close button at the narrowest width. */
+.scene-dock-tabs { gap: 2px; padding: 0 6px 0 10px; }
+.scene-dock-tabs > button:not(.dock-close) { gap: 6px; padding: 0 9px; }
+.scene-dock-tabs .dock-close { width: 28px; min-width: 28px; height: 28px; border-radius: 50%; }
 .inspector-tabs { gap: 0; }
 .inspector-tabs > button:not(.dock-close) { padding: 0 8px; font-size: 13px; }
 .scene-dock-tabs > button[aria-pressed="true"] svg, .measurement-drawer.is-open .drawer-tabs > button[aria-selected="true"] svg { color: var(--accent); }
 .drawer-tabs > button[aria-selected="true"] .count-badge { background: var(--bg-2); color: var(--text-2); }
-.panel-heading .tool-btn, .scene-dock-tabs .dock-close, .drawer-toggle { width: 32px; min-width: 32px; height: 32px; border-radius: 50%; }
+.panel-heading .tool-btn, .drawer-toggle { width: 32px; min-width: 32px; height: 32px; border-radius: 50%; }
 .placement-submenu input, .challenge-values input { height: 34px; padding: 0 12px; border-radius: 10px; font-weight: 600; font-size: 13.5px; }
 .property-editor-inline input:not([type="checkbox"]) { height: 25px; padding: 0 8px; border-radius: 10px; font-size: 12px; }
 .property-editor-inline .number-field-unit { right: 8px; font-size: 11px; }

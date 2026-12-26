@@ -266,7 +266,7 @@ export function App() {
     if (layout === null || event.button !== 0) return;
     const handle = event.currentTarget;
     const variable = dock === "scene" ? "--scene-width" : "--inspector-width";
-    // The narrowest widths the panels are designed for (App.css, max-width: 1250px); below them labels and fields overlap.
+    // The narrowest widths the panels are designed for, which App.css starts them at; below them labels and fields overlap.
     const minimumWidth = dock === "scene" ? 208 : 264;
     const startWidth = parseFloat(getComputedStyle(layout).getPropertyValue(variable));
     // A window-fitted lab (same query as App.css) gives the canvas whatever the measurements leave; otherwise the canvas has its own height.
