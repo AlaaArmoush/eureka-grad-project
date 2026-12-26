@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
-import { Layers, Search } from "../icons.js";
+import { ChevronDown, ChevronRight, Layers, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
@@ -10,7 +10,7 @@ import { ballShapeOf, isAxle, isPulley } from "./authoring.js";
 import { ObjectIcon } from "./ObjectIcons.js";
 import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
-import { objectName, objectSummary } from "./lab-messages.js";
+import { GROUP_NAMES, GROUPS, objectName, objectSummary, type Group } from "./lab-messages.js";
 import type { ContextMenuRequest } from "./renderer.js";
 
 // A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
@@ -46,6 +46,32 @@ function OutlineIcon({ entity, scene, ballColours }: { entity: EditorObject | Jo
   return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={20} color={color} />;
 }
 
+// A list this short, or of one kind, has no headings.
+const UNGROUPED_OBJECTS = 7;
+// A scene with more objects than this starts with its groups folded.
+const OPEN_OBJECTS = 20;
+
+// The object library's group for what the object is now.
+function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
+  if (entity.kind === "target") {
+    return "surfaces";
+  }
+
+  if (entity.kind !== "dynamic" && entity.kind !== "static") {
+    return entity.kind === "region" ? "fields" : "connectors";
+  }
+
+  if ((entity.shape.kind === "circle" && (entity.chargeCoulombs ?? 0) !== 0) || particleOf(entity) !== undefined || isPoint(entity) || isPlanet(entity)) {
+    return "fields";
+  }
+
+  return entity.kind === "static" ? "surfaces" : isPulley(scene, entity) ? "connectors" : "bodies";
+}
+
+function toggled(groups: ReadonlySet<Group>, group: Group): ReadonlySet<Group> {
+  return new Set(GROUPS.filter((other) => groups.has(other) !== (other === group)));
+}
+
 // List the current scene independently of the property form and canvas lifetime.
 // It redraws only when the scene or selection changes, not on every readout of a running scene.
 export const SceneOutline = memo(function SceneOutline(props: {
@@ -69,14 +95,43 @@ export const SceneOutline = memo(function SceneOutline(props: {
   ];
   const [search, setSearch] = useState("");
   const visibleEntities = entities.filter((entity) => entity.id.replaceAll("-", " ").toLowerCase().includes(search.trim().toLowerCase()));
+  const searching = search.trim() !== "";
+  const primaryId = props.selectedEntityIds.at(-1);
+  const groups = new Map(entities.map((entity) => [entity.id, groupOf(entity, props.scene)]));
+  const grouped = entities.length > UNGROUPED_OBJECTS && new Set(groups.values()).size > 1;
+  // Null while the scene is empty: what comes next starts afresh.
+  const [folded, setFolded] = useState<ReadonlySet<Group> | null>(null);
+  // A search opens every group and leaves the folding above as it was.
+  const [searchFolded, setSearchFolded] = useState<ReadonlySet<Group>>(new Set());
+  const closed = searching ? searchFolded : folded;
+
+  if ((folded === null) !== (entities.length === 0)) {
+    setFolded(entities.length === 0 ? null : new Set(grouped && entities.length > OPEN_OBJECTS ? GROUPS : []));
+  }
+
+  // Something picked elsewhere opens its group, once the scene has it.
+  const [revealedId, setRevealedId] = useState(primaryId);
+  const primaryGroup = primaryId === undefined ? undefined : groups.get(primaryId);
+
+  if (primaryId !== revealedId && (primaryId === undefined || primaryGroup !== undefined)) {
+    setRevealedId(primaryId);
+
+    if (primaryGroup !== undefined && folded?.has(primaryGroup) && !(searching && visibleEntities.some(({ id }) => id === primaryId))) {
+      setFolded(toggled(folded, primaryGroup));
+    }
+  }
+
+  const rows = !grouped ? visibleEntities : GROUPS.flatMap((group) => {
+    const members = visibleEntities.filter(({ id }) => groups.get(id) === group);
+    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed?.has(group) ? [] : members)];
+  });
   const outlineRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
-  const primaryId = props.selectedEntityIds.at(-1);
 
   // Something picked elsewhere comes into view, in the middle of the list.
   useLayoutEffect(() => {
     const list = listRef.current;
-    const row = primaryId === undefined || !props.shown ? null : list?.querySelector(`[data-tip="${CSS.escape(primaryId)}"]`);
+    const row = revealedId === undefined || !props.shown ? null : list?.querySelector(`[data-tip="${CSS.escape(revealedId)}"]`);
 
     if (list === null || row === null || row === undefined) {
       return;
@@ -87,11 +142,11 @@ export const SceneOutline = memo(function SceneOutline(props: {
     if (wanted.top < seen.top || wanted.bottom > seen.bottom) {
       list.scrollTop += wanted.top - seen.top - (seen.height - wanted.height) / 2;
     }
-  }, [primaryId, props.shown]);
+  }, [revealedId, props.shown]);
 
   useEffect(() => {
     // Opening from the Scene button moves focus; the initial desktop layout does not.
-    if (document.activeElement?.getAttribute("aria-controls") !== "editor-panels") {
+    if (!props.shown || document.activeElement?.getAttribute("aria-controls") !== "editor-panels") {
       return;
     }
     const outline = outlineRef.current;
@@ -99,7 +154,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
     const firstButton = outline?.querySelector<HTMLButtonElement>(".bodies button");
 
     (selectedButton ?? firstButton)?.focus();
-  }, []);
+  }, [props.shown]);
 
   return (
     <aside
@@ -122,9 +177,27 @@ export const SceneOutline = memo(function SceneOutline(props: {
       <header className="outline-heading">
         <h3 id="scene-outline-title"><Layers size={14} />Scene objects <span className="count-badge">{entities.length}</span></h3>
       </header>
-      <label className="scene-search"><Search size={13} /><span className="visually-hidden">Filter scene objects</span><input type="search" placeholder="Find an object…" value={search} onChange={(event) => setSearch(event.currentTarget.value)} /></label>
+      <label className="scene-search"><Search size={13} /><span className="visually-hidden">Filter scene objects</span><input type="search" placeholder="Find an object…" value={search} onChange={(event) => { setSearch(event.currentTarget.value); setSearchFolded(new Set()); }} /></label>
       <ul ref={listRef} tabIndex={-1} className="bodies" aria-label="Scene objects">
-        {visibleEntities.map((entity) => {
+        {rows.map((entity) => {
+          if ("group" in entity) {
+            const { group, count } = entity;
+            const open = !closed?.has(group);
+            return (
+              <li key={group} className="outline-group">
+                <button
+                  type="button"
+                  aria-expanded={open}
+                  data-holds-selection={!open && props.selectedEntityIds.some((id) => groups.get(id) === group) || undefined}
+                  onClick={() => (searching ? setSearchFolded : setFolded)(toggled(closed ?? new Set(), group))}
+                >
+                  {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
+                  {GROUP_NAMES[group]} <small>{count}</small>
+                </button>
+              </li>
+            );
+          }
+
           return (
             <li key={entity.id}>
               <button

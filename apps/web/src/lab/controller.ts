@@ -6,6 +6,7 @@ import type {
   CommandPayload,
   ContactObservation,
   DynamicCircleBody,
+  Joint,
   Material,
   Pose,
   Replay,
@@ -220,8 +221,6 @@ export interface LabController {
   settleSeek(): void;
   // The camera has come to rest: run the size it shows and let the others wait where they are.
   followView(wanted?: LabSize): void;
-  // Whether a run is under way at any size, so pins, ropes and drives cannot change until Reset.
-  hasBegun(): boolean;
   // The run so far as a replay record; null when there is none.
   currentRun(): Replay | null;
   copySnapshot(): EngineResult<Snapshot>;
@@ -257,7 +256,7 @@ export interface LabController {
     targetId: string,
     properties: TargetPlacementProperties,
   ): EngineResult<SceneDraftChange>;
-  // Joints and drives change only in the starting scene; null removes the drive.
+  // A drive changes only in the starting scene; null removes it.
   updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
   // A new rod length moves its second body; a rope can only be as long as the way between its ends, or longer.
@@ -354,6 +353,36 @@ function withObject(scene: SceneDefinition, object: EditorObject): SceneDefiniti
   return object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
 }
 
+const jointsOf = (scene: SceneDefinition): readonly Joint[] => scene.joints ?? [];
+
+// A joint and the bodies it held, where they stood.
+interface HeldJoint {
+  readonly joint: Joint;
+  readonly bodies: readonly Body[];
+}
+
+const heldJoint = (joint: Joint, scene: SceneDefinition): HeldJoint => ({ joint, bodies: scene.bodies.filter(({ id }) => jointBodyIds(joint).includes(id)) });
+
+// A changed joint comes last in the engine; it keeps its place in the lists.
+function inKnownOrder(scene: SceneDefinition, known: SceneDefinition): SceneDefinition {
+  if (scene.joints === undefined) {
+    return scene;
+  }
+
+  const places = new Map(jointsOf(known).map(({ id }, index) => [id, index]));
+  return { ...scene, joints: [...scene.joints].sort((a, b) => (places.get(a.id) ?? Infinity) - (places.get(b.id) ?? Infinity) || 0) };
+}
+
+// Put a joint back, fitted to where its bodies stand now, as if they had been moved there by hand.
+function withJoint(scene: SceneDefinition, { joint, bodies }: HeldJoint): SceneDefinition {
+  const moves = bodies.flatMap(({ id, pose }) => {
+    const now = scene.bodies.find((body) => body.id === id)?.pose.positionMeters;
+    return now === undefined || same(now, pose.positionMeters) ? [] : [{ entityId: id, positionMeters: now }];
+  });
+  const [fitted = joint] = jointsOf(moveEntitiesInScene({ ...scene, bodies, joints: [joint] }, moves).scene);
+  return { ...scene, joints: [...jointsOf(scene), fitted] };
+}
+
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
 // `first` are the bodies lifted off a changed surface: each command is checked as it is queued, so they go before it.
 function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined, first: ReadonlySet<string> = new Set()): CommandPayload[] {
@@ -370,11 +399,19 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "setRegions", regions: structuredClone(after.regions ?? []) });
   }
 
-  for (const [id, previous] of previousEntities) {
-    // A ball that is held or let go becomes another kind of body.
-    if (!nextIds.has(id) || nextEntities.some((entity) => entity.id === id && entity.kind !== previous.kind)) {
-      payloads.push({ kind: "removeEntity", entityId: id });
-    }
+  // A ball that is held or let go becomes another kind of body.
+  const replacedIds = new Set([...previousEntities].flatMap(([id, previous]) => !nextIds.has(id) || nextEntities.some((entity) => entity.id === id && entity.kind !== previous.kind) ? [id] : []));
+  const isKept = (joint: Joint, others: readonly Joint[]): boolean => !jointBodyIds(joint).some((id) => replacedIds.has(id)) && others.some((other) => same(other, joint));
+  const newPinIds = new Set([...jointsOf(before).filter((joint) => !isKept(joint, jointsOf(after))), ...jointsOf(after).filter((joint) => !isKept(joint, jointsOf(before)))].flatMap((joint) => joint.kind === "pin" ? [joint.bodyId] : []));
+  // A changed joint is removed and added again, and so is a rope whose pulley's pin is. Ropes go before the pins they need.
+  const redone = (joints: readonly Joint[], others: readonly Joint[]): Joint[] => joints.filter((joint) => !isKept(joint, others) || (joint.kind === "rope" && newPinIds.has(joint.pulley?.bodyId ?? ""))).sort((a, b) => Number(a.kind === "pin") - Number(b.kind === "pin"));
+
+  for (const { id } of redone(jointsOf(before), jointsOf(after))) {
+    payloads.push({ kind: "removeEntity", entityId: id });
+  }
+
+  for (const entityId of replacedIds) {
+    payloads.push({ kind: "removeEntity", entityId });
   }
 
   for (const entity of nextEntities) {
@@ -446,6 +483,10 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     }
   }
 
+  for (const joint of redone(jointsOf(after), jointsOf(before)).reverse()) {
+    payloads.push({ kind: "addJoint", joint: structuredClone(joint) });
+  }
+
   return payloads;
 }
 
@@ -506,8 +547,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // What was added while a run was under way: each addition for Undo, and every object where it was put, for Undo after Reset.
   const runAdditions: { readonly ids: readonly string[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
   const addedObjects = new Map<string, EditorObject>();
+  const addedJoints = new Map<string, HeldJoint>();
   // Additions Undo took away, for Redo; any other edit of the run drops them.
-  const undoneAdditions: { readonly objects: readonly EditorObject[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
+  const undoneAdditions: { readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -577,7 +619,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const known = preview ?? world;
 
     if (!result.ok || !isSplit(known, sizeOf)) {
-      return result.ok ? { ok: true, value: withRunColors(result.value) } : result;
+      return result.ok ? { ok: true, value: withRunColors(inKnownOrder(result.value, known)) } : result;
     }
 
     const run = result.value;
@@ -592,14 +634,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const sinusoidalForces = [...(run.sinusoidalForces ?? []), ...(known.sinusoidalForces ?? []).filter(({ bodyId }) => waits([bodyId]))];
     return {
       ok: true,
-      value: withRunColors({
+      value: withRunColors(inKnownOrder({
         ...run,
         ...(regions.length === 0 ? {} : { regions }),
         environment: size === "planet" ? { ...run.environment, gravityMetersPerSecondSquared: known.environment.gravityMetersPerSecondSquared } : run.environment,
         bodies: [...bodies, ...run.bodies.filter(({ id }) => !knownIds.has(id))],
         ...(joints.length === 0 ? {} : { joints }),
         ...(sinusoidalForces.length === 0 ? {} : { sinusoidalForces }),
-      }),
+      }, known)),
     };
   }
 
@@ -1606,8 +1648,10 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const kept = new Set(sceneObjects(start).map(({ id }) => id));
     const lost = sceneObjects(now).flatMap(({ id }) => kept.has(id) ? [] : addedObjects.get(id) ?? []);
     const base = lost.some(isPlanet) ? { ...start, environment: now.environment } : start;
-    const restored = lost.reduce((scene, object) => {
-      const next = withObject(scene, object);
+    const lostJoints = jointsOf(now).flatMap(({ id }) => jointsOf(start).some((joint) => joint.id === id) ? [] : addedJoints.get(id) ?? []);
+    const steps = [...lost.map((object) => (scene: SceneDefinition) => withObject(scene, object)), ...lostJoints.map((held) => (scene: SceneDefinition) => withJoint(scene, held))];
+    const restored = steps.reduce((scene, step) => {
+      const next = step(scene);
       return validateScene(next).ok ? next : scene;
     }, base);
     return restored === base ? null : withFittingTick(restored);
@@ -1638,6 +1682,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     waitingRuns.clear();
     runAdditions.length = 0;
     addedObjects.clear();
+    addedJoints.clear();
     undoneAdditions.length = 0;
     runTick = 0;
     hasRestarted = false;
@@ -1771,6 +1816,29 @@ export function createLabController(options: LabControllerOptions): EngineResult
     recordedCommands.push({ acceptedAtTick: tick, command: structuredClone(command) });
     commandCursor = recordedCommands.length;
     return { ok: true, value: { appliesAtTick: tick } };
+  }
+
+  // Whether the engine takes them all, so that an edit is never left half done; the run stays as it was.
+  function tryCommands(payloads: readonly CommandPayload[]): EngineStatus {
+    const saved = currentEngine.exportRestartState();
+
+    if (!saved.ok) {
+      return saved;
+    }
+
+    let result: EngineStatus = { ok: true };
+
+    for (const [index, payload] of payloads.entries()) {
+      const tried = currentEngine.enqueue({ commandVersion: 1, id: `lab-try-${index}`, targetTick: saved.value.tick, payload });
+
+      if (!tried.ok) {
+        result = tried;
+        break;
+      }
+    }
+
+    const restored = currentEngine.restoreRestartState(saved.value);
+    return result.ok ? restored : result;
   }
 
   function queueRunEdit(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }> {
@@ -1935,15 +2003,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const nextSizes = sizesIn(nextScene, nextSizeOf);
     const isWhole = !isSplit(base, sizeOf) && nextSizes.length === 1;
 
-    // The engine has no run command for pins and ropes, so they change only in the starting scene.
-    // A body removed mid-run may still take its own joints with it; the engine drops those itself.
-    const keptJoints = (base.joints ?? []).filter((joint) => jointBodyIds(joint).every((id) => nextScene.bodies.some((body) => body.id === id)));
-
-    if (!same(keptJoints, nextScene.joints ?? [])) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to add, move or remove pins, ropes, rods, springs and pulleys." }] };
-    }
-
-    // Drives likewise; a removed body takes its own with it.
+    // The engine has no run command for drives, so they change only in the starting scene. A removed body takes its own with it.
     const keptForces = (base.sinusoidalForces ?? []).filter((force) => nextScene.bodies.some((body) => body.id === force.bodyId));
 
     if (!same(keptForces, nextScene.sinusoidalForces ?? [])) {
@@ -2020,6 +2080,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     const payloads = tick === 0 || restarts ? [] : runCommandsFor(baseRun, runPart(nextScene), relaunchBodyId, lifted);
+    const tried = payloads.length > 1 ? tryCommands(payloads) : { ok: true as const };
+
+    if (!tried.ok) {
+      sizeOf = lastSizeOf;
+      return tried;
+    }
 
     for (const payload of payloads) {
       const result = enqueueAtCurrentTick(payload);
@@ -2067,8 +2133,15 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // What an edit adds while a run is under way can be undone, also after Reset has removed it.
   function noteRunEdit(before: SceneDefinition, after: SceneDefinition): void {
     const old = new Map(sceneObjects(before).map((object) => [object.id, object]));
-    const added = sceneObjects(after).flatMap(({ id }) => old.has(id) ? [] : [id]);
+    const oldJoints = new Map(jointsOf(before).map((joint) => [joint.id, joint]));
+    const added = [...sceneObjects(after).filter(({ id }) => !old.has(id)), ...jointsOf(after).filter(({ id }) => !oldJoints.has(id))].map(({ id }) => id);
     undoneAdditions.length = 0;
+
+    for (const joint of jointsOf(after)) {
+      if (!same(oldJoints.get(joint.id), joint) && (added.includes(joint.id) || addedJoints.has(joint.id))) {
+        addedJoints.set(joint.id, structuredClone(heldJoint(joint, after)));
+      }
+    }
 
     for (const object of sceneObjects(after)) {
       if (!same(old.get(object.id), object) && (added.includes(object.id) || addedObjects.has(object.id))) {
@@ -2087,11 +2160,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
     for (let last = runAdditions.pop(); last !== undefined; last = runAdditions.pop()) {
       const { ids, environment } = last;
       const undone = [...undoneAdditions];
-      let taken: (typeof undone)[number] = { objects: [], environment: undefined };
+      let taken: (typeof undone)[number] = { objects: [], joints: [], environment: undefined };
       const result = applySceneEdit((base) => {
         const there = ids.filter((id) => hasEntity(base, id));
-        taken = { objects: sceneObjects(base).filter(({ id }) => there.includes(id)), environment: environment === undefined ? undefined : base.environment };
         const { scene } = deleteEntitiesFromScene(base, there);
+        const isGone = ({ id }: Joint): boolean => !jointsOf(scene).some((joint) => joint.id === id);
+        taken = { objects: sceneObjects(base).filter(({ id }) => there.includes(id)), joints: jointsOf(base).filter(isGone).map((joint) => heldJoint(joint, base)), environment: environment === undefined ? undefined : base.environment };
         return { ok: true, value: { scene: environment === undefined || there.length === 0 ? scene : { ...scene, environment }, isUndone: there.length > 0 } };
       });
 
@@ -2126,8 +2200,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     const left = undoneAdditions.slice(0, -1);
     const placed = last.objects.flatMap(({ id }) => addedObjects.get(id) ?? []);
+    const tied = last.joints.flatMap(({ joint }) => addedJoints.get(joint.id) ?? []);
     const result = applySceneEdit((base) => {
-      const scene = last.objects.reduce(withObject, base);
+      const scene = last.joints.reduce(withJoint, last.objects.reduce(withObject, base));
       return { ok: true, value: { scene: last.environment === undefined ? scene : { ...scene, environment: last.environment } } };
     });
 
@@ -2139,6 +2214,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       undoneAdditions.push(...left);
       // Undo after Reset brings an object back where it was first put, not where it had moved to.
       placed.forEach((object) => addedObjects.set(object.id, object));
+      tied.forEach((held) => addedJoints.set(held.joint.id, held));
     }
 
     const snapshot = copySnapshot();
@@ -2182,6 +2258,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     endRun();
     runAdditions.length = 0;
     addedObjects.clear();
+    addedJoints.clear();
     undoneAdditions.length = 0;
     runColors.clear();
     startEdited = true;
@@ -2384,7 +2461,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.joints?.some((joint) => joint.id === springId && joint.kind === "spring")
       ? { ok: true, value: updateSpringInScene(base, springId, properties) }
-      : missingEntity("springId", springId));
+      : missingEntity("springId", springId), undefined, true);
   }
 
   function updateJointLength(jointId: string, lengthMeters: number): EngineResult<SceneDraftChange> {
@@ -2407,7 +2484,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
       const shortest = ropeLengthMeters(base.bodies, joint) ?? 0;
       return lengthMeters < shortest * (1 - 1e-9) ? refused(ropeTooShort(shortest)) : { ok: true, value: updateRopeLengthInScene(base, jointId, lengthMeters) };
-    });
+    }, undefined, true);
   }
 
   function editField(objectId: string, edit: FieldEdit, options: MotionEdit = {}): EngineResult<SceneDraftChange> {
@@ -2419,11 +2496,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       if (edit.kind === "held") {
-        // During a run the engine would drop the joints of a body that changes kind.
-        if (runTick > 0 && base.joints?.some((joint) => jointBodyIds(joint).includes(objectId))) {
-          return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "joints", message: "Press Reset to hold or let go of a joined ball." }] };
-        }
-
         if (isFreeBall(object)) {
           heldBalls.set(objectId, object);
         }
@@ -2527,7 +2599,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
       seek,
       settleSeek,
       followView,
-      hasBegun,
       currentRun: runRecord,
       copySnapshot: () => engine.copySnapshot(),
       reset: () => keepInSight(reset),

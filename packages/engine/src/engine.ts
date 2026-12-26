@@ -13,7 +13,7 @@ import { ENGINE_BUILD, findSnapshotFailure, makeSnapshot, type SnapshotSource } 
 import { repeatedSleepingContacts, sleepLinks, updateSleep, wakeAll } from "./sleeping.js";
 import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
-import { referencedEntityId, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
+import { referencedEntityIds, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
 
 export interface CommandAcceptance {
   readonly sequence: number;
@@ -274,10 +274,9 @@ class EngineInstance implements Engine {
 
       // Later commands for a removed entity have nothing left to act on.
       this.#pendingCommands = this.#pendingCommands.filter((queued) => {
-        const referencedId = referencedEntityId(queued.command.payload);
         return (
           queued.command.targetTick !== this.#tick &&
-          (referencedId === undefined || !removedIds.has(referencedId))
+          !referencedEntityIds(queued.command.payload).some((id) => removedIds.has(id))
         );
       });
       this.#tick += 1;
@@ -486,6 +485,11 @@ class EngineInstance implements Engine {
 
     const defaultForce = defaultMaximumForce(scene);
     const pending: QueuedCommand[] = [];
+    // Those due now may build on each other, so each is tried after the ones before it, as when it was queued.
+    const tryDueCommand = (command: Command): EngineFailure | undefined => {
+      const projection = applyCommands(copyWorld(run.value.world, true), [...pending.map((queued) => queued.command).filter(({ targetTick }) => targetTick === state.tick), command], defaultForce);
+      return projection.ok ? undefined : projection;
+    };
 
     for (const [index, queued] of state.pendingCommands.entries()) {
       const command = structuredClone(queued.command);
@@ -493,7 +497,7 @@ class EngineInstance implements Engine {
       const commandFailure =
         validateCommand(command) ??
         (command.targetTick < state.tick ? failure("PAST_TARGET_TICK", "targetTick", "Command target tick is earlier than the restored tick.") : undefined) ??
-        findReferenceFailure(command.payload, run.value.world, defaultForceUsable(defaultForce));
+        (command.targetTick === state.tick ? tryDueCommand(command) : findReferenceFailure(command.payload, run.value.world, defaultForceUsable(defaultForce)));
 
       if (commandFailure !== undefined) {
         return { ok: false, diagnostics: commandFailure.diagnostics.map((diagnostic) => ({ ...diagnostic, path: `${commandPath}.${diagnostic.path}` })) };

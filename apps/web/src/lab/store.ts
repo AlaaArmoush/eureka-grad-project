@@ -156,9 +156,6 @@ export type LabTool =
   | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
 
-// Pins, ropes, rods, springs and pulleys: the engine takes them only before a run.
-export const isJointTool = (tool: LabTool): boolean => tool.kind === "place" && ("firstBodyId" in tool || tool.entityKind === "pin" || tool.entityKind === "pulley");
-
 export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
 
 // Share editor state outside React; keep it across canvas remounts.

@@ -629,7 +629,7 @@ export function mountLabRenderer(
 
     // The first click of a rope, spring or rod only remembers body A; the second click places it.
     if ("firstBodyId" in tool && tool.firstBodyId === null) {
-      const body = findBodyAt(shownScene(), positionMeters);
+      const body = findBodyAt(sceneAsDrawn(), positionMeters);
 
       if (body === undefined) {
         labStore.getState().selectEntity(null);
@@ -643,9 +643,9 @@ export function mountLabRenderer(
 
     // Between the two ends, a click on a pulley picks the pulley the rope runs over.
     if (tool.entityKind === "rope" && tool.pulleyId === null) {
-      const body = findBodyAt(shownScene(), positionMeters);
+      const body = findBodyAt(sceneAsDrawn(), positionMeters);
 
-      if (body !== undefined && body.id !== tool.firstBodyId && isPulley(shownScene(), body)) {
+      if (body !== undefined && body.id !== tool.firstBodyId && isPulley(sceneAsDrawn(), body)) {
         labStore.getState().setActiveTool({ ...tool, pulleyId: body.id });
         labStore.getState().selectEntity(body.id);
         return;
@@ -774,6 +774,15 @@ export function mountLabRenderer(
 
   function shownScene(): SceneDefinition {
     return trackDragScene ?? previewScene ?? currentScene;
+  }
+
+  // The shown scene with every body where a run has taken it.
+  function sceneAsDrawn(): SceneDefinition {
+    const scene = shownScene();
+    return { ...scene, bodies: scene.bodies.map((body) => {
+      const item = renderItems.get(body.id);
+      return item === undefined ? body : { ...body, pose: { positionMeters: item.positionMeters, angleRadians: item.angleRadians } };
+    }) };
   }
 
   // A body of the shown scene by its ID.

@@ -235,7 +235,7 @@ function findJointBody(bodies: readonly Body[], id: string, path: string): Engin
   return body === undefined ? failure("UNKNOWN_ENTITY_ID", path, `Joint body "${id}" does not exist.`, id) : { ok: true, value: body };
 }
 
-function validateJoint(joint: Joint, path: string, scene: SceneDefinition): EngineFailure | undefined {
+export function validateJoint(joint: Joint, path: string, scene: Pick<SceneDefinition, "bodies" | "joints">): EngineFailure | undefined {
   const idFailure = checkId(joint.id, `${path}.id`);
   if (idFailure !== undefined) {
     return idFailure;
@@ -558,6 +558,10 @@ export function validateCommand(command: Command): EngineFailure | undefined {
       return payload.entity.kind === "target"
         ? validateTarget(payload.entity, "payload.entity")
         : validateBodyCommon(payload.entity, "payload.entity") ?? validateBodyKind(payload.entity, "payload.entity");
+
+    // The rest is checked against the bodies it joins.
+    case "addJoint":
+      return checkId(payload.joint.id, "payload.joint.id");
 
     case "removeEntity":
       return checkId(payload.entityId, "payload.entityId");

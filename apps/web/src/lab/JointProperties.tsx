@@ -9,12 +9,11 @@ function Fact({ name, children }: { readonly name: string; readonly children: st
   return <div className="property-readout"><span>{name}</span><output>{children}</output></div>;
 }
 
-// A selected rope's, spring's, rod's or pin's values; a pin's position is the panel's own. They change only before a run. The caller
+// A selected rope's, spring's, rod's or pin's values; a pin's position is the panel's own. The caller
 // keys it by joint and scene revision, so an accepted edit starts it fresh.
-export function JointProperties({ joint, controllerRef, started, commitOnBlur }: {
+export function JointProperties({ joint, controllerRef, commitOnBlur }: {
   joint: Joint;
   controllerRef: RefObject<LabController | null>;
-  started: boolean;
   commitOnBlur(event: FocusEvent<HTMLFormElement>): void;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -60,7 +59,7 @@ export function JointProperties({ joint, controllerRef, started, commitOnBlur }:
         setError(null);
       }}
     >
-      <fieldset className="property-group" disabled={started}>
+      <fieldset className="property-group">
         {joint.kind === "spring" ? (
           <>
             <NumberField label="Stiffness" unit="N/m" name="edit-spring-stiffness" defaultValue={shortened(joint.stiffnessNewtonsPerMeter)} rule="positive" />

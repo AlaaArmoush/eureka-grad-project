@@ -6,6 +6,11 @@ import { chargeMeasure, lengthText, measureText, positionText, positionUnit, typ
 import type { LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
+// The object groups of the library and the scene list, in order.
+export const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields" } as const;
+export type Group = keyof typeof GROUP_NAMES;
+export const GROUPS = Object.keys(GROUP_NAMES) as Group[];
+
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
 // "platform-1" reads as "Platform 1"; the ID itself stays the stable reference everywhere else.

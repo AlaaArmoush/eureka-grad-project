@@ -80,15 +80,17 @@ function sizeOfBody(body: DynamicBody, scene: SceneDefinition): LabSize {
   return fall > LONG_FALL_SECONDS ? "planet" : "room";
 }
 
-// The size of every moving body. One that has a size keeps it while it moves about: only placing it by hand or a new planet sorts it again.
+// The size of every moving body. One that has a size keeps it while it moves about: only placing it by hand, tying it or a new planet sorts it again.
 export function sortBySize(scene: SceneDefinition, before?: { readonly scene: SceneDefinition; readonly sizeOf: SizeOf }): SizeOf {
   const planetsBefore = new Set(before?.scene.bodies.filter(isPlanet).map(({ id }) => id));
   const newPlanet = scene.bodies.some((body) => isPlanet(body) && !planetsBefore.has(body.id));
+  const jointsBefore = new Set(before?.scene.joints?.map(({ id }) => id));
+  const tied = new Set(scene.joints?.filter(({ id }) => !jointsBefore.has(id)).flatMap(jointBodyIds));
   const previous = new Map(before?.scene.bodies.map((body) => [body.id, body]));
   return new Map(scene.bodies.filter(isMoving).map((body) => {
     const old = previous.get(body.id);
     const moved = old === undefined || distanceBetween(old.pose.positionMeters, body.pose.positionMeters) > 0;
-    return [body.id, (newPlanet || moved ? undefined : before?.sizeOf.get(body.id)) ?? sizeOfBody(body, scene)];
+    return [body.id, (newPlanet || moved || tied.has(body.id) ? undefined : before?.sizeOf.get(body.id)) ?? sizeOfBody(body, scene)];
   }));
 }
 

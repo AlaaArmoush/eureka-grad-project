@@ -272,7 +272,7 @@ export function PropertiesPanel(props: {
       )}
       {selectedPosition !== undefined && (
         <div className="property-group">
-          {(["x", "y"] as const).map((axis) => playing || (selectedJoint !== undefined && displayedSnapshot.tick > 0) ? (
+          {(["x", "y"] as const).map((axis) => playing ? (
             // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
             <div key={axis} className="property-editor-inline coordinate-editor">
               <label>
@@ -320,7 +320,6 @@ export function PropertiesPanel(props: {
           key={`${selectedJoint.id}-${editableScene.revision}`}
           joint={selectedJoint}
           controllerRef={controllerRef}
-          started={displayedSnapshot.tick > 0}
           commitOnBlur={commitOnBlur}
         />
       )}

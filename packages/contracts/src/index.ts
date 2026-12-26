@@ -447,6 +447,13 @@ export interface AddEntityCommand {
   readonly entity: Body | TargetTrigger;
 }
 
+// Ties bodies together from where they stand. A changed joint is removed and added again at the same tick.
+export interface AddJointCommand {
+  readonly kind: "addJoint";
+  readonly joint: Joint;
+}
+
+// A body, target or joint. A removed body takes its joints with it.
 export interface RemoveEntityCommand {
   readonly kind: "removeEntity";
   readonly entityId: string;
@@ -478,6 +485,7 @@ export type CommandPayload =
   | SetForceInteractionCommand
   | EndForceInteractionCommand
   | AddEntityCommand
+  | AddJointCommand
   | RemoveEntityCommand
   | EditTargetCommand
   | SetEnvironmentCommand

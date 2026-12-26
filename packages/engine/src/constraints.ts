@@ -538,6 +538,38 @@ export function jointBodyIds(joint: Joint): string[] {
   return [joint.bodyAId, joint.bodyBId, ...(joint.kind === "rope" && joint.pulley !== undefined ? [joint.pulley.bodyId] : [])];
 }
 
+// How far apart a rope's or rod's ends are, along the pulley if there is one; undefined when an end is inside the pulley.
+export function jointReachMeters(joint: RopeJoint | RodJoint, bodies: readonly MutableBodyState[]): number | undefined {
+  const at = (id: string) => bodies.find((body) => body.id === id);
+  const [a, b] = [at(joint.bodyAId)?.pose.positionMeters, at(joint.bodyBId)?.pose.positionMeters];
+  if (a === undefined || b === undefined) {
+    return undefined;
+  }
+  if (joint.kind === "rod" || joint.pulley === undefined) {
+    return Math.hypot(b.x - a.x, b.y - a.y);
+  }
+  const pulley = at(joint.pulley.bodyId);
+  const geometry = pulley === undefined ? undefined : pulleyGeometry(pulley, pulleyRadius(pulley), joint.pulley, a, b);
+  return geometry && Math.hypot(geometry.tangentA.x - a.x, geometry.tangentA.y - a.y) + geometry.wrapMeters + Math.hypot(geometry.tangentB.x - b.x, geometry.tangentB.y - b.y);
+}
+
+// Joints added in a run take hold at once, by one-off impulses, so what they take from the motion is booked with the
+// edit and not left over as an error. Springs have nothing to settle: their stretch is stored energy.
+export function settleNewJoints(states: readonly JointState[], bodies: readonly MutableBodyState[], clusters: readonly WeldCluster[], joinedIds: ReadonlySet<string>): void {
+  const views = withGroupViews(bodies, clusters);
+  const links = linkJoints(states, views);
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJointPositions(links);
+  }
+  noteSlackPieces(links);
+  const { rows } = jointsAroundHit(links, views, [...joinedIds]);
+  for (let pass = 0; pass < VELOCITY_ITERATIONS; pass += 1) {
+    solveJointVelocities(rows);
+  }
+  const members = bodies.flatMap((body) => (body.kind === "dynamic" ? [body] : []));
+  clusters.forEach((cluster) => placeWeldMembers(cluster, members));
+}
+
 // An edited, launched or removed body restarts its joints from the new poses.
 export function restartJointsWith(states: readonly JointState[], bodies: readonly MutableBodyState[], bodyId: string): JointState[] {
   const lookup = new Map(bodies.map((body) => [body.id, body]));
