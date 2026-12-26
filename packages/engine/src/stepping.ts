@@ -6,7 +6,7 @@
 import type { CollisionEnergyLosses, ContactObservation, SnapshotEvent, SpringJoint, Vector2, WeldObservation } from "@eureka/contracts";
 import { cannotMove, startSubstep, type MutableBodyState, type MutableDynamicBody } from "./body-state.js";
 import type { EnergyLosses } from "./energy.js";
-import { aimLengths, applySprings, isKind, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, type LinkedJoint, type RodState, type RopeState, type WeldCluster } from "./constraints.js";
+import { aimJoints, applySprings, isKind, isPinnedOffCentre, MAXIMUM_SPRING_PHASE_PER_SUBSTEP, springStiffnessScale, dragGroupMotion, groupInteractions, maximumSpringRate, memberPosition, noteSlackPieces, placeWeldMembers, weldedBodyIds, type LinkedJoint, type RodState, type RopeState, type WeldCluster } from "./constraints.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { integrateSmoothMotion, momentOfInertia, sinusoidalImpulse, type ForceInteraction, type SmoothMotionStepResult } from "./mechanics.js";
 import { EVENT_TIME_TOLERANCE_SECONDS, type StepSettings, type SavedPush, type TickContext, type SelectedStaticContact, bodyPairKey, electricPullOn, fieldPullOn, gravityOn, pullOn, refreshGroupViews, restingSpeed, type BodyForces, type BodyMotionPlan } from "./tick-context.js";
@@ -593,11 +593,11 @@ function advanceWorldSubstep(substepStartSeconds: number, substepEndSeconds: num
   const groupAtStart = groupsByMember(context.weldClusters);
   context.supportedBoxIds = restingBoxes(groupAtStart, context);
   let touchingAtStart: ReadonlySet<string> | undefined;
-  // The bodies that springs, free lengths and scheduled pushes act on.
+  // The bodies that springs, free lengths, pins and scheduled pushes act on.
   const pushedIds = new Set(settings.sinusoidalForces.map(({ bodyId }) => bodyId));
-  for (const { state, bodyIds } of context.links) {
-    if (state.kind !== "pin") {
-      bodyIds.forEach((id) => pushedIds.add(id));
+  for (const link of context.links) {
+    if (link.state.kind !== "pin" || isPinnedOffCentre(link)) {
+      link.bodyIds.forEach((id) => pushedIds.add(id));
     }
   }
   const touchingIds = () => (touchingAtStart ??= findTouching(pushedIds, neighbours, groupAtStart));
@@ -626,10 +626,11 @@ function advanceWorldSubstep(substepStartSeconds: number, substepEndSeconds: num
   const isWelded = (body: MutableBodyState) => groupAtStart.size > 0 && groupAtStart.has(body.id);
   const isFree = (body: MutableBodyState): body is MutableDynamicBody => body.kind === "dynamic" && !isWelded(body);
 
-  if (freeLengths.length > 0) {
+  const freePins = context.links.filter(isPinnedOffCentre).filter((link) => isFree(link.bodyA) && !onTouchingBody(link));
+  if (freeLengths.length > 0 || freePins.length > 0) {
     const endPositions = new Map<string, { x: number; y: number }>();
     for (const body of sortedBodies) {
-      if (isFree(body) && freeLengths.some(({ bodyIds }) => bodyIds.includes(body.id))) {
+      if (isFree(body) && [...freeLengths, ...freePins].some(({ bodyIds }) => bodyIds.includes(body.id))) {
         endPositions.set(body.id, { ...smoothMotion(body, durationSeconds, settings, collectBodyForces(body, durationSeconds, context)).positionMeters });
       }
     }
@@ -639,7 +640,7 @@ function advanceWorldSubstep(substepStartSeconds: number, substepEndSeconds: num
         endPositions.set(member.bodyId, { ...memberPosition(member, moved.positionMeters, moved.angleRadians) });
       }
     }
-    aimLengths(freeLengths, jointBodies, endPositions, durationSeconds);
+    aimJoints(freeLengths, freePins, jointBodies, endPositions, durationSeconds);
   }
 
   context.pressedPairs = NO_PRESSED_PAIRS;
