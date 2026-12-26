@@ -53,6 +53,7 @@ export function copyTarget(target: TargetTrigger): TargetTrigger {
   return {
     id: target.id,
     kind: target.kind,
+    ...(target.name === undefined ? {} : { name: target.name }),
     shape: { ...target.shape },
     pose: {
       positionMeters: { ...target.pose.positionMeters },

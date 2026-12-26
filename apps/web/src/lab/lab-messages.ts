@@ -3,7 +3,8 @@
 import type { Diagnostic, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
 import { chargeMeasure, lengthText, measureText, positionText, positionUnit, type GridFrame } from "./length-units.js";
-import type { LabTool } from "./store.js";
+import { defaultName } from "./names.js";
+import { labStore, type LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // The object groups of the library and the scene list, in order.
@@ -13,10 +14,9 @@ export const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 
 type SceneObject = SceneDefinition["bodies"][number] | SceneDefinition["triggers"][number];
 
-// "platform-1" reads as "Platform 1"; the ID itself stays the stable reference everywhere else.
+// The name shown for an ID, which itself stays the stable reference everywhere else.
 export function objectName(id: string): string {
-  const words = id.replaceAll("-", " ");
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return labStore.getState().objectNames.get(id) ?? defaultName(id);
 }
 
 // What the next click does while a pin, rope, spring or rod is being placed. With no pointer (the keyboard), Enter picks at the centre of the view.

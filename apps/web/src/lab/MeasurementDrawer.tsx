@@ -68,7 +68,7 @@ function loadPreferences(): DrawerPreferences {
 }
 
 // The full-width measurements area under the lab. One tool shows at a time, so new topics add tabs, not panels.
-export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, selectedEntityId: selectedId, onInspectImpact }: {
+export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, selectedEntityId: selectedId, onInspectImpact, onRename }: {
   readoutStore: StoreApi<LabReadouts>;
   readonly scene: SceneDefinition;
   readonly editsQueued: boolean;
@@ -77,6 +77,7 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
   selectedEntityId: string | null;
   // Choosing an impact or an event pauses the lab (D55).
   onInspectImpact?: (() => void) | undefined;
+  readonly onRename: ((entityId: string, text: string) => void) | undefined;
 }) {
   const snapshot = useStore(readoutStore, (state) => state.snapshot);
   const swings = useStore(readoutStore, (state) => state.swings);
@@ -111,7 +112,7 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
   const impacts = useMemo(() => impactsInvolving(collisions, selectedEntityId), [collisions, selectedEntityId]);
   // With nothing selected the hits stay in Collisions, or they would bury the target entries.
   const entries = useMemo(() => runEntries(selectedEntityId === null ? [] : impacts, runEvents.filter((event) => selectedEntityId === null || event.bodyId === selectedEntityId || event.targetId === selectedEntityId)), [impacts, runEvents, selectedEntityId]);
-  const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} scene={scene} editsQueued={editsQueued} swing={[...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedId || oscillator.jointId === selectedId)} /> };
+  const readouts: Instrument = { id: "readouts", label: "Readouts", content: () => <ObservationNotebook snapshot={snapshot} selectedEntityId={selectedId} scene={scene} editsQueued={editsQueued} onRename={onRename} swing={[...swings.values()].find(({ oscillator }) => oscillator.bodyId === selectedId || oscillator.jointId === selectedId)} /> };
   const instruments: Instrument[] = [
     readouts,
     { id: "events", label: "Events", count: entries.length, content: () => <EventLog entries={entries} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} onOpenImpact={openImpact} onChoose={onInspectImpact} /> },

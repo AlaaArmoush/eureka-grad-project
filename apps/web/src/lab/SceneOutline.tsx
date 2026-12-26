@@ -11,6 +11,8 @@ import { ObjectIcon } from "./ObjectIcons.js";
 import { objectFills } from "./object-style.js";
 // Supplies readable object names and kinds.
 import { GROUP_NAMES, GROUPS, objectName, objectSummary, type Group } from "./lab-messages.js";
+import { defaultName } from "./names.js";
+import { NameInput } from "./NameInput.js";
 import type { ContextMenuRequest } from "./renderer.js";
 
 // A small drawing in the object's canvas colour: a ball in its own colour and shape, a box, a surface, a target as it looks before a hit.
@@ -80,6 +82,11 @@ export const SceneOutline = memo(function SceneOutline(props: {
   hasBegun: boolean;
   // Whether the list is on screen, not behind the object library.
   shown: boolean;
+  // The row whose name is being changed; onRename ends it, with null when the name stays.
+  renamingId: string | null;
+  // Missing while the scene is locked.
+  onStartRename: ((entityId: string) => void) | undefined;
+  onRename(entityId: string, text: string | null): void;
   onDelete(entityIds: readonly string[]): void;
   onContextMenu(request: ContextMenuRequest): void;
   onClose(): void;
@@ -94,7 +101,8 @@ export const SceneOutline = memo(function SceneOutline(props: {
     ...(props.scene.joints ?? []).filter((joint) => !isAxle(props.scene, joint)),
   ];
   const [search, setSearch] = useState("");
-  const visibleEntities = entities.filter((entity) => entity.id.replaceAll("-", " ").toLowerCase().includes(search.trim().toLowerCase()));
+  const wanted = search.trim().toLowerCase();
+  const visibleEntities = entities.filter(({ id }) => id === props.renamingId || [objectName(id), defaultName(id)].some((name) => name.toLowerCase().includes(wanted)));
   const searching = search.trim() !== "";
   const primaryId = props.selectedEntityIds.at(-1);
   const groups = new Map(entities.map((entity) => [entity.id, groupOf(entity, props.scene)]));
@@ -123,7 +131,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
 
   const rows = !grouped ? visibleEntities : GROUPS.flatMap((group) => {
     const members = visibleEntities.filter(({ id }) => groups.get(id) === group);
-    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed?.has(group) ? [] : members)];
+    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed?.has(group) ? members.filter(({ id }) => id === props.renamingId) : members)];
   });
   const outlineRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -198,7 +206,23 @@ export const SceneOutline = memo(function SceneOutline(props: {
             );
           }
 
-          return (
+          return entity.id === props.renamingId ? (
+            <li key={entity.id}>
+              <div className="is-renaming">
+                <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
+                <span>
+                  <NameInput name={objectName(entity.id)} onDone={(text, byKey) => {
+                    props.onRename(entity.id, text);
+
+                    if (byKey) {
+                      requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`button[data-tip="${CSS.escape(entity.id)}"]`)?.focus());
+                    }
+                  }} />
+                  <small>{objectSummary(entity, props.hasBegun)}</small>
+                </span>
+              </div>
+            </li>
+          ) : (
             <li key={entity.id}>
               <button
                 type="button"
@@ -226,7 +250,14 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 }}
               >
                 <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
-                <span>{objectName(entity.id)}<small>{objectSummary(entity, props.hasBegun)}</small></span>
+                <span>
+                  <b onDoubleClick={props.onStartRename && ((event) => {
+                    // The rest of the row goes to the object.
+                    event.stopPropagation();
+                    props.onStartRename?.(entity.id);
+                  })}>{objectName(entity.id)}</b>
+                  <small>{objectSummary(entity, props.hasBegun)}</small>
+                </span>
               </button>
             </li>
           );
@@ -235,4 +266,4 @@ export const SceneOutline = memo(function SceneOutline(props: {
       </ul>
     </aside>
   );
-}, (before, after) => before.scene === after.scene && before.selectedEntityIds === after.selectedEntityIds && before.shown === after.shown && before.hasBegun === after.hasBegun && before.onDelete === after.onDelete);
+}, (before, after) => before.scene === after.scene && before.selectedEntityIds === after.selectedEntityIds && before.shown === after.shown && before.hasBegun === after.hasBegun && before.onDelete === after.onDelete && before.renamingId === after.renamingId && (before.onStartRename === undefined) === (after.onStartRename === undefined));

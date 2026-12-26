@@ -38,7 +38,15 @@ export interface BoxShape {
 }
 
 // circles or boxes
-interface DynamicBodyProperties {
+// The longest name an object can have, in characters.
+export const OBJECT_NAME_LIMIT = 40;
+
+// Display only; the engine never reads it, and two objects may share one. Missing means the lab's name made from the ID.
+interface Named {
+  readonly name?: string;
+}
+
+interface DynamicBodyProperties extends Named {
   readonly id: string;
   readonly kind: "dynamic";
   readonly massKilograms: number;
@@ -88,7 +96,7 @@ export interface TrackShape {
   readonly pieces: readonly TrackPiece[];
 }
 
-interface StaticBodyProperties {
+interface StaticBodyProperties extends Named {
   readonly id: string;
   readonly kind: "static";
   readonly material: Material;
@@ -118,7 +126,7 @@ export type StaticBody = StaticBoxBody | StaticTrackBody | StaticCircleBody;
 
 export type Body = DynamicBody | StaticBody;
 
-export interface TargetTrigger {
+export interface TargetTrigger extends Named {
   readonly id: string;
   readonly kind: "target";
   readonly shape: CircleShape;
@@ -153,7 +161,7 @@ export interface SinusoidalForceDefinition {
   readonly endTimeSeconds: number;
 }
 // The body turns freely about a fixed world point.
-export interface PinJoint {
+export interface PinJoint extends Named {
   readonly kind: "pin";
   readonly id: string;
   readonly bodyId: string;
@@ -161,7 +169,7 @@ export interface PinJoint {
 }
 
 // Joins two body centres; pulls only when stretched to its length, never pushes.
-export interface RopeJoint {
+export interface RopeJoint extends Named {
   readonly kind: "rope";
   readonly id: string;
   readonly bodyAId: string;
@@ -175,7 +183,7 @@ export interface RopeJoint {
 }
 
 // Joins two body centres: Hooke force along the line, plus damping on the rate of stretch.
-export interface SpringJoint {
+export interface SpringJoint extends Named {
   readonly kind: "spring";
   readonly id: string;
   readonly bodyAId: string;
@@ -186,7 +194,7 @@ export interface SpringJoint {
 }
 
 // Holds two body centres at a fixed distance: pulls when stretched and pushes when squeezed, unlike a rope.
-export interface RodJoint {
+export interface RodJoint extends Named {
   readonly kind: "rod";
   readonly id: string;
   readonly bodyAId: string;
@@ -197,7 +205,7 @@ export interface RodJoint {
 export type Joint = PinJoint | RopeJoint | SpringJoint | RodJoint;
 
 // A level rectangle holding a uniform electric field, magnetic field or both; at least one must be present and nonzero.
-export interface FieldRegion {
+export interface FieldRegion extends Named {
   readonly id: string;
   readonly centerMeters: Vector2;
   readonly widthMeters: number;

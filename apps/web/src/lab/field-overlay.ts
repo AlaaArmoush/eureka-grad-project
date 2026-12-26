@@ -118,9 +118,9 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     const circles = inTheWay.flatMap((body) => body.shape.kind === "circle" ? [{ ...worldToScreen(body.pose.positionMeters, viewport), reach: circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter, particleDetail(pixelsPerMeter)) + ARROW_HALF_PIXELS + 2 }] : []);
     const others = { ...scene, bodies: inTheWay.filter((body) => body.shape.kind !== "circle") };
     // A region's name stands in its upper left corner.
-    const names = !editor.overlayVisibility.labels ? [] : regions.map(({ centerMeters, widthMeters, heightMeters }) => {
+    const names = !editor.overlayVisibility.labels ? [] : regions.map(({ name = "", centerMeters, widthMeters, heightMeters }) => {
       const corner = worldToScreen({ x: centerMeters.x - widthMeters / 2, y: centerMeters.y + heightMeters / 2 }, viewport);
-      return { ...corner, width: REGION_NAME_PIXELS, height: 26 };
+      return { ...corner, width: Math.max(REGION_NAME_PIXELS, 9 * name.length), height: 26 };
     });
     const numbers = [...host.gridLabels(), ...names];
     // The lattice divides the grid's squares, so its marks stand between the lines and move with the paper.

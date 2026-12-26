@@ -1,4 +1,4 @@
-import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
 import { ChevronRight } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
@@ -11,6 +11,7 @@ import { cssColor, objectFills } from "./object-style.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { ownScene } from "./sizes.js";
 import { labStore } from "./store.js";
+import { NameInput } from "./NameInput.js";
 import { eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
 import { timeText, timeUnitFor } from "./timescale.js";
@@ -186,7 +187,9 @@ function JointCards({ joint, snapshot, known, bodyOf }: { readonly joint: Joint;
 
 // The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in four cards:
 // where it is, how it moves, its momentum and energy, and the forces on it.
-export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing }: {
+export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing, onRename }: {
+  // Missing while the scene is locked.
+  readonly onRename: ((entityId: string, text: string) => void) | undefined;
   snapshot: Snapshot;
   selectedEntityId: string | null;
   readonly scene: SceneDefinition;
@@ -195,6 +198,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
   // The swing of the selected body, or of the body the selected joint holds.
   readonly swing: SwingRecord | undefined;
 }) {
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const { bodies, triggers: targets, regions = [] } = scene;
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const unit = useStore(labStore, (state) => timeUnitFor(snapshot.simulationTimeSeconds, state.timescaleSeconds));
@@ -275,7 +279,12 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         <div>
           {/* The object's own colour, as in the scene list. */}
           {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(objectFills[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
-          <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
+          <strong>
+            {selectedEntityId === null ? "No object selected"
+              : onRename === undefined ? objectName(selectedEntityId)
+                : renamingId === selectedEntityId ? <NameInput name={objectName(selectedEntityId)} onDone={(text) => { setRenamingId(null); if (text !== null) onRename(selectedEntityId, text); }} />
+                  : <button type="button" className="name-button" onClick={() => setRenamingId(selectedEntityId)}>{objectName(selectedEntityId)}</button>}
+          </strong>
           {selectedEntityId !== null && body === undefined && joint === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
@@ -342,6 +351,8 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   const hit = "contact" in entry ? entry : undefined;
   const { timeSeconds, tick } = "contact" in entry ? entry.contact : entry;
   const striker = hit === undefined ? undefined : strikerOf(hit);
@@ -381,6 +392,8 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const logRef = useRef<HTMLDivElement>(null);
   const grid = useStore(labStore, (state) => state.grid);

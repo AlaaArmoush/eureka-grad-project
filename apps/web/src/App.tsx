@@ -187,6 +187,8 @@ export function App() {
   const challenge = useChallengeSession(applyChallengeScene, controllerRef);
   const handleSceneView = useCallback((view: LabSceneView): void => {
     startEditedRef.current = view.startEdited;
+    labStore.getState().noteNames(view.start);
+    labStore.getState().noteNames(view.preview ?? view.scene);
     setEditableScene(view.preview ?? view.scene);
     setRunningScene(view.running);
     setQueuedForTick(view.queuedForTick);
@@ -232,6 +234,15 @@ export function App() {
     if (window.matchMedia("(max-width: 900px)").matches) {
       setInspectorOpen(false);
     }
+  }
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+
+  function startRename(entityId: string): void {
+    setSceneOutlineOpen(true);
+    setDockTab("scene");
+    labStore.getState().selectEntity(entityId);
+    setRenamingId(entityId);
   }
 
   function toggleInspector(): void {
@@ -583,7 +594,7 @@ export function App() {
     }
 
     setExportingCsv(true);
-    const result = await runCsv(replay);
+    const result = await runCsv(replay, labStore.getState().objectNames);
     setExportingCsv(false);
 
     if (!result.ok) {
@@ -664,6 +675,12 @@ export function App() {
         handleHistory(redo ? "redo" : "undo");
       }
 
+      return;
+    }
+
+    if (key === "f2" && selectedEntityIds.length === 1 && selectedEntityIds[0] !== undefined && !challengeActive) {
+      event.preventDefault();
+      startRename(selectedEntityIds[0]);
       return;
     }
 
@@ -891,6 +908,15 @@ export function App() {
     }
   }
 
+  function renameEntity(entityId: string, text: string | null): void {
+    setRenamingId(null);
+    const result = text === null ? undefined : controllerRef.current?.rename(entityId, text);
+
+    if (result !== undefined) {
+      reportLabResult("Couldn't rename that", result);
+    }
+  }
+
   function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
     // A menu opened on one of several selected objects acts on all of them.
     const picked = menu.entityId === null ? [] : selectedEntityIds.includes(menu.entityId) ? selectedEntityIds : [menu.entityId];
@@ -899,6 +925,7 @@ export function App() {
     const canEdit = playbackReady && !playbackState.playing && !challengeActive;
 
     return [
+      { label: "Rename", shortcut: "F2", disabled: picked.length !== 1 || challengeActive, run: () => startRename(picked[0] ?? "") },
       { label: "Cut", shortcut: "Ctrl+X", disabled: copied.objects.length === 0 || !canEdit, run: () => cutEntities(copied) },
       { label: "Copy", shortcut: "Ctrl+C", disabled: copied.objects.length === 0, run: () => copyToClipboard(copied) },
       { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !playbackReady || challengeActive, run: () => {
@@ -1039,7 +1066,7 @@ export function App() {
                   <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
                 </div>
                 <div className="scene-content" hidden={dockTab !== "scene"}>
-                  <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={sceneOutlineOpen && dockTab === "scene"} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />
+                  <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={sceneOutlineOpen && dockTab === "scene"} renamingId={renamingId} onStartRename={challengeActive ? undefined : startRename} onRename={renameEntity} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
                 <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
@@ -1183,7 +1210,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onRename={challengeActive ? undefined : renameEntity} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

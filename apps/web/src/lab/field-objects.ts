@@ -298,7 +298,7 @@ function editBody(body: Body, edit: FieldEdit): Body {
         return body;
       }
 
-      const kept = { ...(body.color === undefined ? {} : { color: body.color }), ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }) };
+      const kept = { ...(body.name === undefined ? {} : { name: body.name }), ...(body.color === undefined ? {} : { color: body.color }), ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }) };
 
       if (edit.held) {
         return { id: body.id, kind: "static", shape: body.shape, material: body.material, pose: body.pose, ...kept };
@@ -329,6 +329,7 @@ export function editFieldObject(scene: SceneDefinition, objectId: string, edit: 
     ...next,
     regions: (scene.regions ?? []).map((region) => region.id !== objectId ? region : {
       id: region.id,
+      ...(region.name === undefined ? {} : { name: region.name }),
       centerMeters: region.centerMeters,
       widthMeters: edit.widthMeters,
       heightMeters: edit.heightMeters,

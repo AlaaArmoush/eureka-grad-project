@@ -71,6 +71,8 @@ import {
   setBodyColorInScene
 } from "./authoring.js";
 import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
+import { liftRiders } from "./lifting.js";
+import { namedThings, renameInScene, typedName, withName } from "./names.js";
 import { PULL_NEEDS_RUN, ropeTooShort } from "./lab-messages.js";
 import { isSeen, runSceneOf, sizeInView, sizeOfFixed, sizesIn, sortBySize, type LabSize, type SizeOf, type ViewFrame } from "./sizes.js";
 import type { CameraRequest } from "./store.js";
@@ -265,6 +267,8 @@ export interface LabController {
   // The edits only charges, particles, planets and field regions have. Except for a point's launch and holding a ball, they also reach a playing run.
   editField(objectId: string, edit: FieldEdit, options?: MotionEdit): EngineResult<SceneDraftChange>;
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
+  // Any object's name, at any time and as one Undo step; an empty text brings back the default one. The run is not touched.
+  rename(entityId: string, text: string): EngineStatus;
   // Several objects move, or are deleted, as one edit and one Undo step.
   moveEntitiesWhilePaused(moves: readonly MoveEntityRequest[]): EngineResult<SceneGroupChange>;
   deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange>;
@@ -496,7 +500,8 @@ function withLifts(before: SceneDefinition, after: SceneDefinition, relaunchBody
   const isPlaced = (body: Body): boolean => body.id === relaunchBodyId || !same([old.get(body.id)?.pose, old.get(body.id)?.shape], [body.pose, body.shape]);
   const surfaces = after.bodies.filter((body) => body.kind === "static");
   const changed = surfaces.filter(isPlaced);
-  const lifted = new Set<string>();
+  const hasGrown = changed.some((body) => old.has(body.id) && !same(old.get(body.id)?.shape, body.shape));
+  const lifted = new Set(hasGrown ? after.bodies.flatMap((body) => body.kind === "dynamic" && isPlaced(body) ? [body.id] : []) : []);
   const bodies = after.bodies.map((body) => {
     if (body.kind !== "dynamic") {
       return body;
@@ -517,6 +522,19 @@ function withLifts(before: SceneDefinition, after: SceneDefinition, relaunchBody
   return { scene: { ...after, bodies }, lifted };
 }
 
+interface Addition {
+  readonly ids: readonly string[];
+  readonly environment: SceneDefinition["environment"] | undefined;
+}
+
+// `inStart` says whether the starting scene has the object too, whose own history then holds the same step.
+interface Rename {
+  readonly renamedId: string;
+  readonly from: string | undefined;
+  readonly to: string | undefined;
+  readonly inStart: boolean;
+}
+
 export function createLabController(options: LabControllerOptions): EngineResult<LabController> {
   const {
     engine, initialScene, consumeSnapshot, consumeBetween, consumeReadout, consumeTick, consumeScene, consumeRunEvents, consumeRunCollisions, consumeSwings, consumeTimeline, consumePlayhead, consumeRunBranch, releaseView,
@@ -530,8 +548,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const currentEngine = engine;
   let start = structuredClone(initialScene);
   let world = structuredClone(initialScene);
-  // Colours chosen during a run; the engine's own copy of the scene does not have them yet.
+  // Colours and names chosen during a run; the engine's own copy of the scene does not have them yet.
   const runColors = new Map<string, string | undefined>();
+  const runNames = new Map<string, string | undefined>();
   let preview: SceneDefinition | null = null;
   let queuedForTick: number | null = null;
   let sizeOf = sortBySize(start);
@@ -544,12 +563,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Whether the shown run still has the other sizes' things where they stood when it was recorded.
   let isBehind = false;
   let hasRestarted = false;
-  // What was added while a run was under way: each addition for Undo, and every object where it was put, for Undo after Reset.
-  const runAdditions: { readonly ids: readonly string[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
+  // What was added or renamed while a run was under way: each step for Undo, and every object where it was put, for Undo after Reset.
+  const runAdditions: (Addition | Rename)[] = [];
   const addedObjects = new Map<string, EditorObject>();
   const addedJoints = new Map<string, HeldJoint>();
   // Additions Undo took away, for Redo; any other edit of the run drops them.
-  const undoneAdditions: { readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly environment: SceneDefinition["environment"] | undefined }[] = [];
+  const undoneAdditions: ({ readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly environment: SceneDefinition["environment"] | undefined } | Rename)[] = [];
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -569,8 +588,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
   }
 
-  function withRunColors(scene: SceneDefinition): SceneDefinition {
-    return [...runColors].reduce((painted, [bodyId, color]) => setBodyColorInScene(painted, bodyId, color).scene, scene);
+  function withRunLooks(scene: SceneDefinition): SceneDefinition {
+    const painted = [...runColors].reduce((next, [bodyId, color]) => setBodyColorInScene(next, bodyId, color).scene, scene);
+    return [...runNames].reduce((next, [id, name]) => renameInScene(next, id, name), painted);
   }
 
   // Whether a run is under way at any size, also when an edit has just set its clock back to 0.
@@ -619,7 +639,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const known = preview ?? world;
 
     if (!result.ok || !isSplit(known, sizeOf)) {
-      return result.ok ? { ok: true, value: withRunColors(inKnownOrder(result.value, known)) } : result;
+      return result.ok ? { ok: true, value: withRunLooks(inKnownOrder(result.value, known)) } : result;
     }
 
     const run = result.value;
@@ -634,7 +654,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const sinusoidalForces = [...(run.sinusoidalForces ?? []), ...(known.sinusoidalForces ?? []).filter(({ bodyId }) => waits([bodyId]))];
     return {
       ok: true,
-      value: withRunColors(inKnownOrder({
+      value: withRunLooks(inKnownOrder({
         ...run,
         ...(regions.length === 0 ? {} : { regions }),
         environment: size === "planet" ? { ...run.environment, gravityMetersPerSecondSquared: known.environment.gravityMetersPerSecondSquared } : run.environment,
@@ -986,7 +1006,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   function getPlaybackState(): PlaybackState {
     const there = preview ?? world;
-    const canUndo = hasBegun() ? runAdditions.some(({ ids }) => ids.some((id) => hasEntity(there, id))) : undoScenes.length > 0;
+    const canUndo = hasBegun() ? runAdditions.some((step) => "renamedId" in step || step.ids.some((id) => hasEntity(there, id))) : undoScenes.length > 0;
     return {
       playing,
       unableToMaintainRealTimeSpeed: waiting || slowUntilMilliseconds > lastFrameTimeMilliseconds,
@@ -1970,7 +1990,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return sceneResult;
       }
 
-      base = withRunColors(sceneResult.value);
+      base = withRunLooks(sceneResult.value);
     }
 
     const built = build(base);
@@ -2115,6 +2135,20 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true, value: structuredClone({ ...built.value, scene: nextScene }) };
   }
 
+  // An edit that can make something larger: what stands on it is lifted.
+  function applyGrowth(build: (base: SceneDefinition) => EngineResult<SceneDraftChange>, relaunchBodyId?: string, live = false): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => {
+      const built = build(base);
+
+      if (!built.ok) {
+        return built;
+      }
+
+      const lifted = liftRiders(base, built.value.scene);
+      return lifted.ok ? { ok: true, value: { ...built.value, scene: lifted.value } } : lifted;
+    }, relaunchBodyId, live);
+  }
+
   function addedSize(before: SceneDefinition, after: SceneDefinition): LabSize | undefined {
     const old = new Set(sceneObjects(before).map(({ id }) => id));
     const added = sceneObjects(after).find(({ id }) => !old.has(id));
@@ -2158,9 +2192,21 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Take away what was added last while a run was under way; the time stays.
   function undoAddition(): EngineResult<SceneDefinition> {
     for (let last = runAdditions.pop(); last !== undefined; last = runAdditions.pop()) {
+      if ("renamedId" in last) {
+        const renamed = stepRename(last, "from");
+
+        if (renamed.ok) {
+          undoneAdditions.push(last);
+        } else {
+          runAdditions.push(last);
+        }
+
+        return renamed;
+      }
+
       const { ids, environment } = last;
       const undone = [...undoneAdditions];
-      let taken: (typeof undone)[number] = { objects: [], joints: [], environment: undefined };
+      let taken: Exclude<(typeof undone)[number], Rename> = { objects: [], joints: [], environment: undefined };
       const result = applySceneEdit((base) => {
         const there = ids.filter((id) => hasEntity(base, id));
         const { scene } = deleteEntitiesFromScene(base, there);
@@ -2199,6 +2245,18 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     const left = undoneAdditions.slice(0, -1);
+
+    if ("renamedId" in last) {
+      const renamed = stepRename(last, "to");
+
+      if (renamed.ok) {
+        undoneAdditions.pop();
+        runAdditions.push(last);
+      }
+
+      return renamed;
+    }
+
     const placed = last.objects.flatMap(({ id }) => addedObjects.get(id) ?? []);
     const tied = last.joints.flatMap(({ joint }) => addedJoints.get(joint.id) ?? []);
     const result = applySceneEdit((base) => {
@@ -2224,6 +2282,80 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     return { ok: true, value: result.value.scene };
+  }
+
+  function setName(id: string, name: string | undefined): void {
+    runNames.set(id, name);
+    start = renameInScene(start, id, name);
+    world = renameInScene(world, id, name);
+    preview = preview === null ? null : renameInScene(preview, id, name);
+    const added = addedObjects.get(id);
+
+    if (added !== undefined) {
+      addedObjects.set(id, added.kind === "region" ? { ...added, region: withName(added.region, name) } : withName(added, name));
+    }
+
+    const snapshot = shownSnapshot();
+
+    if (snapshot.ok) {
+      showScene(snapshot.value);
+    }
+  }
+
+  // Undo or redo a name given during a run, in the starting scene's history as well, so that Reset keeps the same steps.
+  function stepRename({ renamedId, inStart, ...names }: Rename, to: "from" | "to"): EngineResult<SceneDefinition> {
+    const status = pausedAuthoringStatus();
+
+    if (!status.ok) {
+      return status;
+    }
+
+    if (inStart) {
+      const [from, onto] = to === "from" ? [undoScenes, redoScenes] : [redoScenes, undoScenes];
+      from.pop();
+      onto.push(start);
+    }
+
+    setName(renamedId, names[to]);
+    return { ok: true, value: structuredClone(preview ?? world) };
+  }
+
+  function rename(entityId: string, text: string): EngineStatus {
+    const status = activeStatus();
+
+    if (!status.ok) {
+      return status;
+    }
+
+    const thing = namedThings(preview ?? world).find(({ id }) => id === entityId);
+
+    if (thing === undefined) {
+      return missingEntity("entityId", entityId);
+    }
+
+    const name = typedName(entityId, text);
+
+    if (name === thing.name) {
+      return { ok: true };
+    }
+
+    if (!playing && !hasBegun() && lastTick === 0) {
+      const result = applySceneEdit((base) => ({ ok: true, value: { scene: { ...renameInScene(base, entityId, name), revision: base.revision + 1 } } }));
+      return result.ok ? { ok: true } : result;
+    }
+
+    const inStart = hasEntity(start, entityId);
+
+    if (inStart) {
+      rememberForUndo(start);
+    }
+
+    undoneAdditions.length = 0;
+    runAdditions.push({ renamedId: entityId, from: thing.name, to: name, inStart });
+    startEdited = true;
+    setName(entityId, name);
+    reportPlaybackChange();
+    return { ok: true };
   }
 
   function rememberForUndo(scene: SceneDefinition): void {
@@ -2261,6 +2393,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     addedJoints.clear();
     undoneAdditions.length = 0;
     runColors.clear();
+    runNames.clear();
     startEdited = true;
     rememberIds(nextScene);
     scenePublishDue = true;
@@ -2382,7 +2515,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       };
     }
 
-    return applySceneEdit<SceneDraftChange>((base) => {
+    return applyGrowth((base) => {
       const selectedBody = base.bodies.find((body) => body.id === projectileId);
 
       if (selectedBody === undefined) {
@@ -2402,7 +2535,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     properties: MovingBoxPlacementProperties,
     options: MotionEdit = {},
   ): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => {
+    return applyGrowth((base) => {
       const selectedBody = base.bodies.find((body) => body.id === boxId);
 
       if (selectedBody === undefined) {
@@ -2418,7 +2551,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function updateStaticBodyProperties(bodyId: string, properties: RampPlacementProperties): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => {
+    return applyGrowth((base) => {
       const selectedBody = base.bodies.find((body) => body.id === bodyId);
 
       if (selectedBody === undefined) {
@@ -2440,7 +2573,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => {
+    // The engine keeps a track's shape for the whole run.
+    if (hasBegun()) {
+      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "track", message: "Press Reset to reshape a track." }] };
+    }
+
+    return applyGrowth((base) => {
       const reshaped = reshapeTrackInScene(base, trackId, change);
       return reshaped === undefined ? { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "track", message: "That shape doesn't fit.", entityId: trackId }] } : { ok: true, value: reshaped };
     });
@@ -2488,7 +2626,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function editField(objectId: string, edit: FieldEdit, options: MotionEdit = {}): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => {
+    return applyGrowth((base) => {
       const object = sceneObjects(base).find((candidate) => candidate.id === objectId);
 
       if (object === undefined) {
@@ -2618,6 +2756,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateJointLength,
       editField,
       setBodyColor,
+      rename,
       moveEntitiesWhilePaused,
       deleteEntities,
       pasteEntities,
