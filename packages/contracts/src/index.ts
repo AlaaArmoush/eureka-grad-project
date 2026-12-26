@@ -487,6 +487,12 @@ export interface SetRegionsCommand {
   readonly regions: readonly FieldRegion[];
 }
 
+// Replaces the whole list of scheduled forces from the command's tick. Their times stay on the run's clock.
+export interface SetDrivesCommand {
+  readonly kind: "setDrives";
+  readonly drives: readonly SinusoidalForceDefinition[];
+}
+
 export type CommandPayload =
   | EditBodyCommand
   | LaunchBodyCommand
@@ -497,7 +503,8 @@ export type CommandPayload =
   | RemoveEntityCommand
   | EditTargetCommand
   | SetEnvironmentCommand
-  | SetRegionsCommand;
+  | SetRegionsCommand
+  | SetDrivesCommand;
 
 export interface Command {
   readonly commandVersion: 1;

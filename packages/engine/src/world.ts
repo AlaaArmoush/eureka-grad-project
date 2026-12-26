@@ -21,7 +21,7 @@ export interface WorldState {
   interactions: Map<string, ForceInteraction>;
   warmStarts: readonly SavedPush[]; // last substep's contact pushes; replaced, never changed in place
   weldClusters: WeldCluster[];
-  sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes from the scene
+  sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes, replaced as a whole
   joints: JointState[];
   regions: readonly FieldRegion[]; // replaced as a whole, never changed in place
   layout: SceneLayout | undefined; // worked out by the first tick after a change

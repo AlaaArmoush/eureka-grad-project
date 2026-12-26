@@ -1,6 +1,6 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
 // exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
-// joints, environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// joints, environment, region and scheduled-force changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload, EditBodyCommand, Joint, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
@@ -8,7 +8,7 @@ import { cannotMove, createMutableBody, describeBody, refreshInverses, releasePo
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { noteTargetsInside } from "./targets.js";
 import { withoutPushesOn } from "./contact-solve.js";
-import { validateBodyPlacements, validateJoint } from "./validation.js";
+import { validateBodyPlacements, validateJoint, validateSinusoidalForces } from "./validation.js";
 import { breakWeldsWith, createJointStates, jointBodyIds, jointReachMeters, restartJointsWith, settleNewJoints } from "./constraints.js";
 import { type WorldState, copyTarget, copyEnvironment } from "./world.js";
 
@@ -32,6 +32,8 @@ export function referencedEntityIds(payload: CommandPayload): readonly string[] 
       return [payload.entityId];
     case "addJoint":
       return jointBodyIds(payload.joint);
+    case "setDrives":
+      return payload.drives.map((drive) => drive.bodyId);
     default:
       return [];
   }
@@ -102,6 +104,9 @@ export function findReferenceFailure(
             payload.entity.id,
           )
         : undefined;
+
+    case "setDrives":
+      return validateSinusoidalForces(payload.drives, "payload.drives", world.bodies);
 
     case "addJoint":
       return findJointFailure(payload.joint, world);
@@ -417,6 +422,10 @@ function applyCommand(
 
     case "setRegions":
       world.regions = payload.regions;
+      return;
+
+    case "setDrives":
+      world.sinusoidalForces = [...payload.drives];
       return;
 
     case "addEntity": {

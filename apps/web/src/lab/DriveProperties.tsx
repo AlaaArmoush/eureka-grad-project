@@ -7,19 +7,22 @@ import { NumberField } from "./NumberField.js";
 import { Tooltip } from "./Tooltip.js";
 import { describeProblem, LAB_NOT_READY, shortened } from "./lab-messages.js";
 
-// The back-and-forth push on the selected ball or box. It changes only before a run. The caller keys it by body and
-// scene revision, so an accepted edit starts it fresh.
-export function DriveProperties({ bodyId, drive, controllerRef, started, commitOnBlur }: {
+// The back-and-forth push on the selected ball or box. The caller keys it by body and scene revision,
+// so an accepted edit starts it fresh.
+export function DriveProperties({ bodyId, drive, controllerRef, nowSeconds, commitOnBlur }: {
   bodyId: string;
   drive: SinusoidalForceDefinition | undefined;
   controllerRef: RefObject<LabController | null>;
-  started: boolean;
+  nowSeconds: number;
   commitOnBlur(event: FocusEvent<HTMLFormElement>): void;
 }) {
   const [error, setError] = useState<string | null>(null);
   const amplitude = drive?.amplitudeNewtons ?? DEFAULT_DRIVE.amplitudeNewtons;
   const size = shortened(Math.hypot(amplitude.x, amplitude.y));
   const directionDegrees = shortened(Math.atan2(amplitude.y, amplitude.x) * 180 / Math.PI);
+
+  // Switched on late in a run, it still pushes for as long as one switched on at the start.
+  const fresh = { ...DEFAULT_DRIVE, endTimeSeconds: Math.ceil(nowSeconds) + DEFAULT_DRIVE.endTimeSeconds };
 
   function apply(values: DriveValues | null): boolean {
     const result = controllerRef.current?.updateDrive(bodyId, values);
@@ -62,11 +65,11 @@ export function DriveProperties({ bodyId, drive, controllerRef, started, commitO
         }
       }}
     >
-      <fieldset className="property-group" aria-label="Push" disabled={started}>
+      <fieldset className="property-group" aria-label="Push">
         <Tooltip text="F = F₀ cos(ω(t − start))">
           {(tip) => (
             <label className="property-check is-wide" {...tip.anchor}>
-              <input type="checkbox" name="edit-drive-on" aria-describedby={tip.describedBy} checked={drive !== undefined} onChange={(event) => apply(event.currentTarget.checked ? DEFAULT_DRIVE : null)} />
+              <input type="checkbox" name="edit-drive-on" aria-describedby={tip.describedBy} checked={drive !== undefined} onChange={(event) => apply(event.currentTarget.checked ? fresh : null)} />
               <strong>Push back and forth</strong>
             </label>
           )}

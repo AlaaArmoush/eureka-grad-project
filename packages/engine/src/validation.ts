@@ -182,7 +182,7 @@ function validateRegions(regions: readonly FieldRegion[], path: string, entityId
   return undefined;
 }
 
-function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string, bodies: readonly Body[]): EngineFailure | undefined {
+function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string, bodies: readonly Pick<Body, "id" | "kind">[]): EngineFailure | undefined {
   if (force.forceVersion !== 1) {
     return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.forceVersion`, "Unsupported force version.");
   }
@@ -213,12 +213,12 @@ function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string,
   return body.kind === "dynamic" ? undefined : failure("INVALID_BODY_KIND", `${path}.bodyId`, "A scheduled force requires a dynamic body.", force.bodyId);
 }
 
-function validateSinusoidalForces(scene: SceneDefinition): EngineFailure | undefined {
+export function validateSinusoidalForces(forces: readonly SinusoidalForceDefinition[], path: string, bodies: readonly Pick<Body, "id" | "kind">[]): EngineFailure | undefined {
   const seenIds = new Set<string>();
 
-  for (const [forceIndex, force] of (scene.sinusoidalForces ?? []).entries()) {
-    const forcePath = `sinusoidalForces[${forceIndex}]`;
-    const forceFailure = validateSinusoidalForce(force, forcePath, scene.bodies);
+  for (const [forceIndex, force] of forces.entries()) {
+    const forcePath = `${path}[${forceIndex}]`;
+    const forceFailure = validateSinusoidalForce(force, forcePath, bodies);
 
     if (forceFailure !== undefined) {
       return forceFailure;
@@ -414,7 +414,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
@@ -586,5 +586,9 @@ export function validateCommand(command: Command): EngineFailure | undefined {
 
     case "setRegions":
       return validateRegions(payload.regions, "payload.regions", new Set());
+
+    // Checked against the bodies it pushes.
+    case "setDrives":
+      return undefined;
   }
 }

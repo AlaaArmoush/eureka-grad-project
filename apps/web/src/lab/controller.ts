@@ -258,7 +258,7 @@ export interface LabController {
     targetId: string,
     properties: TargetPlacementProperties,
   ): EngineResult<SceneDraftChange>;
-  // A drive changes only in the starting scene; null removes it.
+  // Null removes the drive.
   updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange>;
   updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange>;
   // A new rod length moves its second body; a rope can only be as long as the way between its ends, or longer.
@@ -387,6 +387,11 @@ function withJoint(scene: SceneDefinition, { joint, bodies }: HeldJoint): SceneD
   return { ...scene, joints: [...jointsOf(scene), fitted] };
 }
 
+// Give objects that are put back the pushes they had.
+function withDrives(scene: SceneDefinition, drives: SceneDefinition["sinusoidalForces"] = []): SceneDefinition {
+  return drives.length === 0 ? scene : { ...scene, sinusoidalForces: [...(scene.sinusoidalForces ?? []), ...drives] };
+}
+
 // Turn one authoring edit into engine run commands. A ball's velocity changes only through an explicit relaunch.
 // `first` are the bodies lifted off a changed surface: each command is checked as it is queued, so they go before it.
 function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunchBodyId: string | undefined, first: ReadonlySet<string> = new Set()): CommandPayload[] {
@@ -491,6 +496,14 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "addJoint", joint: structuredClone(joint) });
   }
 
+  // A removed or replaced body has already lost its push, and a held one takes none.
+  const keptDrives = (before.sinusoidalForces ?? []).filter(({ bodyId }) => !replacedIds.has(bodyId));
+  const drives = (after.sinusoidalForces ?? []).filter(({ bodyId }) => after.bodies.some((body) => body.id === bodyId && body.kind === "dynamic"));
+
+  if (!same(keptDrives, drives)) {
+    payloads.push({ kind: "setDrives", drives: structuredClone(drives) });
+  }
+
   return payloads;
 }
 
@@ -568,7 +581,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   const addedObjects = new Map<string, EditorObject>();
   const addedJoints = new Map<string, HeldJoint>();
   // Additions Undo took away, for Redo; any other edit of the run drops them.
-  const undoneAdditions: ({ readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly environment: SceneDefinition["environment"] | undefined } | Rename)[] = [];
+  const undoneAdditions: ({ readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly drives: SceneDefinition["sinusoidalForces"]; readonly environment: SceneDefinition["environment"] | undefined } | Rename)[] = [];
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -1669,7 +1682,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const lost = sceneObjects(now).flatMap(({ id }) => kept.has(id) ? [] : addedObjects.get(id) ?? []);
     const base = lost.some(isPlanet) ? { ...start, environment: now.environment } : start;
     const lostJoints = jointsOf(now).flatMap(({ id }) => jointsOf(start).some((joint) => joint.id === id) ? [] : addedJoints.get(id) ?? []);
-    const steps = [...lost.map((object) => (scene: SceneDefinition) => withObject(scene, object)), ...lostJoints.map((held) => (scene: SceneDefinition) => withJoint(scene, held))];
+    const steps = [...lost.map((object) => (scene: SceneDefinition) => withDrives(withObject(scene, object), now.sinusoidalForces?.filter(({ bodyId }) => bodyId === object.id))), ...lostJoints.map((held) => (scene: SceneDefinition) => withJoint(scene, held))];
     const restored = steps.reduce((scene, step) => {
       const next = step(scene);
       return validateScene(next).ok ? next : scene;
@@ -2023,13 +2036,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const nextSizes = sizesIn(nextScene, nextSizeOf);
     const isWhole = !isSplit(base, sizeOf) && nextSizes.length === 1;
 
-    // The engine has no run command for drives, so they change only in the starting scene. A removed body takes its own with it.
-    const keptForces = (base.sinusoidalForces ?? []).filter((force) => nextScene.bodies.some((body) => body.id === force.bodyId));
-
-    if (!same(keptForces, nextScene.sinusoidalForces ?? [])) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "sinusoidalForces", message: "Press Reset to change a drive." }] };
-    }
-
     if (relaunchBodyId !== undefined && !isWhole && nextSizeOf.get(relaunchBodyId) !== size) {
       return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "bodies", message: "Go to the object's own size to launch it." }] };
     }
@@ -2206,12 +2212,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
       const { ids, environment } = last;
       const undone = [...undoneAdditions];
-      let taken: Exclude<(typeof undone)[number], Rename> = { objects: [], joints: [], environment: undefined };
+      let taken: Exclude<(typeof undone)[number], Rename> = { objects: [], joints: [], drives: [], environment: undefined };
       const result = applySceneEdit((base) => {
         const there = ids.filter((id) => hasEntity(base, id));
         const { scene } = deleteEntitiesFromScene(base, there);
         const isGone = ({ id }: Joint): boolean => !jointsOf(scene).some((joint) => joint.id === id);
-        taken = { objects: sceneObjects(base).filter(({ id }) => there.includes(id)), joints: jointsOf(base).filter(isGone).map((joint) => heldJoint(joint, base)), environment: environment === undefined ? undefined : base.environment };
+        taken = { objects: sceneObjects(base).filter(({ id }) => there.includes(id)), joints: jointsOf(base).filter(isGone).map((joint) => heldJoint(joint, base)), drives: base.sinusoidalForces?.filter(({ bodyId }) => there.includes(bodyId)), environment: environment === undefined ? undefined : base.environment };
         return { ok: true, value: { scene: environment === undefined || there.length === 0 ? scene : { ...scene, environment }, isUndone: there.length > 0 } };
       });
 
@@ -2260,7 +2266,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const placed = last.objects.flatMap(({ id }) => addedObjects.get(id) ?? []);
     const tied = last.joints.flatMap(({ joint }) => addedJoints.get(joint.id) ?? []);
     const result = applySceneEdit((base) => {
-      const scene = last.joints.reduce(withJoint, last.objects.reduce(withObject, base));
+      const scene = withDrives(last.joints.reduce(withJoint, last.objects.reduce(withObject, base)), last.drives);
       return { ok: true, value: { scene: last.environment === undefined ? scene : { ...scene, environment: last.environment } } };
     });
 
@@ -2593,7 +2599,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   function updateDrive(bodyId: string, properties: DriveProperties | null): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === bodyId && body.kind === "dynamic")
       ? { ok: true, value: updateDriveInScene(base, bodyId, properties) }
-      : missingEntity("bodyId", bodyId));
+      : missingEntity("bodyId", bodyId), undefined, true);
   }
 
   function updateSpringProperties(springId: string, properties: SpringProperties): EngineResult<SceneDraftChange> {

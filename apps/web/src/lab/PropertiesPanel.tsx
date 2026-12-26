@@ -531,7 +531,7 @@ export function PropertiesPanel(props: {
           bodyId={selectedMoving.id}
           drive={editableScene.sinusoidalForces?.find((force) => force.bodyId === selectedMoving.id)}
           controllerRef={controllerRef}
-          started={displayedSnapshot.tick > 0}
+          nowSeconds={displayedSnapshot.simulationTimeSeconds}
           commitOnBlur={commitOnBlur}
         />
       )}
