@@ -402,8 +402,8 @@ export const BALL_SHAPE_FACTORS: Record<BallShape, number> = {
 
 // Dropdown text for each shape, in menu order.
 export const BALL_SHAPE_NAMES: Record<BallShape, string> = {
-  solidSphere: "Solid sphere",
-  solidDisk: "Solid disk",
+  solidSphere: "Sphere",
+  solidDisk: "Disk",
   hollow: "Hollow",
 };
 export const BALL_SHAPE_OPTIONS = Object.entries(BALL_SHAPE_NAMES).map(([value, label]) => ({ value, label }));

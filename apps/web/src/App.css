@@ -294,8 +294,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .tools > li:has(.placement-submenu) { display: flex; flex: 1; flex-direction: column; min-height: 0; }
 .placement-submenu { display: grid; flex: 1; align-content: start; min-height: 0; margin: 6px 0 0; overflow-y: auto; color: var(--text); gap: 2px; margin-top: 4px; padding: 8px 6px 0; border-top: 0; }
 /* Rows like the inspector's: name on the left, value on the right, a message under both. The value column shrinks with the panel (208 px at its narrowest) so names keep room; a dropdown needs 112 px for its longest choice. */
-.object-library .placement-submenu label { grid-template-columns: minmax(0, 1fr) minmax(72px, 42%); align-items: center; gap: 4px 8px; }
-.object-library .placement-submenu label:has(.select) { grid-template-columns: minmax(0, 1fr) 112px; }
+.object-library .placement-submenu label { grid-template-columns: minmax(0, 1fr) minmax(92px, 42%); align-items: center; gap: 4px 8px; }
 .placement-submenu label [role="alert"] { grid-column: 1 / -1; }
 .placement-submenu input { text-align: right; }
 .placement-submenu .number-field-box:is(:hover, :focus-within) input { padding-right: 22px; }
@@ -1191,7 +1190,7 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .event-table.is-empty tbody tr td { background: transparent; }
 .collisions-panel > :first-child { padding: 0 0 0 14px; border-right-color: transparent; }
 .collision-facts div, .collision-facts div:first-child { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; padding: 5px 12px 6px; border-left: 0; border-radius: 14px; background: var(--block); }
-.placement-submenu button.select { height: 34px; }
+.placement-submenu button.select { height: 34px; padding-left: 12px; }
 .object-menu, .select-list { padding: 6px; border-color: transparent; border-radius: 14px; }
 .object-menu button, .select-list li { border-radius: 9px; }
 @container (max-width: 1500px) {
