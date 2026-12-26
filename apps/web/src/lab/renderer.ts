@@ -74,6 +74,12 @@ const DOT_BODY_PIXELS = 3;
 const SHORTEST_COMPONENT_PIXELS = 10;
 // Dash and gap lengths of a Curriculum question's setup A path.
 
+// What a fitted scene keeps free: beside and above it, under its ground, and for the canvas tools in the upper right corner.
+const FIT_SIDE_PIXELS = 28;
+const FIT_GROUND_PIXELS = 66;
+const TOOLS_WIDTH_PIXELS = 350;
+const TOOLS_HEIGHT_PIXELS = 64;
+
 // A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
 const MARQUEE_MINIMUM_PIXELS = 4;
 // How firmly an object is drawn while it is held on a surface before it is placed, or in the hand inside another.
@@ -1384,7 +1390,7 @@ export function mountLabRenderer(
   function placeArrowLabels(viewport: ViewportTransform, { selectedEntityId, inspectedContact }: LabEditorState): void {
     const item = selectedEntityId !== null && inspectedContact === null && isDrawnBelow(selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? renderItems.get(selectedEntityId) : undefined;
     const listBeside = item && { ...worldToScreen(item.positionMeters, viewport), reach: bodyReachPixels(selectedEntityId, viewport) };
-    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: [...notebook.labelBoxes(), { x: viewport.widthPixels - 345, y: 12, width: 335, height: 42 }], readings: protractorLayer.visible ? [protractorReading] : [] });
+    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: [...notebook.labelBoxes(), { x: viewport.widthPixels - TOOLS_WIDTH_PIXELS, y: 0, width: TOOLS_WIDTH_PIXELS, height: TOOLS_HEIGHT_PIXELS }], readings: protractorLayer.visible ? [protractorReading] : [] });
   }
 
   // The dots and small bodies a label would hide; a large body may carry one.
@@ -2836,7 +2842,7 @@ export function mountLabRenderer(
       const [group] = [...groupsOf(placedScene(), editorState.sizeOf, size)].sort((a, b) => away(a) - away(b));
 
       if (group !== undefined) {
-        const scale = Math.min(application.screen.width * .8 / group.widthMeters, application.screen.height * .7 / group.heightMeters);
+        const scale = Math.min(application.screen.width * .86 / group.widthMeters, application.screen.height * .78 / group.heightMeters);
         return { center: { x: group.center.x, y: group.center.y + 25 / scale }, pixelsPerMeter: scale };
       }
     }
@@ -2844,7 +2850,10 @@ export function mountLabRenderer(
     const scene = isSplit ? roomScene(nearest) : currentScene;
     const ids = new Set(scene.bodies.map((body) => body.id));
     const hasFields = sceneHasFields(scene);
+    // The upper right corner of everything framed, to keep it from under the canvas tools.
+    const corners: Vector2[] = [];
     const include = (x: number, y: number, halfWidth = 0, halfHeight = 0) => {
+      corners.push({ x: x + halfWidth, y: y + halfHeight });
       bounds.addFrame(x - halfWidth, y - halfHeight, x + halfWidth, y + halfHeight);
     };
     // Frame physical geometry, never text bounds or decorative selection strokes.
@@ -2902,8 +2911,11 @@ export function mountLabRenderer(
         continue;
       }
 
+      const path: Vector2[] = [];
+      let lands = scene.bodies.some(isGroundPlane);
+
       for (const point of flight) {
-        include(point.x, point.y, radius, radius);
+        path.push(point);
 
         // Stop at the first point touching a surface's box, measured in the box's own axes.
         const hit = surfaces.some((surface) => {
@@ -2914,8 +2926,16 @@ export function mountLabRenderer(
           return Math.abs(cosine * dx + sine * dy) <= surface.shape.widthMeters / 2 + radius && Math.abs(-sine * dx + cosine * dy) <= surface.shape.heightMeters / 2 + radius;
         });
         if (hit) {
+          lands = true;
           break;
         }
+      }
+
+      const { x: speedX, y: speedY } = entity.velocity.linearMetersPerSecond;
+
+      // One at rest with nothing under it only falls out of the picture.
+      if (lands || speedX !== 0 || speedY !== 0) {
+        path.forEach(({ x, y }) => include(x, y, radius, radius));
       }
     }
     const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length;
@@ -2926,23 +2946,31 @@ export function mountLabRenderer(
     // A tiny scene, or one with fields, is shown at its own size; a lone object keeps some space around it.
     const ownSize = hasFields || Math.max(bounds.width, bounds.height) < SMALL_SCENE_METERS;
     const least = ownSize ? Math.max(SMALLEST_FIT_METERS, count === 1 ? 4 * standingSize : 0) : 1;
-    // Leave a margin around the frame.
-    const scale = Math.min(
-      ownSize ? Infinity : editorState.maximumFitPixelsPerMeter,
-      Math.max(1, application.screen.width * .8) / Math.max(least, bounds.width),
-      Math.max(1, application.screen.height * .7) / Math.max(least, bounds.height),
-    );
-    // With a ground plane, its top sits 15% above the canvas bottom instead of floating mid-screen;
-    // the frame is at most 70% of the canvas tall, so everything above the ground still fits.
+    const { width, height } = application.screen;
     const groundTops = scene.bodies.filter(isGroundPlane).map((ground) => ground.pose.positionMeters.y + ground.shape.heightMeters / 2);
     const groundTop = groundTops.length === 0 ? undefined : Math.max(...groundTops);
-    const center = {
-      x: bounds.x + bounds.width / 2,
-      // Without a ground, reserve a little room for the canvas tools above the diagram.
-      y: groundTop === undefined ? bounds.y + bounds.height / 2 + 25 / scale : groundTop + 0.35 * application.screen.height / scale,
+    const groundDepth = Math.max(0, ...scene.bodies.filter(isGroundPlane).map((ground) => ground.shape.heightMeters));
+    // What makes a field needs space around it for the field.
+    const side = groundTop === undefined && hasFields ? .08 * width : FIT_SIDE_PIXELS;
+    const lowest = groundTop ?? bounds.y;
+    // Under a ground there is only room for its numbers and the scale bar; the deeper it is drawn, the lower they stand.
+    const viewWith = (top: number, bottom = groundTop === undefined ? hasFields ? .13 * height : 40 : FIT_GROUND_PIXELS): CameraPose => {
+      const scale = Math.min(
+        ownSize ? Infinity : editorState.maximumFitPixelsPerMeter,
+        Math.max(1, width - 2 * side) / Math.max(least, bounds.width),
+        Math.max(1, height - top - bottom) / Math.max(least, bounds.y + bounds.height - lowest),
+      );
+      // A ground keeps its place near the bottom; without one the frame stands in the middle of the free height.
+      const y = groundTop === undefined ? bounds.y + bounds.height / 2 + (top - bottom) / 2 / scale : groundTop + (height / 2 - bottom) / scale;
+      return { center: { x: bounds.x + bounds.width / 2, y }, pixelsPerMeter: scale };
     };
-
-    return { center, pixelsPerMeter: scale };
+    const fitted = (top: number): CameraPose => {
+      const view = viewWith(top);
+      return groundTop === undefined ? view : viewWith(top, FIT_GROUND_PIXELS + Math.min(40, groundDepth * view.pixelsPerMeter));
+    };
+    const view = fitted(FIT_SIDE_PIXELS);
+    const isUnderTools = corners.some(({ x, y }) => (x - view.center.x) * view.pixelsPerMeter > width / 2 - TOOLS_WIDTH_PIXELS && (y - view.center.y) * view.pixelsPerMeter > height / 2 - TOOLS_HEIGHT_PIXELS);
+    return isUnderTools || (groundTop === undefined && hasFields) ? fitted(TOOLS_HEIGHT_PIXELS) : view;
   }
 
   function handleWheel(event: WheelEvent): void {
