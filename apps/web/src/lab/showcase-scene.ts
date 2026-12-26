@@ -251,7 +251,7 @@ export const SHOWCASE_SCENE = {
     pin("catapult-pin", "catapult-arm", PIVOT.x, PIVOT.y),
   ],
   regions: [
-    { id: "electric-region", centerMeters: { x: 2.6, y: 1.4 }, widthMeters: 2.4, heightMeters: 1.9, electricFieldNewtonsPerCoulomb: { x: 304, y: 0 } },
+    { id: "electric-region", centerMeters: { x: 2, y: 1.4 }, widthMeters: 3.6, heightMeters: 1.9, electricFieldNewtonsPerCoulomb: { x: 304, y: 0 } },
     { id: "magnetic-region", centerMeters: { x: 6.005, y: 2.22 }, widthMeters: 4.01, heightMeters: 4.1, magneticFieldTeslas: -119.5 },
   ],
   triggers: [
