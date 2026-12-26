@@ -15,7 +15,7 @@ export function defaultName(id: string): string {
 export const nameOf = ({ id, name }: Named): string => name ?? defaultName(id);
 
 export function namedThings(scene: SceneDefinition): readonly Named[] {
-  return [...scene.bodies, ...scene.triggers, ...(scene.regions ?? []), ...(scene.joints ?? [])];
+  return [...scene.bodies, ...scene.triggers, ...(scene.regions ?? []), ...(scene.joints ?? []), ...(scene.optics ?? [])];
 }
 
 // What a typed text sets; undefined is the default name again.
@@ -44,6 +44,7 @@ export function renameInScene(scene: SceneDefinition, id: string, name: string |
     triggers: renamed(scene.triggers),
     ...(scene.regions === undefined ? {} : { regions: renamed(scene.regions) }),
     ...(scene.joints === undefined ? {} : { joints: renamed(scene.joints) }),
+    ...(scene.optics === undefined ? {} : { optics: renamed(scene.optics) }),
   };
 }
 

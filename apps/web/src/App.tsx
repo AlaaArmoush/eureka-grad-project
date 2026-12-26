@@ -47,7 +47,7 @@ import { runCsv } from "./lab/run-csv.js";
 // Describe operation results displayed by the playback controls.
 import type { EngineStatus } from "@eureka/engine";
 import { LabCanvas } from "./lab/LabCanvas";
-import type { ChallengeDefinition, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { OpticalElement, ChallengeDefinition, SceneDefinition, Vector2 } from "@eureka/contracts";
 import "./App.css";
 import { CanvasTools } from "./lab/CanvasTools.js";
 import { SceneInspector } from "./lab/SceneInspector.js";
@@ -835,6 +835,19 @@ export function App() {
     return true;
   }, [reportLabResult, challengeActive]);
 
+  const handleOpticTurn = useCallback((element: OpticalElement) => {
+    if (challengeActive) {
+      setLabError("Locked by the challenge: objects cannot be changed.");
+      return;
+    }
+
+    const result = controllerRef.current?.editOptic(element);
+
+    if (result !== undefined) {
+      reportLabResult("Couldn't turn that", result);
+    }
+  }, [reportLabResult, challengeActive]);
+
   // The right-click menu of the canvas and the scene list, and what Copy or Cut last kept (for this page visit).
   const [objectMenu, setObjectMenu] = useState<ContextMenuRequest | null>(null);
   const [clipboard, setClipboard] = useState<CopiedGroup | null>(null);
@@ -1175,6 +1188,7 @@ export function App() {
                       onPlacementRequested={handlePlacementRequested}
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
+                      onOpticTurn={handleOpticTurn}
                     />
                     {/* An empty scene says what to do next instead of showing blank paper, until an object is picked and waits for its place. */}
                     {!placing && sceneObjects(editableScene).length === 0 && (

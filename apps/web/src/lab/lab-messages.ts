@@ -1,14 +1,15 @@
 // Learner-facing wording for the lab: diagnostics as sentences a learner can act on, and readable object names.
 // The engine keeps precise developer messages and IDs; only this module decides what the lab says.
-import type { Diagnostic, Joint, SceneDefinition, Vector2 } from "@eureka/contracts";
+import type { Diagnostic, Joint, OpticalElement, SceneDefinition, Vector2 } from "@eureka/contracts";
 import { isFixedBall, isPlanet, isPoint, particleOf, type EditorObject } from "./field-objects.js";
 import { chargeMeasure, lengthText, measureText, positionText, positionUnit, type GridFrame } from "./length-units.js";
 import { defaultName } from "./names.js";
+import { OPTIC_NAMES, opticKind } from "./optic-objects.js";
 import { labStore, type LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // The object groups of the library and the scene list, in order.
-export const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields" } as const;
+export const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields", light: "Light" } as const;
 export type Group = keyof typeof GROUP_NAMES;
 export const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 
@@ -80,7 +81,7 @@ export function pullWorkText(joules: number, hasFields: boolean): string {
 }
 
 // Shown over an empty canvas.
-export const EMPTY_SCENE_HINT = "This scene is empty. Add a ball, then press Run.";
+export const EMPTY_SCENE_HINT = "This scene is empty. Add an object to begin.";
 
 // Two decimals at most, without trailing zeros: 17.32, 30, 0.5.
 function shortNumber(value: number): string {
@@ -104,6 +105,21 @@ export function shortened(value: number): number {
   return Number(value.toPrecision(6));
 }
 
+function opticSummary(element: OpticalElement): string {
+  const name = OPTIC_NAMES[opticKind(element)];
+
+  switch (element.kind) {
+    case "light": {
+      const rays = element.rayCount === 1 ? "" : ` · ${element.rayCount} rays`;
+      return `${name}${rays}${element.off === true ? " · off" : ""}`;
+    }
+    case "mirror": return element.radiusMeters === undefined ? `${name} · ${shortLength(element.lengthMeters)}` : `${name} · R ${shortLength(element.radiusMeters)}`;
+    case "lens": return `${name} · f ${shortLength(element.focalLengthMeters)}`;
+    case "glass": return `${name} · n ${shortNumber(element.refractiveIndex)}`;
+    case "sensor": return `${name} · ${shortLength(element.lengthMeters)}`;
+  }
+}
+
 // One line for the scene list: what an object is and the numbers that matter most for it. A speed is that of the start, so a run has none.
 export function objectSummary(entity: EditorObject | Joint, hasBegun: boolean): string {
   if (entity.kind === "spring") {
@@ -116,6 +132,10 @@ export function objectSummary(entity: EditorObject | Joint, hasBegun: boolean): 
 
   if (entity.kind === "pin") {
     return `Pin · ${objectName(entity.bodyId)}`;
+  }
+
+  if (entity.kind === "optic") {
+    return opticSummary(entity.element);
   }
 
   if (entity.kind === "region") {

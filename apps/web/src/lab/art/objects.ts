@@ -184,6 +184,73 @@ export function cratePieces(width: number, height: number, tone: Tone, turn: num
   return pieces;
 }
 
+// Polished to a mirror: the room shows in its own colour, bright above a dark horizon that stays level while it rolls. A small rivet shows it turn.
+export function mirrorBallPieces(radius: number, tone: Tone, turn: number, axle?: number): Piece[] {
+  const { lit, rim, side } = tone;
+  const foot = round(radius);
+  const pale = mix(lit, 0xffffff, .62);
+
+  if (radius < 5) {
+    return [fill(foot, rim), dot(0, -radius * .3, radius * .5, pale)];
+  }
+
+  const inner = round(radius * .94);
+  // The part of the ball that a circle as wide, moved down by this share of the radius, covers.
+  const covered = (down: number) => clip(inner, shift(round(radius * 1.05), [0, radius * down]));
+  const [cosine, sine] = [Math.cos(turn), Math.sin(turn)];
+  const at = (u: number, v: number): Point => [(u * cosine - v * sine) * radius, (u * sine + v * cosine) * radius];
+  const pieces = [
+    fill(foot, side),
+    fill(inner, pale),
+    // The ceiling, darker towards the top.
+    fill(covered(-.92), mix(rim, lit, .6)),
+    fill(covered(-1.3), rim),
+    fill(covered(-1.66), mix(rim, side, .4)),
+    // The floor, dark at the horizon and lighter towards the ball's foot.
+    fill(clip(inner, [[-radius, radius * .14], [radius, radius * .14], [radius, radius], [-radius, radius]]), mix(side, 0x1c2036, .2)),
+    fill(covered(1.2), rim),
+    fill(covered(1.52), mix(rim, lit, .8)),
+  ];
+
+  if (radius >= 9) {
+    pieces.push(
+dot(...at(0, -.7), radius * .075, side),
+      dot(...at(0, -.7), radius * .04, pale),
+      line(Array.from({ length: 9 }, (_, index): Point => [radius * .72 * Math.cos((200 + index * 6) * DEGREE), radius * .72 * Math.sin((200 + index * 6) * DEGREE)]), 0xffffff, radius * .13),
+    );
+  }
+
+  return axle === undefined || radius < 9 ? pieces : [...pieces, ...axlePieces(clamp(radius * .2, 3.5, 10), true, axle)];
+}
+
+// A polished plate in a frame of its own colour, with bands of light slanting across it that stay put while it tumbles.
+export function mirrorBoxPieces(width: number, height: number, tone: Tone, turn: number, gravity: boolean): Piece[] {
+  const { lit, rim, side } = tone;
+  const least = Math.min(width, height);
+  const foot = rect(0, 0, width, height, least * .06, turn);
+  const pale = mix(lit, 0xffffff, .5);
+
+  if (least < 9) {
+    return [fill(foot, rim), fill(rect(0, 0, width * .6, height * .5, 0, turn), pale)];
+  }
+
+  const border = clamp(least * .085, 2, 11);
+  const plate = rect(0, 0, width - 2 * border, height - 2 * border, least * .03, turn);
+  const far = Math.hypot(width, height) / 2;
+  const [cosine, sine] = [Math.cos(.62), Math.sin(.62)];
+  const at = (across: number, along: number): Point => [across * cosine - along * sine, across * sine + along * cosine];
+  const pieces = [...board(foot, rim, tone, clamp(least * .03, 1, 4), gravity), fill(plate, mix(rim, lit, .7))];
+
+  // Wide and narrow bands, light and dark, over and over on a long one.
+  for (let start = -Math.ceil(far / least) * least; start < far; start += least) {
+    for (const [from, to, color] of [[.02, .3, pale], [.38, .46, 0xffffff], [.6, .84, mix(rim, side, .2)]] as const) {
+      pieces.push(fill(clip([at(start + from * least, -far), at(start + to * least, -far), at(start + to * least, far), at(start + from * least, far)], plate), color));
+    }
+  }
+
+  return [...pieces, line(plate, side, clamp(least * .014, .8, 1.8), { closed: true })];
+}
+
 // The brass bolt a wheel or pulley turns on.
 function axlePieces(radius: number, gravity: boolean, ink: number): Piece[] {
   const foot = round(radius);

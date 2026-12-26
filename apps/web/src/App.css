@@ -467,6 +467,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .overlay-key-forces { display: inline-block; border-top-width: 3px; color: #354b53; }
 /* A half circle, flat side up. */
 .overlay-key-protractor { display: inline-block; height: 8px; border: 1.5px solid #7751b5; border-radius: 0 0 8px 8px; }
+.overlay-key-normals { display: inline-block; height: 8px; border-bottom: 1.5px solid #7751b5; border-left: 1.5px solid #7751b5; }
+.overlay-key-virtualRays { display: inline-block; height: 0; border-top: 2px dashed #7751b5; }
 .overlay-key-fieldArrows { display: inline-block; color: #354b53; opacity: .7; }
 .overlay-key-equipotentials { display: inline-block; width: 12px; height: 12px; border: 1.5px solid #354b53; border-radius: 50%; opacity: .55; }
 .overlay-key-events { display: inline-block; width: 8px; height: 8px; border: 1.5px solid #087c56; border-radius: 50%; }

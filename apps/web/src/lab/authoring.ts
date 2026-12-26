@@ -20,6 +20,7 @@ import type {
 
 import { placeFieldObject, sceneObjects, type EditorObject, type FieldObjectKind, type ViewSize } from "./field-objects.js";
 import { copiedName, withName } from "./names.js";
+import { addOptic, editOpticInScene, isOpticKind, OPTIC_NAMES, wrapAngle, type OpticKind } from "./optic-objects.js";
 import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
@@ -82,7 +83,8 @@ export type PlacementDefinition =
   // Two clicks like a rope, but never over a pulley.
   | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
   | { readonly entityKind: "pulley" }
-  | { readonly entityKind: FieldObjectKind };
+  | { readonly entityKind: FieldObjectKind }
+  | { readonly entityKind: OpticKind };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
@@ -795,7 +797,9 @@ export function placeEntityInScene(
   request: PlacementRequest,
   reservedIds?: ReadonlySet<string>,
 ): SceneDraftChange {
-  const id = createUniqueEntityId(request.entityKind === "projectile" ? "ball" : request.entityKind, scene, reservedIds);
+  // The ID gives the default name, so it follows the library's: "thin-lens-1" reads as "Thin lens 1".
+  const prefix = isOpticKind(request.entityKind) ? OPTIC_NAMES[request.entityKind].toLowerCase().replaceAll(" ", "-") : request.entityKind === "projectile" ? "ball" : request.entityKind;
+  const id = createUniqueEntityId(prefix, scene, reservedIds);
   let bodies = scene.bodies;
   let triggers = scene.triggers;
   let joints = scene.joints;
@@ -893,8 +897,13 @@ export function placeEntityInScene(
       joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
-    default:
+    default: {
+      if (isOpticKind(request.entityKind)) {
+        return { scene: { ...addOptic(scene, request.entityKind, id, request.positionMeters), revision: scene.revision + 1 }, entityId: id };
+      }
+
       return { scene: { ...placeFieldObject(scene, request.entityKind, id, request.positionMeters, request.view), revision: scene.revision + 1 }, entityId: id };
+    }
   }
 
   return {
@@ -924,6 +933,11 @@ function pasteEntityInScene(scene: SceneDefinition, copied: EditorObject, positi
   if (copied.kind === "region") {
     const region = withName(structuredClone(copied.region), copiedName(scene, copied.region.name));
     return { scene: { ...scene, regions: [...(scene.regions ?? []), { ...region, id, centerMeters: { ...positionMeters } }] }, entityId: id };
+  }
+
+  if (copied.kind === "optic") {
+    const element = withName(structuredClone(copied.element), copiedName(scene, copied.element.name));
+    return { scene: { ...scene, optics: [...(scene.optics ?? []), { ...element, id, centerMeters: { ...positionMeters } }] }, entityId: id };
   }
 
   const name = copiedName(scene, copied.name);
@@ -969,6 +983,16 @@ export type EntityTransform = "rotateClockwise" | "rotateCounterclockwise" | "re
 
 // Turn or mirror a body about its centre. Its pins turn with it, as a move carries them; a flip also mirrors its velocity and spin.
 export function transformEntityInScene(scene: SceneDefinition, entityId: string, transform: EntityTransform): SceneDraftChange {
+  const element = scene.optics?.find((candidate) => candidate.id === entityId);
+
+  if (element !== undefined) {
+    const { angleRadians } = element;
+    // A prism is the same on both sides of its apex, everything else on both sides of its axis.
+    const flipped = element.kind === "glass" && element.shape.kind === "prism" ? -angleRadians : Math.PI - angleRadians;
+    const next = transform === "rotateClockwise" ? angleRadians - Math.PI / 2 : transform === "rotateCounterclockwise" ? angleRadians + Math.PI / 2 : transform === "resetAngle" ? 0 : flipped;
+    return { scene: editOpticInScene(scene, { ...element, angleRadians: wrapAngle(next) }), entityId };
+  }
+
   const body = scene.bodies.find((candidate) => candidate.id === entityId);
 
   if (body === undefined) {
@@ -1362,6 +1386,7 @@ export function moveEntityInScene(
       bodies: movedBodies,
       triggers: movedTriggers,
       ...(scene.regions === undefined ? {} : { regions: scene.regions.map((region) => region.id === entityId ? { ...region, centerMeters: { ...positionMeters } } : region) }),
+      ...(scene.optics === undefined ? {} : { optics: scene.optics.map((element) => element.id === entityId ? { ...element, centerMeters: { ...positionMeters }, angleRadians: angleRadians ?? element.angleRadians } : element) }),
       ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
@@ -1436,6 +1461,7 @@ export function deleteEntityFromScene(
       bodies: scene.bodies.filter((body) => body.id !== entityId),
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
       ...(scene.regions === undefined ? {} : { regions: scene.regions.filter((region) => region.id !== entityId) }),
+      ...(scene.optics === undefined ? {} : { optics: scene.optics.filter((element) => element.id !== entityId) }),
       ...(joints === undefined ? {} : { joints }),
       ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },

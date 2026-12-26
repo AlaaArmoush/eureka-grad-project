@@ -2,6 +2,7 @@
 // and the edits only they have. Everything here turns one scene into another; the controller sends the difference to the engine.
 import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, Material, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
+import { opticObject, type OpticObject } from "./optic-objects.js";
 import { SHOWCASE_SCENE } from "./showcase-scene.js";
 
 export const ELEMENTARY_CHARGE_COULOMBS = 1.602176634e-19;
@@ -33,7 +34,7 @@ export interface RegionObject {
   readonly region: FieldRegion;
 }
 
-export type EditorObject = Body | TargetTrigger | RegionObject;
+export type EditorObject = Body | TargetTrigger | RegionObject | OpticObject;
 
 export function regionObject(region: FieldRegion): RegionObject {
   return { kind: "region", id: region.id, shape: { kind: "box", widthMeters: region.widthMeters, heightMeters: region.heightMeters }, pose: { positionMeters: region.centerMeters, angleRadians: 0 }, region };
@@ -41,7 +42,7 @@ export function regionObject(region: FieldRegion): RegionObject {
 
 // Everything that can be selected and moved by itself, from the bottom of the drawing to the top.
 export function sceneObjects(scene: SceneDefinition): EditorObject[] {
-  return [...(scene.regions ?? []).map(regionObject), ...scene.triggers, ...scene.bodies];
+  return [...(scene.regions ?? []).map(regionObject), ...scene.triggers, ...scene.bodies, ...(scene.optics ?? []).map(opticObject)];
 }
 
 export function isPoint(object: EditorObject): object is DynamicCircleBody {
@@ -298,7 +299,7 @@ function editBody(body: Body, edit: FieldEdit): Body {
         return body;
       }
 
-      const kept = { ...(body.name === undefined ? {} : { name: body.name }), ...(body.color === undefined ? {} : { color: body.color }), ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }) };
+      const kept = { ...(body.name === undefined ? {} : { name: body.name }), ...(body.color === undefined ? {} : { color: body.color }), ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }), ...("mirrored" in body && body.mirrored ? { mirrored: true as const } : {}) };
 
       if (edit.held) {
         return { id: body.id, kind: "static", shape: body.shape, material: body.material, pose: body.pose, ...kept };

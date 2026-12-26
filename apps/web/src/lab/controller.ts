@@ -1,5 +1,5 @@
 // Supplies commands and portable renderer snapshots.
-import type {
+import type { OpticalElement,
   Body,
   BoxShape,
   CircleShape,
@@ -70,6 +70,7 @@ import {
   updateEnvironmentInScene,
   setBodyColorInScene
 } from "./authoring.js";
+import { editOpticInScene, fitOptics, isOpticKind, lightStep, setMirroredInScene, stepLight, type LightStep } from "./optic-objects.js";
 import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
 import { liftRiders } from "./lifting.js";
 import { namedThings, renameInScene, typedName, withName } from "./names.js";
@@ -268,6 +269,9 @@ export interface LabController {
   // Display colour only: at the start it is an undoable setup edit; during a run it also applies while playing and sends no engine command.
   // The edits only charges, particles, planets and field regions have. Except for a point's launch and holding a ball, they also reach a playing run.
   editField(objectId: string, edit: FieldEdit, options?: MotionEdit): EngineResult<SceneDraftChange>;
+  // An optical element's new values, and a ball's or box's mirror surface. Both also reach a playing run.
+  editOptic(element: OpticalElement): EngineResult<SceneDraftChange>;
+  setMirrored(bodyId: string, mirrored: boolean): EngineResult<SceneDraftChange>;
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
   // Any object's name, at any time and as one Undo step; an empty text brings back the default one. The run is not touched.
   rename(entityId: string, text: string): EngineStatus;
@@ -356,7 +360,7 @@ function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot 
 // The scene with an object put in, in place of the one with its ID if there is one.
 function withObject(scene: SceneDefinition, object: EditorObject): SceneDefinition {
   const put = <T extends { readonly id: string }>(list: readonly T[], item: T): T[] => list.some(({ id }) => id === item.id) ? list.map((old) => old.id === item.id ? item : old) : [...list, item];
-  return object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
+  return object.kind === "optic" ? { ...scene, optics: put(scene.optics ?? [], object.element) } : object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
 }
 
 const jointsOf = (scene: SceneDefinition): readonly Joint[] => scene.joints ?? [];
@@ -410,6 +414,10 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "setRegions", regions: structuredClone(after.regions ?? []) });
   }
 
+  if (!same(before.optics ?? [], after.optics ?? [])) {
+    payloads.push({ kind: "setOptics", optics: structuredClone(after.optics ?? []) });
+  }
+
   // A ball that is held or let go becomes another kind of body.
   const replacedIds = new Set([...previousEntities].flatMap(([id, previous]) => !nextIds.has(id) || nextEntities.some((entity) => entity.id === id && entity.kind !== previous.kind) ? [id] : []));
   const isKept = (joint: Joint, others: readonly Joint[]): boolean => !jointBodyIds(joint).some((id) => replacedIds.has(id)) && others.some((other) => same(other, joint));
@@ -455,7 +463,7 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
       continue;
     }
 
-    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape | TrackShape; chargeCoulombs?: number; attractingMassKilograms?: number } = {};
+    const changes: { massKilograms?: number; momentOfInertiaKilogramMetersSquared?: number; material?: Material; pose?: Pose; shape?: CircleShape | BoxShape | TrackShape; chargeCoulombs?: number; attractingMassKilograms?: number; mirrored?: boolean } = {};
 
     if (entity.kind === "dynamic" && previous.kind === "dynamic" && entity.massKilograms !== previous.massKilograms) {
       changes.massKilograms = entity.massKilograms;
@@ -471,6 +479,12 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
 
     if (isPlanet(entity) && isPlanet(previous) && entity.attractingMassKilograms !== undefined && entity.attractingMassKilograms !== previous.attractingMassKilograms) {
       changes.attractingMassKilograms = entity.attractingMassKilograms;
+    }
+
+    const mirrored = "mirrored" in entity && entity.mirrored === true;
+
+    if (mirrored !== ("mirrored" in previous && previous.mirrored === true)) {
+      changes.mirrored = mirrored;
     }
 
     if (!same(previous.material, entity.material)) {
@@ -578,12 +592,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Whether the shown run still has the other sizes' things where they stood when it was recorded.
   let isBehind = false;
   let hasRestarted = false;
-  // What was added or renamed while a run was under way: each step for Undo, and every object where it was put, for Undo after Reset.
-  const runAdditions: (Addition | Rename)[] = [];
+  // What was added or renamed while a run was under way, and every edit of light: each step for Undo, and every added object where it was put, for Undo after Reset.
+  const runAdditions: (Addition | Rename | LightStep)[] = [];
   const addedObjects = new Map<string, EditorObject>();
   const addedJoints = new Map<string, HeldJoint>();
-  // Additions Undo took away, for Redo; any other edit of the run drops them.
-  const undoneAdditions: ({ readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly drives: SceneDefinition["sinusoidalForces"]; readonly environment: SceneDefinition["environment"] | undefined } | Rename)[] = [];
+  // Steps Undo took back, for Redo; any other edit of the run drops them.
+  const undoneAdditions: ({ readonly objects: readonly EditorObject[]; readonly joints: readonly HeldJoint[]; readonly drives: SceneDefinition["sinusoidalForces"]; readonly environment: SceneDefinition["environment"] | undefined } | Rename | LightStep)[] = [];
   let startEdited = false;
   let scenePublishDue = false;
   // The structure of the world the panels were last given.
@@ -1049,7 +1063,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   function getPlaybackState(): PlaybackState {
     const there = preview ?? world;
-    const canUndo = hasBegun() ? runAdditions.some((step) => "renamedId" in step || step.ids.some((id) => hasEntity(there, id))) : undoScenes.length > 0;
+    const canUndo = hasBegun() ? runAdditions.some((step) => "renamedId" in step || ("optics" in step ? stepLight(there, step, "from") !== null : step.ids.some((id) => hasEntity(there, id)))) : undoScenes.length > 0;
     return {
       playing,
       unableToMaintainRealTimeSpeed: waiting || slowUntilMilliseconds > lastFrameTimeMilliseconds,
@@ -2028,11 +2042,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
       base = withRunLooks(sceneResult.value);
     }
 
-    const built = build(base);
+    const asked = build(base);
 
-    if (!built.ok) {
-      return built;
+    if (!asked.ok) {
+      return asked;
     }
+
+    const built = { ...asked, value: { ...asked.value, scene: fitOptics(base, asked.value.scene) } };
 
     if (coversRoom(base, built.value.scene)) {
       return { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "bodies", message: "A planet can't cover other objects." }] };
@@ -2178,7 +2194,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const added = sceneObjects(after).find(({ id }) => !old.has(id));
     // A region put around a particle is part of its experiment.
     const holdsParticle = added?.kind === "region" && after.bodies.some((body) => sizeOf.get(body.id) === "atom" && holds(added.region, body.pose.positionMeters));
-    return added === undefined ? undefined : holdsParticle ? "atom" : sizeOf.get(added.id) ?? sizeOfFixed(added);
+    // An optical element is at home in every size.
+    return added === undefined || added.kind === "optic" ? undefined : holdsParticle ? "atom" : sizeOf.get(added.id) ?? sizeOfFixed(added);
   }
 
   // Whether an edit put a planet over the middle of another moving object, which no engine sees when they run apart.
@@ -2188,7 +2205,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return planets.some(({ pose, shape }) => after.bodies.some((body) => body.kind === "dynamic" && Math.hypot(body.pose.positionMeters.x - pose.positionMeters.x, body.pose.positionMeters.y - pose.positionMeters.y) < shape.radiusMeters));
   }
 
-  // What an edit adds while a run is under way can be undone, also after Reset has removed it.
+  // What an edit adds while a run is under way can be undone, also after Reset has removed it. So can any edit of light alone.
   function noteRunEdit(before: SceneDefinition, after: SceneDefinition): void {
     const old = new Map(sceneObjects(before).map((object) => [object.id, object]));
     const oldJoints = new Map(jointsOf(before).map((joint) => [joint.id, joint]));
@@ -2207,13 +2224,18 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
     }
 
-    if (added.length > 0) {
+    const light = lightStep(before, after);
+
+    if (light !== null) {
+      runAdditions.push(light);
+    } else if (added.length > 0) {
       runAdditions.push({ ids: added, environment: same(before.environment, after.environment) ? undefined : before.environment });
-      startEdited = true;
     }
+
+    startEdited ||= added.length > 0;
   }
 
-  // Take away what was added last while a run was under way; the time stays.
+  // Take back the last addition, or edit of light, made while a run was under way; the time stays.
   function undoAddition(): EngineResult<SceneDefinition> {
     for (let last = runAdditions.pop(); last !== undefined; last = runAdditions.pop()) {
       if ("renamedId" in last) {
@@ -2228,9 +2250,30 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return renamed;
       }
 
+      if ("optics" in last) {
+        if (stepLight(preview ?? world, last, "from") === null) {
+          continue;
+        }
+
+        const kept = runAdditions.length;
+        const undone = [...undoneAdditions];
+        const result = applySceneEdit((base) => ({ ok: true, value: { scene: stepLight(base, last, "from") ?? base } }), undefined, true);
+
+        if (!result.ok) {
+          runAdditions.push(last);
+          return result;
+        }
+
+        // Taking a step back is not itself a step.
+        runAdditions.length = kept;
+        undoneAdditions.push(...(hasBegun() ? [...undone, last] : []));
+        reportPlaybackChange();
+        return { ok: true, value: result.value.scene };
+      }
+
       const { ids, environment } = last;
       const undone = [...undoneAdditions];
-      let taken: Exclude<(typeof undone)[number], Rename> = { objects: [], joints: [], drives: [], environment: undefined };
+      let taken: Exclude<(typeof undone)[number], Rename | LightStep> = { objects: [], joints: [], drives: [], environment: undefined };
       const result = applySceneEdit((base) => {
         const there = ids.filter((id) => hasEntity(base, id));
         const { scene } = deleteEntitiesFromScene(base, there);
@@ -2281,6 +2324,19 @@ export function createLabController(options: LabControllerOptions): EngineResult
       return renamed;
     }
 
+    if ("optics" in last) {
+      // The edit itself notes the step for Undo again.
+      const result = applySceneEdit((base) => ({ ok: true, value: { scene: stepLight(base, last, "to") ?? base } }), undefined, true);
+
+      if (!result.ok) {
+        return result;
+      }
+
+      undoneAdditions.push(...(hasBegun() ? left : []));
+      reportPlaybackChange();
+      return { ok: true, value: result.value.scene };
+    }
+
     const placed = last.objects.flatMap(({ id }) => addedObjects.get(id) ?? []);
     const tied = last.joints.flatMap(({ joint }) => addedJoints.get(joint.id) ?? []);
     const result = applySceneEdit((base) => {
@@ -2316,7 +2372,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const added = addedObjects.get(id);
 
     if (added !== undefined) {
-      addedObjects.set(id, added.kind === "region" ? { ...added, region: withName(added.region, name) } : withName(added, name));
+      addedObjects.set(id, added.kind === "region" ? { ...added, region: withName(added.region, name) } : added.kind === "optic" ? { ...added, element: withName(added.element, name) } : withName(added, name));
     }
 
     const snapshot = shownSnapshot();
@@ -2328,7 +2384,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
   // Undo or redo a name given during a run, in the starting scene's history as well, so that Reset keeps the same steps.
   function stepRename({ renamedId, inStart, ...names }: Rename, to: "from" | "to"): EngineResult<SceneDefinition> {
-    const status = pausedAuthoringStatus();
+    const status = pausedAuthoringStatus(lightOnly([renamedId]));
 
     if (!status.ok) {
       return status;
@@ -2480,6 +2536,24 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return result.ok ? { ok: true, value: result.value.scene } : result;
   }
 
+  // Edits of light alone leave a playing run playing.
+  function lightOnly(ids: readonly string[]): boolean {
+    const optics = new Set((preview ?? world).optics?.map(({ id }) => id));
+    return ids.length > 0 && ids.every((id) => optics.has(id));
+  }
+
+  function editOptic(element: OpticalElement): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.optics?.some(({ id }) => id === element.id) === true
+      ? { ok: true, value: { scene: editOpticInScene(base, element), entityId: element.id } }
+      : missingEntity("entityId", element.id), undefined, true);
+  }
+
+  function setMirrored(bodyId: string, mirrored: boolean): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some(({ id }) => id === bodyId)
+      ? { ok: true, value: { scene: setMirroredInScene(base, bodyId, mirrored), entityId: bodyId } }
+      : missingEntity("bodyId", bodyId), undefined, true);
+  }
+
   function placeEntity(request: PlacementRequest): EngineResult<SceneDraftChange> {
     return applySceneEdit((base) => {
       const problem = placementProblem(base, request);
@@ -2489,18 +2563,18 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       return { ok: true, value: placeEntityInScene(base, request, usedIds) };
-    });
+    }, undefined, isOpticKind(request.entityKind));
   }
 
   function pasteEntities(copies: CopiedGroup, positionMeters: Vector2): EngineResult<SceneGroupChange> {
-    return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }));
+    return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }), undefined, copies.joints.length === 0 && copies.objects.every(({ kind }) => kind === "optic"));
   }
 
   // Mid-run, a flip's mirrored velocity reaches the engine only as a relaunch from where the body is.
   function transformEntity(entityId: string, transform: EntityTransform): EngineResult<SceneDraftChange> {
-    return applySceneEdit<SceneDraftChange>((base) => base.bodies.some((body) => body.id === entityId)
+    return applySceneEdit<SceneDraftChange>((base) => sceneObjects(base).some((object) => object.id === entityId)
       ? { ok: true, value: transformEntityInScene(base, entityId, transform) }
-      : missingEntity("entityId", entityId), transform === "flipHorizontal" ? entityId : undefined);
+      : missingEntity("entityId", entityId), transform === "flipHorizontal" ? entityId : undefined, lightOnly([entityId]));
   }
 
   // The form may hold the angle and velocity from before the run, so during one they count only when they were changed.
@@ -2713,14 +2787,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       return { ok: true, value: change };
-    });
+    }, undefined, lightOnly(moves.map(({ entityId }) => entityId)));
   }
 
   function deleteEntities(entityIds: readonly string[]): EngineResult<SceneGroupChange> {
     const result = applySceneEdit<SceneGroupChange>((base) => {
       const missing = entityIds.find((entityId) => !hasEntity(base, entityId));
       return missing === undefined ? { ok: true, value: deleteEntitiesFromScene(base, entityIds) } : missingEntity("entityId", missing);
-    });
+    }, undefined, lightOnly(entityIds));
 
     // The engine ends a removed ball's pull; forget it here too.
     if (result.ok && activePull !== null && entityIds.includes(activePull.bodyId)) {
@@ -2769,6 +2843,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateSpringProperties,
       updateJointLength,
       editField,
+      editOptic,
+      setMirrored,
       setBodyColor,
       rename,
       moveEntitiesWhilePaused,
