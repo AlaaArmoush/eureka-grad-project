@@ -46,7 +46,7 @@ const DAY = {
   // Lines and numbers, their pale outline, and quieter notes.
   ink: 0x2b3342, halo: 0xfbf7f1, muted: 0x574639, plate: 0xffffff, plateEdge: 0xcdbfae, grid: 0xa98d7c,
   axisX: 0x923527, axisY: 0x285596,
-  velocity: 0x1f50ad, momentum: 0x934b10, normal: 0x80479c, gravity: 0x17613f, friction: 0xab3437, tension: 0x0b687b, spring: 0xa72e75, drive: 0x6d49b0,
+  velocity: 0x1f50ad, momentum: 0x934b10, normal: 0x80479c, gravity: 0x17613f, friction: 0xab3437, tension: 0x0b687b, spring: 0xa72e75, drive: 0x6d49b0, drag: 0x4a5a68, pull: 0x7a5a00,
   electric: 0x0a5c6e, magnetic: 0x553fa0, path: 0x6d49b0, field: 0x46505f, positive: 0xcf3453, negative: 0x3a68bf,
 };
 
@@ -56,7 +56,7 @@ const NIGHT: Inks = {
   dark: true,
   ink: 0xf4ecdc, halo: 0x0e1a26, muted: 0xd3d9e6, plate: 0x3b4460, plateEdge: 0x7f8bab, grid: 0x8595ae,
   axisX: 0xff9c88, axisY: 0x93bcf7,
-  velocity: 0x8ab6ff, momentum: 0xffb563, normal: 0xd8a8f0, gravity: 0x79d9a2, friction: 0xff8c83, tension: 0x6ad5e2, spring: 0xff94c8, drive: 0xc2a8f7,
+  velocity: 0x8ab6ff, momentum: 0xffb563, normal: 0xd8a8f0, gravity: 0x79d9a2, friction: 0xff8c83, tension: 0x6ad5e2, spring: 0xff94c8, drive: 0xc2a8f7, drag: 0xc3d0dc, pull: 0xf7d774,
   electric: 0x7fd3e2, magnetic: 0xb9a9f5, path: 0xc2a8f7, field: 0xdcdfe6, positive: 0xff8c98, negative: 0x8fbcff,
 };
 

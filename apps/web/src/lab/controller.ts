@@ -29,7 +29,7 @@ import {
 } from "@eureka/engine";
 
 import { closingSpeed, type RecordedCollision } from "./collision-readings.js";
-import { fieldForces } from "./free-body.js";
+import { fieldForces, type HandPull, type LabSnapshot } from "./free-body.js";
 import { createSwingRecorder, type SwingRecord, type SwingRecorderState } from "./oscillation-readings.js";
 
 // Supplies the pure scene changes
@@ -126,6 +126,9 @@ interface Checkpoint {
   readonly collisions: RecordedCollision[];
   readonly touches: Map<string, Touch>;
   readonly swings: SwingRecorderState;
+  readonly spins: ReadonlyMap<string, number>;
+  readonly spinRates: ReadonlyMap<string, number> | undefined;
+  readonly handPull: HandPull | undefined;
 }
 
 // The run of a size out of view: where it stopped, its timeline, and what it held.
@@ -640,9 +643,44 @@ export function createLabController(options: LabControllerOptions): EngineResult
     resting = !isSplit(world, sizeOf) ? [] : world.bodies.filter(({ id }) => !ids.has(id)).map((body) => ({ id: body.id, pose: body.pose, velocity: body.kind === "dynamic" ? body.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }));
   }
 
-  function copySnapshot(): EngineResult<Snapshot> {
+  // The tick read last, how each spin changed on the way to it, and the pull it was made with.
+  let latest: { readonly tick: number; readonly spins: ReadonlyMap<string, number> } | undefined;
+  let spinRates: ReadonlyMap<string, number> | undefined;
+  let handPull: HandPull | undefined;
+
+  function noteTick({ tick, bodies }: Snapshot): void {
+    if (latest?.tick === tick) {
+      return;
+    }
+
+    const spins = new Map(bodies.map(({ id, velocity }) => [id, velocity.angularRadiansPerSecond]));
+    // An edit that waited for this tick gave its bodies their spin before the tick ran.
+    const before = latest?.tick !== tick - 1 ? undefined : preview === null ? latest.spins : new Map(preview.bodies.flatMap((body) => body.kind === "dynamic" ? [[body.id, body.velocity.angularRadiansPerSecond] as const] : []));
+    const seconds = world.numericalProfile.fixedTimeStepSeconds;
+    spinRates = before === undefined ? undefined : new Map([...spins].flatMap(([id, spin]) => {
+      const was = before.get(id);
+      return was === undefined ? [] : [[id, (spin - was) / seconds] as const];
+    }));
+    latest = { tick, spins };
+  }
+
+  function copySnapshot(): EngineResult<LabSnapshot> {
     const result = currentEngine.getSnapshot();
-    return !result.ok || resting.length === 0 ? result : { ok: true, value: { ...result.value, bodies: [...result.value.bodies, ...resting] } };
+
+    if (!result.ok) {
+      return result;
+    }
+
+    noteTick(result.value);
+    return { ok: true, value: { ...result.value, spinRates, handPull, ...(resting.length === 0 ? {} : { bodies: [...result.value.bodies, ...resting] }) } };
+  }
+
+  function noteCommand(payload: CommandPayload): void {
+    if (payload.kind === "setForceInteraction") {
+      handPull = payload;
+    } else if (payload.kind === "endForceInteraction") {
+      handPull = undefined;
+    }
   }
 
   // The whole scene as it stands: what runs from the engine, the rest as the lab last knew it.
@@ -854,6 +892,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
       collisions: runCollisions.slice(),
       touches: new Map(lastTouches),
       swings: swingRecorder.save(),
+      spins: latest?.spins ?? new Map(),
+      spinRates,
+      handPull,
     } : undefined;
   }
 
@@ -966,6 +1007,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return result;
       }
 
+      noteCommand(command.payload);
       edited ||= command.payload.kind !== "setForceInteraction" && command.payload.kind !== "endForceInteraction";
       commandCursor += 1;
     }
@@ -1217,6 +1259,9 @@ export function createLabController(options: LabControllerOptions): EngineResult
     runEvents = point?.events.slice() ?? [];
     runCollisions = point?.collisions.slice() ?? [];
     lastTouches = new Map(point?.touches);
+    spinRates = point?.spinRates;
+    handPull = point?.handPull;
+    latest = point === undefined ? undefined : { tick: point.state.tick, spins: point.spins };
 
     if (point !== undefined) {
       swingRecorder.load(point.swings);
@@ -1710,6 +1755,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     // The engine's reset also removed the pull, the run's edits and its queued commands.
     endRun();
     activePull = null;
+    handPull = undefined;
     preview = null;
     queuedForTick = null;
     waitingRuns.clear();
@@ -1840,6 +1886,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     }
 
     nextCommandNumber += 1;
+    noteCommand(command.payload);
 
     // Anything recorded ahead of this tick stops being the future.
     if (tick < lastTick || commandCursor < recordedCommands.length) {

@@ -86,7 +86,7 @@ const MARQUEE_MINIMUM_PIXELS = 4;
 const HELD_ALPHA = 0.8;
 
 // The symbol and subscript written at the tip of each free-body arrow.
-const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], readonly [string, string?]> = { gravity: ["mg"], normal: ["N"], friction: ["f"], tension: ["T"], spring: ["F", "s"], drive: ["F"], electric: ["F", "e"], magnetic: ["F", "b"], planet: ["F", "g"] };
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], readonly [string, string?]> = { gravity: ["mg"], normal: ["N"], friction: ["f"], tension: ["T"], spring: ["F", "s"], drive: ["F"], electric: ["F", "e"], magnetic: ["F", "b"], planet: ["F", "g"], drag: ["F", "d"], pull: ["F", "p"] };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;

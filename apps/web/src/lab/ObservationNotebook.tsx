@@ -6,7 +6,7 @@ import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-r
 import { isPulley, ropeLengthMeters } from "./authoring.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
 import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
-import { freeBodyFor, springPullNewtons } from "./free-body.js";
+import { freeBodyFor, type FreeBodyForce, type LabSnapshot, springPullNewtons } from "./free-body.js";
 import { TONES } from "./art/palette.js";
 import { swatchColor } from "./materials.js";
 import { cssColor, jointColors } from "./object-style.js";
@@ -124,7 +124,7 @@ function forceReading(label: string, symbol: ReactNode, given: readonly number[]
 }
 
 // What acts on a ball, box, particle or satellite in this scene has a row from the start, also while it is zero.
-function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, freeBody: ReturnType<typeof freeBodyFor> | undefined, hasFields: boolean): readonly Reading[] {
+function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, freeBody: ReturnType<typeof freeBodyFor> | undefined, hasFields: boolean, pulled: boolean): readonly Reading[] {
   // Beside the largest force, rounding across the solver would look like a small one.
   const largest = Math.max(0, ...(freeBody?.forces ?? []).map(({ forceNewtons: { x, y } }) => Math.hypot(x, y)));
   const reading = (label: string, symbol: ReactNode, values: readonly number[] | undefined) => forceReading(label, symbol, values?.map((value) => componentOf(value, largest, hasFields)), hasFields);
@@ -139,18 +139,32 @@ function forceReadings(scene: SceneDefinition, body: DynamicBody | undefined, fr
     return reading(label, symbol, force === undefined ? undefined : [Math.hypot(force.x, force.y)]);
   });
 
+  const of = (kind: FreeBodyForce["kind"]) => {
+    const force = freeBody?.forces.find((candidate) => candidate.kind === kind)?.forceNewtons;
+    return force === undefined ? undefined : [Math.hypot(force.x, force.y)];
+  };
+  const { gravityMetersPerSecondSquared: gravity, linearDragKilogramsPerSecond: drag } = scene.environment;
+  const weight = gravity.x === 0 && gravity.y === 0 ? [] : [reading("Weight", "mg", of("gravity"))];
+  const others = [
+    ...(drag === 0 ? [] : [reading("Air resistance", <>F<sub>d</sub></>, of("drag"))]),
+    ...(pulled ? [reading("Your pull", <>F<sub>p</sub></>, of("pull"))] : []),
+  ];
+
   // A point is not tied, rubbed or turned.
   if (body !== undefined && isPoint(body)) {
-    return fields;
+    return [...weight, ...fields, ...others];
   }
 
   const known = freeBody?.source === "engine";
   return [
+    ...weight,
+    reading("Normal", "N", freeBody?.normalNewtons === undefined ? undefined : [freeBody.normalNewtons]),
     reading("Tension", "T", freeBody?.tensionsNewtons),
     reading("Friction", "f", freeBody?.frictionNewtons === undefined ? undefined : [freeBody.frictionNewtons]),
     ...(scene.joints?.some((joint) => joint.kind === "spring" && (joint.bodyAId === body?.id || joint.bodyBId === body?.id)) === true ? [reading("Spring force", <>F<sub>s</sub></>, known ? freeBody.springsNewtons : undefined)] : []),
     ...(scene.sinusoidalForces?.some((force) => force.bodyId === body?.id) === true ? [reading("Push force", "F", known ? freeBody.drivesNewtons : undefined)] : []),
     ...fields,
+    ...others,
   ];
 }
 
@@ -196,7 +210,7 @@ function JointCards({ joint, scene, snapshot, known, bodyOf }: { readonly joint:
 export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing, onRename }: {
   // Missing while the scene is locked.
   readonly onRename: ((entityId: string, text: string) => void) | undefined;
-  snapshot: Snapshot;
+  snapshot: LabSnapshot;
   selectedEntityId: string | null;
   readonly scene: SceneDefinition;
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
@@ -227,7 +241,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
   const point = moving !== undefined && isPoint(moving);
   const forcesScene = moving === undefined ? scene : ownScene(scene, sizeOf, moving.id);
   const freeBody = moving === undefined ? undefined : freeBodyFor(forcesScene, snapshot, moving, !editsQueued);
-  const forces = forceReadings(forcesScene, moving, freeBody, hasFields);
+  const forces = forceReadings(forcesScene, moving, freeBody, hasFields, moving !== undefined && snapshot.handPull?.bodyId === moving.id);
   const turning = freeBody?.angularAccelerationRadiansPerSecondSquared;
   const spinUp = turning === undefined ? undefined : Math.abs(turning) < 0.005 ? 0 : Number(turning.toPrecision(3));
   const inertia = moving === undefined ? undefined : momentOfInertia(moving);
@@ -310,7 +324,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         )}
       </header>
       {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
-      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 2 || (!point && chargeReadings.length > 0) ? "" : undefined}>
+      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
         {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>

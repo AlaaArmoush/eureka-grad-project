@@ -1,17 +1,25 @@
 // The forces on one moving body for its free-body diagram and Readouts, from the engine's latest tick.
-// Contact pushes and rope and rod tensions come from the snapshot; weight, fields, springs and drives follow from their
+// Contact pushes and rope and rod tensions come from the snapshot; weight, drag, fields, springs, drives and the hand's pull follow from their
 // formulas at the snapshot's positions, velocities and time. Before the first tick there is no engine
-// data, so only the weight and the field forces are known. No React, Pixi or engine.
-import type { DynamicBody, SceneDefinition, Snapshot, SnapshotBody, SpringJoint, Vector2 } from "@eureka/contracts";
+// data, so only the weight, the drag and the field forces are known. No React, Pixi or engine.
+import type { CommandPayload, DynamicBody, SceneDefinition, Snapshot, SnapshotBody, SpringJoint, Vector2 } from "@eureka/contracts";
 import { sampleField } from "@eureka/engine";
 import { ropeOverPulley } from "./authoring.js";
-import { momentOfInertia } from "./collision-readings.js";
 import { sceneHasFields } from "./length-units.js";
 
 // One labelled force arrow on a body, in world axes (x right, y up).
 export interface FreeBodyForce {
-  readonly kind: "gravity" | "normal" | "friction" | "tension" | "spring" | "drive" | "electric" | "magnetic" | "planet";
+  readonly kind: "gravity" | "normal" | "friction" | "tension" | "spring" | "drive" | "electric" | "magnetic" | "planet" | "drag" | "pull";
   readonly forceNewtons: Vector2;
+}
+
+export type HandPull = Extract<CommandPayload, { readonly kind: "setForceInteraction" }>;
+
+// The engine's snapshot with what the lab knows of the same tick.
+export interface LabSnapshot extends Snapshot {
+  // How much each body's spin changed over the tick, per second; missing where the tick before is not known.
+  readonly spinRates?: ReadonlyMap<string, number> | undefined;
+  readonly handPull?: HandPull | undefined;
 }
 
 export interface FreeBodyReading {
@@ -24,6 +32,7 @@ export interface FreeBodyReading {
   // Each scheduled push along its own direction; empty when there is none or it is not known yet.
   readonly drivesNewtons: readonly number[];
   readonly frictionNewtons: number | undefined;
+  readonly normalNewtons: number | undefined;
   readonly angularAccelerationRadiansPerSecondSquared: number | undefined;
   readonly source: "engine" | "none";
 }
@@ -40,11 +49,6 @@ function scale(v: Vector2, factor: number): Vector2 {
 function toward(from: Vector2, to: Vector2): Vector2 {
   const length = Math.hypot(to.x - from.x, to.y - from.y);
   return length === 0 ? { x: 0, y: 0 } : { x: (to.x - from.x) / length, y: (to.y - from.y) / length };
-}
-
-// Turning effect about the centre of a force applied at a point: τ = r × F.
-function torque(centre: Vector2, point: Vector2, force: Vector2): number {
-  return (point.x - centre.x) * force.y - (point.y - centre.y) * force.x;
 }
 
 // The pushes of charges, planets and field regions, from the fields of everything but the body itself at its centre.
@@ -82,28 +86,42 @@ export function springPullNewtons(spring: SpringJoint, a: SnapshotBody, b: Snaps
   return spring.stiffnessNewtonsPerMeter * (Math.hypot(to.x - from.x, to.y - from.y) - spring.restLengthMeters) + spring.dampingNewtonSecondsPerMeter * stretchSpeed;
 }
 
+// The hand's spring and damper at the point it holds, F = k(target − p) − c·v, up to its largest force.
+function handPullForce(pull: HandPull, { pose, velocity }: SnapshotBody): Vector2 {
+  const [cosine, sine] = [Math.cos(pose.angleRadians), Math.sin(pose.angleRadians)];
+  const { x, y } = pull.localAnchorMeters;
+  const arm = { x: cosine * x - sine * y, y: sine * x + cosine * y };
+  const { linearMetersPerSecond: linear, angularRadiansPerSecond: spin } = velocity;
+  const force = {
+    x: pull.stiffnessNewtonsPerMeter * (pull.targetPositionMeters.x - pose.positionMeters.x - arm.x) - pull.dampingKilogramsPerSecond * (linear.x - spin * arm.y),
+    y: pull.stiffnessNewtonsPerMeter * (pull.targetPositionMeters.y - pose.positionMeters.y - arm.y) - pull.dampingKilogramsPerSecond * (linear.y + spin * arm.x),
+  };
+  const size = Math.hypot(force.x, force.y);
+  const most = pull.maximumForceNewtons ?? Infinity;
+  return size > most ? scale(force, most / size) : force;
+}
+
 // engineCurrent is false while a paused edit is waiting, because the last tick then describes the old scene.
-export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: DynamicBody, engineCurrent: boolean): FreeBodyReading {
+export function freeBodyFor(scene: SceneDefinition, snapshot: LabSnapshot, body: DynamicBody, engineCurrent: boolean): FreeBodyReading {
   const gravity = scene.environment.gravityMetersPerSecondSquared;
   const weight: FreeBodyForce = { kind: "gravity", forceNewtons: scale(gravity, body.massKilograms) };
 
   // A waiting edit has moved, added or changed bodies the last tick does not know.
   const placed = engineCurrent ? snapshot.bodies : scene.bodies.map(({ id, pose, ...rest }) => ({ id, pose, velocity: "velocity" in rest ? rest.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } }));
-  const fields = fieldForces(scene, placed, body);
+  const self = placed.find((candidate) => candidate.id === body.id) ?? body;
+  const drag: FreeBodyForce = { kind: "drag", forceNewtons: scale(self.velocity.linearMetersPerSecond, -scene.environment.linearDragKilogramsPerSecond) };
+  const known = [weight, drag, ...fieldForces(scene, placed, body)];
 
   if (!engineCurrent || snapshot.tick === 0) {
-    return { forces: [weight, ...fields], tensionsNewtons: undefined, springsNewtons: [], drivesNewtons: [], frictionNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
+    return { forces: known, tensionsNewtons: undefined, springsNewtons: [], drivesNewtons: [], frictionNewtons: undefined, normalNewtons: undefined, angularAccelerationRadiansPerSecondSquared: undefined, source: "none" };
   }
 
   const positionOf = (id: string): Vector2 | undefined => snapshot.bodies.find((candidate) => candidate.id === id)?.pose.positionMeters;
-  const self = snapshot.bodies.find((candidate) => candidate.id === body.id) ?? body;
   const centre = self.pose.positionMeters;
-  const velocity = self.velocity.linearMetersPerSecond;
   const tickSeconds = scene.numericalProfile.fixedTimeStepSeconds;
   let normal = { x: 0, y: 0 };
   let friction = { x: 0, y: 0 };
   let tension = { x: 0, y: 0 };
-  let turning = 0;
 
   // Each record is the push one contact gave B in one substep; A gets the opposite. Summed over the tick and
   // divided by its length, they are the average contact forces during the tick.
@@ -115,13 +133,8 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
     }
 
     const along = { x: -contact.normal.y, y: contact.normal.x };
-    const normalPart = scale(contact.normal, (sign * contact.normalImpulseNewtonSeconds) / tickSeconds);
-    const frictionPart = scale(along, (sign * contact.tangentImpulseNewtonSeconds) / tickSeconds);
-    normal = add(normal, normalPart);
-    friction = add(friction, frictionPart);
-    // The contact happened at an earlier substep: measure its lever arm from where the centre was then.
-    const centreThen = add(centre, scale(velocity, contact.timeSeconds - snapshot.simulationTimeSeconds));
-    turning += torque(centreThen, contact.pointMeters, add(normalPart, frictionPart));
+    normal = add(normal, scale(contact.normal, (sign * contact.normalImpulseNewtonSeconds) / tickSeconds));
+    friction = add(friction, scale(along, (sign * contact.tangentImpulseNewtonSeconds) / tickSeconds));
   }
 
   // A rope pulls each end toward the rope's next point, and pulls a pulley's rim toward each end.
@@ -156,7 +169,6 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
       const pullA = scale(toward(path.tangentA, a), observed.tensionANewtons);
       const pullB = scale(toward(path.tangentB, b), observed.tensionBNewtons);
       tension = add(tension, add(pullA, pullB));
-      turning += torque(centre, path.tangentA, pullA) + torque(centre, path.tangentB, pullB);
       tensions.push(observed.tensionANewtons, observed.tensionBNewtons);
     }
   }
@@ -208,17 +220,20 @@ export function freeBodyFor(scene: SceneDefinition, snapshot: Snapshot, body: Dy
     const push = scale(force.amplitudeNewtons, share);
     drive = add(drive, push);
     drives.push(share * Math.hypot(force.amplitudeNewtons.x, force.amplitudeNewtons.y));
-    turning += torque({ x: 0, y: 0 }, force.applicationOffsetMeters ?? { x: 0, y: 0 }, push);
   }
 
-  // A pin's holding force is not reported yet, so a pinned body's diagram leaves it out.
+  const pull = snapshot.handPull?.bodyId === body.id ? handPullForce(snapshot.handPull, self) : { x: 0, y: 0 };
+
+  // The engine does not report what a pin or glue holds with, so the diagram leaves those out.
   return {
-    forces: [weight, ...fields, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }, { kind: "spring", forceNewtons: spring }, { kind: "drive", forceNewtons: drive }],
+    forces: [...known, { kind: "normal", forceNewtons: normal }, { kind: "friction", forceNewtons: friction }, { kind: "tension", forceNewtons: tension }, { kind: "spring", forceNewtons: spring }, { kind: "drive", forceNewtons: drive }, { kind: "pull", forceNewtons: pull }],
     tensionsNewtons: tensions,
     springsNewtons: springs,
     drivesNewtons: drives,
     frictionNewtons: Math.hypot(friction.x, friction.y),
-    angularAccelerationRadiansPerSecondSquared: turning / momentOfInertia(body),
+    normalNewtons: Math.hypot(normal.x, normal.y),
+    // From the motion itself, so it holds whatever turns the body, a pin or glue too.
+    angularAccelerationRadiansPerSecondSquared: snapshot.spinRates?.get(body.id),
     source: "engine",
   };
 }
