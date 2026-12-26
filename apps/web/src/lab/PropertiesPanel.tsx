@@ -7,6 +7,7 @@ import type { LabController } from "./controller.js";
 import { DriveProperties } from "./DriveProperties.js";
 import { HeldBallProperties, HeldToggle, PlanetProperties, PointProperties, RegionProperties } from "./FieldProperties.js";
 import { isFixedBall, isPlanet, isPoint, sceneObjects } from "./field-objects.js";
+import { JointFigure } from "./JointFigure.js";
 import { JointProperties } from "./JointProperties.js";
 import { fieldText, positionText, positionUnit } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
@@ -270,9 +271,10 @@ export function PropertiesPanel(props: {
           {selectedEntityId === null ? "Select an object on the page or open the scene outline." : "This object is absent from the scene. Select another object."}
         </p>
       )}
+      {selectedJoint !== undefined && <JointFigure joint={selectedJoint} scene={editableScene} bodies={queuedForTick !== null ? editableScene.bodies : editableScene.bodies.map((body) => ({ ...body, pose: displayedSnapshot.bodies.find(({ id }) => id === body.id)?.pose ?? body.pose }))} />}
       {selectedPosition !== undefined && (
         <div className="property-group">
-          {(["x", "y"] as const).map((axis) => playing || (selectedJoint !== undefined && displayedSnapshot.tick > 0) ? (
+          {(["x", "y"] as const).map((axis) => playing ? (
             // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
             <div key={axis} className="property-editor-inline coordinate-editor">
               <label>
@@ -315,12 +317,11 @@ export function PropertiesPanel(props: {
           onChange={(color) => controllerRef.current?.setBodyColor(selectedDefinition.id, color)}
         />
       )}
-      {selectedJoint !== undefined && (
+      {selectedJoint !== undefined && selectedJoint.kind !== "pin" && (
         <JointProperties
           key={`${selectedJoint.id}-${editableScene.revision}`}
           joint={selectedJoint}
           controllerRef={controllerRef}
-          started={displayedSnapshot.tick > 0}
           commitOnBlur={commitOnBlur}
         />
       )}
@@ -645,11 +646,11 @@ export function PropertiesPanel(props: {
               <NumberField label="Width" quantity="size" name="edit-static-width" defaultValue={selectedStaticBody.shape.widthMeters} rule="positive" />
               <NumberField label="Height" quantity="size" name="edit-static-height" defaultValue={selectedStaticBody.shape.heightMeters} rule="positive" />
               <NumberField label="Angle" unit="°" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} disabled={playing} />
+              <NumberField label="Bounciness" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
             </fieldset>
             <fieldset className="property-group" aria-label="Surface">
               <NumberField label="Static friction" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
               <NumberField label="Sliding friction" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
-              <NumberField label="Bounciness" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
             </fieldset>
 
             {staticBodyEditError !== null && (
@@ -757,11 +758,11 @@ export function PropertiesPanel(props: {
           >
             <fieldset className="property-group" aria-label="Shape">
               <NumberField label="Angle" unit="°" name="edit-static-angle" defaultValue={formatDerivedInput(selectedStaticAngleDegrees)} disabled={playing} />
+              <NumberField label="Bounciness" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
             </fieldset>
             <fieldset className="property-group" aria-label="Surface">
               <NumberField label="Static friction" name="edit-friction-static" defaultValue={selectedStaticBody.material.staticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
               <NumberField label="Sliding friction" name="edit-friction-kinetic" defaultValue={selectedStaticBody.material.kineticFrictionCoefficient ?? 0} rule="nonnegative" step={0.1} />
-              <NumberField label="Bounciness" name="edit-static-restitution" defaultValue={selectedStaticBody.material.restitution} rule="unitInterval" />
             </fieldset>
 
             {staticBodyEditError !== null && (

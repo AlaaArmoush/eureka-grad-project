@@ -19,6 +19,7 @@ import type {
 } from "@eureka/contracts";
 
 import { placeFieldObject, sceneObjects, type EditorObject, type FieldObjectKind, type ViewSize } from "./field-objects.js";
+import { copiedName, withName } from "./names.js";
 import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
@@ -794,7 +795,7 @@ export function placeEntityInScene(
   request: PlacementRequest,
   reservedIds?: ReadonlySet<string>,
 ): SceneDraftChange {
-  const id = createUniqueEntityId(request.entityKind, scene, reservedIds);
+  const id = createUniqueEntityId(request.entityKind === "projectile" ? "ball" : request.entityKind, scene, reservedIds);
   let bodies = scene.bodies;
   let triggers = scene.triggers;
   let joints = scene.joints;
@@ -921,14 +922,17 @@ function pasteEntityInScene(scene: SceneDefinition, copied: EditorObject, positi
   const pose = { ...copied.pose, positionMeters: { ...positionMeters } };
 
   if (copied.kind === "region") {
-    return { scene: { ...scene, regions: [...(scene.regions ?? []), { ...structuredClone(copied.region), id, centerMeters: { ...positionMeters } }] }, entityId: id };
+    const region = withName(structuredClone(copied.region), copiedName(scene, copied.region.name));
+    return { scene: { ...scene, regions: [...(scene.regions ?? []), { ...region, id, centerMeters: { ...positionMeters } }] }, entityId: id };
   }
+
+  const name = copiedName(scene, copied.name);
 
   if (copied.kind === "target") {
-    return { scene: { ...scene, triggers: [...scene.triggers, { ...structuredClone(copied), id, pose }] }, entityId: id };
+    return { scene: { ...scene, triggers: [...scene.triggers, { ...withName(structuredClone(copied), name), id, pose }] }, entityId: id };
   }
 
-  return { scene: { ...scene, bodies: [...scene.bodies, { ...structuredClone(copied), id, pose }] }, entityId: id };
+  return { scene: { ...scene, bodies: [...scene.bodies, { ...withName(structuredClone(copied), name), id, pose }] }, entityId: id };
 }
 
 // A group of copies with their centre at positionMeters, their spacing and their joints kept, each with a new ID.
@@ -949,7 +953,7 @@ export function pasteEntitiesInScene(scene: SceneDefinition, copies: CopiedGroup
     const id = createUniqueEntityId(joint.id.replace(/-\d+$/, ""), pasted, reservedIds);
     const copy: Joint = joint.kind === "pin" ? { ...joint, id, bodyId: newId(joint.bodyId), anchorMeters: beside(joint.anchorMeters) }
       : { ...joint, id, bodyAId: newId(joint.bodyAId), bodyBId: newId(joint.bodyBId), ...(joint.kind === "rope" && joint.pulley !== undefined ? { pulley: { ...joint.pulley, bodyId: newId(joint.pulley.bodyId) } } : {}) };
-    pasted = { ...pasted, joints: [...(pasted.joints ?? []), copy] };
+    pasted = { ...pasted, joints: [...(pasted.joints ?? []), withName(copy, copiedName(pasted, joint.name))] };
   }
 
   return { scene: { ...pasted, revision: scene.revision + 1 }, entityIds: [...newIds.values()] };

@@ -39,7 +39,7 @@ import {
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CAMERA_ZOOM, DEFAULT_OVERLAYS, isJointTool, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
+import { CAMERA_ZOOM, DEFAULT_OVERLAYS, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
 import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 import { SlowNotice, TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
@@ -151,11 +151,12 @@ export function App() {
   const [runningScene, setRunningScene] = useState<SceneDefinition>(labSource);
   const [queuedForTick, setQueuedForTick] = useState<number | null>(null);
   // Open on the starting ball, so its arrows and readouts show before anything is clicked.
-  useEffect(() => {
+  // Selected before the first draw, so the object list does not take it for a pick.
+  useState(() => {
     if (labStore.getState().selectedEntityId === null) {
       labStore.getState().selectEntity(SHOWCASE_SCENE.bodies[0].id);
     }
-  }, []);
+  });
   const openingSelectionRef = useRef(true);
   const [navigation] = useState(() => createWorkspaceNavigation(window));
   const activePage = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
@@ -186,6 +187,8 @@ export function App() {
   const challenge = useChallengeSession(applyChallengeScene, controllerRef);
   const handleSceneView = useCallback((view: LabSceneView): void => {
     startEditedRef.current = view.startEdited;
+    labStore.getState().noteNames(view.start);
+    labStore.getState().noteNames(view.preview ?? view.scene);
     setEditableScene(view.preview ?? view.scene);
     setRunningScene(view.running);
     setQueuedForTick(view.queuedForTick);
@@ -231,6 +234,15 @@ export function App() {
     if (window.matchMedia("(max-width: 900px)").matches) {
       setInspectorOpen(false);
     }
+  }
+
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+
+  function startRename(entityId: string): void {
+    setSceneOutlineOpen(true);
+    setDockTab("scene");
+    labStore.getState().selectEntity(entityId);
+    setRenamingId(entityId);
   }
 
   function toggleInspector(): void {
@@ -559,13 +571,6 @@ export function App() {
       openingSelectionRef.current = false;
     }
 
-    // Pins, ropes, rods, springs and pulleys change only before a run.
-    const { activeTool, setActiveTool } = labStore.getState();
-
-    if ((action === "play" || action === "stepOnce") && isJointTool(activeTool)) {
-      setActiveTool({ kind: "select" });
-    }
-
     reportLabResult(context, controller[action]());
   }
 
@@ -589,7 +594,7 @@ export function App() {
     }
 
     setExportingCsv(true);
-    const result = await runCsv(replay);
+    const result = await runCsv(replay, labStore.getState().objectNames);
     setExportingCsv(false);
 
     if (!result.ok) {
@@ -673,6 +678,12 @@ export function App() {
       return;
     }
 
+    if (key === "f2" && selectedEntityIds.length === 1 && selectedEntityIds[0] !== undefined && !challengeActive) {
+      event.preventDefault();
+      startRename(selectedEntityIds[0]);
+      return;
+    }
+
     // A focused button already answers Space itself.
     if (key === " " && target.closest("button") === null) {
       event.preventDefault();
@@ -702,7 +713,15 @@ export function App() {
           return;
         }
       }
-      labStore.getState().selectEntity(null);
+
+      const { activeTool, setActiveTool, selectEntity } = labStore.getState();
+
+      // The first press puts down what is being placed.
+      if (activeTool.kind === "place") {
+        setActiveTool({ kind: "move" });
+      } else {
+        selectEntity(null);
+      }
     }
     window.addEventListener("keydown", handleEscKey);
     return () => {
@@ -719,14 +738,6 @@ export function App() {
       labStore.getState().selectEntities(remaining);
     }
   }, [editableScene, selectedEntityIds]);
-  const hasBegun = useCallback((): boolean => controllerRef.current?.hasBegun() === true, []);
-  const resetRun = useCallback((): void => {
-    const controller = controllerRef.current;
-
-    if (controller !== null) {
-      reportLabResult("Couldn't do that", controller.reset());
-    }
-  }, [reportLabResult]);
   const handlePlacementRequested = useCallback((request: PlacementRequest) => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be added.");
@@ -905,6 +916,15 @@ export function App() {
     }
   }
 
+  function renameEntity(entityId: string, text: string | null): void {
+    setRenamingId(null);
+    const result = text === null ? undefined : controllerRef.current?.rename(entityId, text);
+
+    if (result !== undefined) {
+      reportLabResult("Couldn't rename that", result);
+    }
+  }
+
   function objectMenuActions(menu: ContextMenuRequest): MenuAction[] {
     // A menu opened on one of several selected objects acts on all of them.
     const picked = menu.entityId === null ? [] : selectedEntityIds.includes(menu.entityId) ? selectedEntityIds : [menu.entityId];
@@ -913,6 +933,7 @@ export function App() {
     const canEdit = playbackReady && !playbackState.playing && !challengeActive;
 
     return [
+      { label: "Rename", shortcut: "F2", disabled: picked.length !== 1 || challengeActive, run: () => startRename(picked[0] ?? "") },
       { label: "Cut", shortcut: "Ctrl+X", disabled: copied.objects.length === 0 || !canEdit, run: () => cutEntities(copied) },
       { label: "Copy", shortcut: "Ctrl+C", disabled: copied.objects.length === 0, run: () => copyToClipboard(copied) },
       { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !playbackReady || challengeActive, run: () => {
@@ -1053,10 +1074,10 @@ export function App() {
                   <button className="dock-close" type="button" aria-label="Close editor panels" onClick={closeSceneOutline}><X size={13} /></button>
                 </div>
                 <div className="scene-content" hidden={dockTab !== "scene"}>
-                  {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={dockTab === "scene"} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />}
+                  <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={sceneOutlineOpen && dockTab === "scene"} renamingId={renamingId} onStartRename={challengeActive ? undefined : startRename} onRename={renameEntity} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
-                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} hasBegun={hasBegun} onReset={resetRun} />}</div>
+                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
               </aside>
               {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startResize(event, "scene", false)} />}
               {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startResize(event, "inspector", false)} />}
@@ -1197,7 +1218,7 @@ export function App() {
             {/* Full width under all three columns; it grows with its contents and the page scrolls. */}
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} scene={editableScene} editsQueued={queuedForTick !== null} running={runningScene} selectedEntityId={selectedEntityId} onRename={challengeActive ? undefined : renameEntity} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

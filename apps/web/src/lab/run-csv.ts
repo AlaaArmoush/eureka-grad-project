@@ -33,7 +33,7 @@ const FIELD_COLUMNS: typeof LEDGER_COLUMNS = [
   ["work: field regions (J)", (snapshot) => snapshot.fieldWorkJoules],
 ];
 
-export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
+export async function runCsv(replay: Replay, names: ReadonlyMap<string, string>): Promise<EngineResult<string>> {
   const engineResult = createEngine(replay.startScene);
 
   if (!engineResult.ok) {
@@ -110,9 +110,12 @@ export async function runCsv(replay: Replay): Promise<EngineResult<string>> {
   }
 
   engine.dispose();
+  // Bodies that share a name are told apart by their IDs.
+  const shown = (id: string): string => names.get(id) ?? id;
+  const heading = (id: string): string => [...bodyIds].some((other) => other !== id && shown(other) === shown(id)) && shown(id) !== id ? `${shown(id)} (${id})` : shown(id);
   const columns = [
     "tick", "time (s)",
-    ...[...bodyIds].flatMap((id) => ["x (m)", "y (m)", "angle (rad)", "vx (m/s)", "vy (m/s)", "omega (rad/s)", "contact force (N, impulse / tick)"].map((name) => text(`${id} ${name}`))),
+    ...[...bodyIds].flatMap((id) => ["x (m)", "y (m)", "angle (rad)", "vx (m/s)", "vy (m/s)", "omega (rad/s)", "contact force (N, impulse / tick)"].map((name) => text(`${heading(id)} ${name}`))),
     ...LEDGER_COLUMNS.map(([name]) => name),
     ...(hasFields ? FIELD_COLUMNS.map(([name]) => name) : []),
   ];

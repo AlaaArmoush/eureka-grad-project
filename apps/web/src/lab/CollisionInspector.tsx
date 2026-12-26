@@ -348,6 +348,8 @@ const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, times
   choose: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   return (
     <li>
       <button type="button" aria-pressed={isChosen} onClick={() => { choose(contact.id); onChoose?.(); }}>
@@ -368,6 +370,8 @@ export const CollisionsPanel = memo(function CollisionsPanel({ initialChosenId =
   selectedEntityId: string | null;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const [chosenId, setChosenId] = useState<string | null>(initialChosenId);
   // A choice that is no longer listed (another selection, or a cleared run) falls back to the first impact.

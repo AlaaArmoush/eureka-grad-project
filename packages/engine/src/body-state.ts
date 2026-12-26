@@ -8,8 +8,9 @@ import { momentOfInertia } from "./mechanics.js";
 interface MutableBodyBase {
   readonly id: string;
   material: Material;
-  // Display only; carried so a saved scene keeps it.
+  // Display only; carried so a saved scene keeps them.
   readonly color: string | undefined;
+  readonly name: string | undefined;
   chargeCoulombs: number | undefined;
   pose: {
     positionMeters: { x: number; y: number };
@@ -88,12 +89,13 @@ export function cannotMove(body: MutableBodyState): boolean {
 const IN_NO_TARGET: readonly string[] = [];
 
 // A new moving body's record; whatever a run adds to it starts empty.
-export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "material" | "shape" | "massKilograms" | "declaredMomentOfInertiaKilogramMetersSquared"> & { readonly color?: string | undefined; readonly chargeCoulombs?: number | undefined; readonly point?: true | undefined; readonly launchTick: number }, position: Vector2, angleRadians: number, velocity: Vector2, spin: number): MutableDynamicBody {
+export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "material" | "shape" | "massKilograms" | "declaredMomentOfInertiaKilogramMetersSquared"> & { readonly color?: string | undefined; readonly name?: string | undefined; readonly chargeCoulombs?: number | undefined; readonly point?: true | undefined; readonly launchTick: number }, position: Vector2, angleRadians: number, velocity: Vector2, spin: number): MutableDynamicBody {
   const record: MutableDynamicBody = {
     id: body.id,
     kind: "dynamic",
     material: body.material,
     color: body.color,
+    name: body.name,
     chargeCoulombs: body.chargeCoulombs,
     pose: { positionMeters: { x: position.x, y: position.y }, angleRadians },
     velocity: { linearMetersPerSecond: { x: velocity.x, y: velocity.y }, angularRadiansPerSecond: spin },
@@ -128,11 +130,11 @@ export function refreshInverses(body: MutableDynamicBody): void {
 
 // Create engine-owned body data without retaining scene references.
 export function createMutableBody(body: Body, launchTick = 0): MutableBodyState {
-  const { id, material, color, chargeCoulombs, pose } = body;
+  const { id, material, color, name, chargeCoulombs, pose } = body;
   if (body.kind === "dynamic") {
     const { shape, massKilograms, momentOfInertiaKilogramMetersSquared, velocity } = body;
     const point = "point" in body && body.point ? body.point : undefined;
-    return createDynamicRecord({ id, material: { ...material }, color, chargeCoulombs, shape: { ...shape }, massKilograms, declaredMomentOfInertiaKilogramMetersSquared: momentOfInertiaKilogramMetersSquared, point, launchTick }, pose.positionMeters, pose.angleRadians, velocity.linearMetersPerSecond, velocity.angularRadiansPerSecond);
+    return createDynamicRecord({ id, material: { ...material }, color, name, chargeCoulombs, shape: { ...shape }, massKilograms, declaredMomentOfInertiaKilogramMetersSquared: momentOfInertiaKilogramMetersSquared, point, launchTick }, pose.positionMeters, pose.angleRadians, velocity.linearMetersPerSecond, velocity.angularRadiansPerSecond);
   }
 
   return {
@@ -140,6 +142,7 @@ export function createMutableBody(body: Body, launchTick = 0): MutableBodyState 
     kind: "static",
     material: { ...material },
     color,
+    name,
     chargeCoulombs,
     pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
@@ -162,6 +165,7 @@ export function copyDynamicBody(body: MutableDynamicBody): MutableDynamicBody {
     kind: "dynamic",
     material: body.material,
     color: body.color,
+    name: body.name,
     chargeCoulombs: body.chargeCoulombs,
     pose: { positionMeters: { x: pose.positionMeters.x, y: pose.positionMeters.y }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { x: velocity.linearMetersPerSecond.x, y: velocity.linearMetersPerSecond.y }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
@@ -193,6 +197,7 @@ export function copyStaticBody(body: MutableStaticBody): MutableStaticBody {
     kind: "static",
     material: body.material,
     color: body.color,
+    name: body.name,
     chargeCoulombs: body.chargeCoulombs,
     pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { ...velocity.linearMetersPerSecond }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
@@ -257,6 +262,7 @@ export function describeBody(body: MutableBodyState): Body {
           }),
       material: { ...body.material },
       ...(body.color === undefined ? {} : { color: body.color }),
+      ...(body.name === undefined ? {} : { name: body.name }),
       ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
       pose,
       velocity: {
@@ -277,6 +283,7 @@ export function describeBody(body: MutableBodyState): Body {
     kind: "static" as const,
     material: { ...body.material },
     ...(body.color === undefined ? {} : { color: body.color }),
+    ...(body.name === undefined ? {} : { name: body.name }),
     ...(body.chargeCoulombs === undefined ? {} : { chargeCoulombs: body.chargeCoulombs }),
     pose,
   };

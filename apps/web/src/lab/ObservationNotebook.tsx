@@ -1,8 +1,9 @@
-import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
 import { ChevronRight } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
+import { ropeLengthMeters } from "./authoring.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
 import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, powerText, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
 import { freeBodyFor, springPullNewtons } from "./free-body.js";
@@ -11,6 +12,7 @@ import { cssColor, objectFills } from "./object-style.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 import { ownScene } from "./sizes.js";
 import { labStore } from "./store.js";
+import { NameInput } from "./NameInput.js";
 import { eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
 import { timeText, timeUnitFor } from "./timescale.js";
@@ -158,7 +160,7 @@ function inertiaText(value: number, hasFields: boolean): string {
 }
 
 // A rope, rod or spring: how long it is and how hard it pulls. A pin: where it is.
-function JointCards({ joint, snapshot, known, bodyOf }: { readonly joint: Joint; readonly snapshot: Snapshot; readonly known: boolean; bodyOf(id: string): SnapshotBody | undefined }) {
+function JointCards({ joint, scene, snapshot, known, bodyOf }: { readonly joint: Joint; readonly scene: SceneDefinition; readonly snapshot: Snapshot; readonly known: boolean; bodyOf(id: string): SnapshotBody | undefined }) {
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
 
   if (joint.kind === "pin") {
@@ -166,13 +168,17 @@ function JointCards({ joint, snapshot, known, bodyOf }: { readonly joint: Joint;
   }
 
   const [a, b] = [bodyOf(joint.bodyAId), bodyOf(joint.bodyBId)];
+  const placed = scene.bodies.map((body) => ({ ...body, pose: bodyOf(body.id)?.pose ?? body.pose }));
   const length = (label: string, symbol: string, value: number | undefined): Reading => ({ label, symbol, unit: "m", length: "size", value });
   const force = (label: string, symbol: ReactNode, value: number | undefined): Reading => forceReading(label, symbol, value === undefined || !known ? undefined : [value], hasFields);
   const apart = a === undefined || b === undefined ? undefined : Math.hypot(b.pose.positionMeters.x - a.pose.positionMeters.x, b.pose.positionMeters.y - a.pose.positionMeters.y);
   const rope = snapshot.ropes?.find(({ ropeId }) => ropeId === joint.id);
+  const used = joint.kind === "rope" ? ropeLengthMeters(placed, joint) : undefined;
+  // Within the solver's rounding a rope is taut.
+  const slack = joint.kind !== "rope" || used === undefined ? undefined : joint.lengthMeters - used > 1e-3 * joint.lengthMeters ? joint.lengthMeters - used : 0;
   const [lengths, title, forces]: readonly [readonly Reading[], string, readonly Reading[]] = joint.kind === "spring"
     ? [[length("Length", "L", apart), length("Stretch", "ΔL", apart === undefined ? undefined : apart - joint.restLengthMeters)], "Force", [force("Spring force", <>F<sub>s</sub></>, a === undefined || b === undefined ? undefined : springPullNewtons(joint, a, b))]]
-    : [[length("Length", "L", joint.lengthMeters)], "Tension", joint.kind === "rod"
+    : [[length("Length", "L", joint.lengthMeters), ...(joint.kind === "rope" ? [length("Slack", "", slack)] : [])], "Tension", joint.kind === "rod"
       ? [force("Tension", "T", snapshot.rods?.find(({ rodId }) => rodId === joint.id)?.tensionNewtons)]
       : [force(`Tension at ${objectName(joint.bodyAId)}`, "", rope?.tensionANewtons), force(`Tension at ${objectName(joint.bodyBId)}`, "", rope?.tensionBNewtons)]];
 
@@ -186,7 +192,9 @@ function JointCards({ joint, snapshot, known, bodyOf }: { readonly joint: Joint;
 
 // The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in four cards:
 // where it is, how it moves, its momentum and energy, and the forces on it.
-export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing }: {
+export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing, onRename }: {
+  // Missing while the scene is locked.
+  readonly onRename: ((entityId: string, text: string) => void) | undefined;
   snapshot: Snapshot;
   selectedEntityId: string | null;
   readonly scene: SceneDefinition;
@@ -195,6 +203,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
   // The swing of the selected body, or of the body the selected joint holds.
   readonly swing: SwingRecord | undefined;
 }) {
+  const [renamingId, setRenamingId] = useState<string | null>(null);
   const { bodies, triggers: targets, regions = [] } = scene;
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const unit = useStore(labStore, (state) => timeUnitFor(snapshot.simulationTimeSeconds, state.timescaleSeconds));
@@ -275,7 +284,12 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         <div>
           {/* The object's own colour, as in the scene list. */}
           {(entity !== undefined || joint !== undefined) && <span className="readouts-swatch" style={{ background: entity === undefined ? cssColor(objectFills[joint?.kind ?? "rope"]) : swatchColor(entity, bodies, ballColours) }} aria-hidden="true" />}
-          <strong>{selectedEntityId === null ? "No object selected" : objectName(selectedEntityId)}</strong>
+          <strong>
+            {selectedEntityId === null ? "No object selected"
+              : onRename === undefined ? objectName(selectedEntityId)
+                : renamingId === selectedEntityId ? <NameInput name={objectName(selectedEntityId)} onDone={(text) => { setRenamingId(null); if (text !== null) onRename(selectedEntityId, text); }} />
+                  : <button type="button" className="name-button" onClick={() => setRenamingId(selectedEntityId)}>{objectName(selectedEntityId)}</button>}
+          </strong>
           {selectedEntityId !== null && body === undefined && joint === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
@@ -294,9 +308,9 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         )}
       </header>
       {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
-      <div className="readout-cards" data-crowded={forces.length > 2 || (!point && chargeReadings.length > 0) ? "" : undefined}>
+      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 2 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
-        {joint !== undefined ? <JointCards joint={joint} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
+        {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>
             <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
             <ReadoutCard kind="size" title={sizeTitle} columns={2} readings={[...sizeReadings(), ...planetReadings, ...chargeReadings]} />
@@ -342,6 +356,8 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   const hit = "contact" in entry ? entry : undefined;
   const { timeSeconds, tick } = "contact" in entry ? entry.contact : entry;
   const striker = hit === undefined ? undefined : strikerOf(hit);
@@ -381,6 +397,8 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
+  // Drawn again when a name changes.
+  useStore(labStore, (state) => state.objectNames);
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
   const logRef = useRef<HTMLDivElement>(null);
   const grid = useStore(labStore, (state) => state.grid);

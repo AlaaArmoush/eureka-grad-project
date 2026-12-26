@@ -1,44 +1,79 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
 // exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
-// environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// joints, environment and region changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
-import type { Command, CommandPayload, EditBodyCommand, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
+import type { Command, CommandPayload, EditBodyCommand, Joint, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
 import { cannotMove, createMutableBody, describeBody, refreshInverses, releasePoints, startPath } from "./body-state.js";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { noteTargetsInside } from "./targets.js";
 import { withoutPushesOn } from "./contact-solve.js";
-import { validateBodyPlacements } from "./validation.js";
-import { breakWeldsWith, restartJointsWith } from "./constraints.js";
+import { validateBodyPlacements, validateJoint } from "./validation.js";
+import { breakWeldsWith, createJointStates, jointBodyIds, jointReachMeters, restartJointsWith, settleNewJoints } from "./constraints.js";
 import { type WorldState, copyTarget, copyEnvironment } from "./world.js";
 
 interface AppliedChanges {
   readonly placed: Set<string>;
   readonly membership: Set<string>;
   readonly removed: Set<string>;
+  readonly joined: Set<string>;
 }
 
-// The existing entity a command acts on, if any.
-export function referencedEntityId(payload: CommandPayload): string | undefined {
+// The existing entities a command acts on.
+export function referencedEntityIds(payload: CommandPayload): readonly string[] {
   switch (payload.kind) {
     case "editBody":
     case "launchBody":
     case "setForceInteraction":
-      return payload.bodyId;
+      return [payload.bodyId];
     case "editTarget":
-      return payload.targetId;
+      return [payload.targetId];
     case "removeEntity":
-      return payload.entityId;
+      return [payload.entityId];
+    case "addJoint":
+      return jointBodyIds(payload.joint);
     default:
-      return undefined;
+      return [];
   }
 }
 
 function hasEntity(world: WorldState, id: string): boolean {
   return (
     world.bodies.some((body) => body.id === id) ||
-    world.targets.some((target) => target.id === id)
+    world.targets.some((target) => target.id === id) ||
+    world.joints.some((state) => state.joint.id === id)
   );
+}
+
+// A length may miss the ends' distance by this share, which a run's own rounding stays well inside.
+const JOINT_REACH_TOLERANCE = 1e-3;
+
+function findJointFailure(joint: Joint, world: WorldState): EngineFailure | undefined {
+  if (hasEntity(world, joint.id) || world.regions.some((region) => region.id === joint.id)) {
+    return failure("DUPLICATE_ENTITY_ID", "payload.joint.id", `Entity ID "${joint.id}" already exists.`, joint.id);
+  }
+  const jointFailure = validateJoint(joint, "payload.joint", { bodies: world.bodies.map(describeBody), joints: world.joints.map((state) => state.joint) });
+  if (jointFailure !== undefined || joint.kind === "pin" || joint.kind === "spring") {
+    return jointFailure;
+  }
+  const reachMeters = jointReachMeters(joint, world.bodies);
+  if (reachMeters === undefined) {
+    return failure("OUT_OF_RANGE", "payload.joint.pulley", "Both rope ends must be outside the pulley.", joint.id);
+  }
+  const slackMeters = joint.lengthMeters - reachMeters;
+  const allowedMeters = JOINT_REACH_TOLERANCE * reachMeters;
+  return slackMeters < -allowedMeters || (joint.kind === "rod" && slackMeters > allowedMeters)
+    ? failure("OUT_OF_RANGE", "payload.joint.lengthMeters", `The ends are ${reachMeters} m apart; a rod must be that long and a rope no shorter.`, joint.id)
+    : undefined;
+}
+
+// A pulley keeps a pin for as long as a rope runs over it.
+function findPulleyFailure(pinId: string, world: WorldState): EngineFailure | undefined {
+  const joints = world.joints.map((state) => state.joint);
+  const pin = joints.find((joint) => joint.id === pinId);
+  const isNeeded = pin?.kind === "pin" && joints.some((joint) => joint.kind === "rope" && joint.pulley?.bodyId === pin.bodyId) &&
+    !joints.some((joint) => joint !== pin && joint.kind === "pin" && joint.bodyId === pin.bodyId);
+  return isNeeded ? failure("INVALID_BODY_KIND", "payload.entityId", "A rope runs over this pulley, so its pin has to stay.", pinId) : undefined;
 }
 
 // Check a command's references against a world without changing it.
@@ -53,7 +88,7 @@ export function findReferenceFailure(
       return undefined;
 
     case "setRegions": {
-      const index = payload.regions.findIndex((region) => hasEntity(world, region.id) || world.joints.some((state) => state.joint.id === region.id));
+      const index = payload.regions.findIndex((region) => hasEntity(world, region.id));
       const taken = payload.regions[index];
       return taken === undefined ? undefined : failure("DUPLICATE_ENTITY_ID", `payload.regions[${index}].id`, `Entity ID "${taken.id}" already exists.`, taken.id);
     }
@@ -68,9 +103,12 @@ export function findReferenceFailure(
           )
         : undefined;
 
+    case "addJoint":
+      return findJointFailure(payload.joint, world);
+
     case "removeEntity":
       return hasEntity(world, payload.entityId)
-        ? undefined
+        ? findPulleyFailure(payload.entityId, world)
         : failure(
             "UNKNOWN_ENTITY_ID",
             "payload.entityId",
@@ -293,6 +331,7 @@ export function applyCommands(
     placed: new Set(),
     membership: new Set(),
     removed: new Set(),
+    joined: new Set(),
   };
 
   for (const command of commands) {
@@ -338,6 +377,10 @@ export function applyCommands(
     if (placementFailure !== undefined) {
       return placementFailure;
     }
+  }
+
+  if (changes.joined.size > 0) {
+    settleNewJoints(world.joints, world.bodies, world.weldClusters, changes.joined);
   }
 
   if (changes.membership.size > 0) {
@@ -390,8 +433,15 @@ function applyCommand(
       return;
     }
 
+    case "addJoint":
+      world.joints.push(...createJointStates([payload.joint], world.bodies));
+      jointBodyIds(payload.joint).forEach((id) => changes.joined.add(id));
+      changes.removed.delete(payload.joint.id);
+      return;
+
     case "removeEntity": {
       const id = payload.entityId;
+      world.joints = world.joints.filter((state) => state.joint.id !== id);
       world.bodies = world.bodies.filter((body) => body.id !== id);
       world.targets = world.targets.filter((target) => target.id !== id);
       // a removed body takes its scheduled pushes with it

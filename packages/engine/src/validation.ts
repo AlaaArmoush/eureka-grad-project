@@ -1,7 +1,7 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import type { Body, BoxShape, CircleShape, Command, FieldRegion, Joint, Material, SceneDefinition, SinusoidalForceDefinition, TargetTrigger, TrackShape, Vector2 } from "@eureka/contracts";
+import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type Material, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
 
@@ -11,6 +11,10 @@ function checkId(value: string, path: string): EngineFailure | undefined {
   }
 
   return undefined;
+}
+
+function checkName(name: string | undefined, path: string): EngineFailure | undefined {
+  return name === undefined || (name.trim().length > 0 && name.length <= OBJECT_NAME_LIMIT) ? undefined : failure("OUT_OF_RANGE", path, `A name must have 1 to ${OBJECT_NAME_LIMIT} characters.`);
 }
 
 function checkFinite(value: number, path: string): EngineFailure | undefined {
@@ -105,6 +109,7 @@ function validateShape(shape: CircleShape | BoxShape | TrackShape, path: string)
 // Checks every body needs before its ID is compared with the others.
 function validateBodyCommon(body: Body, path: string): EngineFailure | undefined {
   return checkId(body.id, `${path}.id`) ??
+    checkName(body.name, `${path}.name`) ??
     validateMaterial(body.material, `${path}.material`) ??
     (body.color === undefined || /^#[0-9a-fA-F]{6}$/.test(body.color) ? undefined : failure("OUT_OF_RANGE", `${path}.color`, "Color must look like #rrggbb.")) ??
     validateVector(body.pose.positionMeters, `${path}.pose.positionMeters`) ??
@@ -139,6 +144,7 @@ function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
 
 function validateTarget(target: TargetTrigger, path: string): EngineFailure | undefined {
   return checkId(target.id, `${path}.id`) ??
+    checkName(target.name, `${path}.name`) ??
     checkPositive(target.shape.radiusMeters, `${path}.shape.radiusMeters`) ??
     validateVector(target.pose.positionMeters, `${path}.pose.positionMeters`) ??
     checkFinite(target.pose.angleRadians, `${path}.pose.angleRadians`);
@@ -157,6 +163,7 @@ function validateRegions(regions: readonly FieldRegion[], path: string, entityId
     const magnetic = region.magneticFieldTeslas ?? 0;
     const regionFailure =
       checkId(region.id, `${regionPath}.id`) ??
+      checkName(region.name, `${regionPath}.name`) ??
       (entityIds.has(region.id) ? failure("DUPLICATE_ENTITY_ID", `${regionPath}.id`, `Entity ID "${region.id}" is duplicated.`, region.id) : undefined) ??
       validateVector(region.centerMeters, `${regionPath}.centerMeters`) ??
       checkPositive(region.widthMeters, `${regionPath}.widthMeters`) ??
@@ -235,8 +242,8 @@ function findJointBody(bodies: readonly Body[], id: string, path: string): Engin
   return body === undefined ? failure("UNKNOWN_ENTITY_ID", path, `Joint body "${id}" does not exist.`, id) : { ok: true, value: body };
 }
 
-function validateJoint(joint: Joint, path: string, scene: SceneDefinition): EngineFailure | undefined {
-  const idFailure = checkId(joint.id, `${path}.id`);
+export function validateJoint(joint: Joint, path: string, scene: Pick<SceneDefinition, "bodies" | "joints">): EngineFailure | undefined {
+  const idFailure = checkId(joint.id, `${path}.id`) ?? checkName(joint.name, `${path}.name`);
   if (idFailure !== undefined) {
     return idFailure;
   }
@@ -558,6 +565,10 @@ export function validateCommand(command: Command): EngineFailure | undefined {
       return payload.entity.kind === "target"
         ? validateTarget(payload.entity, "payload.entity")
         : validateBodyCommon(payload.entity, "payload.entity") ?? validateBodyKind(payload.entity, "payload.entity");
+
+    // The rest is checked against the bodies it joins.
+    case "addJoint":
+      return checkId(payload.joint.id, "payload.joint.id");
 
     case "removeEntity":
       return checkId(payload.entityId, "payload.entityId");

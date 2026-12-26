@@ -1,4 +1,4 @@
-import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type Snapshot, type TargetEnteredEvent, type Vector2 } from "@eureka/contracts";
+import { OVERLAY_KEYS, type ChallengeZone, type ContactObservation, type OverlayKey, type OverlaySwitches, type SceneDefinition, type Snapshot, type TargetEnteredEvent, type Vector2 } from "@eureka/contracts";
 import type { CameraView } from "./coordinates.js";
 import { SCENE_GRID, type GridFrame } from "./length-units.js";
 
@@ -7,6 +7,7 @@ import { createStore } from "zustand/vanilla";
 import type { PlacementDefinition } from "./authoring.js";
 import type { RecordedCollision } from "./collision-readings.js";
 import { NO_MEASURE, type MeasureState } from "./measure-readings.js";
+import { namedThings } from "./names.js";
 import type { TimelineState } from "./controller.js";
 import type { EnergyChannelId } from "./energy-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
@@ -102,6 +103,9 @@ export interface LabEditorState {
   selectTrackPoint(index: number | null): void;
   // The colour number the canvas gave each ball or box, so the lists show the same colour.
   readonly ballColours: ReadonlyMap<string, number>;
+  // The names the learner gave, by ID. What a run took away keeps its name for the run's lists.
+  readonly objectNames: ReadonlyMap<string, string>;
+  noteNames(scene: SceneDefinition): void;
   readonly inspectorTab: InspectorTab;
   setInspectorTab(tab: InspectorTab): void;
   readonly fieldGuide: FieldGuide | null;
@@ -155,9 +159,6 @@ export type LabTool =
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
   | ({ readonly kind: "place" } & PlacementDefinition);
-
-// Pins, ropes, rods, springs and pulleys: the engine takes them only before a run.
-export const isJointTool = (tool: LabTool): boolean => tool.kind === "place" && ("firstBodyId" in tool || tool.entityKind === "pin" || tool.entityKind === "pulley");
 
 export const viewWidthMeters = ({ canvasWidthPixels, pixelsPerMeter }: LabEditorState): number => canvasWidthPixels / pixelsPerMeter;
 
@@ -264,6 +265,20 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   },
 
   ballColours: new Map(),
+  objectNames: new Map(),
+  noteNames: (scene) => {
+    set(({ objectNames }) => {
+      const changed = namedThings(scene).filter(({ id, name }) => objectNames.get(id) !== name);
+
+      if (changed.length === 0) {
+        return {};
+      }
+
+      const names = new Map(objectNames);
+      changed.forEach(({ id, name }) => name === undefined ? names.delete(id) : names.set(id, name));
+      return { objectNames: names };
+    });
+  },
 
   activeTool: { kind: "select" },
   carriesFromLibrary: false,
