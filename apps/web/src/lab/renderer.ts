@@ -3105,7 +3105,7 @@ export function mountLabRenderer(
     // The local handwriting font must be ready before Pixi measures captions.
     try {
       // Plex draws the few symbols the handwriting lacks, such as θ.
-      await Promise.all([document.fonts.load('17px "Kalam"'), document.fonts.load('17px "Eureka Plex Sans"', "θ")]);
+      await Promise.all([document.fonts.load('600 17px "Outfit"'), document.fonts.load('17px "Eureka Plex Sans"', "θ")]);
     } catch {
       // Retain a usable canvas if the local font fails to load.
     }

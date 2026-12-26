@@ -9,12 +9,26 @@ export function notebookLabel(text: string, color: number = sceneColors.ink, siz
     text,
     eventMode: "none",
     style: {
-      fontFamily: ['Kalam', '"Eureka Plex Sans"', "sans-serif"],
+      fontFamily: ["Outfit", '"Eureka Plex Sans"', "sans-serif"],
       fontSize: size,
+      fontWeight: "600",
       fill: color,
-      stroke: { color: sceneColors.paper, width: 3 },
+      stroke: { color: sceneColors.paper, width: 4, join: "round" },
     },
   });
+}
+
+// Writing a style again draws the text again, so only a change is written.
+export function tintLabel(label: Text, color: number, halo: number): void {
+  const { fill, stroke } = label.style;
+
+  if (fill !== color) {
+    label.style.fill = color;
+  }
+
+  if (typeof stroke === "object" && stroke !== null && "color" in stroke && stroke.color !== halo) {
+    label.style.stroke = { color: halo, width: 4, join: "round" };
+  }
 }
 
 // Whether a drawing made for one list of values also serves for the other.
