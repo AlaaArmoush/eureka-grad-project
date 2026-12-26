@@ -511,8 +511,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readout-cards { display: flex; min-height: 0; align-items: stretch; gap: 10px; padding: 2px 14px 14px; }
 /* Each module: a heading in the colour the canvas uses for the same idea, then its diagram beside an aligned table. */
 /* Padding, gaps and the dial come first, then the columns share what is left evenly. */
-.readout-card { --card: var(--text-2); --side: 18px; display: grid; flex-basis: calc(2 * var(--side) + 12px * (var(--columns) - 1) + var(--dial, 0px)); grid-template-columns: 88px minmax(min-content, 1fr); align-content: start; column-gap: 16px; min-width: min-content; overflow: auto; padding: 14px var(--side); border-left: 0; border-radius: 16px; background: var(--block); }
+.readout-card { --card: var(--text-2); --side: 18px; display: grid; flex-basis: calc(2 * var(--side) + 12px * (var(--columns) - 1) + var(--dial, 0px) + var(--roomier, 0px)); grid-template-columns: 88px minmax(min-content, 1fr); align-content: start; column-gap: 16px; min-width: min-content; overflow: auto; padding: 14px var(--side); border-left: 0; border-radius: 16px; background: var(--block); }
 .readout-card:has(> svg) { --dial: 104px; }
+/* One column alone would make a sliver beside the others. */
+.readout-card.is-forces[style*="--columns: 1"] { --roomier: 40px; }
 .readout-card:not(:has(> svg)) { grid-template-columns: minmax(min-content, 1fr); }
 .readout-card:first-child { border-left: 0; }
 .readout-card:only-child { max-width: calc(50% - 4px); }
@@ -1193,11 +1195,15 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 @container (min-width: 641px) and (max-width: 1180px) {
   .collisions-panel { grid-template-columns: 200px minmax(0, 1fr); }
 }
+@container (min-width: 1350px) {
+  .readout-card.is-forces[style*="--columns: 1"] { --roomier: 120px; }
+}
 /* A wide window shows larger readings rather than emptier boxes. */
 @container (min-width: 1500px) {
   .drawer-body { --drawer-min-height: 234px; }
   .readout-card { grid-template-columns: 104px minmax(min-content, 1fr); }
   .readout-card:has(> svg) { --dial: 120px; }
+  .readout-card.is-forces[style*="--columns: 1"] { --roomier: 150px; }
   .direction-dial { width: 104px; height: 104px; }
   .readout-rows dt { font-size: 14px; }
   .readout-rows dd { font-size: 25px; }
