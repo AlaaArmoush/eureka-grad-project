@@ -78,7 +78,7 @@ function ReadingRows({ readings }: { readonly readings: readonly Reading[] }) {
   );
 }
 
-// One box of readings under a heading in the colour the canvas uses for the same idea, in two lines. `share` is the width it asks for per column.
+// One box of readings under a heading in the colour the canvas uses for the same idea, in two lines. Every column is as wide as in the other boxes; `share` makes wider ones.
 function ReadoutCard({ kind, title, readings, columns = Math.max(1, Math.ceil(readings.length / 2)), share = 1, children }: {
   readonly kind: "position" | "velocity" | "momentum" | "forces" | "size" | "field";
   readonly title: string;
@@ -325,8 +325,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
           </>
         ) : (
           <>
-            <ReadoutCard kind="position" title="Position" share={0.43} readings={positionReadings} />
-            <ReadoutCard kind="velocity" title="Velocity" share={0.57} readings={[
+            <ReadoutCard kind="position" title="Position" readings={positionReadings} />
+            <ReadoutCard kind="velocity" title="Velocity" readings={[
               speedReading("Speed", "|v|", speed),
               angleReading("Direction", "θ", velocity === undefined || speed === undefined || speed < STILL_SPEED_METERS_PER_SECOND ? undefined : Math.atan2(component(velocity.y) ?? 0, velocity.x)),
               ...(point ? [] : [motionReading("Spin", "ω", "rad/s", spin)]),
@@ -334,14 +334,14 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
               speedReading("Velocity Y", <>v<sub>y</sub></>, component(velocity?.y)),
               ...(point ? [] : [{ label: "Angular accel.", symbol: "α", unit: "rad/s²", decimals: 2, value: spinUp }]),
             ]}><DirectionDial velocity={velocity} /></ReadoutCard>
-            <ReadoutCard kind="momentum" title="Momentum and energy" share={point || chargeReadings.length === 0 ? 0.56 : 0.66} readings={[
+            <ReadoutCard kind="momentum" title="Momentum and energy" readings={[
               { label: "Mass", symbol: "m", unit: "kg", value: mass },
               { label: "Momentum", symbol: "p", tip: "p = mv", unit: "kg·m/s", value: mass === undefined || speed === undefined ? undefined : mass * speed },
               ...chargeReadings,
               { label: "Kinetic energy", symbol: "K", tip: "K = ½mv² + ½Iω²", unit: "J", value: moving === undefined || speed === undefined || spin === undefined ? undefined : 0.5 * moving.massKilograms * speed ** 2 + 0.5 * momentOfInertia(moving) * spin ** 2 },
               ...(point ? [] : [{ label: "Inertia", symbol: "I", unit: "kg·m²", value: inertia, shown: { text: inertiaText(inertia ?? 0, hasFields), unit: "kg·m²" } }]),
             ]} />
-            {forces.length > 0 && <ReadoutCard kind="forces" title="Forces" share={0.58} readings={forces} />}
+            {forces.length > 0 && <ReadoutCard kind="forces" title="Forces" readings={forces} />}
           </>
         )}
       </div>
