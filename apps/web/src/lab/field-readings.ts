@@ -61,6 +61,8 @@ export function contourLevels(lowest: number, highest: number): number[] {
 }
 
 const CELL_PIXELS = 9;
+// Between several charges or planets, which this redraws whole on every frame of a run.
+const CELL_PIXELS_SEVERAL = 14;
 // Potentials worked out per redraw before the cells get coarser, so many charges stay cheap while running.
 const MAXIMUM_EVALUATIONS = 60_000;
 
@@ -68,15 +70,16 @@ export interface PotentialGrid {
   readonly lowest: number;
   readonly highest: number;
   // For each value, short lines where the potential has it, as x, y, x, y in pixels. One with a point that `keeps` refuses is left out whole.
+  // Past the canvas the potential counts as zero, so every line closes.
   contours(levels: readonly number[], keeps?: (x: number, y: number) => boolean): Map<number, number[]>;
 }
 
 // The potential over the whole canvas on small square cells.
 export function potentialGrid(sources: readonly PotentialSource[], viewport: ViewportTransform): PotentialGrid {
   const { widthPixels, heightPixels, pixelsPerMeter, centerWorldMeters } = viewport;
-  const cell = Math.max(CELL_PIXELS, Math.sqrt(widthPixels * heightPixels * sources.length / MAXIMUM_EVALUATIONS));
-  const columns = Math.ceil(widthPixels / cell) + 1;
-  const rows = Math.ceil(heightPixels / cell) + 1;
+  const cell = Math.max(sources.length > 1 ? CELL_PIXELS_SEVERAL : CELL_PIXELS, Math.sqrt(widthPixels * heightPixels * sources.length / MAXIMUM_EVALUATIONS));
+  const columns = Math.ceil(widthPixels / cell) + 3;
+  const rows = Math.ceil(heightPixels / cell) + 3;
   const values = new Float64Array(columns * rows);
 
   // Plain sums over the rows, source by source: this runs again on every frame while a charge moves.
@@ -84,10 +87,10 @@ export function potentialGrid(sources: readonly PotentialSource[], viewport: Vie
     const nearest = Math.max(radiusMeters, Number.MIN_VALUE);
 
     for (let row = 0; row < rows; row += 1) {
-      const dy = centerWorldMeters.y - (row * cell - heightPixels / 2) / pixelsPerMeter - position.y;
+      const dy = centerWorldMeters.y - ((row - 1) * cell - heightPixels / 2) / pixelsPerMeter - position.y;
 
       for (let column = 0; column < columns; column += 1) {
-        const dx = centerWorldMeters.x + (column * cell - widthPixels / 2) / pixelsPerMeter - position.x;
+        const dx = centerWorldMeters.x + ((column - 1) * cell - widthPixels / 2) / pixelsPerMeter - position.x;
         const index = row * columns + column;
         values[index] = (values[index] as number) + strength / Math.max(Math.sqrt(dx * dx + dy * dy), nearest);
       }
@@ -100,6 +103,14 @@ export function potentialGrid(sources: readonly PotentialSource[], viewport: Vie
   for (const value of values) {
     lowest = value < lowest ? value : lowest;
     highest = value > highest ? value : highest;
+  }
+
+  for (let index = 0; index < values.length; index += 1) {
+    const column = index % columns;
+
+    if (index < columns || index >= columns * (rows - 1) || column === 0 || column === columns - 1) {
+      values[index] = 0;
+    }
   }
 
   const at = (x: number, y: number): number => potentialAt(sources, centerWorldMeters.x + (x - widthPixels / 2) / pixelsPerMeter, centerWorldMeters.y - (y - heightPixels / 2) / pixelsPerMeter);
@@ -157,13 +168,13 @@ export function potentialGrid(sources: readonly PotentialSource[], viewport: Vie
             continue;
           }
 
-          const x = column * cell;
-          const y = row * cell;
+          const x = (column - 1) * cell;
+          const y = (row - 1) * cell;
           crossings.length = 0;
           cross(level, x, y, a, x + cell, y, b, crossings);
           cross(level, x + cell, y, b, x + cell, y + cell, c, crossings);
-          cross(level, x + cell, y + cell, c, x, y + cell, d, crossings);
-          cross(level, x, y + cell, d, x, y, a, crossings);
+          cross(level, x, y + cell, d, x + cell, y + cell, c, crossings);
+          cross(level, x, y, a, x, y + cell, d, crossings);
 
           for (let point = 0; point < crossings.length; point += 2) {
             if (found.has(level) && !keeps(crossings[point] as number, crossings[point + 1] as number)) {
@@ -190,6 +201,44 @@ export function potentialGrid(sources: readonly PotentialSource[], viewport: Vie
   }
 
   return { lowest, highest, contours };
+}
+
+// The closed lines that short lines end to end make, each as x, y, x, y.
+export function closedLines(segments: readonly number[]): number[][] {
+  const key = (end: number) => `${segments[end]},${segments[end + 1]}`;
+  // For each point, the ends of lines that are there, as the place of their x.
+  const ends = new Map<string, number[]>();
+
+  for (let end = 0; end < segments.length; end += 2) {
+    const at = ends.get(key(end));
+
+    if (at === undefined) {
+      ends.set(key(end), [end]);
+    } else {
+      at.push(end);
+    }
+  }
+
+  const taken = new Set<number>();
+  const found: number[][] = [];
+
+  for (let start = 0; start < segments.length; start += 4) {
+    const line: number[] = [];
+
+    for (let end: number | undefined = start; end !== undefined && !taken.has(end >> 2);) {
+      taken.add(end >> 2);
+      line.push(segments[end] as number, segments[end + 1] as number);
+      // The same line's other end.
+      const other: number = end % 4 === 0 ? end + 2 : end - 2;
+      end = ends.get(key(other))?.find((next) => !taken.has(next >> 2));
+    }
+
+    if (line.length > 4) {
+      found.push(line);
+    }
+  }
+
+  return found;
 }
 
 // Four digits, or every one before the point, and a power of ten when they would not fit.

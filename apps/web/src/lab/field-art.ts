@@ -62,7 +62,7 @@ function onGlobe([longitude, latitude]: Pair): Vector2 {
 const land = (...points: readonly Pair[]): Vector2[] => smooth(points).map(onGlobe);
 const ring = (latitudes: readonly number[]): Vector2[] => land(...latitudes.map((latitude, index): Pair => [index * 360 / latitudes.length, latitude]));
 
-const EARTH_LAND = [
+export const EARTH_LAND = [
   // Africa and Madagascar.
   land([-6, 35.5], [3, 37], [10, 37], [11, 33.5], [19, 30.5], [23, 32.5], [32, 31], [34, 27.5], [37, 21], [39.5, 15], [43, 11.5], [51, 12], [48, 5], [42, -2], [39, -7], [40.5, -15], [35, -20], [35, -24], [32, -28], [27, -34], [19, -35], [17, -30], [12, -17], [13, -8], [9, -1], [9, 4], [5, 6], [-4, 5], [-8, 4.5], [-13, 9], [-17, 14.5], [-17, 21], [-13, 28], [-9.5, 31.5]),
   land([49, -12], [50.5, -16], [47, -25], [44, -24], [44, -17]),
@@ -75,18 +75,18 @@ const EARTH_LAND = [
   // South America.
   land([-50, 0], [-44, -2.5], [-35, -6], [-35, -9], [-39, -14], [-41, -22], [-48, -26], [-53, -34], [-58, -38], [-65, -42], [-69, -52], [-75, -50], [-71, -30], [-70, -18], [-81, -5], [-77, 8], [-72, 12], [-62, 10], [-52, 5]),
 ];
-const EARTH_SAND = [
+export const EARTH_SAND = [
   land([-15, 26], [-8, 30], [0, 33], [10, 31.5], [20, 29], [30, 29.5], [34, 24], [36, 18], [28, 15], [15, 15], [5, 17], [-6, 16], [-15, 18]),
   land([37, 29], [45, 29], [50, 24], [56, 21], [50, 16.5], [45, 14.5], [41, 20]),
   land([51, 34], [60, 39], [74, 43], [68, 33], [61, 28]),
   land([15, -20], [22, -20], [23, -27], [18, -29]),
 ];
-const EARTH_FOREST = [
+export const EARTH_FOREST = [
   land([10, 4], [18, 6], [28, 4], [30, -3], [22, -8], [13, -5]),
   land([-52, 1], [-46, -4], [-50, -12], [-62, -14], [-72, -8], [-68, 3]),
   land([30, 57], [45, 62], [70, 64], [90, 62], [75, 57], [50, 54]),
 ];
-const CASPIAN = land([50, 45.5], [53, 46], [52, 41], [54, 37], [50, 37.5], [49.5, 41], [47.5, 44]);
+export const CASPIAN = land([50, 45.5], [53, 46], [52, 41], [54, 37], [50, 37.5], [49.5, 41], [47.5, 44]);
 const EARTH_ICE = [
   land([-45, 60], [-53, 66], [-55, 70], [-68, 76], [-60, 82], [-30, 83.5], [-18, 80], [-20, 74], [-24, 70], [-38, 65.5]),
   ring([78, 76, 79, 77, 80, 77, 78, 75, 79, 77, 80, 76]),
@@ -104,7 +104,7 @@ const EARTH_CLOUDS = ([
 });
 
 const BAND_LATITUDES: readonly (readonly [number, number, "light" | "shade", number])[] = [[66, 90, "shade", .2], [36, 50, "light", .5], [14, 26, "shade", .26], [-6, 7, "light", .55], [-27, -15, "shade", .3], [-50, -40, "light", .35], [-90, -64, "shade", .22]];
-const BANDS = BAND_LATITUDES.map(([low, high, tone, alpha], band) => {
+export const BANDS = BAND_LATITUDES.map(([low, high, tone, alpha], band) => {
   const longitudes = Array.from({ length: 31 }, (_, index) => FACING.longitude - 90 + index * 6);
   const edge = (latitude: number, phase: number) => longitudes.map((longitude): Pair => [longitude, Math.max(-90, Math.min(90, latitude + 1.5 * Math.sin(longitude / 13 + phase)))]);
   return { points: [...edge(high, band), ...edge(low, band * 2 + 1).reverse()].map(onGlobe), tone, alpha };
@@ -115,8 +115,8 @@ const around = (longitude: number, latitude: number, size: number, stretch = 1):
   const wobble = size * (1 + .06 * Math.sin(3 * angle + longitude));
   return onGlobe([longitude + stretch * wobble * Math.cos(angle) / Math.cos(latitude * DEGREE), latitude + wobble * Math.sin(angle)]);
 });
-const STORM = [around(38, -21, 8, 1.7), around(38, -21, 4.6, 1.7)];
-const CRATERS = ([[-22, 34, 13], [30, 12, 17], [-34, -12, 9], [2, -30, 12], [52, -26, 9], [8, 52, 7], [-2, 6, 6], [58, 38, 8], [-52, 14, 6], [-26, -46, 7], [30, -52, 6], [18, 33, 4], [-12, -8, 3.5], [36, -14, 3.5]] as const)
+export const STORM = [around(38, -21, 8, 1.7), around(38, -21, 4.6, 1.7)];
+export const CRATERS = ([[-22, 34, 13], [30, 12, 17], [-34, -12, 9], [2, -30, 12], [52, -26, 9], [8, 52, 7], [-2, 6, 6], [58, 38, 8], [-52, 14, 6], [-26, -46, 7], [30, -52, 6], [18, 33, 4], [-12, -8, 3.5], [36, -14, 3.5]] as const)
   .map(([longitude, latitude, size]) => ({ rim: around(longitude, latitude, size), floor: around(longitude + size * .12, latitude - size * .12, size * .8) }));
 
 const scaled = (points: readonly Vector2[], size: number): Vector2[] => points.map(({ x, y }) => ({ x: x * size, y: y * size }));

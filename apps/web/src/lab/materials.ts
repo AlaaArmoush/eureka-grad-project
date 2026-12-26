@@ -2,6 +2,7 @@ import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
 import { FillGradient, Graphics } from "pixi.js";
 import type { BallShape } from "./authoring.js";
 import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, WASHES, type ArtPiece, type WashKind } from "./field-art.js";
+import { paintHugePlanet, paintOwn, paintPin, paintRegion } from "./field-paint.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
 import { cssColor } from "./object-style.js";
 import { offsetLine } from "./tracks.js";
@@ -363,15 +364,6 @@ function wash(color: number, alpha: number, kind: WashKind): FillGradient {
   return gradient;
 }
 
-function paintArt(g: Graphics, pieces: readonly ArtPiece[], x = 0, y = 0): void {
-  for (const { shape, fill, wash: washKind, alpha = 1, stroke, width = 1 } of pieces) {
-    if (shape.kind === "circle") g.circle(x + shape.x, y + shape.y, shape.radius);
-    else g.poly(x === 0 && y === 0 ? [...shape.points] : shape.points.map((point) => ({ x: x + point.x, y: y + point.y })), shape.closed);
-    if (fill !== undefined) g.fill(washKind === undefined ? { color: fill, alpha } : { fill: wash(fill, 1, washKind), alpha });
-    if (stroke !== undefined) g.stroke({ color: stroke, width, alpha, cap: "round", join: "round" });
-  }
-}
-
 // A true circle: the sphere has a soft light on its upper left, the disk a flat face, the hollow ball an open ring. Only the disk's
 // radius line is on `spin` and turns with the body.
 function paintBall(g: Graphics, spin: Graphics | undefined, radius: number, pigment: BallPigment, shape: BallShape): void {
@@ -516,159 +508,6 @@ export function ballMarks(entity: Body, radius: number, pigment: BallPigment): A
   return radius < 5 || isPoint(entity) || isPlanet(entity) || particleOf(entity) !== undefined ? [] : [...(charge === 0 ? [] : chargeMarks(radius, charge, pigment.edge, held)), ...(held ? pinArt(radius) : [])];
 }
 
-// Between these radii in pixels a planet seen from space turns into the ground one stands on.
-const GROUND_FROM_PIXELS = HUGE_PIXELS / 2;
-const GROUND_WHOLE_PIXELS = 60_000;
-// Beyond this the place along the ground is lost to rounding, so nothing is drawn at a place.
-const GROUND_MARKS_PIXELS = 1e12;
-
-const GROUND = {
-  earth: { top: sceneColors.planetGround, light: 0xc4ed86, edge: sceneColors.ground, soil: 0xd8ae74, deep: 0xb98a55, ink: 0x7d5a33 },
-  // Another world's ground is its own colour, darker below.
-  other: ({ fill, light, shade, edge }: BallPigment) => ({ top: fill, light, edge, soil: mixColors(fill, 0xf2dfb8, .42), deep: mixColors(fill, shade, .3), ink: edge }),
-} as const;
-
-// A number from 0 to 1 that is always the same for the same place.
-function placeNoise(x: number, y: number): number {
-  const value = Math.sin(x * 12.9898 + y * 78.233) * 43758.5453;
-  return value - Math.floor(value);
-}
-
-// The ground where the canvas shows it: grass over soil with stones and pencil strokes that stay at their places.
-function paintPlanetGround(g: Graphics, { area, edge, center, radius }: HugeCirclePaint, pigment: BallPigment, isEarth: boolean, alpha: number): void {
-  const colors = isEarth ? GROUND.earth : GROUND.other(pigment);
-  g.poly([...area]).fill({ color: colors.soil, alpha });
-
-  const distance = Math.hypot(center.x, center.y);
-  const inward = { x: center.x / distance, y: center.y / distance };
-  const gap = distance - radius;
-  const reach = Math.abs((edge[0]?.x ?? 0) * inward.y - (edge[0]?.y ?? 0) * inward.x);
-  if (edge.length === 0 || radius > GROUND_MARKS_PIXELS) {
-    if (edge.length > 0) g.poly([...edge], false).stroke({ color: colors.edge, width: 1.6, alpha });
-    return;
-  }
-
-  // `across` counts along the ground from under the canvas centre, `along` from the planet's top.
-  const start = Math.atan2(inward.x, inward.y) * radius;
-  const at = (across: number, depth: number): Vector2 => {
-    const deep = gap + depth + across * across / (radius + Math.sqrt(radius * radius - across * across));
-    return { x: inward.x * deep - inward.y * across, y: inward.y * deep + inward.x * across };
-  };
-  const places = (spacing: number) => {
-    const first = Math.ceil((start - reach) / spacing);
-    return Array.from({ length: Math.max(0, Math.floor((start + reach) / spacing) - first + 1) }, (_, index) => ({ place: first + index, across: (first + index) * spacing - start }));
-  };
-  const strip = (from: number, waveFrom: number, to: number, waveTo: number) => {
-    const steps = [{ place: 0, across: -reach }, ...places(11), { place: 0, across: reach }];
-    const side = (depth: number, wave: number) => steps.map(({ place, across }) => at(across, depth + wave * (placeNoise(place, depth) - .5 + Math.sin(place / 5 + depth))));
-    return [...side(from, waveFrom), ...side(to, waveTo).reverse()];
-  };
-
-  g.poly(strip(104, 9, 3 * reach, 0)).fill({ color: colors.deep, alpha: alpha * .55 });
-  g.poly(strip(0, 0, 25, 4)).fill({ color: colors.top, alpha });
-  for (const depth of [4, 8, 12]) g.poly(strip(0, 0, depth, 0)).fill({ color: colors.light, alpha: alpha * .28 });
-
-  // Stones and short strokes in the soil, one place in three.
-  const cell = 38;
-  for (const { place, across } of places(cell)) {
-    for (let row = 1; row * cell < 2 * reach; row += 1) {
-      const chance = placeNoise(place, row);
-      const spot = at(across + 24 * (placeNoise(row, place) - .5), row * cell + 14 * chance);
-      if (chance < .2) g.ellipse(spot.x, spot.y, 2.5 + 14 * chance, 2 + 8 * chance).fill({ color: colors.light, alpha: alpha * .3 }).stroke({ color: colors.ink, width: .9, alpha: alpha * .55 });
-      else if (chance < .55) g.moveTo(spot.x - 5, spot.y + 5).lineTo(spot.x + 5, spot.y - 5).moveTo(spot.x + 1, spot.y + 6).lineTo(spot.x + 9, spot.y - 2).stroke({ color: colors.ink, width: .8, alpha: alpha * .32, cap: "round" });
-    }
-  }
-
-  // Pencil strokes down through the grass, and its lower edge.
-  for (const { place, across } of places(9)) {
-    const from = at(across + 4, 3 + 3 * placeNoise(place, 1));
-    const to = at(across - 3, 13 + 9 * placeNoise(place, 2));
-    g.moveTo(from.x, from.y).lineTo(to.x, to.y);
-  }
-  g.stroke({ color: colors.edge, width: .8, alpha: alpha * .34, cap: "round" });
-  g.poly(strip(25, 4, 25, 4).slice(0, places(11).length + 2), false).stroke({ color: colors.ink, width: 1, alpha: alpha * .6 });
-
-  if (isEarth) {
-    // Tufts, low enough not to hide what stands there.
-    for (const { place, across } of places(31)) {
-      if (placeNoise(place, 3) > .55) continue;
-      const root = across + 16 * placeNoise(place, 4);
-      for (const lean of [-3, 0, 3.4]) {
-        const from = at(root + lean * .3, 0);
-        const to = at(root + lean, lean === 0 ? -5.5 : -4);
-        g.moveTo(from.x, from.y).lineTo(to.x, to.y);
-      }
-    }
-    g.stroke({ color: colors.edge, width: 1.1, alpha: alpha * .85, cap: "round" });
-  }
-  g.poly([...edge], false).stroke({ color: colors.edge, width: 1.6, alpha });
-}
-
-function paintHugePlanet(g: Graphics, part: HugeCirclePaint, pigment: BallPigment, isEarth: boolean): void {
-  const along = Math.max(0, Math.min(1, Math.log(part.radius / GROUND_FROM_PIXELS) / Math.log(GROUND_WHOLE_PIXELS / GROUND_FROM_PIXELS)));
-  const share = along * along * (3 - 2 * along);
-  if (share < 1) paintArt(g, planetArt(part.radius, pigment, isEarth, 1 - share), part.center.x, part.center.y);
-  if (share > 0) paintPlanetGround(g, part, pigment, isEarth, share);
-}
-
-// A soft tint and one pencil edge in the field's own colour. A magnetic field's dots and crosses belong to the field overlay.
-function paintRegion(g: Graphics, box: BoxPaint, region: FieldRegion): void {
-  const color = regionColor(region);
-  drawnRect(g, box).fill({ color, alpha: .1 });
-  drawnRect(g, box).stroke({ color, width: 1.3, alpha: .6 });
-  const field = region.electricFieldNewtonsPerCoulomb;
-  if (field !== undefined && (field.x !== 0 || field.y !== 0)) paintElectricField(g, box, field, color);
-}
-
-// Even places along one side of a region, at least one however small it is, and only those on the canvas.
-function placesAlong(from: number, to: number, spacing: number, visibleFrom: number, visibleTo: number): number[] {
-  const count = Math.max(1, Math.round((to - from) / spacing));
-  const step = (to - from) / count;
-  const first = Math.max(0, Math.floor((visibleFrom - from) / step));
-  const last = Math.min(count - 1, Math.ceil((visibleTo - from) / step));
-  return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => from + (first + index + 0.5) * step);
-}
-
-// Charges just inside the sides the field runs between, + where it starts and − where it ends, and its own arrows between them.
-function paintElectricField(g: Graphics, { edges, visible }: BoxPaint, field: Vector2, color: number): void {
-  const size = Math.hypot(field.x, field.y);
-  // Down is positive on the canvas.
-  const [ux, uy] = [field.x / size, -field.y / size];
-  const shortest = Math.min(edges.right - edges.left, edges.bottom - edges.top);
-  const radius = Math.max(4, Math.min(8, shortest * .1));
-  const edge = radius + 2;
-  const sign = (x: number, y: number, positive: boolean) => {
-    g.circle(x, y, radius).fill({ color: positive ? sceneColors.positive : sceneColors.negative });
-    g.moveTo(x - radius * .5, y).lineTo(x + radius * .5, y);
-    if (positive) g.moveTo(x, y - radius * .5).lineTo(x, y + radius * .5);
-    g.stroke({ color: 0xffffff, width: Math.max(1.3, radius * .26), cap: "round" });
-  };
-  if (Math.abs(ux) > .5) {
-    for (const y of placesAlong(edges.top, edges.bottom, 4 * radius, visible.top, visible.bottom)) {
-      sign(edges.left + edge, y, ux > 0);
-      sign(edges.right - edge, y, ux < 0);
-    }
-  }
-  if (Math.abs(uy) > .5) {
-    for (const x of placesAlong(edges.left, edges.right, 4 * radius, visible.left, visible.right)) {
-      sign(x, edges.top + edge, uy > 0);
-      sign(x, edges.bottom - edge, uy < 0);
-    }
-  }
-
-  const half = Math.max(5, Math.min(17, shortest * .2));
-  const head = half * .55;
-  const inset = 2 * edge;
-  for (const x of placesAlong(edges.left + inset, edges.right - inset, 80, visible.left, visible.right)) {
-    for (const y of placesAlong(edges.top + inset, edges.bottom - inset, 64, visible.top, visible.bottom)) {
-      const [tipX, tipY] = [x + half * ux, y + half * uy];
-      g.moveTo(x - half * ux, y - half * uy).lineTo(tipX, tipY);
-      g.moveTo(tipX - head * (ux - .6 * uy), tipY - head * (uy + .6 * ux)).lineTo(tipX, tipY).lineTo(tipX - head * (ux + .6 * uy), tipY - head * (uy - .6 * ux));
-    }
-  }
-  g.stroke({ color, width: 1.9, alpha: .9, cap: "round", join: "round" });
-}
-
 // `spin` is the layer that turns with a ball or pulley; light and outline stay in `g`.
 export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPaint, targetPaint: TargetPaint, pigment: BallPigment, pulley: boolean, spin: Graphics, ballShape: BallShape): void {
   g.clear();
@@ -678,28 +517,20 @@ export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPain
     return;
   }
   const charge = entity.kind === "target" ? 0 : entity.chargeCoulombs ?? 0;
-  const particle = particleOf(entity);
-  const own = paint.kind === "circle" && entity.kind !== "target" && !pulley ? ownArt(entity, paint, pigment) : undefined;
   const custom = entity.kind === "static" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? colorPigment(entity.color) : undefined;
   switch (paint.kind) {
     case "circle":
       if (entity.kind === "target") paintTarget(g, paint.radius, targetPaint);
       else if (pulley) paintPulley(g, spin, paint.radius);
-      else if (own !== undefined) {
-        const { detail = 1 } = paint;
-        if (detail < 1) g.circle(0, 0, paint.radius).fill({ color: pigment.fill, alpha: Math.min(1, 2 - 2 * detail) });
-        if (detail > 0) paintArt(g, detail === 1 ? own : own.map((piece) => ({ ...piece, alpha: (piece.alpha ?? 1) * detail })));
-      }
-      else paintBall(g, spin, paint.radius, pigment, ballShape);
-      if (particle === undefined && charge !== 0 && paint.radius >= 5) {
-        paintSign(g, charge, paint.radius);
-      }
-      if (entity.kind !== "target" && !pulley) paintArt(g, ballMarks(entity, paint.radius, pigment));
+      else if (!paintOwn(g, entity, paint, pigment)) paintBall(g, spin, paint.radius, pigment, ballShape);
+      // A charged ball has its sign in its own drawing.
+      if ((pulley || isPlanet(entity) || isSatellite(entity)) && charge !== 0 && paint.radius >= 5) paintSign(g, charge, paint.radius);
+      if (entity.kind !== "target" && !pulley) paintPin(g, entity, paint.radius);
       break;
     case "hugeCircle":
       if (entity.kind === "target") paintHugeCircle(g, paint.part, targetPaint.wash, .28, targetPaint.ink);
       else if (pulley) paintHugeCircle(g, paint.part, 0xd6d0c2, 1, sceneColors.ink);
-      else if (isPlanet(entity)) paintHugePlanet(g, paint.part, pigment, entity.color === undefined);
+      else if (isPlanet(entity)) paintHugePlanet(g, entity, paint.part, pigment);
       else paintHugeCircle(g, paint.part, pigment.fill, 1, pigment.edge);
       break;
     case "track":

@@ -3,17 +3,22 @@
 import { Container, Graphics, GraphicsContext } from "pixi.js";
 import type { Body, FieldSample, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { sampleField } from "@eureka/engine";
+import { needle, pageMark } from "./art/fields.js";
+import { paintPieces } from "./art/pieces.js";
+import { inksAt, mix, type Inks } from "./art/palette.js";
 import { findBodyAt, oncePerScene } from "./authoring.js";
 import { LONG_LINE_PIXELS, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
-import { contourLevels, drawnSources, electricSources, gravitySources, potentialGrid, type PotentialSource } from "./field-readings.js";
+import { closedLines, contourLevels, drawnSources, electricSources, gravitySources, potentialGrid, type PotentialSource } from "./field-readings.js";
 import { gridStepMeters } from "./length-units.js";
 import { isParticle, isPoint, isSatellite } from "./field-objects.js";
-import { circleReachPixels, particleDetail, sceneColors } from "./materials.js";
+import { circleReachPixels, particleDetail } from "./materials.js";
 import { clearDrawing, sameValues, type LabelBox } from "./sketchbook.js";
 import type { LabEditorState } from "./store.js";
 
 const MARK_SPACING_PIXELS = 46;
-const ARROW_HALF_PIXELS = 13;
+const ARROW_HALF_PIXELS = 17;
+// Arrow lengths and shades in steps, so that equal ones share one drawing.
+const ARROW_STEPS = 8;
 // Room kept between a dot or cross and its region's edge or an axis.
 const MARK_GAP_PIXELS = 9;
 // Arrows around a charge or planet are whole up to the first distance from its edge and gone at the second, so the rest of the paper stays clear.
@@ -26,10 +31,32 @@ const SMALLEST_SOURCE_PIXELS = 6;
 const REGION_NAME_PIXELS = 118;
 const SMALLEST_RING_PIXELS = 18;
 
-const ARROW = new GraphicsContext().moveTo(-ARROW_HALF_PIXELS, 0).lineTo(ARROW_HALF_PIXELS, 0).moveTo(ARROW_HALF_PIXELS - 6, -3.6).lineTo(ARROW_HALF_PIXELS, 0).lineTo(ARROW_HALF_PIXELS - 6, 3.6).stroke({ color: 0xffffff, width: 1.35, cap: "round", join: "round" });
-// A field out of the page is an arrow's point, one into it the arrow's feathers.
-const OUT_OF_PAGE = new GraphicsContext().circle(0, 0, 4.6).stroke({ color: 0xffffff, width: 1.2 }).circle(0, 0, 1.5).fill({ color: 0xffffff });
-const INTO_PAGE = new GraphicsContext().moveTo(-3.8, -3.8).lineTo(3.8, 3.8).moveTo(3.8, -3.8).lineTo(-3.8, 3.8).stroke({ color: 0xffffff, width: 1.7, cap: "round" });
+// One drawing for each mark and colour, shared by every place that shows it.
+const contexts = new Map<string, GraphicsContext>();
+
+function shared(key: string, paint: (context: GraphicsContext) => void): GraphicsContext {
+  let context = contexts.get(key);
+
+  if (context === undefined) {
+    context = new GraphicsContext();
+    paint(context);
+    contexts.set(key, context);
+  }
+
+  return context;
+}
+
+// Longer and firmer for a stronger field.
+function arrowContext(inks: Inks, color: number, step: number): GraphicsContext {
+  const share = step / ARROW_STEPS;
+  return shared(`arrow:${inks.halo}:${color}:${step}`, (context) => paintPieces(context, needle(0, 0, 0, 9.5 + 7.5 * share, mix(inks.dark ? 0xa9b4c6 : 0x6b7280, color, share), inks.halo)));
+}
+
+// The ramps of the stepped colour, from the outermost step to the innermost: how much of the colour lies over the canvas.
+const STEP_COLORS = { light: { plus: [0xe4485f, .13, .62], minus: [0x3f7fd8, .15, .62] }, dark: { plus: [0xc9587a, .22, .88], minus: [0x5b93d6, .2, .88] } } as const;
+
+// The share of the colour in step `index` of `count`.
+const stepShare = (from: number, to: number, index: number, count: number): number => from + (to - from) * (index / Math.max(1, count - 1)) ** .8;
 
 export interface FieldOverlayHost {
   shown(): SceneDefinition;
@@ -47,8 +74,8 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   const lines = new Graphics();
   // Each kind of potential. A source that is the only one of its kind has circles, drawn about its own centre, so they just move with it.
   const lineKinds = [
-    { of: electricSources, color: sceneColors.ink, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
-    { of: gravitySources, color: sceneColors.planet, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+    { of: electricSources, stepped: true, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+    { of: gravitySources, stepped: false, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
   ];
   const marks = new Container({ label: "field-marks", isRenderGroup: true });
   // Under the bodies and their paths.
@@ -60,7 +87,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   const sourcesOf = oncePerScene(drawnSources);
   const placedAt = (bodies: readonly Body[]): Body[] => bodies.map((body): Body => ({ ...body, pose: { ...body.pose, positionMeters: host.positionOf(body) } }));
 
-  function mark(context: GraphicsContext, x: number, y: number, color: number, alpha: number, rotation = 0, scale = 1): void {
+  function mark(context: GraphicsContext, x: number, y: number, alpha: number, rotation = 0): void {
     const pool = pools.get(context) ?? { items: [], used: 0 };
     pools.set(context, pool);
     let item = pool.items[pool.used];
@@ -75,19 +102,17 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     item.visible = true;
     item.position.set(x, y);
     item.rotation = rotation;
-    item.scale.set(scale);
-    item.tint = color;
     item.alpha = alpha;
   }
 
   // Arrows whose length and darkness follow the strength by its power of ten, measured from the middle strength of those drawn.
-  function drawArrows(arrows: readonly { readonly x: number; readonly y: number; readonly field: Vector2; readonly color: number; readonly shown: number }[]): void {
+  function drawArrows(arrows: readonly { readonly x: number; readonly y: number; readonly field: Vector2; readonly shown: number }[], inks: Inks, color: number): void {
     const sizes = arrows.map(({ field }) => Math.hypot(field.x, field.y)).sort((a, b) => a - b);
     const middle = sizes[Math.floor(sizes.length / 2)] ?? 1;
 
-    for (const { x, y, field, color, shown } of arrows) {
+    for (const { x, y, field, shown } of arrows) {
       const share = Math.max(0, Math.min(1, 0.6 + 0.4 * Math.log10(Math.hypot(field.x, field.y) / middle)));
-      mark(ARROW, x, y, color, shown * (0.28 + 0.6 * share), Math.atan2(-field.y, field.x), 0.62 + 0.45 * share);
+      mark(arrowContext(inks, color, Math.round(share * ARROW_STEPS)), x, y, shown * (0.45 + 0.55 * share), Math.atan2(-field.y, field.x));
     }
   }
 
@@ -110,6 +135,8 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   // The bodies stand where they are drawn; `inTheWay` are those that can hide a mark.
   function drawMarks(scene: SceneDefinition, sources: Body[], inTheWay: Body[], viewport: ViewportTransform, editor: LabEditorState): void {
     const { widthPixels, heightPixels, pixelsPerMeter } = viewport;
+    const inks = inksAt(pixelsPerMeter);
+    const magnetic = inks.dark ? 0xcabdff : 0x6d44a0;
     const regions = scene.regions ?? [];
 
     // Planets alone, without the uniform gravity, which is the same everywhere and needs no arrows.
@@ -165,70 +192,133 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
       eachPlace(0.5, 0.5, 8, outsideElectric(aroundSources(charges)), (x, y, { electricFieldNewtonsPerCoulomb: field }, _point, shown) => {
         if (field.x !== 0 || field.y !== 0) {
-          arrows.push({ x, y, field, color: sceneColors.ink, shown });
+          arrows.push({ x, y, field, shown });
         }
       });
-      drawArrows(arrows);
+      drawArrows(arrows, inks, inks.ink);
     }
 
     if (planets.length > 0) {
       const arrows: Parameters<typeof drawArrows>[0][number][] = [];
-      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, outsideElectric(aroundSources(planets)), (x, y, { gravityMetersPerSecondSquared: field }, _point, shown) => arrows.push({ x, y, field, color: sceneColors.planet, shown }));
-      drawArrows(arrows);
+      eachPlace(hasElectric ? 0 : 0.5, 0.5, 8, outsideElectric(aroundSources(planets)), (x, y, { gravityMetersPerSecondSquared: field }, _point, shown) => arrows.push({ x, y, field, shown }));
+      drawArrows(arrows, inks, inks.gravity);
     }
 
     if (regions.some((region) => region.magneticFieldTeslas !== undefined)) {
       // Between the arrows where there are any.
-      eachPlace(0.5, hasElectric || planets.length > 0 ? 0 : 0.5, 4, (_x, _y, point) => inRegion(point, false, MARK_GAP_PIXELS) ? 1 : 0, (x, y, { magneticFieldTeslas: field }) => {
+      eachPlace(0.5, hasElectric || planets.length > 0 ? 0 : 0.5, 8, (_x, _y, point) => inRegion(point, false, MARK_GAP_PIXELS) ? 1 : 0, (x, y, { magneticFieldTeslas: field }) => {
         // Not on an axis, where it would read as a mark of the grid.
         if (field !== 0 && Math.abs(x - zero.x) > MARK_GAP_PIXELS && Math.abs(y - zero.y) > MARK_GAP_PIXELS) {
-          mark(field > 0 ? OUT_OF_PAGE : INTO_PAGE, x, y, sceneColors.magneticRegion, 0.72);
+          mark(shared(`page:${field > 0}:${magnetic}`, (context) => paintPieces(context, pageMark(field > 0, magnetic))), x, y, 1);
         }
       });
     }
   }
 
-  function strokeContour(graphic: Graphics, segments: readonly number[], style: { readonly color: number; readonly width: number; readonly alpha: number }): void {
-    for (let index = 0; index + 3 < segments.length; index += 4) {
-      graphic.moveTo(segments[index] as number, segments[index + 1] as number).lineTo(segments[index + 2] as number, segments[index + 3] as number);
+  // Whether a point is inside a closed line.
+  function surrounds(line: readonly number[], x: number, y: number): boolean {
+    let inside = false;
+
+    for (let index = 0, last = line.length - 2; index < line.length; last = index, index += 2) {
+      const [x1, y1, x2, y2] = [line[index] as number, line[index + 1] as number, line[last] as number, line[last + 1] as number];
+
+      if (y1 > y !== y2 > y && x < x1 + (x2 - x1) * (y - y1) / (y2 - y1)) {
+        inside = !inside;
+      }
     }
 
-    if (segments.length > 0) {
-      graphic.stroke(style);
-    }
+    return inside;
   }
 
-  // Alone, a source has a circle for each value.
-  function drawRings(rings: Graphics, { strength, radiusMeters }: PotentialSource, color: number, alpha: number, pixelsPerMeter: number): void {
-    rings.clear();
+  // Fills what closed lines hold; a line inside an odd number of others bounds a hole.
+  function fillWithin(graphic: Graphics, closed: readonly number[][], style: { readonly color: number; readonly alpha: number }): void {
+    const depths = closed.map((line) => closed.filter((other) => other !== line && surrounds(other, line[0] as number, line[1] as number)).length);
 
-    for (const level of contourLevels(0, Math.abs(strength) / radiusMeters)) {
-      const radius = Math.abs(strength) / level * pixelsPerMeter;
+    for (const [index, line] of closed.entries()) {
+      const depth = depths[index] as number;
 
-      if (radius <= radiusMeters * pixelsPerMeter + LINES_REACH_PIXELS) {
-        rings.circle(0, 0, radius).stroke({ color, width: 1, alpha });
+      if (depth % 2 === 0) {
+        graphic.poly(line).fill(style);
+
+        for (const [place, hole] of closed.entries()) {
+          if (depths[place] === depth + 1 && surrounds(line, hole[0] as number, hole[1] as number)) {
+            graphic.poly(hole).cut();
+          }
+        }
       }
     }
   }
 
-  function drawLines(sources: readonly PotentialSource[], color: number, alpha: number, viewport: ViewportTransform): void {
+  // Hills round a plus charge and wells round a minus one in stepped colour; round a planet, rings alone.
+  function lineStyle(stepped: boolean, level: number, outer: boolean, inks: Inks) {
+    const color = stepped ? level > 0 ? inks.positive : inks.negative : inks.dark ? 0xbcd0fa : 0x5a6b96;
+    return { color, width: outer ? 1.8 : 1.1, alpha: outer ? .9 : stepped ? .5 : .65 };
+  }
+
+  const stepColors = (level: number, inks: Inks) => STEP_COLORS[inks.dark ? "dark" : "light"][level > 0 ? "plus" : "minus"];
+
+  // Alone, a source has a circle for each value.
+  function drawRings(rings: Graphics, { strength, radiusMeters }: PotentialSource, stepped: boolean, alpha: number, pixelsPerMeter: number): void {
+    const inks = inksAt(pixelsPerMeter);
+    rings.clear();
+    // From the outermost in.
+    const levels = contourLevels(0, Math.abs(strength) / radiusMeters)
+      .map((level) => ({ level: level * Math.sign(strength), radius: Math.abs(strength) / level * pixelsPerMeter }))
+      .filter(({ radius }) => radius <= radiusMeters * pixelsPerMeter + LINES_REACH_PIXELS)
+      .sort((a, b) => b.radius - a.radius);
+
+    for (const [index, { level, radius }] of levels.entries()) {
+      if (stepped) {
+        // A band as wide as the step, so no two lie over each other.
+        const inner = levels[index + 1]?.radius ?? radiusMeters * pixelsPerMeter;
+        const [color, from, to] = stepColors(level, inks);
+        rings.circle(0, 0, (radius + inner) / 2).stroke({ color, width: radius - inner, alpha: alpha * stepShare(from, to, index, levels.length) });
+      }
+
+      const style = lineStyle(stepped, level, index === 0, inks);
+      rings.circle(0, 0, radius).stroke({ ...style, alpha: alpha * style.alpha });
+    }
+  }
+
+  function drawLines(sources: readonly PotentialSource[], stepped: boolean, alpha: number, viewport: ViewportTransform): void {
+    const inks = inksAt(viewport.pixelsPerMeter);
     const grid = potentialGrid(sources, viewport);
     const edges = sources.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), reach: radiusMeters * viewport.pixelsPerMeter + LINES_REACH_PIXELS }));
     const staysNear = (x: number, y: number): boolean => edges.some((edge) => (edge.x - x) ** 2 + (edge.y - y) ** 2 <= edge.reach ** 2);
+    const contours = [...grid.contours(contourLevels(grid.lowest, grid.highest), staysNear)].filter(([, segments]) => segments.length > 0);
 
-    for (const contour of grid.contours(contourLevels(grid.lowest, grid.highest), staysNear).values()) {
-      strokeContour(lines, contour, { color, width: 1, alpha });
+    for (const way of [1, -1]) {
+      // From the outermost in, each step laid over the ones around it.
+      const levels = contours.filter(([level]) => Math.sign(level) === way).sort(([a], [b]) => Math.abs(a) - Math.abs(b));
+      let covered = 0;
+
+      for (const [index, [level, segments]] of levels.entries()) {
+        const closed = closedLines(segments);
+
+        if (stepped) {
+          const [color, from, to] = stepColors(level, inks);
+          const share = alpha * stepShare(from, to, index, levels.length);
+          fillWithin(lines, closed, { color, alpha: Math.max(0, 1 - (1 - share) / (1 - covered)) });
+          covered = share;
+        }
+
+        const style = lineStyle(stepped, level, index === 0, inks);
+
+        for (const line of closed) {
+          lines.poly(line).stroke({ ...style, alpha: alpha * style.alpha });
+        }
+      }
     }
   }
 
   function redrawLines(sources: readonly Body[], viewport: ViewportTransform): void {
     const { pixelsPerMeter } = viewport;
     const placed = placedAt(sources);
-    const alpha = 0.3 * (sources.every(isParticle) ? particleDetail(pixelsPerMeter) : 1);
+    const alpha = sources.every(isParticle) ? particleDetail(pixelsPerMeter) : 1;
     clearDrawing(lines);
 
     for (const kind of lineKinds) {
-      const { of, color, rings } = kind;
+      const { of, stepped, rings } = kind;
       // Lines start at the edge of what is drawn, so they keep their places while a small charge moves.
       const shown = of(placed).map((source) => ({ ...source, radiusMeters: Math.max(source.radiusMeters, SMALLEST_RING_PIXELS / pixelsPerMeter) }));
       const alone = shown.length === 1 && shown[0] !== undefined && shown[0].radiusMeters * pixelsPerMeter < LONG_LINE_PIXELS / 2 ? shown[0] : undefined;
@@ -236,15 +326,15 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
       if (alone !== undefined) {
         const at = worldToScreen(alone.position, viewport);
-        const ringsFor = [alone.strength, alone.radiusMeters, pixelsPerMeter];
+        const ringsFor = [alone.strength, alone.radiusMeters, pixelsPerMeter, alpha];
         rings.position.set(at.x, at.y);
 
         if (!sameValues(ringsFor, kind.ringsFor)) {
           kind.ringsFor = ringsFor;
-          drawRings(rings, alone, color, alpha, pixelsPerMeter);
+          drawRings(rings, alone, stepped, alpha, pixelsPerMeter);
         }
       } else if (shown.length > 0) {
-        drawLines(shown, color, alpha, viewport);
+        drawLines(shown, stepped, alpha, viewport);
       }
     }
   }
