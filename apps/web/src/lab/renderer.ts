@@ -6,8 +6,6 @@ import {
   Circle,
   Container,
   Graphics,
-  TilingSprite,
-  type Texture,
   type Text,
   type FederatedPointerEvent,
 } from "pixi.js";
@@ -25,10 +23,13 @@ import { entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScen
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
 import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, speedMeasure } from "./length-units.js";
-import { bodyPigment, circleReachPixels, createPaperTexture, mixColors, particleDetail, sceneColors } from "./materials.js";
+import { bodyPigment, circleReachPixels, mixColors, particleDetail, sceneColors } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
+import { BACKDROP_COLORS, createBackdrop } from "./backdrop.js";
+import { inksAt, lookAt } from "./art/palette.js";
+import { cursorCss, type CursorName } from "./cursors.js";
 import { clearDrawing, createNotebookGrid, notebookLabel, type LabelBox } from "./sketchbook.js";
 import { createArrowLabels } from "./arrow-labels.js";
 import { createEntityVisual } from "./entity-visuals.js";
@@ -40,11 +41,6 @@ import { createSnapping, holdObject, type HeldObject } from "./snapping.js";
 import { groupsOf, isGroundPlane, ownScene, roomsOf, SIZE_NAMES, sizeOfFixed, widestViewMeters, type ViewFrame } from "./sizes.js";
 import { createTrailLayer, firstPointAfter, type Trail, type TrailPoint } from "./trail-layer.js";
 import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanView, squareScale, squareView } from "./view-targets.js";
-
-const DELETE_CURSOR = `url("data:image/svg+xml,${encodeURIComponent(
-  '<svg xmlns="http://www.w3.org/2000/svg" width="24" height="24" viewBox="0 0 24 24" stroke="#303b42" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round">' +
-  '<path d="M3 2v16l4-4 3 7 3-1-3-7h7Z" fill="#fff"/><circle cx="18" cy="17" r="5" fill="#fff"/><path d="M15 17h6" fill="none" stroke-width="2"/></svg>',
-)}") 3 2, pointer`;
 
 // A level static box this wide is a ground plane: it gives the scene its height, never its width.
 
@@ -467,8 +463,6 @@ export function mountLabRenderer(
   background.eventMode = "static";
   let backgroundWidth = 0;
   let backgroundHeight = 0;
-  background.cursor =
-    labStore.getState().activeTool.kind === "pan" ? "grab" : "default";
   const notebook = createNotebookGrid();
   // Everything that belongs to the scene and not to the page, so a jump can fade it.
   const view = new Container();
@@ -486,8 +480,9 @@ export function mountLabRenderer(
       view.position.set(width / 2 * (1 - scale), height / 2 * (1 - scale));
     },
   });
-  let paperTexture: Texture | undefined;
-  let paper: TilingSprite | undefined;
+  let backdrop: ReturnType<typeof createBackdrop> | undefined;
+  // The pointers in use, so the one under a still mouse is changed when they do.
+  let shownCursors = "";
   // Draw before paint so a resized canvas is never shown blank.
   const resizeObserver = new ResizeObserver(() => {
     measureHost();
@@ -1797,7 +1792,7 @@ export function mountLabRenderer(
 
     while (trackHandles.length < points.length) {
       const index = trackHandles.length;
-      const handle = new Graphics({ eventMode: "static", cursor: "pointer" });
+      const handle = new Graphics({ eventMode: "static" });
       handle.hitArea = new Circle(0, 0, 11);
       handle.on("pointerdown", (event: FederatedPointerEvent) => startTrackHandleDrag(index, event));
       trackHandleLayer.addChild(handle);
@@ -1814,6 +1809,7 @@ export function mountLabRenderer(
 
       const screen = worldToScreen(point, viewport);
       handle.position.set(screen.x, screen.y);
+      handle.cursor = canvasCursor("bend");
       handle.clear();
 
       if (index === 0 || index === points.length - 1) {
@@ -2023,6 +2019,32 @@ export function mountLabRenderer(
     });
   }
 
+  const canvasCursor = (name: CursorName): string => cursorCss(name, inksAt(labStore.getState().pixelsPerMeter).dark);
+
+  // Pixi changes the pointer only when the mouse moves.
+  function refreshCursor(): void {
+    const { rootBoundary, pointer } = application.renderer.events;
+    rootBoundary.rootTarget = application.stage;
+    let target: Container | null = rootBoundary.hitTest(pointer.global.x, pointer.global.y);
+
+    while (target !== null && target.cursor === undefined) {
+      target = target.parent;
+    }
+
+    application.renderer.events.setCursor(target?.cursor ?? "default");
+  }
+
+  // How deep the ground with its top on the x axis is drawn, or null where there is none.
+  function groundPixels({ pixelsPerMeter }: ViewportTransform, zeroY: number): number | null {
+    for (const body of shownScene().bodies) {
+      if (isGroundPlane(body) && Math.abs(body.pose.positionMeters.y + body.shape.heightMeters / 2 - zeroY) * pixelsPerMeter < 1) {
+        return body.shape.heightMeters * pixelsPerMeter;
+      }
+    }
+
+    return null;
+  }
+
   const drawFrame = (): void => {
     // Hidden pages retain their view instead of resizing it to a one-pixel canvas.
     const { width, height } = hostSize;
@@ -2069,29 +2091,29 @@ export function mountLabRenderer(
     editorState = labStore.getState();
 
     // Apply editor choices without changing the physical snapshot.
-    const toolCursor = panState !== null || dragState !== null || pullState !== null ? "grabbing" :
-      editorState.activeTool.kind === "pan" ? "grab" :
-        editorState.activeTool.kind === "move" ? "move" :
-          editorState.activeTool.kind === "place" ? "copy" :
-            editorState.activeTool.kind === "delete" ? DELETE_CURSOR :
-              editorState.activeTool.kind === "ruler" ? "crosshair" : "default";
+    const { activeTool } = editorState;
+    const toolCursor = canvasCursor(
+      panState !== null || dragState !== null || pullState !== null ? "hold" :
+        trackHandleDrag !== null ? "bend" :
+          activeTool.kind === "place" ? activeTool.entityKind === "pin" || "firstBodyId" in activeTool ? "tie" : "place" :
+            activeTool.kind,
+    );
+    // Over an object, Select shows that it can be pressed.
+    const itemCursor = activeTool.kind === "select" && panState === null && dragState === null && pullState === null ? canvasCursor("link") : toolCursor;
     background.cursor = toolCursor;
 
     const viewport = getViewport();
     showDrag(viewport);
     beginArrows(viewport, editorState);
-    if (paper !== undefined) {
-      paper.width = width;
-      paper.height = height;
-    }
-    notebook.update(viewport, editorState.overlayVisibility.grid, editorState.grid);
+    const fading = backdrop?.update(lookAt(viewport.pixelsPerMeter), width, height, performance.now()) === true;
+    notebook.update(viewport, editorState.overlayVisibility.grid, editorState.grid, groundPixels(viewport, editorState.grid.zeroMeters.y));
 
     for (const overlay of overlays) {
       overlay.draw(viewport, editorState);
     }
 
     for (const item of renderItems.values()) {
-      item.graphic.cursor = editorState.activeTool.kind === "select" && panState === null ? "pointer" : toolCursor;
+      item.graphic.cursor = itemCursor;
       // Once a ball enters a target, the target changes colour until Reset.
       const entered = editorState.overlayVisibility.events && enteredTargetIds.has(item.entityId);
       // A target used as a challenge zone shows the attempt's state instead.
@@ -2112,7 +2134,14 @@ export function mountLabRenderer(
 
     application.render();
 
-    if (cameraStillMoving || readingDue) {
+    const cursors = `${toolCursor} ${itemCursor}`;
+
+    if (cursors !== shownCursors) {
+      shownCursors = cursors;
+      refreshCursor();
+    }
+
+    if (cameraStillMoving || readingDue || fading) {
       readingDue = false;
       requestRender();
     }
@@ -2465,7 +2494,7 @@ export function mountLabRenderer(
       }),
     };
 
-    item.graphic.cursor = "grabbing";
+    item.graphic.cursor = canvasCursor("hold");
     requestRender();
     event.stopPropagation();
   }
@@ -2715,12 +2744,6 @@ export function mountLabRenderer(
     const cancelledDrag = dragState;
     dragState = null;
 
-    const item = renderItems.get(cancelledDrag.entityId);
-
-    if (item !== undefined) {
-      item.graphic.cursor = "pointer";
-    }
-
     putBack(cancelledDrag);
 
     requestRender();
@@ -2751,8 +2774,6 @@ export function mountLabRenderer(
     if (item === undefined) {
       return;
     }
-
-    item.graphic.cursor = "pointer";
 
     const { x, y } = held?.positionMeters ?? completedDrag.acceptedPositionMeters;
 
@@ -2843,7 +2864,7 @@ export function mountLabRenderer(
 
   function addItem(item: RenderItem): void {
     renderItems.set(item.entityId, item);
-    item.graphic.cursor = "pointer";
+    item.graphic.cursor = canvasCursor("link");
 
     item.graphic.on("pointerdown", (event: FederatedPointerEvent) => {
       handleItemPointerDown(item, event);
@@ -3114,7 +3135,7 @@ export function mountLabRenderer(
       antialias: true,
       autoDensity: true,
       autoStart: false,
-      backgroundColor: sceneColors.paper,
+      backgroundColor: BACKDROP_COLORS[lookAt(labStore.getState().pixelsPerMeter)],
       height: Math.max(1, host.clientHeight),
       powerPreference: "high-performance",
       // Fill rate grows with the square of the pixel ratio, and past 2 the extra sharpness is hard to see.
@@ -3129,13 +3150,12 @@ export function mountLabRenderer(
       return;
     }
 
-    paperTexture = createPaperTexture();
-    paper = new TilingSprite({ texture: paperTexture, width: host.clientWidth, height: host.clientHeight, eventMode: "none" });
+    backdrop = createBackdrop(application.renderer, requestRender);
     // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
     view.addChild(notebook.root, regionLayer, paths, bodyLayer, arrows);
-    application.stage.addChild(paper, notebook.page, view);
+    application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
     application.stage.eventMode = "static";
@@ -3191,8 +3211,10 @@ export function mountLabRenderer(
           cameraCenterWorldMeters: { ...editorState.cameraCenterWorldMeters },
           pixelsPerMeter: editorState.pixelsPerMeter,
         };
+        host.style.setProperty("--hold-cursor", canvasCursor("hold"));
         host.classList.add("is-panning");
-        background.cursor = "grabbing";
+        background.cursor = canvasCursor("hold");
+        requestRender();
         event.preventDefault();
         event.stopImmediatePropagation();
         return;
@@ -3342,7 +3364,6 @@ export function mountLabRenderer(
         // The new tool's cursor must show immediately.
         if (state.activeTool !== previousState.activeTool) {
           drawFrame();
-          application.renderer.events.setCursor(background.cursor ?? "default");
         } else {
           requestRender();
         }
@@ -3389,6 +3410,7 @@ export function mountLabRenderer(
     pullState = null;
     unsubscribeFromStore?.();
     trailLayer.destroy();
+    backdrop?.destroy();
     if (initialized) {
       application.destroy({ removeView: true }, { children: true });
     } else {
@@ -3400,12 +3422,9 @@ export function mountLabRenderer(
       background.destroy();
       bodyLayer.destroy();
       regionLayer.destroy();
-      notebook.page.destroy();
       notebook.root.destroy({ children: true });
       view.destroy();
     }
-
-    paperTexture?.destroy(true);
   }
 
   return {

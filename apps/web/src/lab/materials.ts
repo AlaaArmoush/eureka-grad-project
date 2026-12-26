@@ -1,5 +1,5 @@
 import type { Body, FieldRegion, StaticBody, Vector2 } from "@eureka/contracts";
-import { BufferImageSource, FillGradient, Graphics, Texture } from "pixi.js";
+import { FillGradient, Graphics } from "pixi.js";
 import type { BallShape } from "./authoring.js";
 import { CHARGE_MARK_REACH, chargeMarks, particleArt, pinArt, planetArt, satelliteArt, SATELLITE_SPAN, WASHES, type ArtPiece, type WashKind } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
@@ -148,63 +148,6 @@ export const sceneColors = {
   planetGround: 0x66bd7d,
   satelliteBody: 0xe0a63c,
 } as const;
-
-// One repeatable paper tile per mounted renderer, never regenerated on pan/zoom.
-// This private visual seed has no connection to the engine's random sequence.
-export function createPaperTexture(): Texture {
-  const canvas = document.createElement("canvas");
-  canvas.width = canvas.height = 512;
-  const context = canvas.getContext("2d");
-  if (context === null) throw new Error("The sketchbook paper could not be created.");
-  let seed = 271828;
-  const random = () => {
-    seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0;
-    return seed / 4294967296;
-  };
-  const pixels = context.createImageData(512, 512);
-  for (let y = 0; y < 512; y++) {
-    for (let x = 0; x < 512; x++) {
-      const index = (y * 512 + x) * 4;
-      const grain = (random() - .5) * 6;
-      const pulp = Math.sin(x * Math.PI / 128) * Math.sin(y * Math.PI / 128) * 1.2;
-      pixels.data[index] = (sceneColors.paper >> 16 & 255) + grain + pulp;
-      pixels.data[index + 1] = (sceneColors.paper >> 8 & 255) + grain + pulp;
-      pixels.data[index + 2] = (sceneColors.paper & 255) + grain + pulp;
-      pixels.data[index + 3] = 255;
-    }
-  }
-  context.putImageData(pixels, 0, 0);
-  // Short fibers soften the grain without a conspicuous repeating illustration.
-  for (let index = 0; index < 800; index++) {
-    const x = random() * 512;
-    const y = random() * 512;
-    context.strokeStyle = index % 3 === 0 ? "rgba(116, 96, 64, .07)" : "rgba(255, 254, 248, .22)";
-    context.lineWidth = .5;
-    context.beginPath();
-    context.moveTo(x, y);
-    context.lineTo(x + 1 + random() * 5, y + random() - .5);
-    context.stroke();
-  }
-  // Hand Pixi the finished bytes, never the canvas: Firefox may keep a 2D canvas on the GPU in blue-first order, and
-  // uploading that canvas straight to WebGL swapped red and blue, so the paper turned blue.
-  const { data } = context.getImageData(0, 0, 512, 512);
-  return new Texture({ source: new BufferImageSource({ resource: new Uint8Array(data.buffer), width: 512, height: 512, format: "rgba8unorm" }) });
-}
-
-export function paintPaper(g: Graphics, width: number, height: number): void {
-  // Binding and a small folded corner give the page depth without moving world markings.
-  for (let index = 0; index < 18; index++) {
-    g.rect(index, 0, 1, height).fill({ color: 0x756851, alpha: .065 * (1 - index / 18) });
-  }
-  for (let y = 114; y < height - 48; y += 144) {
-    g.ellipse(7, y + 1, 2.6, 3.4).fill({ color: 0x897d65, alpha: .16 });
-    g.ellipse(7, y, 1.7, 2.5).fill({ color: 0xdad2bd, alpha: .7 });
-  }
-  g.rect(.5, .5, width - 1, height - 1).stroke({ color: sceneColors.grid, width: 1, alpha: .2 });
-  g.poly([width - 21, height, width, height - 21, width, height]).fill({ color: 0xbaa983, alpha: .2 });
-  g.moveTo(width - 21, height).lineTo(width - 19, height - 19).lineTo(width, height - 21)
-    .stroke({ color: 0xa69b82, width: .8, alpha: .4 });
-}
 
 // Small, fixed irregularities suggest pencil pressure without animation or drift.
 // Endpoints are exact, including arrow tips and the top of a collision surface.
