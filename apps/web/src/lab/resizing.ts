@@ -5,6 +5,7 @@ import type { Body, OpticalElement, StaticBoxBody, Vector2 } from "@eureka/contr
 import { LIGHT_SIZE_METERS, lightLook } from "./art/optics.js";
 import { isFixedBall, isParticle, isPlanet, isPoint, regionObject, type EditorObject } from "./field-objects.js";
 import { opticObject, wrapAngle } from "./optic-objects.js";
+import { textObject } from "./text-objects.js";
 
 // Which side or corner a grip stands on, along the object's own axes.
 export interface Grip {
@@ -30,6 +31,11 @@ export const turnedBy = ({ x, y }: Vector2, angle: number): Vector2 => ({ x: x *
 
 // The grips an object's size has; none where Properties has no size either.
 export function gripsOf(object: EditorObject): readonly Grip[] {
+  // Letters keep their shape, so a text has no sides to pull.
+  if (object.kind === "text") {
+    return CORNERS;
+  }
+
   if (object.kind !== "optic") {
     return object.shape.kind === "track" || isPoint(object) || isParticle(object) ? [] : object.shape.kind === "circle" ? CORNERS : [...CORNERS, ...SIDES];
   }
@@ -43,7 +49,7 @@ export function gripsOf(object: EditorObject): readonly Grip[] {
   }
 }
 
-export const canTurn = (object: EditorObject): boolean => object.kind === "optic" || ((object.kind === "dynamic" || object.kind === "static") && !isPoint(object) && !isPlanet(object) && !isFixedBall(object));
+export const canTurn = (object: EditorObject): boolean => object.kind === "optic" || object.kind === "text" || ((object.kind === "dynamic" || object.kind === "static") && !isPoint(object) && !isPlanet(object) && !isFixedBall(object));
 
 // The angle of the axes the grips stand on. A circle's stay level however it has rolled.
 export const gripAngle = ({ shape, pose }: EditorObject): number => shape.kind === "circle" ? 0 : pose.angleRadians;
@@ -87,6 +93,7 @@ function movedTo(object: EditorObject, positionMeters: Vector2): EditorObject {
   switch (object.kind) {
     case "optic": return opticObject({ ...object.element, centerMeters: positionMeters });
     case "region": return regionObject({ ...object.region, centerMeters: positionMeters });
+    case "text": return textObject({ ...object.line, positionMeters });
     default: return { ...object, pose: { ...object.pose, positionMeters } };
   }
 }
@@ -183,6 +190,13 @@ export function resized(object: EditorObject, grip: Grip, handMeters: Vector2, {
     return object;
   }
 
+  if (object.kind === "text") {
+    const { line } = object;
+    const way = minus(place, fixed);
+    const make = (meters: number) => anchored(textObject({ ...line, heightMeters: meters }));
+    return make(settle(line.heightMeters, line.heightMeters * dot(hand, way) / dot(way, way), make));
+  }
+
   const { widthMeters, heightMeters } = object.shape;
   const make = (width: number, height: number) => anchored(withBox(object, width, height));
 
@@ -201,11 +215,20 @@ export function resized(object: EditorObject, grip: Grip, handMeters: Vector2, {
 // The object at another angle: about its centre, and a track about its start.
 export function turnedTo(object: EditorObject, degrees: number): EditorObject {
   const angleRadians = wrapAngle(degrees * Math.PI / 180);
+
+  if (object.kind === "text") {
+    return textObject({ ...object.line, angleRadians });
+  }
+
   return object.kind === "optic" ? opticObject({ ...object.element, angleRadians }) : object.kind === "region" || object.kind === "target" ? object : { ...object, pose: { ...object.pose, angleRadians } };
 }
 
 // The sizes a grip changes, as they are written beside it: one, or a width and a height.
 export function sizesOf(object: EditorObject, grip: Grip): { readonly symbol: string; readonly meters: readonly number[] } {
+  if (object.kind === "text") {
+    return { symbol: "", meters: [object.line.heightMeters] };
+  }
+
   if (object.shape.kind === "circle") {
     return { symbol: "r = ", meters: [object.shape.radiusMeters] };
   }

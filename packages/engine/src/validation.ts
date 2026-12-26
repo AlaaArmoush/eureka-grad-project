@@ -1,7 +1,7 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type LightElement, type Material, type OpticalElement, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
+import { OBJECT_NAME_LIMIT, TEXT_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type LightElement, type Material, type OpticalElement, type SceneDefinition, type SceneText, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
 import { glassOverlaps, indexAt, placeGlass, type GlassPiece } from "./glass.js";
@@ -275,6 +275,28 @@ function validateOptics(optics: readonly OpticalElement[], path: string, entityI
   return undefined;
 }
 
+// Adds each text's ID to the ones already taken.
+function validateTexts(texts: readonly SceneText[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+  for (const [index, { id, text, positionMeters, heightMeters, angleRadians }] of texts.entries()) {
+    const textPath = `${path}[${index}]`;
+    const textFailure =
+      checkId(id, `${textPath}.id`) ??
+      (entityIds.has(id) ? failure("DUPLICATE_ENTITY_ID", `${textPath}.id`, `Entity ID "${id}" is duplicated.`, id) : undefined) ??
+      (text.trim().length === 0 || text.length > TEXT_LIMIT || /[\r\n]/.test(text) ? failure("OUT_OF_RANGE", `${textPath}.text`, `A text must be one line of 1 to ${TEXT_LIMIT} characters.`, id) : undefined) ??
+      validateVector(positionMeters, `${textPath}.positionMeters`) ??
+      checkPositive(heightMeters, `${textPath}.heightMeters`) ??
+      checkFinite(angleRadians, `${textPath}.angleRadians`);
+
+    if (textFailure !== undefined) {
+      return textFailure;
+    }
+
+    entityIds.add(id);
+  }
+
+  return undefined;
+}
+
 function validateSinusoidalForce(force: SinusoidalForceDefinition, path: string, bodies: readonly Pick<Body, "id" | "kind">[]): EngineFailure | undefined {
   if (force.forceVersion !== 1) {
     return failure("UNSUPPORTED_SCENE_FEATURE", `${path}.forceVersion`, "Unsupported force version.");
@@ -507,7 +529,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds, new Set(scene.triggers.map(({ id }) => id))) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds, new Set(scene.triggers.map(({ id }) => id))) ?? validateTexts(scene.texts ?? [], "texts", entityIds) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
@@ -686,5 +708,8 @@ export function validateCommand(command: Command): EngineFailure | undefined {
 
     case "setOptics":
       return validateOptics(payload.optics, "payload.optics", new Set());
+
+    case "setTexts":
+      return validateTexts(payload.texts, "payload.texts", new Set());
   }
 }

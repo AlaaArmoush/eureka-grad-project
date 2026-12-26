@@ -1,6 +1,6 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
 // exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
-// joints, environment, region, optics and scheduled-force changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// joints, environment, region, optics, text and scheduled-force changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload, EditBodyCommand, Joint, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
@@ -40,8 +40,8 @@ export function referencedEntityIds(payload: CommandPayload): readonly string[] 
 }
 
 // Changes that no motion can notice, so nothing at rest wakes and no contact, weld or joint starts fresh.
-export function onlyAffectsLight(payload: CommandPayload): boolean {
-  return payload.kind === "setOptics" ||
+export function isUnfelt(payload: CommandPayload): boolean {
+  return payload.kind === "setOptics" || payload.kind === "setTexts" ||
     (payload.kind === "editBody" && payload.changes.mirrored !== undefined && Object.entries(payload.changes).every(([key, value]) => key === "mirrored" || value === undefined));
 }
 
@@ -57,7 +57,7 @@ function hasEntity(world: WorldState, id: string): boolean {
 const JOINT_REACH_TOLERANCE = 1e-3;
 
 function findJointFailure(joint: Joint, world: WorldState): EngineFailure | undefined {
-  if (hasEntity(world, joint.id) || [...world.regions, ...world.optics].some(({ id }) => id === joint.id)) {
+  if (hasEntity(world, joint.id) || [...world.regions, ...world.optics, ...world.texts].some(({ id }) => id === joint.id)) {
     return failure("DUPLICATE_ENTITY_ID", "payload.joint.id", `Entity ID "${joint.id}" already exists.`, joint.id);
   }
   const jointFailure = validateJoint(joint, "payload.joint", { bodies: world.bodies.map(describeBody), joints: world.joints.map((state) => state.joint) });
@@ -103,17 +103,20 @@ export function findReferenceFailure(
       return undefined;
 
     case "setRegions":
-      return findTakenId(payload.regions, "payload.regions", world.optics, world);
+      return findTakenId(payload.regions, "payload.regions", [...world.optics, ...world.texts], world);
 
     case "setOptics": {
       const index = payload.optics.findIndex((element) => element.kind === "light" && element.turnsOnAt !== undefined && !world.targets.some(({ id }) => id === element.turnsOnAt));
       return index === -1
-        ? findTakenId(payload.optics, "payload.optics", world.regions, world)
+        ? findTakenId(payload.optics, "payload.optics", [...world.regions, ...world.texts], world)
         : failure("UNKNOWN_ENTITY_ID", `payload.optics[${index}].turnsOnAt`, "The light turns on at a target that does not exist.", payload.optics[index]?.id);
     }
 
+    case "setTexts":
+      return findTakenId(payload.texts, "payload.texts", [...world.regions, ...world.optics], world);
+
     case "addEntity":
-      return hasEntity(world, payload.entity.id) || [...world.regions, ...world.optics].some(({ id }) => id === payload.entity.id)
+      return hasEntity(world, payload.entity.id) || [...world.regions, ...world.optics, ...world.texts].some(({ id }) => id === payload.entity.id)
         ? failure(
             "DUPLICATE_ENTITY_ID",
             "payload.entity.id",
@@ -378,7 +381,7 @@ export function applyCommands(
     }
 
     applyCommand(command, world, changes, defaultMaximumForceNewtons);
-    if (onlyAffectsLight(command.payload)) {
+    if (isUnfelt(command.payload)) {
       continue;
     }
 
@@ -460,6 +463,10 @@ function applyCommand(
 
     case "setOptics":
       world.optics = payload.optics;
+      return;
+
+    case "setTexts":
+      world.texts = payload.texts;
       return;
 
     case "addEntity": {

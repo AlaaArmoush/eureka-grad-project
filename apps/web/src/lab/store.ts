@@ -101,6 +101,8 @@ export interface LabEditorState {
   // Every selected object, the primary last.
   readonly selectedEntityIds: readonly string[];
   readonly selectionNotice: string | null;
+  // The text being typed on the canvas.
+  readonly editedTextId: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
   selectEntities(entityIds: readonly string[]): void;
@@ -187,6 +189,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   selectedEntityId: null,
   selectedEntityIds: [],
   selectionNotice: null,
+  editedTextId: null,
   selectedTrackPoint: null,
   selectTrackPoint: (selectedTrackPoint) => {
     set({ selectedTrackPoint });

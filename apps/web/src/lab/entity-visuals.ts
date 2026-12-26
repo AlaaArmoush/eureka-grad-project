@@ -17,6 +17,7 @@ import { nameTones, regionRim } from "./field-paint.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, isParticle, particleOf, type EditorObject } from "./field-objects.js";
 import { ballPigment, bodyPigment, bodyTone, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, particleDetail, SATELLITE_HUGE_PIXELS, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
+import { createTextVisual } from "./text-visual.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
 type HitShape = { contains(x: number, y: number): boolean };
@@ -145,6 +146,10 @@ function createOpticVisual(entity: OpticObject) {
 export function createEntityVisual(entity: EditorObject, gravity: () => boolean, ballIndex = 0, pinned: Pinned = false, isTaken: (x: number, y: number, particle: Container) => boolean = () => false) {
   if (entity.kind === "optic") {
     return createOpticVisual(entity);
+  }
+
+  if (entity.kind === "text") {
+    return createTextVisual(entity);
   }
 
   const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);

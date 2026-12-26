@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Joint, SceneDefinition } from "@eureka/contracts";
+import { TEXT_LIMIT, type Joint, type SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
 import { ChevronDown, ChevronRight, Crosshair, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
@@ -23,6 +23,10 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
   if (entity.kind === "optic") {
     return <ObjectIcon kind={opticKind(entity.element)} size={size} />;
+  }
+
+  if (entity.kind === "text") {
+    return <ObjectIcon kind="text" size={size} />;
   }
 
   if (entity.kind === "region") {
@@ -65,7 +69,7 @@ function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
   }
 
   if (entity.kind !== "dynamic" && entity.kind !== "static") {
-    return entity.kind === "region" ? "fields" : entity.kind === "optic" ? "light" : "connectors";
+    return entity.kind === "region" ? "fields" : entity.kind === "optic" ? "light" : entity.kind === "text" ? "writing" : "connectors";
   }
 
   if ((entity.shape.kind === "circle" && (entity.chargeCoulombs ?? 0) !== 0) || particleOf(entity) !== undefined || isPoint(entity) || isPlanet(entity)) {
@@ -105,6 +109,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
     ...props.scene.triggers,
     ...sceneObjects(props.scene).filter((object) => object.kind === "region"),
     ...sceneObjects(props.scene).filter((object) => object.kind === "optic"),
+    ...sceneObjects(props.scene).filter((object) => object.kind === "text"),
     ...(props.scene.joints ?? []).filter((joint) => !isAxle(props.scene, joint)),
   ];
   const [search, setSearch] = useState("");
@@ -218,7 +223,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
               <div className="is-renaming">
                 <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
                 <span>
-                  <NameInput name={objectName(entity.id)} onDone={(text, byKey) => {
+                  <NameInput name={objectName(entity.id)} limit={entity.kind === "text" ? TEXT_LIMIT : undefined} onDone={(text, byKey) => {
                     props.onRename(entity.id, text);
 
                     if (byKey) {

@@ -20,6 +20,7 @@ import type {
 import { placeFieldObject, sceneObjects, type EditorObject, type FieldObjectKind, type ViewSize } from "./field-objects.js";
 import { copiedName, withName } from "./names.js";
 import { addOptic, editOpticInScene, isOpticKind, OPTIC_NAMES, wrapAngle, type OpticKind } from "./optic-objects.js";
+import { addText, editTextInScene } from "./text-objects.js";
 import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
@@ -83,7 +84,8 @@ export type PlacementDefinition =
   | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
   | { readonly entityKind: "pulley" }
   | { readonly entityKind: FieldObjectKind }
-  | { readonly entityKind: OpticKind };
+  | { readonly entityKind: OpticKind }
+  | { readonly entityKind: "text" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
@@ -891,6 +893,8 @@ export function placeEntityInScene(
       joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
+    case "text":
+      return { scene: { ...addText(scene, id, request.positionMeters), revision: scene.revision + 1 }, entityId: id };
     default: {
       if (isOpticKind(request.entityKind)) {
         return { scene: { ...addOptic(scene, request.entityKind, id, request.positionMeters), revision: scene.revision + 1 }, entityId: id };
@@ -932,6 +936,10 @@ function pasteEntityInScene(scene: SceneDefinition, copied: EditorObject, positi
   if (copied.kind === "optic") {
     const element = withName(structuredClone(copied.element), copiedName(scene, copied.element.name));
     return { scene: { ...scene, optics: [...(scene.optics ?? []), { ...element, id, centerMeters: { ...positionMeters } }] }, entityId: id };
+  }
+
+  if (copied.kind === "text") {
+    return { scene: { ...scene, texts: [...(scene.texts ?? []), { ...copied.line, id, positionMeters: { ...positionMeters } }] }, entityId: id };
   }
 
   const name = copiedName(scene, copied.name);
@@ -989,6 +997,14 @@ export function transformEntityInScene(scene: SceneDefinition, entityId: string,
     const flipped = element.kind === "glass" && element.shape.kind === "prism" ? -angleRadians : Math.PI - angleRadians;
     const next = transform === "rotateClockwise" ? angleRadians - Math.PI / 2 : transform === "rotateCounterclockwise" ? angleRadians + Math.PI / 2 : transform === "resetAngle" ? 0 : flipped;
     return { scene: editOpticInScene(scene, { ...element, angleRadians: wrapAngle(next) }), entityId };
+  }
+
+  const line = scene.texts?.find((candidate) => candidate.id === entityId);
+
+  // A text is never mirrored.
+  if (line !== undefined && transform !== "flipHorizontal") {
+    const angleRadians = transform === "resetAngle" ? 0 : wrapAngle(line.angleRadians + (transform === "rotateClockwise" ? -1 : 1) * Math.PI / 2);
+    return { scene: editTextInScene(scene, { ...line, angleRadians }), entityId };
   }
 
   const body = scene.bodies.find((candidate) => candidate.id === entityId);
@@ -1385,6 +1401,7 @@ export function moveEntityInScene(
       triggers: movedTriggers,
       ...(scene.regions === undefined ? {} : { regions: scene.regions.map((region) => region.id === entityId ? { ...region, centerMeters: { ...positionMeters } } : region) }),
       ...(scene.optics === undefined ? {} : { optics: scene.optics.map((element) => element.id === entityId ? { ...element, centerMeters: { ...positionMeters }, angleRadians: angleRadians ?? element.angleRadians } : element) }),
+      ...(scene.texts === undefined ? {} : { texts: scene.texts.map((line) => line.id === entityId ? { ...line, positionMeters: { ...positionMeters } } : line) }),
       ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
@@ -1397,6 +1414,10 @@ export function reshapeObjectInScene(scene: SceneDefinition, object: EditorObjec
 
   if (object.kind === "optic") {
     return { ...change, scene: editOpticInScene(scene, object.element) };
+  }
+
+  if (object.kind === "text") {
+    return { ...change, scene: editTextInScene(scene, object.line) };
   }
 
   if (object.kind === "region") {
@@ -1493,7 +1514,7 @@ export function updateDriveInScene(scene: SceneDefinition, bodyId: string, prope
   return { scene: { ...scene, revision: scene.revision + 1, sinusoidalForces }, entityId: bodyId };
 }
 
-// Removes a body, target, region or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
+// Removes any object or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
@@ -1509,6 +1530,7 @@ export function deleteEntityFromScene(
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
       ...(scene.regions === undefined ? {} : { regions: scene.regions.filter((region) => region.id !== entityId) }),
       ...(scene.optics === undefined ? {} : { optics: scene.optics.filter((element) => element.id !== entityId) }),
+      ...(scene.texts === undefined ? {} : { texts: scene.texts.filter((line) => line.id !== entityId) }),
       ...(joints === undefined ? {} : { joints }),
       ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },

@@ -11,6 +11,7 @@ import { BODY_TONES, mirrorBoxPieces, TARGET_TONES, targetPieces, toneOfColor, t
 import { lineTone, TONES, inksAt, type Tone } from "./art/palette.js";
 import { paintPieces } from "./art/pieces.js";
 import { groundLook, quayPieces, railPieces, railSize, timberPieces, trackLook, wallLook, wallPieces, type Edges } from "./art/surfaces.js";
+import { TEXT_COLOR } from "./text-objects.js";
 
 // Visible screen area expressed in the object's own drawing coordinates.
 export interface PaintBounds {
@@ -84,7 +85,7 @@ export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPe
     return { kind: "circle", radius: share * (PARTICLE_DOT_PIXELS + detail * (dot - PARTICLE_DOT_PIXELS)), ring: detail * PARTICLE_RING_PIXELS, detail };
   }
 
-  const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && object.kind !== "optic" && (object.chargeCoulombs ?? 0) !== 0 && radius >= 5;
+  const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && object.kind !== "optic" && object.kind !== "text" && (object.chargeCoulombs ?? 0) !== 0 && radius >= 5;
   return { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter), ...(hasMarks ? { ring: CHARGE_MARK_REACH } : {}) };
 }
 
@@ -245,11 +246,18 @@ export function trackColors(entity: Body, dark: boolean) {
 
 // The colour an object is known by in the panels: its swatch in the scene list, as the canvas shows it on a light look.
 export function swatchColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
-  return entity.kind !== "target" && entity.kind !== "region" && entity.kind !== "optic" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? cssColor(bodyTone(entity, 0).rim) : originalColor(entity, bodies, ballColours);
+  return entity.kind !== "target" && entity.kind !== "region" && entity.kind !== "optic" && entity.kind !== "text" && entity.color !== undefined && COLOR_TEXT.test(entity.color) ? cssColor(bodyTone(entity, 0).rim) : originalColor(entity, bodies, ballColours);
 }
+
+// The colour a text is written in: the one its swatch in Properties shows.
+export const textColor = (color: string): string => cssColor(toneOfColor(parseInt((COLOR_TEXT.test(color) ? color : TEXT_COLOR).slice(1), 16)).rim);
 
 // The colour an object has until one is chosen for it. Until the canvas has given a ball its colour, it is the one its place will get.
 export function originalColor(entity: EditorObject, bodies: readonly Body[], ballColours: ReadonlyMap<string, number>): string {
+  if (entity.kind === "text") {
+    return textColor(entity.line.color);
+  }
+
   if (entity.kind === "optic") {
     return cssColor(TONES.slate.rim);
   }
@@ -270,7 +278,7 @@ export function originalColor(entity: EditorObject, bodies: readonly Body[], bal
 export function objectColor(entity: EditorObject, ballIndex: number, pixelsPerMeter: number): number {
   const inks = inksAt(pixelsPerMeter);
 
-  if (entity.kind === "optic") {
+  if (entity.kind === "optic" || entity.kind === "text") {
     return inks.ink;
   }
 
@@ -330,8 +338,8 @@ function paintSign(g: Graphics, charge: number, radius: number): void {
 // A wall or ramp is drawn for its angle on screen.
 export function paintEntity(g: Graphics, entity: EditorObject, paint: EntityPaint, target: TargetState, pigment: BallPigment, tone: Tone, pulley: boolean, pixelsPerMeter: number, angle: number): void {
   g.clear();
-  // An optical device is painted from its own pieces.
-  if (entity.kind === "optic") return;
+  // An optical device is painted from its own pieces, and a text from its letters.
+  if (entity.kind === "optic" || entity.kind === "text") return;
   if (entity.kind === "region") {
     if (paint.kind === "box") paintRegion(g, paint.box, entity.region, pixelsPerMeter);
     return;

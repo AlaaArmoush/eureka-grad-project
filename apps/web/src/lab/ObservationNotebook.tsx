@@ -1,4 +1,5 @@
-import type { OpticalElement } from "@eureka/contracts";
+import { TEXT_LIMIT, type OpticalElement } from "@eureka/contracts";
+import { textObject } from "./text-objects.js";
 import { drawnOptics, litScene, OPTIC_NAMES, opticKind, opticObject, sensorLight } from "./optic-objects.js";
 import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
 import { ChevronRight, Pencil } from "../icons.js";
@@ -235,7 +236,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, runEven
   const definition = bodies.find((item) => item.id === selectedEntityId);
   const joint = scene.joints?.find((item) => item.id === selectedEntityId);
   const element = scene.optics?.find((item) => item.id === selectedEntityId);
-  const entity = definition ?? target ?? (region !== undefined ? regionObject(region) : element === undefined ? undefined : opticObject(element));
+  const line = scene.texts?.find((item) => item.id === selectedEntityId);
+  const entity = definition ?? target ?? (line !== undefined ? textObject(line) : region !== undefined ? regionObject(region) : element === undefined ? undefined : opticObject(element));
   // A target or region is not in the snapshot, and neither is a body just added during a run: those stand where the scene has them.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (entity === undefined ? undefined : { pose: entity.pose, velocity: entity.kind === "dynamic" ? entity.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
   const bodyOf = (id: string): SnapshotBody | undefined => {
@@ -336,7 +338,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, runEven
           <strong>
             {selectedEntityId === null ? "No object selected"
               : onRename === undefined ? objectName(selectedEntityId)
-                : renamingId === selectedEntityId ? <NameInput name={objectName(selectedEntityId)} onDone={(text) => { setRenamingId(null); if (text !== null) onRename(selectedEntityId, text); }} />
+                : renamingId === selectedEntityId ? <NameInput name={objectName(selectedEntityId)} limit={line === undefined ? undefined : TEXT_LIMIT} onDone={(text) => { setRenamingId(null); if (text !== null) onRename(selectedEntityId, text); }} />
                   : <button type="button" className="name-button" onClick={() => setRenamingId(selectedEntityId)}>{objectName(selectedEntityId)}</button>}
           </strong>
           {selectedEntityId !== null && onRename !== undefined && renamingId !== selectedEntityId && <button type="button" className="rename-button" aria-label="Rename" data-tip="Rename" onClick={() => setRenamingId(selectedEntityId)}><Pencil size={15} /></button>}
@@ -358,12 +360,17 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, runEven
         )}
       </header>
       {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
-      <div className={joint === undefined && element === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
+      <div className={joint === undefined && element === undefined && line === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
         {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : element !== undefined ? (
           <>
             <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
             {optic.length > 0 && <ReadoutCard kind="size" title={OPTIC_NAMES[opticKind(element)]} columns={2} readings={optic} />}
+          </>
+        ) : line !== undefined ? (
+          <>
+            <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
+            <ReadoutCard kind="size" title="Text" columns={2} readings={[{ label: "Size", symbol: "", unit: "m", length: "size", value: line.heightMeters }]} />
           </>
         ) : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>

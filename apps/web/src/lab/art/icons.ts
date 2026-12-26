@@ -9,7 +9,7 @@ import { coilStrands, eyePieces, knotPieces, pinPieces, ropeColours, rodPieces, 
 import { beamPieces, GLASS, lampPieces, laserPieces, opticPieces } from "./optics.js";
 import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, targetPieces, toneOfColor, wheelPieces, mirrorBallPieces, mirrorBoxPieces } from "./objects.js";
 import { PANEL_INKS, TONES, type Inks, type Tone } from "./palette.js";
-import { line, type Piece } from "./pieces.js";
+import { fill, line, type Piece } from "./pieces.js";
 import { groundLook, quayPieces, railPieces, timberPieces, trackLook, wallLook, wallPieces } from "./surfaces.js";
 import { planet, satellite } from "./worlds.js";
 import { isRocky } from "../field-art.js";
@@ -166,6 +166,12 @@ export function iconPieces(kind: ObjectIconKind, color: number | undefined, mirr
     case "glass-block":
     case "prism":
     case "sensor": return centred(opticIconPieces(kind));
+    case "text": {
+      const letter: Shape = [[6, 9], [34, 9], [34, 17.5], [24.7, 17.5], [24.7, 39], [15.3, 39], [15.3, 17.5], [6, 17.5]];
+      const { rim, side } = TONES.blue;
+      // The line where the next letter goes.
+      return [...movePieces([fill(letter, side)], 0, 2.4), fill(letter, rim), line([[41, 9], [41, 40]], TONES.coral.rim, 3)];
+    }
     case "satellite": return movePieces(satellite(21.5, own ?? TONES.amber, 0x38404f), 23, 26);
   }
 }

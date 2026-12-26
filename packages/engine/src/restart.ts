@@ -60,6 +60,7 @@ export function exportRunState(state: RunState): JsonObject {
     joints: world.joints,
     regions: world.regions,
     optics: world.optics,
+    texts: world.texts,
     userInteractionWorkJoules: state.userInteractionWorkJoules,
     sinusoidalForceWorkJoules: state.sinusoidalForceWorkJoules,
     collisionEnergyLosses: state.collisionEnergyLosses,
@@ -86,7 +87,7 @@ export function firstNonfinitePath(value: RestartValue, path: string): string | 
   return undefined;
 }
 
-const LIST_KEYS = ["bodies", "targets", "interactions", "warmStarts", "weldClusters", "sinusoidalForces", "joints", "regions", "optics", "events", "contacts", "welds"] as const;
+const LIST_KEYS = ["bodies", "targets", "interactions", "warmStarts", "weldClusters", "sinusoidalForces", "joints", "regions", "optics", "texts", "events", "contacts", "welds"] as const;
 const RECORD_KEYS = ["environment", "collisionEnergyLosses", "energyTotals"] as const;
 const NUMBER_KEYS = ["userInteractionWorkJoules", "sinusoidalForceWorkJoules"] as const;
 
@@ -153,6 +154,7 @@ export function parseRunState(world: JsonObject): EngineResult<RunState> {
         joints,
         regions: copy.regions as unknown as WorldState["regions"],
         optics: copy.optics as unknown as WorldState["optics"],
+        texts: copy.texts as unknown as WorldState["texts"],
         layout: undefined,
         neighbours: undefined,
       },

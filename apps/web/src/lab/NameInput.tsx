@@ -1,8 +1,16 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type CSSProperties } from "react";
 import { OBJECT_NAME_LIMIT } from "@eureka/contracts";
 
-// A name being changed in place. Enter, Tab or a press elsewhere saves it and Escape leaves it; `onDone` gets null then.
-export function NameInput({ name, onDone }: { readonly name: string; onDone(text: string | null, byKey: boolean): void }) {
+// A name, or a text on the canvas, being changed in place. Enter, Tab or a press elsewhere saves it and Escape leaves it; `onDone` gets null then.
+export function NameInput({ name, label = "Name", limit = OBJECT_NAME_LIMIT, className = "name-input", style, onInput, onDone }: {
+  readonly name: string;
+  readonly label?: string;
+  readonly limit?: number | undefined;
+  readonly className?: string;
+  readonly style?: CSSProperties;
+  onInput?(text: string): void;
+  onDone(text: string | null, byKey: boolean): void;
+}) {
   const inputRef = useRef<HTMLInputElement>(null);
   const isDone = useRef(false);
 
@@ -20,7 +28,7 @@ export function NameInput({ name, onDone }: { readonly name: string; onDone(text
   });
 
   useEffect(() => {
-    inputRef.current?.focus();
+    inputRef.current?.focus({ preventScroll: true });
     inputRef.current?.select();
 
     // Before the press can select something else and take the field away.
@@ -37,13 +45,15 @@ export function NameInput({ name, onDone }: { readonly name: string; onDone(text
   return (
     <input
       ref={inputRef}
-      className="name-input"
+      className={className}
+      style={style}
       type="text"
-      aria-label="Name"
+      aria-label={label}
       autoComplete="off"
       spellCheck={false}
-      maxLength={OBJECT_NAME_LIMIT}
+      maxLength={limit}
       defaultValue={name}
+      onInput={(event) => onInput?.(event.currentTarget.value)}
       onBlur={(event) => finish(event.currentTarget.value)}
       onKeyDown={(event) => {
         event.stopPropagation();

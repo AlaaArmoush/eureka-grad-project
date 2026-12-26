@@ -344,6 +344,10 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .canvas-toolbar .tool-btn[aria-pressed="true"] { color: var(--accent); background: var(--accent-wash); }
 .toolbar-divider { height: 16px; margin: 0 4px; border-left: 1px solid var(--line); }
 .canvas-toolbar .grid-size { width: auto; min-width: 68px; font-size: 12px; font-weight: 500; white-space: nowrap; }
+/* A text being typed, over the place it has on the canvas. */
+.text-editor { position: absolute; inset: 0; overflow: clip; pointer-events: none; }
+.text-editor input { position: absolute; padding: 0; border: 0; outline: 2.8px solid #8ab6ff; outline-offset: 3.6px; border-radius: 0; background: none; text-align: center; caret-color: currentcolor; pointer-events: auto; }
+.text-editor input::selection { background: rgb(138 182 255 / .45); }
 /* Pixi fills the page box exactly; its resize observer redraws at every new size. */
 [data-pixi-host] { position: absolute; inset: 0; overflow: hidden; }
 [data-pixi-host] canvas { display: block; touch-action: none; }
@@ -426,6 +430,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .property-editor-inline__actions { position: sticky; bottom: 0; z-index: 1; border-top: 1px solid var(--line); background: var(--bg-2); margin: 14px -18px 0; padding: 12px 18px; border-top-color: transparent; }
 .property-editor-inline label.property-check { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; height: 25px; align-self: end; color: var(--text); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .property-editor-inline label.is-wide { grid-column: 1 / -1; height: 22px; }
+.property-editor-inline label.is-line { grid-column: 1 / -1; }
 .property-check strong { display: flex; align-items: center; min-height: 16px; font-weight: 500; }
 /* A joint and what it holds; JointFigure.tsx has the sizes. */
 .joint-figure { position: relative; display: flex; justify-content: center; width: 220px; margin: 6px auto 16px; }
@@ -510,7 +515,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readouts-head span { color: var(--text-3); font-size: 12px; }
 .readouts-head > .readouts-clock { display: flex; gap: 18px; }
 .readouts-clock b { margin: 0 2px 0 4px; color: var(--text); font-weight: 600; font-size: 15px; }
-.readouts-swatch { border-radius: 50%; width: 12px; height: 12px; }
+.readouts-swatch { border-radius: 50%; width: 12px; height: 12px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
 .readout-cards { display: flex; min-height: 0; align-items: stretch; gap: 10px; padding: 2px 14px 14px; }
 /* Each module: a heading in the colour the canvas uses for the same idea, then its diagram beside an aligned table. */
 /* Padding, gaps and the dial come first, then the columns share what is left evenly. */

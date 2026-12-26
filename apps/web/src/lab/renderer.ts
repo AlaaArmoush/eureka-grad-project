@@ -36,6 +36,7 @@ import { createArrowLabels, Quantity } from "./arrow-labels.js";
 import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, type ArrowKind } from "./art/notes.js";
 import { circle, rect, type Point } from "./art/geometry.js";
 import { inksAt, lineTone, lookAt, type Inks } from "./art/palette.js";
+import { measuredFont, textObject } from "./text-objects.js";
 import { line, paintPieces } from "./art/pieces.js";
 import { createJointLayer, type Eye, type JointShape, type JointView } from "./joint-layer.js";
 import { axlePieces, placingPieces, pullPieces } from "./art/joints.js";
@@ -150,7 +151,7 @@ const SEEN_MOVE_PIXELS = 0.01;
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
 interface RenderItem {
-  readonly kind: "body" | "target" | "region" | "optic";
+  readonly kind: "body" | "target" | "region" | "optic" | "text";
   // Changes only when the object must be redrawn from scratch.
   readonly visualKey: string;
   readonly graphic: Container;
@@ -272,14 +273,14 @@ interface Overlay {
 }
 
 function visualKey(entity: EditorObject, colourIndex: number, pulley: Pinned): string {
-  return JSON.stringify(entity.kind === "optic" ? [entity.kind, { ...entity.element, centerMeters: undefined, angleRadians: undefined }] : entity.kind === "dynamic"
+  return JSON.stringify(entity.kind === "text" ? [entity.kind, { ...entity.line, positionMeters: undefined, angleRadians: undefined }] : entity.kind === "optic" ? [entity.kind, { ...entity.element, centerMeters: undefined, angleRadians: undefined }] : entity.kind === "dynamic"
     ? [entity.kind, entity.name, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity), "mirrored" in entity]
     : entity.kind === "static" ? [entity.kind, entity.name, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity, "mirrored" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.name, entity.shape]);
 }
 
 // A ball pinned at its centre is drawn as a pulley where a rope runs over it, and as a wheel otherwise.
 function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
-  if (entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || !isPulley(scene, entity)) {
+  if (entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.kind === "text" || !isPulley(scene, entity)) {
     return false;
   }
 
@@ -289,7 +290,7 @@ function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
 function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: Pinned, gravity: () => boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
   const visual = createEntityVisual(entity, gravity, colourIndex, pulley, isTaken);
   return {
-    kind: entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" ? entity.kind : "body",
+    kind: entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.kind === "text" ? entity.kind : "body",
     visualKey: visualKey(entity, colourIndex, pulley),
     graphic: visual.graphic,
     positionMeters: { ...pose.positionMeters },
@@ -366,6 +367,7 @@ export function mountLabRenderer(
   pullHandlers: PullHandlers,
   onContextMenuRequested: (request: ContextMenuRequest) => void,
   onReshape: (object: EditorObject) => void,
+  onTextEditRequested: (entityId: string) => void,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -441,6 +443,8 @@ export function mountLabRenderer(
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
   const regionLayer = new Container();
+  // Texts are written on the backdrop, behind the paths and everything that moves.
+  const textLayer = new Container();
   // Optical devices stand over the bodies, so a mirror or sensor lying on a face is seen.
   const opticLayer = new Container();
   const opticsLayer = createOpticsLayer();
@@ -922,7 +926,7 @@ export function mountLabRenderer(
 
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: EditorObject): Body["pose"] | undefined {
-    return previewScene !== null || (gripDrag !== null && gripDrag.start.kind !== "optic") || entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
+    return previewScene !== null || (gripDrag !== null && gripDrag.start.kind !== "optic") || entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.kind === "text" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
   // Every body draws its own trail in its own colour, selected or not.
@@ -1056,7 +1060,7 @@ export function mountLabRenderer(
     const away = Math.hypot(x - particle.x, y - particle.y);
     return [...renderItems.values()].some(({ entityId, kind, graphic }) => {
       const body = shownBody(entityId);
-      return graphic !== particle && kind !== "region" && kind !== "optic" && (body !== undefined && isParticle(body) ? Math.hypot(x - graphic.x, y - graphic.y) < away : graphic.hitArea?.contains(x - graphic.x, y - graphic.y) === true);
+      return graphic !== particle && kind !== "region" && kind !== "optic" && kind !== "text" && (body !== undefined && isParticle(body) ? Math.hypot(x - graphic.x, y - graphic.y) < away : graphic.hitArea?.contains(x - graphic.x, y - graphic.y) === true);
     });
   }
 
@@ -2089,7 +2093,7 @@ export function mountLabRenderer(
 
     const { positionMeters, angleRadians } = item;
     const { x, y } = halfPixels(object, viewport);
-    return Math.max(x, y) < DOT_BODY_PIXELS / 2 ? undefined : object.kind === "optic" || object.kind === "region" || object.kind === "target" ? object : { ...object, pose: { positionMeters, angleRadians } };
+    return Math.max(x, y) < DOT_BODY_PIXELS / 2 ? undefined : object.kind === "optic" || object.kind === "region" || object.kind === "target" || object.kind === "text" ? object : { ...object, pose: { positionMeters, angleRadians } };
   }
 
   // Half as wide and half as high as an object is drawn, along its own axes.
@@ -2340,8 +2344,8 @@ export function mountLabRenderer(
 
     event.stopPropagation();
 
-    // As when a place or an angle is typed: what moves stops first. Light can change while it plays.
-    if (pressed.kind !== "optic" && pullHandlers.isPlaying()) {
+    // As when a place or an angle is typed: what moves stops first. Light and texts can change while it plays.
+    if (pressed.kind !== "optic" && pressed.kind !== "text" && pullHandlers.isPlaying()) {
       pullHandlers.pause();
     }
 
@@ -2350,7 +2354,7 @@ export function mountLabRenderer(
     gripDrag = {
       pointerId: event.pointerId,
       grip,
-      scene: start.kind === "optic" ? shownScene() : placedScene(),
+      scene: start.kind === "optic" || start.kind === "text" ? shownScene() : placedScene(),
       start,
       startPixels: { x: event.global.x, y: event.global.y },
       heldPixels: { x: event.global.x - at.x, y: event.global.y - at.y },
@@ -3093,11 +3097,16 @@ export function mountLabRenderer(
       store.selectEntity(item.entityId);
     }
 
-    // A double-click adds a corner to a track, travels to any other object, and on the ground goes back to the scene.
+    // A double-click adds a corner to a track, opens a text for typing, travels to any other object, and on the ground goes back to the scene.
     const track = editableTrack(item.entityId);
 
     if (isDoublePress(item.entityId, event)) {
       event.stopPropagation();
+
+      if (item.kind === "text") {
+        onTextEditRequested(item.entityId);
+        return;
+      }
 
       if (track === undefined) {
         if (shownScene().bodies.some((body) => body.id === item.entityId && isGroundPlane(body))) {
@@ -3316,7 +3325,7 @@ export function mountLabRenderer(
     requestRender();
   }
 
-  const layerOf = ({ kind }: RenderItem): Container => kind === "region" ? regionLayer : kind === "optic" ? opticLayer : bodyLayer;
+  const layerOf = ({ kind }: RenderItem): Container => kind === "region" ? regionLayer : kind === "text" ? textLayer : kind === "optic" ? opticLayer : bodyLayer;
 
   // Draw the selected object above the others, so a ball hidden under another ball shows when picked.
   function raiseSelected(): void {
@@ -3414,6 +3423,7 @@ export function mountLabRenderer(
       bodies: currentScene.bodies.filter((body) => ids.has(body.id) || (isGroundPlane(body) && isNear(body.pose.positionMeters))),
       triggers: currentScene.triggers.filter(({ id }) => ids.has(id)),
       ...(currentScene.optics === undefined ? {} : { optics: currentScene.optics.filter((element) => room.length === 0 || isNear(element.centerMeters)) }),
+      ...(currentScene.texts === undefined ? {} : { texts: currentScene.texts.filter((line) => room.length === 0 || isNear(line.positionMeters)) }),
       ...(currentScene.regions === undefined ? {} : { regions: currentScene.regions.filter((region) => sizeOfFixed(regionObject(region)) === "room" && isNear(region.centerMeters)) }),
     };
   }
@@ -3527,14 +3537,15 @@ export function mountLabRenderer(
         path.forEach(({ x, y }) => include(x, y, radius, radius));
       }
     }
-    // Light added at a pause is framed before the run takes it in.
+    // Light and texts added at a pause are framed before the run takes them in.
     const optics = previewScene?.optics ?? scene.optics ?? [];
-    for (const { shape, pose: { positionMeters, angleRadians } } of optics.map(opticObject)) {
+    const texts = previewScene?.texts ?? scene.texts ?? [];
+    for (const { shape, pose: { positionMeters, angleRadians } } of [...optics.map(opticObject), ...texts.map(textObject)]) {
       const cosine = Math.abs(Math.cos(angleRadians));
       const sine = Math.abs(Math.sin(angleRadians));
       include(positionMeters.x, positionMeters.y, (shape.widthMeters * cosine + shape.heightMeters * sine) / 2, (shape.widthMeters * sine + shape.heightMeters * cosine) / 2);
     }
-    const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length + optics.length;
+    const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length + optics.length + texts.length;
     if (count === 0) {
       return { center: { x: 0, y: 0 }, pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter };
     }
@@ -3676,7 +3687,7 @@ export function mountLabRenderer(
     // The local handwriting font must be ready before Pixi measures captions.
     try {
       // Plex draws the few symbols the handwriting lacks, such as θ.
-      await Promise.all([document.fonts.load('600 17px "Outfit"'), document.fonts.load('17px "Eureka Plex Sans"', "θ")]);
+      await Promise.all([document.fonts.load('600 17px "Outfit"'), document.fonts.load('17px "Eureka Plex Sans"', "θ"), ...(currentScene.texts ?? []).map(({ text }) => document.fonts.load(measuredFont, text))]);
     } catch {
       // Retain a usable canvas if the local font fails to load.
     }
@@ -3705,7 +3716,7 @@ export function mountLabRenderer(
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
     // The field drawing lies under the regions, so a region's tint weakens the lines of equal potential that reach into it.
-    view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, paths, bodyLayer, shadowLayer.shadows, opticLayer, opticsLayer.rays, notebook.front, opticsLayer.marks, arrows);
+    view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, textLayer, paths, bodyLayer, shadowLayer.shadows, opticLayer, opticsLayer.rays, notebook.front, opticsLayer.marks, arrows);
     application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -3864,6 +3875,8 @@ export function mountLabRenderer(
     // one-canvas ownership even across development remounts.
     host.replaceChildren(application.canvas);
     resizeObserver.observe(host);
+    // A letter typed later may need a font that is still to be loaded.
+    document.fonts.addEventListener("loadingdone", requestRender);
     host.addEventListener("wheel", handleWheel, { passive: false });
     host.addEventListener("mousedown", preventMiddleMouseDefault);
     host.addEventListener("auxclick", preventMiddleMouseDefault);
@@ -3920,6 +3933,7 @@ export function mountLabRenderer(
         state.selectedEntityIds !== previousState.selectedEntityIds ||
         state.activeTool !== previousState.activeTool ||
         state.overlayVisibility !== previousState.overlayVisibility ||
+        state.editedTextId !== previousState.editedTextId ||
         state.challengeOverlay !== previousState.challengeOverlay ||
         state.grid !== previousState.grid ||
         state.measure !== previousState.measure ||
@@ -3960,6 +3974,7 @@ export function mountLabRenderer(
     }
 
     resizeObserver.disconnect();
+    document.fonts.removeEventListener("loadingdone", requestRender);
     host.removeEventListener("wheel", handleWheel);
     host.removeEventListener("mousedown", preventMiddleMouseDefault);
     host.removeEventListener("auxclick", preventMiddleMouseDefault);
@@ -3993,6 +4008,7 @@ export function mountLabRenderer(
       background.destroy();
       bodyLayer.destroy();
       opticLayer.destroy({ children: true, context: true });
+      textLayer.destroy();
     regionLayer.destroy();
       shadowLayer.destroy();
       notebook.root.destroy({ children: true });

@@ -2,6 +2,7 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExter
 import { SHOWCASE_SCENE } from "./lab/showcase-scene.js";
 import { copyEntities, groupCentre, type CopiedGroup, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
 import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
+import { TextEditor } from "./lab/TextEditor";
 import { trackLengthMeters } from "./lab/tracks";
 import type { ContextMenuRequest } from "./lab/renderer";
 import { screenToWorld } from "./lab/coordinates";
@@ -88,6 +89,8 @@ const WORKSPACE_NAVIGATION = [
   },
 ] as const;
 
+// A text of the usual size cannot be read below this many pixels per metre.
+const MINIMUM_TEXT_SCALE = 10;
 const THEME_KEY = "eureka-theme";
 
 // The English letter or sign of a shortcut. On an Arabic, Greek or Russian keyboard the pressed key names another letter, so its place on the keyboard decides.
@@ -761,7 +764,39 @@ export function App() {
     labStore.getState().selectEntity(placementResult.value.entityId);
     // Like most editors, one placement per pick: the next click selects instead of adding another object.
     labStore.getState().setActiveTool({ kind: "select" });
+
+    if (request.entityKind === "text") {
+      labStore.setState({ editedTextId: placementResult.value.entityId });
+    }
   }, [reportLabResult, challengeActive]);
+  const addText = useCallback(() => {
+    const { cameraCenterWorldMeters, pixelsPerMeter, canvasWidthPixels, canvasHeightPixels, requestCamera } = labStore.getState();
+    handlePlacementRequested({ entityKind: "text", positionMeters: cameraCenterWorldMeters, view: { widthMeters: canvasWidthPixels / pixelsPerMeter, heightMeters: canvasHeightPixels / pixelsPerMeter } });
+    const added = labStore.getState().editedTextId;
+
+    // Among atoms or planets it would be far too large or small to read.
+    if (added !== null && (pixelsPerMeter < MINIMUM_TEXT_SCALE || pixelsPerMeter > canvasWidthPixels / 5)) {
+      requestCamera({ kind: "object", entityId: added });
+    }
+  }, [handlePlacementRequested]);
+  const editedTextId = useStore(labStore, (state) => state.editedTextId);
+  const editedText = editableScene.texts?.find(({ id }) => id === editedTextId);
+
+  // The press that asks for it still gives the canvas the focus, so typing begins when the button is let go.
+  const handleTextEditRequested = useCallback((entityId: string): void => {
+    if (!challengeActive) {
+      window.addEventListener("pointerup", () => labStore.setState({ editedTextId: entityId }), { once: true });
+    }
+  }, [challengeActive]);
+
+  function finishTextEdit(entityId: string, text: string | null, byKey: boolean): void {
+    labStore.setState({ editedTextId: null });
+    renameEntity(entityId, text);
+
+    if (byKey) {
+      canvasPageRef.current?.querySelector<HTMLElement>("[data-pixi-host]")?.focus({ preventScroll: true });
+    }
+  }
   const handleMoveRequested = useCallback(
     (moves: readonly MoveEntityRequest[]): boolean => {
       if (challengeActive) {
@@ -957,7 +992,7 @@ export function App() {
     ];
   }
 
-  // A target zone is a round sensor with no angle, and a region is always level, so they cannot be turned; nor can a point.
+  // A target zone is a round sensor with no angle, and a region is always level, so they cannot be turned; nor can a point. A text can, but is never mirrored.
   function transformLines(entity: EditorObject | undefined, canEdit: boolean): MenuAction[] {
     const body = entity?.kind === "target" || entity?.kind === "region" || (entity !== undefined && isPoint(entity)) ? undefined : entity;
     const line = (label: string, transform: EntityTransform, extra = false): MenuAction => ({
@@ -977,7 +1012,7 @@ export function App() {
       line("Rotate 90° CW", "rotateClockwise"),
       line("Rotate 90° CCW", "rotateCounterclockwise"),
       line("Reset angle to 0°", "resetAngle", body?.pose.angleRadians === 0),
-      line("Flip horizontally", "flipHorizontal"),
+      line("Flip horizontally", "flipHorizontal", body?.kind === "text"),
     ];
   }
 
@@ -1087,7 +1122,7 @@ export function App() {
                   <SceneOutline key={sceneGeneration} scene={editableScene} hasBegun={!atStart} selectedEntityIds={selectedEntityIds} shown={sceneOutlineOpen && dockTab === "scene"} renamingId={renamingId} onStartRename={challengeActive ? undefined : startRename} onRename={renameEntity} onDelete={handleDeleteRequested} onContextMenu={setObjectMenu} onClose={closeSceneOutline} />
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
-                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
+                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} onAddText={addText} />}</div>
               </aside>
               {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startResize(event, "scene", false)} />}
               {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startResize(event, "inspector", false)} />}
@@ -1190,7 +1225,9 @@ export function App() {
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                       onReshape={handleReshape}
+                      onTextEditRequested={handleTextEditRequested}
                     />
+                    {editedText !== undefined && <TextEditor key={editedText.id} line={editedText} onDone={(text, byKey) => finishTextEdit(editedText.id, text, byKey)} />}
                     {/* An empty scene says what to do next instead of showing blank paper, until an object is picked and waits for its place. */}
                     {!placing && sceneObjects(editableScene).length === 0 && (
                       <div className="canvas-empty">

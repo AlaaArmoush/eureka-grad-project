@@ -97,6 +97,8 @@ interface LabCanvasProps {
   onContextMenuRequested(request: ContextMenuRequest): void;
   // A grip let go: the object with its new size or angle.
   onReshape(object: EditorObject): void;
+  // A double-click on a text.
+  onTextEditRequested(entityId: string): void;
   onTick?(snapshot: Snapshot): void;
 }
 
@@ -200,6 +202,7 @@ export function LabCanvas(props: LabCanvasProps) {
       pullHandlers,
       (request) => latest.current.onContextMenuRequested(request),
       (object) => latest.current.onReshape(object),
+      (entityId) => latest.current.onTextEditRequested(entityId),
     );
 
     rendererRef.current = renderer;
@@ -256,8 +259,8 @@ export function LabCanvas(props: LabCanvasProps) {
     const stopWarmUp = warmUpEngine(source, () => controller.getPlaybackState().playing);
     let settling = 0;
     const stopFollowing = labStore.subscribe((state, previous) => {
-      // Picking an object to add stops the run, so it lands in the moment shown. Light does not care when it is added.
-      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place" && !isOpticKind(state.activeTool.entityKind)) {
+      // Picking an object to add stops the run, so it lands in the moment shown. Light and text do not care when they are added.
+      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place" && state.activeTool.entityKind !== "text" && !isOpticKind(state.activeTool.entityKind)) {
         controller.pause();
       }
 

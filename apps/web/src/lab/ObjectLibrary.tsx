@@ -73,6 +73,7 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "glass-block", name: "Glass block", group: "light", icon: "glass-block", tip: "Light bends as it goes in and out.", words: "optics refraction slab refractive snell window", tool: { kind: "place", entityKind: "glass-block" } },
   { id: "prism", name: "Prism", group: "light", icon: "prism", tip: "A triangle of glass that turns a ray.", words: "optics refraction deviation triangle dispersion", tool: { kind: "place", entityKind: "prism" } },
   { id: "sensor", name: "Sensor", group: "light", icon: "sensor", tip: "Absorbs light and reads how much arrives.", words: "optics screen detector meter measure", tool: { kind: "place", entityKind: "sensor" } },
+  { id: "text", name: "Text", group: "writing", icon: "text", tip: "Words on the canvas. Everything passes through them.", words: "label title caption write letters font note", dragTool: { kind: "place", entityKind: "text" } },
 ];
 
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");
@@ -176,7 +177,7 @@ function dragOut(press: PointerEvent<HTMLElement>): void {
   }, { signal, capture: true });
 }
 
-export const ObjectLibrary = memo(function ObjectLibrary() {
+export const ObjectLibrary = memo(function ObjectLibrary({ onAddText }: { onAddText(): void }) {
   const activeTool = useStore(labStore, (state) => state.activeTool);
   const listId = useId();
   const [search, setSearch] = useState("");
@@ -226,6 +227,13 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
   }
 
   function choose(object: LibraryObject): void {
+    // Added at once, to be typed where it stands.
+    if (object.id === "text") {
+      setOpenForm(null);
+      onAddText();
+      return;
+    }
+
     const fieldKind = FIELD_OBJECT_KINDS.find((kind) => kind === object.id);
     const tool = object.tool ?? (fieldKind === undefined ? undefined : { kind: "place", entityKind: fieldKind } as const);
 

@@ -9,7 +9,7 @@ import { labStore, type LabTool } from "./store.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // The object groups of the library and the scene list, in order.
-export const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields", light: "Light" } as const;
+export const GROUP_NAMES = { bodies: "Bodies", surfaces: "Surfaces", connectors: "Joints", fields: "Fields", light: "Light", writing: "Writing" } as const;
 export type Group = keyof typeof GROUP_NAMES;
 export const GROUPS = Object.keys(GROUP_NAMES) as Group[];
 
@@ -136,6 +136,10 @@ export function objectSummary(entity: EditorObject | Joint, hasBegun: boolean): 
 
   if (entity.kind === "optic") {
     return opticSummary(entity.element);
+  }
+
+  if (entity.kind === "text") {
+    return `Text · ${shortLength(entity.line.heightMeters)}`;
   }
 
   if (entity.kind === "region") {
