@@ -3099,7 +3099,8 @@ export function mountLabRenderer(
     // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
-    view.addChild(shadowLayer.earth, notebook.root, regionLayer, paths, bodyLayer, shadowLayer.shadows, notebook.front, arrows);
+    // The field drawing lies under the regions, so a region's tint weakens the lines of equal potential that reach into it.
+    view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, paths, bodyLayer, shadowLayer.shadows, notebook.front, arrows);
     application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();

@@ -60,9 +60,15 @@ const NIGHT: Inks = {
   electric: 0x7fd3e2, magnetic: 0xb9a9f5, path: 0xc2a8f7, field: 0xdcdfe6, positive: 0xff8c98, negative: 0x8fbcff,
 };
 
+// The room and the city in the evening: the night inks with a blue-green outline, and a grid no stronger than on a pale wall.
+const EVENING: Inks = { ...NIGHT, halo: 0x0a242b, grid: 0x3b6974, plate: 0x1e4650, plateEdge: 0x6f9aa2, muted: 0xd2e4e4 };
+
+// The pictures in the light panels.
+export const PANEL_INKS: Inks = DAY;
+
 const INKS: Readonly<Record<LookName, Inks>> = {
-  lab: { ...DAY, halo: 0xfbf9f1, grid: 0xb99a88 },
-  city: DAY,
+  lab: EVENING,
+  city: EVENING,
   small: NIGHT,
   space: { ...NIGHT, halo: 0x0c1424, ink: 0xfffaf0, muted: 0xeef1f8, velocity: 0xb3d0ff, gravity: 0x93ebb8, axisX: 0xffc9bc, axisY: 0xbcd6ff },
 };

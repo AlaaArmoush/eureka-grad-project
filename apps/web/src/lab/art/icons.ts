@@ -2,11 +2,11 @@
 import type { ObjectIconKind } from "../ObjectIcons.js";
 import { colorPigment } from "../materials.js";
 import { cssColor } from "../object-style.js";
-import { chargedBall, coil, needle, pageMark, particle, plate, potentialSteps } from "./fields.js";
+import { chargedBall, electricRegion, magneticRegion, particle } from "./fields.js";
 import { walk, type Point, type Shape } from "./geometry.js";
 import { coilStrands, eyePieces, knotPieces, pinPieces, ropeColours, rodPieces, springColours, strand } from "./joints.js";
 import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, targetPieces, toneOfColor, wheelPieces } from "./objects.js";
-import { inksAt, TONES, type Inks, type Tone } from "./palette.js";
+import { PANEL_INKS, TONES, type Inks, type Tone } from "./palette.js";
 import { line, type Piece } from "./pieces.js";
 import { groundLook, quayPieces, railPieces, timberPieces, trackLook, wallLook, wallPieces } from "./surfaces.js";
 import { planet, satellite } from "./worlds.js";
@@ -62,7 +62,7 @@ const span = (width: number, height: number) => ({ left: -width / 2, right: widt
 
 // `color` is missing for what has its natural one.
 export function iconPieces(kind: ObjectIconKind, color: number | undefined): Piece[] {
-  const inks = inksAt(60);
+  const inks = PANEL_INKS;
   const own = color === undefined ? undefined : toneFor(color);
   const centred = (pieces: readonly Piece[]) => movePieces(pieces, 24, 24);
 
@@ -115,12 +115,12 @@ export function iconPieces(kind: ObjectIconKind, color: number | undefined): Pie
     case "ion": return centred(particle(kind, 0, 19, false, own));
     case "electric-region": {
       // The field points up, from the plus plate to the minus plate.
-      const edges = { left: 6, right: 42, top: 6, bottom: 42 };
-      return [...potentialSteps(edges, edges, [0, -1], false), ...plate(edges, edges, 0, -1, false, [24]), ...plate(edges, edges, 0, 1, true, [24]), ...[16, 32].flatMap((x) => needle(x, 24, -Math.PI / 2, 10, inks.ink, 0xe6d8e4))];
+      const edges = { left: 9, right: 39, top: 10, bottom: 38 };
+      return electricRegion(edges, edges, [0, -1], false);
     }
     case "magnetic-region": {
-      const edges = { left: 6, right: 42, top: 6, bottom: 42 };
-      return [...coil(edges, edges, 1, false), ...[16, 32].flatMap((x) => [16, 32].flatMap((y) => movePieces(pageMark(true, inks.magnetic), x, y, 0, .75)))];
+      const edges = { left: 5, right: 43, top: 5, bottom: 43 };
+      return magneticRegion(edges, edges, 1, false, 0x553fa0);
     }
     case "planet": {
       const pigment = colorPigment(cssColor(color ?? 0x4d9fd0));

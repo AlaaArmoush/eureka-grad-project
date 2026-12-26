@@ -5,7 +5,7 @@ import type { LookName } from "./art/palette.js";
 const FADE_MILLISECONDS = 250;
 
 // Each picture's average colour, shown until the picture is there.
-export const BACKDROP_COLORS: Readonly<Record<LookName, number>> = { lab: 0xdcd2ca, city: 0xd7d9d1, space: 0x1a2232, small: 0x182635 };
+export const BACKDROP_COLORS: Readonly<Record<LookName, number>> = { lab: 0x17454f, city: 0x17454f, space: 0x1a2232, small: 0x182635 };
 
 export function createBackdrop(renderer: Renderer, requestRender: () => void) {
   const graphic = new Container({ label: "backdrop", eventMode: "none" });

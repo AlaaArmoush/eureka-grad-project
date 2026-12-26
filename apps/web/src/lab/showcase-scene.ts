@@ -6,12 +6,12 @@ import type { DynamicBoxBody, DynamicCircleBody, Joint, Material, SceneDefinitio
 import { buildTrack } from "./tracks.js";
 
 // Colour says what a thing is for.
-const FIXED = "#7fb89b";
-const TRACK = "#5b8ab5";
-const CARRIER = "#f2703d";
-const KNOCKED = "#f0bf4c";
-const HEAVY = "#4c5a53";
-const TRIGGER = "#d9503f";
+const FIXED = "#1fa79a";
+const TRACK = "#4777b8";
+const CARRIER = "#f36b3f";
+const KNOCKED = "#e0a21a";
+const HEAVY = "#4b5563";
+const TRIGGER = "#e94b67";
 
 const GRIPPY: Material = { restitution: 0.2, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 };
 const SMOOTH: Material = { restitution: 0 };

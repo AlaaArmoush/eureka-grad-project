@@ -1,6 +1,6 @@
 // What makes and shows fields: particles, charged balls, field regions and the marks of a field. Pixels around the object's centre, y down.
 import type { ParticleKind } from "../field-objects.js";
-import { clamp, clip, DEGREE, rect, shift, type Point } from "./geometry.js";
+import { clamp, DEGREE, rect, type Point } from "./geometry.js";
 import { dot, fill, line, ring, type Piece } from "./pieces.js";
 import { mix, shadeOf, TONES, type Tone } from "./palette.js";
 
@@ -120,11 +120,6 @@ export function needle(x: number, y: number, angle: number, half: number, color:
   return [line(shape, halo, 2.6, { closed: true }), fill(shape, color)];
 }
 
-// A field out of the page is an arrow's point, a dot in a ring; one into it the arrow's feathers, a cross in a ring.
-export function pageMark(out: boolean, color: number): Piece[] {
-  return [ring(0, 0, 7.2, color, 2), ...(out ? [dot(0, 0, 2.7, color)] : [line([[-3.4, -3.4], [3.4, 3.4]], color, 2), line([[3.4, -3.4], [-3.4, 3.4]], color, 2)])];
-}
-
 export interface Sides {
   readonly left: number;
   readonly right: number;
@@ -132,84 +127,171 @@ export interface Sides {
   readonly bottom: number;
 }
 
-// Lets the grid under a region still be read.
-const REGION_ALPHA = .82;
+const boxShape = ({ left, right, top, bottom }: Sides) => rect((left + right) / 2, (top + bottom) / 2, right - left, bottom - top);
 
-const boxShape = ({ left, right, top, bottom }: Sides, more = 0, corner = 0) => rect((left + right) / 2, (top + bottom) / 2, right - left + 2 * more, bottom - top + 2 * more, corner);
-export const rimOf = ({ left, right, top, bottom }: Sides): number => clamp(Math.min(right - left, bottom - top) * .055, 4, 18);
+// Places `first + i * step` for i below `count` that lie in the part shown.
+function shownPlaces(first: number, step: number, count: number, from: number, to: number): number[] {
+  const low = step === 0 ? 0 : Math.max(0, Math.ceil((from - first) / step));
+  const high = step === 0 ? count - 1 : Math.min(count - 1, Math.floor((to - first) / step));
+  return Array.from({ length: Math.max(0, high - low + 1) }, (_, index) => first + (low + index) * step);
+}
 
-// The potential falling in steps along the field, from plus to minus. `part` is what is drawn of `edges`; `along` is the field's direction on screen.
-export function potentialSteps(edges: Sides, part: Sides, along: Point | undefined, dark: boolean): Piece[] {
-  const [warm, cool] = dark ? [0x6a3a5a, 0x2d5488] : [0xffd3cd, 0xc4dcf8];
-  const foot = boxShape(part);
+// The bound that keeps the number of marks in a region many screens wide to about a thousand.
+const roomyEnough = (width: number, height: number) => Math.sqrt(Math.min(width * height, 2.5e7) / 1000);
 
-  if (along === undefined) {
-    return [fill(foot, mix(warm, cool, .5), { alpha: REGION_ALPHA })];
+// Places evenly over the whole region, as far from its left and right as from its top and bottom; only those in the part shown.
+function lattice(edges: Sides, part: Sides, spacing: number, fewest = 1): { readonly xs: number[]; readonly ys: number[]; readonly margin: number } {
+  const [width, height] = [edges.right - edges.left, edges.bottom - edges.top];
+  const [columns, rows] = [width, height].map((side) => Math.max(fewest, Math.round(side / spacing))) as [number, number];
+  const margin = Math.min(width / columns, height / rows) / 2;
+  const along = (from: number, side: number, count: number, low: number, high: number) =>
+    count === 1 ? [from + side / 2] : shownPlaces(from + margin, (side - 2 * margin) / (count - 1), count, low - 10, high + 10);
+  return { xs: along(edges.left, width, columns, part.left, part.right), ys: along(edges.top, height, rows, part.top, part.bottom), margin };
+}
+
+// A field into the page is a cross, the feathers of an arrow; out of it the point, a dot in a ring.
+function fieldMark(x: number, y: number, out: boolean, color: number, scale: number): Piece[] {
+  const reach = 4.2 * scale;
+
+  if (out) {
+    return [ring(x, y, reach + .8 * scale, color, 1.4 * scale), dot(x, y, 2.1 * scale, color)];
   }
 
-  const [ux, uy] = along;
-  const [x, y] = [(edges.left + edges.right) / 2, (edges.top + edges.bottom) / 2];
+  return [line([[x - reach, y - reach], [x + reach, y + reach]], color, 2 * scale), line([[x + reach, y - reach], [x - reach, y + reach]], color, 2 * scale)];
+}
+
+// The tint of a region and its fine edge.
+function ground(part: Sides, tint: number, alpha: number, edge: number): Piece[] {
+  const shape = boxShape(part);
+  return [fill(shape, tint, { alpha }), line(shape, edge, 4, { closed: true, alpha: .14 }), line(shape, edge, 1.2, { closed: true, alpha: .55 })];
+}
+
+// Marks evenly over the whole region. `way` is 1 out of the page, -1 into it.
+// `over` draws the marks alone, on a region that already shows its electric field.
+export function magneticRegion(edges: Sides, part: Sides, way: number, dark: boolean, color: number, over = false): Piece[] {
   const [width, height] = [edges.right - edges.left, edges.bottom - edges.top];
-  const reach = Math.abs(ux) * width / 2 + Math.abs(uy) * height / 2;
-  const count = clamp(Math.round(2 * reach / 40), 4, 10);
-  const long = width + height;
-  const at = (q: number, k: number): Point => [x + ux * q - uy * k, y + uy * q + ux * k];
-  // Strips side by side, so that none shows through another.
-  return Array.from({ length: count }, (_, i) => {
-    const [from, to] = [-reach + 2 * reach * i / count, i === count - 1 ? reach + 1 : -reach + 2 * reach * (i + 1) / count];
-    return fill(clip([at(from, -long), at(from, long), at(to, long), at(to, -long)], foot), mix(warm, cool, i / (count - 1)), { alpha: REGION_ALPHA });
-  });
-}
+  const pieces = over ? [] : ground(part, dark ? 0x55488c : 0xdfd3fa, dark ? .34 : .44, color);
+  const small = Math.min(width, height);
 
-// A charged plate just outside one side. `outX`, `outY` point out of the region, and the signs stand at `places` along the side.
-export function plate(edges: Sides, part: Sides, outX: number, outY: number, positive: boolean, places: readonly number[]): Piece[] {
-  const rim = rimOf(edges);
-  const tone = positive ? TONES.red : TONES.blue;
-  const x = outX === 0 ? (part.left + part.right) / 2 : (outX < 0 ? edges.left : edges.right) + outX * rim / 2;
-  const y = outY === 0 ? (part.top + part.bottom) / 2 : (outY < 0 ? edges.top : edges.bottom) + outY * rim / 2;
-  const [width, height] = outX === 0 ? [part.right - part.left, rim] : [rim, part.bottom - part.top];
-  const corner = Math.min(3, rim * .25);
-  const reach = clamp(rim * .28, 1.4, 3.6);
-  return [
-    fill(rect(x, y, width, height, corner), tone.side),
-    fill(rect(x, y - rim * .09, width, height - rim * .18, corner), tone.rim),
-    ...places.flatMap((place) => sign(outX === 0 ? place : x, (outX === 0 ? y : place) - rim * .09, reach, positive, 0xffffff, 2.2)),
-  ];
-}
-
-// A copper coil just outside the region, its arrows the way the current runs: `way` is 1 for a field out of the page, -1 into it, 0 for none.
-export function coil(edges: Sides, part: Sides, way: number, dark: boolean): Piece[] {
-  const rim = rimOf(edges);
-  const [deep, copper, shine] = dark ? [0x6e3f35, 0xc97a48, 0xefae74] : [0x8a4a34, 0xd98247, 0xf5b67c];
-  const [face, mark] = dark ? [0x483f72, 0xb9a9f5] : [0xe8d3ee, 0x7d52a5];
-  const corner = Math.min(14, rim * 1.1);
-  const hole = boxShape(part, 0, corner);
-  // The top of the hole, where the coil throws its shade.
-  const lip = [...hole.slice(21), ...hole.slice(0, 7)];
-  const pieces: Piece[] = [
-    fill(boxShape(part, rim, rim * 1.8), deep, { hole }),
-    fill(shift(boxShape(part, rim * .85, rim * 1.6), [0, -rim * .1]), copper, { hole }),
-    ...[.45, .95, 1.4].map((k) => line(boxShape(part, k * rim / 2, rim * (1.1 + k * .3)), k > 1 ? shine : deep, Math.max(.8, rim * .1), { closed: true })),
-    fill(hole, face, { alpha: REGION_ALPHA }),
-    fill([...lip, ...shift(lip, [0, clamp(rim * .5, 2, 6)]).reverse()], mix(face, mark, .35), { alpha: REGION_ALPHA }),
-  ];
-
-  if (way === 0 || rim <= 5) {
+  if (small < 8) {
     return pieces;
   }
 
-  const [width, height] = [part.right - part.left, part.bottom - part.top];
-  const [x, y] = [part.left + width / 2, part.top + height / 2];
-  const size = clamp(rim * .34, 1.6, 4);
-  const badge = clamp(rim * .7, 5, 8.8);
+  const spacing = Math.max(clamp(Math.sqrt(width * height) / 9, 24, 46), roomyEnough(width, height));
+  const { xs, ys } = lattice(edges, part, spacing);
+  // Bigger with the room between them, smaller in a small region.
+  const scale = small < 28 ? Math.max(.5, small / 28) : clamp(spacing / 28, 1, 1.45);
 
-  for (const [cx, cy, dx, dy, length] of [[x, part.top - rim / 2, -way, 0, width], [x, part.bottom + rim / 2, way, 0, width], [part.left - rim / 2, y, 0, way, height], [part.right + rim / 2, y, 0, -way, height]] as const) {
-    for (const k of [-.25, .25]) {
-      const [px, py] = [cx + dx * k * length, cy + dy * k * length];
-      const chevron: Point[] = [[px - dx * size - dy * size * 1.1, py - dy * size - dx * size * 1.1], [px + dx * size, py + dy * size], [px - dx * size + dy * size * 1.1, py - dy * size + dx * size * 1.1]];
-      pieces.push(dot(px, py, badge, 0xf7c391), line(chevron, 0x3d1a10, 2.4));
+  for (const x of xs) {
+    for (const y of ys) {
+      pieces.push(...fieldMark(x, y, way > 0, color, scale));
     }
   }
 
   return pieces;
+}
+
+// The colour of the field lines and of the tint under them.
+export const electricLook = (dark: boolean) => dark ? { mark: 0x7fd3e2, tint: 0x0c8a94, alpha: .3 } : { mark: 0x0a5c6e, tint: 0xa9e2df, alpha: .48 };
+
+interface FieldLine {
+  // From where the line enters the region to where it leaves, as distances along the field from the middle of the region.
+  readonly start: number;
+  readonly end: number;
+  // The stretch of it that is shown.
+  readonly from: number;
+  readonly to: number;
+  at(t: number, side?: number): Point;
+}
+
+// Straight field lines evenly spaced across the region.
+function fieldLines(edges: Sides, part: Sides, [u, v]: Point, spacing: number): FieldLine[] {
+  const [width, height] = [edges.right - edges.left, edges.bottom - edges.top];
+  const [x, y] = [edges.left + width / 2, edges.top + height / 2];
+  const across = Math.abs(v) * width + Math.abs(u) * height;
+  const count = Math.max(1, Math.round(across / Math.max(spacing, roomyEnough(width, height))));
+  const step = across / count;
+  // The stretch of the line through `offset` that lies in a box.
+  const chord = (offset: number, box: Sides): readonly [number, number] => {
+    const [px, py] = [x - v * offset, y + u * offset];
+    let [from, to] = [-Infinity, Infinity];
+
+    for (const [at, along, low, high] of [[px, u, box.left, box.right], [py, v, box.top, box.bottom]] as const) {
+      if (Math.abs(along) > 1e-9) {
+        const ends = [(low - at) / along, (high - at) / along];
+        [from, to] = [Math.max(from, Math.min(...ends)), Math.min(to, Math.max(...ends))];
+      } else if (at < low || at > high) {
+        return [0, 0];
+      }
+    }
+
+    return [from, to];
+  };
+  const projected = [[part.left, part.top], [part.right, part.top], [part.left, part.bottom], [part.right, part.bottom]].map(([px = 0, py = 0]) => u * (py - y) - v * (px - x));
+  return shownPlaces(step / 2 - across / 2, step, count, Math.min(...projected), Math.max(...projected)).flatMap((offset) => {
+    const [start, end] = chord(offset, edges);
+    const [from, to] = chord(offset, part);
+    const at = (t: number, side = 0): Point => [x - v * (offset + side) + u * t, y + u * (offset + side) + v * t];
+    return to - from < 1 || end - start < Math.min(14, step / 2) ? [] : [{ start, end, from, to, at }];
+  });
+}
+
+// An arrowhead on a line, its tip `size` past `t`.
+const headShape = ({ at }: FieldLine, t: number, size: number): Point[] => [at(t + size), at(t - size, size), at(t - size * .5), at(t - size, -size)];
+
+// Whole lines from plate to plate, each with two or three arrowheads evenly along it.
+function linedField(edges: Sides, part: Sides, along: Point, color: number): Piece[] {
+  const small = Math.min(edges.right - edges.left, edges.bottom - edges.top);
+  const width = clamp(small * .03, 1.8, 2.6);
+  const size = clamp(small * .08, 4.5, 8);
+  const inside = ([x, y]: Point) => x >= edges.left - 1 && x <= edges.right + 1 && y >= edges.top - 1 && y <= edges.bottom + 1;
+  return fieldLines(edges, part, along, clamp(small / 4, 18, 40)).flatMap((field) => {
+    const { start, end, from, to } = field;
+    const long = end - start;
+    const count = long < 6 * size ? 1 : long < 190 ? 2 : Math.max(3, Math.round(long / 130));
+    return [line([field.at(from), field.at(to)], color, width, { flatEnds: true }),
+      ...shownPlaces(start + long / (count + 1), long / (count + 1), count, from, to).map((t) => headShape(field, t, size)).filter((head) => head.every(inside)).map((head) => fill(head, color))];
+  });
+}
+
+// The sides the field crosses squarely enough to carry a plate: plus where it comes in, minus where it goes out.
+const plated = ([u, v]: Point) => ([[-1, 0], [1, 0], [0, -1], [0, 1]] as const).map(([outX, outY]) => ({ outX, outY, across: outX * u + outY * v })).filter(({ across }) => Math.abs(across) >= .25);
+
+const plateThickness = (edges: Sides) => clamp(Math.min(edges.right - edges.left, edges.bottom - edges.top) * .12, 6.5, 11);
+
+// The region with its plates, for the selection outline and the pointer.
+export function rimOf(edges: Sides, drawn: Sides, along: Point, gap = 0): Sides {
+  const sides = plated(along);
+  const more = (x: number, y: number) => sides.some(({ outX, outY }) => outX === x && outY === y) ? plateThickness(edges) + gap : 0;
+  return { left: drawn.left - more(-1, 0), right: drawn.right + more(1, 0), top: drawn.top - more(0, -1), bottom: drawn.bottom + more(0, 1) };
+}
+
+// Slim charged plates flush against the sides that have them, with their signs.
+function plates(edges: Sides, part: Sides, along: Point, dark: boolean): Piece[] {
+  const thick = plateThickness(edges);
+  const sides = plated(along);
+  const has = (x: number, y: number, positive: boolean) => sides.some(({ outX, outY, across }) => outX === x && outY === y && across < 0 === positive);
+  return sides.flatMap(({ outX, outY, across }) => {
+    const positive = across < 0;
+    const color = positive ? (dark ? 0xe8546c : 0xd23b56) : dark ? 0x4f8ae6 : 0x2f69c4;
+    const level = outX === 0;
+    const [from, to] = level ? [edges.left, edges.right] : [edges.top, edges.bottom];
+    const [low, high] = level ? [part.left, part.right] : [part.top, part.bottom];
+    // Longer over a corner it shares with another plate.
+    const start = Math.max(low, from) - (low <= from && has(level ? -1 : 0, level ? 0 : -1, positive) ? thick : 0);
+    const end = Math.min(high, to) + (high >= to && has(level ? 1 : 0, level ? 0 : 1, positive) ? thick : 0);
+    const side = level ? (outY < 0 ? edges.top : edges.bottom) : (outX < 0 ? edges.left : edges.right);
+    const out = level ? outY : outX;
+    const at = (a: number, away: number): Point => level ? [a, side + out * away] : [side + out * away, a];
+    const count = Math.max(1, Math.round((to - from) * Math.abs(across) / 24));
+    const step = (to - from) / count;
+    return [fill([at(start, 0), at(end, 0), at(end, thick), at(start, thick)], color),
+      ...shownPlaces(from + step / 2, step, count, low, high).flatMap((a) => sign(...at(a, thick / 2), thick * .34, positive, 0xffffff, clamp(thick * .19, 1.5, 2.2)))];
+  });
+}
+
+// Two charged plates and the field from the plus one to the minus one. `along` is the field's direction on screen.
+export function electricRegion(edges: Sides, part: Sides, along: Point, dark: boolean): Piece[] {
+  const { mark, tint, alpha } = electricLook(dark);
+  return [...ground(part, tint, alpha, mark), ...linedField(edges, part, along, mark), ...plates(edges, part, along, dark)];
 }

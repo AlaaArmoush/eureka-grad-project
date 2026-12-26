@@ -13,14 +13,14 @@ export interface Edges {
 
 // A fixed thing's colours: the same tones, a little greyer than on something that moves.
 export function wallLook({ lit, rim, side }: Tone, dark: boolean) {
-  const face = mix(rim, dark ? 0x4a5274 : 0x9aa39a, dark ? .3 : .24);
-  const low = mix(side, 0x1c2036, dark ? .25 : .12);
+  const face = mix(rim, dark ? 0x4a5274 : 0x9aa39a, dark ? .06 : .16);
+  const low = mix(side, 0x1c2036, .12);
   return { top: mix(lit, rim, .15), face, light: mix(face, lit, .38), dark: mix(face, low, .24), joint: mix(face, low, .42), low };
 }
 
 export type WallLook = ReturnType<typeof wallLook>;
 
-export const groundLook = (dark: boolean) => dark ? { top: 0x8296b8, face: 0x546a90, low: 0x2c3a5e, soil: 0x292e49, layer: 0x242941 } : { top: 0xcf8e6b, face: 0xa9654a, low: 0x7b3f34, soil: 0xe3d0b0, layer: 0xd8c19c };
+export const groundLook = (dark: boolean) => dark ? { top: 0xd9996f, face: 0xa0624a, low: 0x693a33, soil: 0x33282c, layer: 0x2c2226 } : { top: 0xcf8e6b, face: 0xa9654a, low: 0x7b3f34, soil: 0xe3d0b0, layer: 0xd8c19c };
 
 export const trackLook = (dark: boolean) => dark ? { top: 0xc3cbfa, brace: 0x8a96d8, low: 0x5b66ad } : { top: 0xaab5f2, brace: 0x7280c8, low: 0x454e94 };
 

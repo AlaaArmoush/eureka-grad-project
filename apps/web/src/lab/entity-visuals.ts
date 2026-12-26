@@ -1,15 +1,16 @@
 // Owns pigment, exact hit geometry and upright captions for one scene object.
-import type { Vector2 } from "@eureka/contracts";
+import type { FieldRegion, Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, TARGET_TONES, wheelPieces, type TargetState } from "./art/objects.js";
 import { DEGREE } from "./art/geometry.js";
-import { inksAt, lineTone } from "./art/palette.js";
+import { inksAt, lineTone, mix, type Tone } from "./art/palette.js";
 import { railSize, spineSide } from "./art/surfaces.js";
 import { SharedDrawing } from "./art-cache.js";
 import { notebookLabel, sameValues, tintLabel } from "./sketchbook.js";
 import { ballShapeOf } from "./authoring.js";
 import { clipLine } from "./coordinates.js";
 import { satelliteOutline } from "./field-art.js";
+import { nameTones, regionRim } from "./field-paint.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, isParticle, particleOf, type EditorObject } from "./field-objects.js";
 import { ballPigment, bodyPigment, bodyTone, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, particleDetail, SATELLITE_HUGE_PIXELS, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
@@ -35,7 +36,7 @@ function trackBand(line: readonly Vector2[], reach: number): number[] {
 }
 
 // The clickable shape, as large as the drawing, turned by the body's angle.
-function hitAreaOf(paint: EntityPaint, angle: number): HitShape {
+function hitAreaOf(paint: EntityPaint, angle: number, region?: FieldRegion): HitShape {
   if (paint.kind === "circle") {
     return new Circle(0, 0, paint.radius + (paint.ring ?? 0));
   }
@@ -49,7 +50,7 @@ function hitAreaOf(paint: EntityPaint, angle: number): HitShape {
   const turned = (points: readonly number[]) => points.map((value, index) => index % 2 === 0 ? value * cosine + (points[index + 1] ?? 0) * sine : -(points[index - 1] ?? 0) * sine + value * cosine);
 
   if (paint.kind === "box") {
-    const { left, right, top, bottom } = paint.box.drawn;
+    const { left, right, top, bottom } = region === undefined ? paint.box.drawn : regionRim(paint.box, region);
     return new Polygon(turned([left, top, right, top, right, bottom, left, bottom]));
   }
 
@@ -63,6 +64,14 @@ const PARTICLE_NAMES = { electron: "Electron", positron: "Positron", proton: "Pr
 function fieldObjectName(entity: EditorObject): string | undefined {
   const particle = particleOf(entity);
   return particle !== undefined ? PARTICLE_NAMES[particle] : isPoint(entity) ? "Satellite" : isPlanet(entity) ? "Planet" : isFixedBall(entity) ? "Ball" : entity.kind !== "region" ? undefined : entity.region.electricFieldNewtonsPerCoulomb === undefined ? "Magnetic field" : "Electric field";
+}
+
+// Over a dark look a very dark colour is drawn lighter, so that the body does not sink in.
+function lifted(tone: Tone): Tone {
+  const { lit, rim, side } = tone;
+  const brightness = .21 * (rim >> 16 & 255) + .72 * (rim >> 8 & 255) + .07 * (rim & 255);
+  const amount = .45 * Math.max(0, Math.min(1, (100 - brightness) / 12));
+  return amount === 0 ? tone : { lit: mix(lit, 0xc4d2d4, amount), rim: mix(rim, 0xb8c8cc, amount), side: mix(side, 0x7f93a0, amount) };
 }
 
 // Drawings are shared per size in steps of two fifths and per angle in steps of six degrees; the rest is scaled and turned.
@@ -83,7 +92,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   const art = new SharedDrawing();
   const pulley = pinned !== false;
   const isRound = entity.kind !== "target" && entity.kind !== "region" && entity.shape.kind === "circle" && particleOf(entity) === undefined && !isSatellite(entity) && (pulley || (entity.chargeCoulombs ?? 0) === 0);
-  const tone = entity.kind === "target" || entity.kind === "region" ? undefined : bodyTone(entity, ballIndex);
+  const ownTone = entity.kind === "target" || entity.kind === "region" ? undefined : bodyTone(entity, ballIndex);
   const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : isPlanet(entity) || isFixedBall(entity) ? "solidSphere" : "solidDisk";
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
@@ -110,8 +119,8 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     } else if (paint.kind === "hugeCircle") {
       if (paint.part.edge.length > 0) ink(() => selection.poly([...paint.part.edge], false));
     } else if (paint.kind === "box") {
-      // A region's ring runs on its own edge, a body's just outside it.
-      const { left, right, top, bottom } = paint.box.drawn;
+      // A region's ring runs on its own edge, or round its plates; a body's just outside it.
+      const { left, right, top, bottom } = entity.kind === "region" ? regionRim(paint.box, entity.region, 2) : paint.box.drawn;
       const gap = entity.kind === "region" ? 0 : 5;
       ink(() => selection.rect(left - gap, top - gap, right - left + 2 * gap, bottom - top + 2 * gap));
     } else {
@@ -129,12 +138,13 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   function showArt(paint: EntityPaint | undefined, turn: number, weightless: boolean, dark: boolean, ink: number): void {
     const round = paint?.kind === "circle" && isRound && !(isPlanet(entity) && paint.radius >= 5) ? paint.radius : undefined;
     const box = paint?.kind === "box" && entity.kind === "dynamic" && paint.box.drawn === paint.box.edges ? paint.box.edges : undefined;
-    art.visible = tone !== undefined && (round !== undefined || box !== undefined);
+    art.visible = ownTone !== undefined && (round !== undefined || box !== undefined);
 
-    if (tone === undefined || (round === undefined && box === undefined)) {
+    if (ownTone === undefined || (round === undefined && box === undefined)) {
       return;
     }
 
+    const tone = dark ? lifted(ownTone) : ownTone;
     const size = round ?? (box === undefined ? 1 : Math.min(box.right - box.left, box.bottom - box.top));
     const band = sizeBand(Math.max(.5, size));
     // A crate looks the same after half a turn.
@@ -233,7 +243,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     geometry.visible = selection.visible = paint !== undefined;
     showArt(paint, -turn, weightless, inks.dark, inks.dark ? inks.halo : inks.ink);
     if (paint !== undefined && !sameValues(look, paintedFor)) {
-      paintEntity(geometry, entity, paint, target, pigment, tone ?? TARGET_TONES[target], pulley, scale, angle);
+      paintEntity(geometry, entity, paint, target, pigment, ownTone ?? TARGET_TONES[target], pulley, scale, angle);
       selection.clear();
       if (selected) paintSelection(paint, moveMode ? inks.velocity : inks.ink, inks.halo, scale);
     }
@@ -248,10 +258,12 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
       const reach = paint?.kind === "circle" && isParticle(entity) ? paint.radius + (paint.ring ?? 0) : Infinity;
       graphic.hitArea = paint === undefined ? NOTHING : reach < DOT_CLICK_PIXELS ? {
         contains: (x, y) => Math.hypot(x, y) <= reach || (Math.hypot(x, y) <= DOT_CLICK_PIXELS && !isTaken(graphic.x + x, graphic.y + y, graphic)),
-      } : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn));
+      } : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn, entity.kind === "region" ? entity.region : undefined));
     }
     caption.text = zone !== undefined ? zone.zone.label + (entered ? " ✓" : "") : name;
-    tintLabel(caption, entity.kind === "target" ? lineTone(TARGET_TONES[target], inks) : pulley ? inks.ink : objectColor(entity, ballIndex, scale), inks.halo);
+    const onColor = nameTones(entity.kind === "region" ? entity.region : undefined, inks);
+    if (onColor !== undefined) tintLabel(caption, ...onColor);
+    else tintLabel(caption, entity.kind === "target" ? lineTone(TARGET_TONES[target], inks) : pulley ? inks.ink : objectColor(entity, ballIndex, scale), inks.halo);
     const compact = viewportWidth < 520;
     caption.style.fontSize = compact ? 15 : 17;
     caption.visible = labels && paint !== undefined && paint.kind !== "hugeCircle" && (!compact || selected || entity.kind === "target");

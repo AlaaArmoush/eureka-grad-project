@@ -1,9 +1,9 @@
 // Paints particles, charged balls, worlds and field regions on the canvas, in the colours of the look the zoom gives.
 import type { Body, FieldRegion, Vector2 } from "@eureka/contracts";
 import type { Graphics } from "pixi.js";
-import { chargedBall, coil, holdingPin, needle, particle, PARTICLE_TONES, plate, potentialSteps, type Sides } from "./art/fields.js";
+import { chargedBall, electricLook, electricRegion, holdingPin, magneticRegion, particle, PARTICLE_TONES, rimOf, type Sides } from "./art/fields.js";
 import { paintPieces, type Piece } from "./art/pieces.js";
-import { inksAt, mix, TONES, type Tone } from "./art/palette.js";
+import { inksAt, mix, TONES, type Inks, type Tone } from "./art/palette.js";
 import { EARTH_GROUND, otherGround, planet, satellite, type WorldKind } from "./art/worlds.js";
 import { isRocky } from "./field-art.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, particleOf } from "./field-objects.js";
@@ -53,59 +53,73 @@ export function paintPin(g: Graphics, entity: Body, radius: number, pixelsPerMet
   if (radius >= 5 && isFixedBall(entity) && !isPoint(entity) && !isPlanet(entity) && particleOf(entity) === undefined) paintPieces(g, holdingPin(radius, dark, halo));
 }
 
-// Even places along one side of a region, at least one however small it is, and only those on the canvas.
-function placesAlong(from: number, to: number, spacing: number, visibleFrom: number, visibleTo: number): number[] {
-  const count = Math.max(1, Math.round((to - from) / spacing));
-  const step = (to - from) / count;
-  const first = Math.max(0, Math.floor((visibleFrom - from) / step));
-  const last = Math.min(count - 1, Math.ceil((visibleTo - from) / step));
-  return Array.from({ length: Math.max(0, last - first + 1) }, (_, index) => from + (first + index + 0.5) * step);
+// A region has hundreds of short strokes: those of one style that follow each other are stroked together, which is far cheaper.
+function paintTogether(g: Graphics, pieces: readonly Piece[]): void {
+  let strokes: Extract<Piece, { kind: "line" }>[] = [];
+  const flush = () => {
+    for (const style of new Set(strokes.map(({ color, width, alpha = 1 }) => `${color} ${width} ${alpha}`))) {
+      const [color = 0, width = 1, alpha = 1] = style.split(" ").map(Number);
+
+      for (const { shape } of strokes.filter((piece) => `${piece.color} ${piece.width} ${piece.alpha ?? 1}` === style)) {
+        const [[x, y] = [0, 0], [toX, toY] = [0, 0]] = shape;
+        g.moveTo(x, y).lineTo(toX, toY);
+      }
+
+      g.stroke({ color, width, alpha, cap: "round" });
+    }
+
+    strokes = [];
+  };
+
+  for (const piece of pieces) {
+    if (piece.kind === "line" && piece.shape.length === 2 && piece.flatEnds !== true && piece.closed !== true) {
+      strokes.push(piece);
+    } else {
+      flush();
+      paintPieces(g, [piece]);
+    }
+  }
+
+  flush();
 }
 
-const NEEDLE_SPACING_PIXELS = 46;
 // How far past the canvas a huge region's sides are cut off.
 const CUT_PIXELS = 100;
 
+// The electric field's direction on screen, where down is positive; none for a region without one.
+function alongOf({ electricFieldNewtonsPerCoulomb: field }: FieldRegion): [number, number] | undefined {
+  const size = field === undefined ? 0 : Math.hypot(field.x, field.y);
+  return field === undefined || size === 0 ? undefined : [field.x / size, -field.y / size];
+}
+
+// The region as it is drawn: with its plates if it has an electric field.
+export function regionRim(box: BoxPaint, region: FieldRegion, gap = 0): Sides {
+  const along = alongOf(region);
+  return along === undefined ? box.drawn : rimOf(box.edges, box.drawn, along, gap);
+}
+
+// The colour of an electric region's name and its outline, where it is not the usual one.
+export function nameTones(region: FieldRegion | undefined, { dark, halo }: Inks): readonly [number, number] | undefined {
+  return region === undefined || alongOf(region) === undefined ? undefined : [electricLook(dark).mark, halo];
+}
+
 export function paintRegion(g: Graphics, { edges, drawn, visible }: BoxPaint, region: FieldRegion, pixelsPerMeter: number): void {
-  const { dark, ink } = inksAt(pixelsPerMeter);
+  const { dark, magnetic } = inksAt(pixelsPerMeter);
   const part: Sides = drawn === edges ? edges : {
     left: Math.max(edges.left, visible.left - CUT_PIXELS), right: Math.min(edges.right, visible.right + CUT_PIXELS),
     top: Math.max(edges.top, visible.top - CUT_PIXELS), bottom: Math.min(edges.bottom, visible.bottom + CUT_PIXELS),
   };
-  const field = region.electricFieldNewtonsPerCoulomb;
+  const along = alongOf(region);
+  const way = Math.sign(region.magneticFieldTeslas ?? 0);
 
-  if (field === undefined) {
-    paintPieces(g, coil(edges, part, Math.sign(region.magneticFieldTeslas ?? 0), dark));
-    return;
+  if (along !== undefined) {
+    paintPieces(g, electricRegion(edges, part, along, dark));
   }
 
-  const size = Math.hypot(field.x, field.y);
-  // Down is positive on the canvas.
-  const along = size === 0 ? undefined : [field.x / size, -field.y / size] as const;
-  paintPieces(g, potentialSteps(edges, part, along, dark));
-
-  if (along === undefined) {
-    return;
-  }
-
-  const [ux, uy] = along;
-
-  // More signs where the field crosses a side more squarely; plus where it leaves the side, minus where it arrives.
-  for (const [outX, outY] of [[0, -1], [0, 1], [-1, 0], [1, 0]] as const) {
-    const across = outX * ux + outY * uy;
-    if (Math.abs(across) < .03) continue;
-    const places = outX === 0 ? placesAlong(edges.left, edges.right, 34 / Math.abs(across), visible.left, visible.right) : placesAlong(edges.top, edges.bottom, 34 / Math.abs(across), visible.top, visible.bottom);
-    paintPieces(g, plate(edges, part, outX, outY, across < 0, places));
-  }
-
-  const half = Math.max(5, Math.min(14, Math.min(edges.right - edges.left, edges.bottom - edges.top) * .2));
-  const angle = Math.atan2(uy, ux);
-  const halo = dark ? 0x4b4266 : 0xe6d8e4;
-
-  for (const x of placesAlong(edges.left, edges.right, NEEDLE_SPACING_PIXELS, visible.left, visible.right)) {
-    for (const y of placesAlong(edges.top, edges.bottom, NEEDLE_SPACING_PIXELS, visible.top, visible.bottom)) {
-      paintPieces(g, needle(x, y, angle, half, ink, halo));
-    }
+  // A region may have both fields, as a velocity selector does; its marks are then weaker, between the arrows.
+  if (way !== 0) {
+    const marks = magneticRegion(edges, part, way, dark, magnetic, along !== undefined);
+    paintTogether(g, along === undefined ? marks : marks.map((piece) => ({ ...piece, alpha: .7 })));
   }
 }
 

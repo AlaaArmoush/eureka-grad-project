@@ -42,7 +42,7 @@ export function axlePieces(radius: number, { dark, ink, halo }: Inks): Piece[] {
   ];
 }
 
-export const eyePieces = (x: number, y: number, radius: number, { ink, halo }: Inks): Piece[] => [dot(x, y, radius, ink), dot(x, y, radius * .45, halo)];
+export const eyePieces = (x: number, y: number, radius: number, { dark, ink, halo }: Inks): Piece[] => [dot(x, y, radius, dark ? 0x9aa9bb : ink), dot(x, y, radius * .45, halo)];
 
 // A bar from (0, 0) to (length, 0), lit from -y.
 export function rodPieces(length: number, width: number, { dark, halo }: Inks): Piece[] {

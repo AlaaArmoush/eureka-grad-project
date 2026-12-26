@@ -4,7 +4,7 @@ import { coilPieces, ICON_BOX, movePieces, PIN_POINT, ropeWayPieces } from "./ar
 import type { Point } from "./art/geometry.js";
 import { rodPieces } from "./art/joints.js";
 import { pulleyPieces } from "./art/objects.js";
-import { inksAt } from "./art/palette.js";
+import { PANEL_INKS } from "./art/palette.js";
 import type { Piece } from "./art/pieces.js";
 import { ropeLengthMeters, ropeOverPulley } from "./authoring.js";
 import { objectName } from "./lab-messages.js";
@@ -96,7 +96,7 @@ export function JointFigure({ joint, scene, bodies }: { readonly joint: Joint; r
   const reach = joint.kind === "spring" && now !== undefined ? REACH * Math.max(0.78, Math.min(1.22, now / joint.restLengthMeters)) : REACH;
   const y = TILE / 2 + (pulley === undefined ? 0 : PULLEY_DROP);
   const [left, right] = [{ x: WIDTH / 2 - reach, y }, { x: WIDTH / 2 + reach, y }];
-  const inks = inksAt(60);
+  const inks = PANEL_INKS;
   let link: Piece[];
 
   if (joint.kind === "spring") {
