@@ -531,7 +531,7 @@ export function PropertiesPanel(props: {
           bodyId={selectedMoving.id}
           drive={editableScene.sinusoidalForces?.find((force) => force.bodyId === selectedMoving.id)}
           controllerRef={controllerRef}
-          started={displayedSnapshot.tick > 0}
+          nowSeconds={displayedSnapshot.simulationTimeSeconds}
           commitOnBlur={commitOnBlur}
         />
       )}
@@ -690,7 +690,7 @@ export function PropertiesPanel(props: {
               setStaticBodyEditError(null);
             }}
           >
-            <fieldset className="property-group" aria-label="Corner" disabled={playing}>
+            <fieldset className="property-group" aria-label="Corner">
               <NumberField label="Curve radius" quantity="size" name="edit-corner-radius" defaultValue={Number((selectedTrackGeometry.radii[selectedTrackPoint - 1] ?? 0).toFixed(3))} rule="positive" />
             </fieldset>
           </form>
