@@ -33,31 +33,34 @@
    Controls: 28, 32 or 40 px tall. Corners: 9 (controls), 12 (popovers, figures), 16 (blocks), 22 (the lab and page sheets); tabs, buttons and the current page are pills. Outfit is the UI font, with tabular digits; Plex draws what it lacks (Greek, arrows). */
 :root {
   color-scheme: light;
-  --bg-0: #e8ede0;
-  --bg-1: #4d6757;
-  --bg-2: #f6f7ee;
-  --bg-3: #e6ebdc;
-  --bg-4: #d9e0cd;
-  --line: #e0e6d5;
-  --line-2: #c6cfb9;
-  --line-3: #85917d;
-  --text: #26322a;
-  --text-2: #47533f;
-  --text-3: #59644f;
-  --accent: #3f6a4b;
-  --accent-2: #30553a;
+  --bg-0: #f0f3eb;
+  --bg-1: #2c5a4a;
+  --bg-2: #fbfaf4;
+  --bg-3: #eef2e9;
+  --bg-4: #e1e6dd;
+  --line: #e8ece3;
+  --line-2: #cdd3ca;
+  --line-3: #87928a;
+  --text: #1d2f29;
+  --text-2: #41514a;
+  --text-3: #55645c;
+  --accent: #2f7d60;
+  --accent-2: #24664d;
   --accent-dim: color-mix(in srgb, var(--accent) 12%, transparent);
-  --accent-wash: #dde8d2;
-  --accent-line: #a9c09f;
+  --accent-wash: #d2f1e2;
+  --accent-line: #9fd0b8;
   --accent-bright: var(--accent);
-  --field-bg: #ebefe1;
+  --field-bg: #f1f5ed;
   --shell-ink: #f7f6ec;
   --shell-dim: #dbe5da;
-  --shell-hover: #5d7867;
-  --results: #fbfbf5;
+  --shell-hover: #3a6b58;
+  --results: #fefdfa;
   --block: color-mix(in srgb, var(--bg-3) 62%, var(--results));
-  --nav: #5f7a69;
+  --nav: #437a66;
   --nav-ink: #ffffff;
+  /* The logo's ball: what is about to run, where time stands, the page one is on. */
+  --sun: #f7c548;
+  --sun-edge: #2c5a4a;
   --red: #a34a38;
   --series-a: #3f6a4b;
   --series-b: #8f4a10;
@@ -123,7 +126,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .rail-link:hover:enabled { background: var(--shell-hover); color: var(--shell-ink); }
 .rail-link.is-current { background: var(--nav); color: var(--nav-ink); box-shadow: none; font-weight: 600; }
 .rail-link.is-current svg { color: var(--nav-ink); }
-.rail-link.is-current .icon-ball { fill: #e0b44f; }
+.rail-link.is-current .icon-ball { fill: var(--sun); }
+[data-theme="dark"] .rail-link.is-current .icon-ball { fill: #e0b44f; }
 .rail-bottom { margin-top: auto; padding: 8px 10px 0; }
 .rail-footer { display: flex; align-items: center; gap: 10px; margin: 12px -10px 0; padding: 14px 16px; border-top: 1px solid #ffffff12; font-size: 12px; font-weight: 500; color: var(--shell-ink); }
 .rail-footer small { display: block; margin-top: 1px; color: #9fb3a9; font-size: 12px; font-weight: 400; }
@@ -305,6 +309,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-bar button:hover:enabled { background: var(--bg-3); color: var(--text); }
 .playback-bar button.select { padding-left: 10px; border-color: var(--line-2); }
 .playback-bar .run-button { padding: 0 14px; margin-right: 4px; color: var(--on-accent); background: var(--accent); border-color: var(--accent); font-weight: 600; box-shadow: 0 1px 2px rgb(23 107 99 / 0.3), inset 0 1px 0 rgb(255 255 255 / 0.12); min-width: 96px; font-size: 14px; }
+.playback-bar .run-button:not(.is-running) svg { color: var(--sun); }
+[data-theme="dark"] .playback-bar .run-button:not(.is-running) svg { color: inherit; }
 .playback-bar .run-button:hover:enabled { color: var(--on-accent); background: var(--accent-2); border-color: var(--accent-2); }
 /* While running, the same button turns into a quiet Pause, so the state is visible at a glance. */
 .playback-bar .run-button.is-running, .playback-bar .run-button.is-running:hover:enabled { color: var(--accent-2); background: var(--accent-wash); border-color: var(--accent-line); box-shadow: none; }
@@ -318,7 +324,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-status.is-playing .status-dot::before { inset: -4px; background: rgb(35 160 127); opacity: 0; animation: status-pulse 1.4s ease-in-out infinite; }
 @keyframes status-pulse { 0%, 100% { opacity: 0; transform: scale(.43); } 50% { opacity: .2; transform: none; } }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); border-left-color: transparent; }
-.playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--bg-3); }
+.playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--accent-wash); }
+[data-theme="dark"] .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { background: var(--bg-3); }
 /* A narrow canvas column keeps the bar on one row: the status shows as its dot alone (its text is still announced). */
 @container workbench (max-width: 640px) {
   .playback-status { font-size: 0; }
@@ -328,7 +335,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 
 /* ── Canvas ────────────────────────────────────────────────────── */
 .canvas { display: flex; flex: none; height: var(--canvas-height); min-width: 0; background: var(--bg-2); overflow: clip; }
-.canvas-page { position: relative; flex: 1; min-width: 0; min-height: 0; background: #dcd2ca; color-scheme: light; container-type: inline-size; }
+.canvas-page { position: relative; flex: 1; min-width: 0; min-height: 0; background: #17454f; color-scheme: light; container-type: inline-size; }
 .canvas-heading { position: absolute; z-index: 2; top: 12px; left: 14px; right: 12px; display: flex; align-items: flex-start; justify-content: flex-end; gap: 12px; pointer-events: none; }
 .canvas-tools { max-width: 100%; pointer-events: auto; }
 .canvas-tool-group { display: flex; flex-shrink: 0; align-items: center; gap: 2px; }
@@ -992,6 +999,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
   --text: #efebe0;
   --text-2: #d9ded4;
   --text-3: #cbd4cc;
+  --sun: var(--accent);
+  --sun-edge: var(--accent);
   --accent: #dccfae;
   --accent-2: #e8ddc2;
   --accent-wash: #495b53;
@@ -1092,10 +1101,11 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 .ruler-window > .ruler-run { inset: 30px 0 0; }
 .ruler-run > div { height: 2px; background: var(--accent); will-change: transform; }
 .ruler-hover { stroke: var(--accent); opacity: .35; }
-.ruler-playhead { stroke: var(--accent); stroke-width: 1.5; }
-.ruler-handle { fill: var(--accent); stroke: var(--bg-2); stroke-width: 1; stroke-linejoin: round; }
+.ruler-playhead { stroke: var(--sun-edge); stroke-width: 1.5; }
+.ruler-handle { fill: var(--sun); stroke: var(--sun-edge); stroke-width: 1; stroke-linejoin: round; }
+[data-theme="dark"] .ruler-handle { stroke: var(--bg-2); }
+[data-theme="dark"] .timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
 .timeline-ruler.is-off :is(.ruler-playhead, .ruler-handle) { opacity: .45; }
-.timeline-ruler.is-dragging .ruler-handle { fill: var(--accent-2); }
 .ruler-window > .ruler-head { left: -8px; }
 .ruler-bubble { position: absolute; top: calc(100% + 4px); padding: 2px 6px; border: 1px solid var(--line-2); border-radius: var(--r-sm); background: var(--bg-2); color: var(--text); font-size: 11px; font-weight: 500; font-variant-numeric: tabular-nums; white-space: nowrap; translate: -50% 0; box-shadow: var(--shadow-1); pointer-events: none; }
 /* Everything up to the CSV button stays on Run's line, whatever is left for the ruler; the undo and view buttons drop to a second one. */
