@@ -17,3 +17,5 @@ export type {
 export { surfaceContactGeometry } from "./geometry.js";
 
 export { electricStrength, gravityStrength, sampleField } from "./fields.js";
+
+export { traceOptics } from "./optics.js";
