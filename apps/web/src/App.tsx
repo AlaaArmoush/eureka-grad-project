@@ -39,7 +39,7 @@ import {
 } from "./icons.js";
 import { useStore } from "zustand";
 import { createStore } from "zustand/vanilla";
-import { CAMERA_ZOOM, DEFAULT_OVERLAYS, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
+import { CAMERA_ZOOM, DEFAULT_OVERLAYS, isJointTool, labStore, viewWidthMeters, type LabReadouts } from "./lab/store";
 import { type LabController, type LabSceneView, type PlaybackState } from "./lab/controller.js";
 import { SlowNotice, TimelineProvider, TimelineReadout, TimelineRuler, TimelineStepBack, TimescaleControl } from "./lab/Timeline.js";
 import { useHoldRepeat } from "./lab/use-hold-repeat.js";
@@ -150,6 +150,8 @@ export function App() {
   const [labSource, setLabSource] = useState<SceneDefinition>(() => structuredClone(SHOWCASE_SCENE));
   // What the editor shows: queued edits when there are any, otherwise the authoritative world.
   const [editableScene, setEditableScene] = useState<SceneDefinition>(labSource);
+  // The part of it that the shown clock runs.
+  const [runningScene, setRunningScene] = useState<SceneDefinition>(labSource);
   const [queuedForTick, setQueuedForTick] = useState<number | null>(null);
   // Open on the starting ball, so its arrows and readouts show before anything is clicked.
   useEffect(() => {
@@ -185,12 +187,11 @@ export function App() {
     controllerRef.current?.setStartingScene(scene);
   }, []);
   const challenge = useChallengeSession(applyChallengeScene, controllerRef);
-  const [history, setHistory] = useState({ canUndo: false, canRedo: false });
   const handleSceneView = useCallback((view: LabSceneView): void => {
     startEditedRef.current = view.startEdited;
     setEditableScene(view.preview ?? view.scene);
+    setRunningScene(view.running);
     setQueuedForTick(view.queuedForTick);
-    setHistory({ canUndo: view.canUndo, canRedo: view.canRedo });
   }, []);
   const reportEngineFailure = challenge.onEngineFailure;
   const challengeActive = challenge.session !== null;
@@ -365,8 +366,8 @@ export function App() {
 
   // Any mounted controller can run its scene on the real engine.
   const playbackReady = playbackState !== null;
-  // Undo and Redo change the setup, so only before a run starts and outside a challenge.
-  const historyAvailable = playbackReady && !playbackState.playing && atStart && !challengeActive;
+  // Undo and Redo change the setup, or take back what was added during a run, so never while it plays or in a challenge.
+  const historyAvailable = playbackReady && !playbackState.playing && !challengeActive;
 
   // Keep the imperative handle and clear toolbar availability when it is released.
   const setActiveController = useCallback((controller: LabController | null) => {
@@ -434,7 +435,7 @@ export function App() {
       editor.setMeasure(NO_MEASURE);
       editor.setChallengeOverlay({ zones: [], live: [], ghosts: [] });
       // A question's own display choices end with it.
-      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1, ...(activeDemonstration === null ? {} : { overlayVisibility: DEFAULT_OVERLAYS }) });
+      labStore.setState({ maximumFitPixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter, timescaleSeconds: 1, timescales: {}, ...(activeDemonstration === null ? {} : { overlayVisibility: DEFAULT_OVERLAYS }) });
       editor.requestCamera({ kind: "fit" });
     }
   }
@@ -478,6 +479,8 @@ export function App() {
       // A question or challenge that says nothing about these two was made with them off.
       overlayVisibility: { ...labStore.getState().overlayVisibility, momentum: false, forces: false, ...loaded.overlays },
       timescaleSeconds: loaded.timescaleSeconds,
+      timescales: {},
+      size: null,
       fieldGuide: null,
     });
 
@@ -487,6 +490,7 @@ export function App() {
     startEditedRef.current = false;
     setLabSource(loaded.scene);
     setEditableScene(loaded.scene);
+    setRunningScene(loaded.scene);
     setQueuedForTick(null);
     navigateTo("laboratory");
   }
@@ -574,11 +578,18 @@ export function App() {
       openingSelectionRef.current = false;
     }
 
+    // Pins, ropes, rods, springs and pulleys change only before a run.
+    const { activeTool, setActiveTool } = labStore.getState();
+
+    if ((action === "play" || action === "stepOnce") && isJointTool(activeTool)) {
+      setActiveTool({ kind: "select" });
+    }
+
     reportLabResult(context, controller[action]());
   }
 
   const statusWord = playbackState === null ? "Unavailable" : playbackState.playing ? "Running" : atStart ? "Ready" : "Paused";
-  const slowNotice = <SlowNotice scene={editableScene} shown={playbackState?.playing === true && playbackState.unableToMaintainRealTimeSpeed} />;
+  const slowNotice = <SlowNotice scene={runningScene} shown={playbackState?.playing === true && playbackState.unableToMaintainRealTimeSpeed} />;
 
   function handleSeek(tick: number): void {
     const controller = controllerRef.current;
@@ -672,7 +683,7 @@ export function App() {
       event.preventDefault();
 
       // With nothing to step to, the key does nothing, as in other editors; during a run the lab says to press Reset.
-      if (redo ? history.canRedo : history.canUndo) {
+      if (redo ? playbackState.canRedo : playbackState.canUndo) {
         handleHistory(redo ? "redo" : "undo");
       }
 
@@ -721,19 +732,18 @@ export function App() {
       (editableScene.joints ?? []).some((joint) => joint.id === id);
     const remaining = selectedEntityIds.filter(exists);
 
-    if (remaining.length === selectedEntityIds.length) {
-      return;
-    }
-
-    if (remaining.length === 0) {
-      labStore.getState().selectEntity(
-        null,
-        `Object no longer exists: ${selectedEntityId}. Select another object.`,
-      );
-    } else {
+    if (remaining.length < selectedEntityIds.length) {
       labStore.getState().selectEntities(remaining);
     }
-  }, [editableScene, selectedEntityId, selectedEntityIds]);
+  }, [editableScene, selectedEntityIds]);
+  const hasBegun = useCallback((): boolean => controllerRef.current?.hasBegun() === true, []);
+  const resetRun = useCallback((): void => {
+    const controller = controllerRef.current;
+
+    if (controller !== null) {
+      reportLabResult("Couldn't do that", controller.reset());
+    }
+  }, [reportLabResult]);
   const handlePlacementRequested = useCallback((request: PlacementRequest) => {
     if (challengeActive) {
       setLabError("Locked by the challenge: objects cannot be added.");
@@ -747,6 +757,7 @@ export function App() {
       return;
     }
 
+    controller.pause();
     const placementResult = controller.placeEntity(request);
 
     if (!placementResult.ok) {
@@ -846,6 +857,7 @@ export function App() {
       return;
     }
 
+    controller.pause();
     const result = controller.pasteEntities(copies, positionMeters);
     reportLabResult("Couldn't paste that", result);
 
@@ -910,7 +922,7 @@ export function App() {
     return [
       { label: "Cut", shortcut: "Ctrl+X", disabled: copied.length === 0 || !canEdit, run: () => cutEntities(copied) },
       { label: "Copy", shortcut: "Ctrl+C", disabled: copied.length === 0, run: () => setClipboard(copied) },
-      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !canEdit, run: () => {
+      { label: "Paste", shortcut: "Ctrl+V", disabled: clipboard === null || !playbackReady || challengeActive, run: () => {
         if (clipboard !== null) {
           pasteCopy(clipboard, menu.positionMeters);
         }
@@ -1066,7 +1078,7 @@ export function App() {
                   {sceneOutlineOpen && <SceneOutline key={sceneGeneration} scene={editableScene} selectedEntityIds={selectedEntityIds} onClose={closeSceneOutline} />}
                   <button className="add-object-button" type="button" onClick={openObjectLibrary}><Plus size={14} />Add an object</button>
                 </div>
-                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} />}</div>
+                <div className="object-library" aria-label="Object library" hidden={dockTab !== "objects"}>{challengeActive ? <p className="properties">Locked by the challenge: the scene cannot gain objects.</p> : <ObjectLibrary key={sceneGeneration} hasBegun={hasBegun} onReset={resetRun} />}</div>
               </aside>
               {sceneOutlineOpen && <div className="dock-resizer scene-resizer" role="separator" aria-orientation="vertical" aria-label="Resize scene panel" onPointerDown={(event) => startResize(event, "scene", false)} />}
               {inspectorOpen && <div className="dock-resizer inspector-resizer" role="separator" aria-orientation="vertical" aria-label="Resize inspector" onPointerDown={(event) => startResize(event, "inspector", false)} />}
@@ -1107,21 +1119,21 @@ export function App() {
                       </button>
                     </span>
                   </div>
-                  <TimescaleControl scene={editableScene} />
-                  <TimelineRuler playing={playbackState?.playing ?? false} />
+                  <TimescaleControl scene={runningScene} />
+                  <TimelineRuler playing={playbackState?.playing === true && !playbackState.waiting} />
                   <span className={`playback-status${playbackState?.playing ? " is-playing" : ""}`} role="status" aria-label={statusWord} data-tip={statusWord}>
                     <span className="status-dot" />
                   </span>
                   <TimelineReadout exporting={exportingCsv} onCsv={() => { void handleCsv(); }} />
                   <div className="viewport-actions">
-                    {/* Setup edits only: during a run, Reset is the way back. */}
+                    {/* During a run only what was added: Reset is the way back for the rest. */}
                     <span className="playback-action" data-tip="Undo (Ctrl+Z)">
-                      <button aria-label="Undo" type="button" disabled={!history.canUndo || !historyAvailable} onClick={() => handleHistory("undo")}>
+                      <button aria-label="Undo" type="button" disabled={playbackState?.canUndo !== true || !historyAvailable} onClick={() => handleHistory("undo")}>
                         <Undo2 size={14} />
                       </button>
                     </span>
                     <span className="playback-action" data-tip="Redo (Ctrl+Y)">
-                      <button aria-label="Redo" type="button" disabled={!history.canRedo || !historyAvailable} onClick={() => handleHistory("redo")}>
+                      <button aria-label="Redo" type="button" disabled={playbackState?.canRedo !== true || !historyAvailable} onClick={() => handleHistory("redo")}>
                         <Redo2 size={14} />
                       </button>
                     </span>
@@ -1208,7 +1220,7 @@ export function App() {
             {/* Inside the lab window, so it also shows when the lab is expanded to full screen. */}
             {objectMenu !== null && <ObjectMenu x={objectMenu.clientX} y={objectMenu.clientY} actions={objectMenuActions(objectMenu)} onClose={closeObjectMenu} />}
             {[...swingWindows].map(([bodyId, view]) => <SwingWindow key={bodyId} view={view} bodyId={bodyId} body={editableScene.bodies.find((body) => body.id === bodyId)} readoutStore={readoutStore} theme={theme} onClose={closeSwingWindow} />)}
-            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} gravity={editableScene.environment.gravityMetersPerSecondSquared} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
+            <MeasurementDrawer key={sceneGeneration} readoutStore={readoutStore} bodies={editableScene.bodies} joints={editableScene.joints} running={runningScene} targets={editableScene.triggers} regions={editableScene.regions} selectedEntityId={selectedEntityId} onInspectImpact={() => controllerRef.current?.pause()} />
           </div>
         </main>
         </TimelineProvider>

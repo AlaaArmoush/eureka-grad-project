@@ -1,5 +1,5 @@
 import { Fragment, memo, useEffect, useId, useState, type ReactNode } from "react";
-import { ChevronDown, Search } from "../icons.js";
+import { ChevronDown, RotateCcw, Search } from "../icons.js";
 import { useStore } from "zustand";
 import {
   DEFAULT_MOVING_BOX_PROPERTIES,
@@ -12,7 +12,7 @@ import {
   isBallShape,
   type BallShape,
 } from "./authoring.js";
-import { labStore, type LabTool } from "./store.js";
+import { isJointTool, labStore, type LabTool } from "./store.js";
 import { Select } from "./Select.js";
 import { FIELD_OBJECT_KINDS } from "./field-objects.js";
 import { fieldText } from "./length-units.js";
@@ -94,7 +94,9 @@ function matchScore(object: LibraryObject, query: readonly string[]): number | n
   return total;
 }
 
-export const ObjectLibrary = memo(function ObjectLibrary() {
+const scrollToButton = (button: HTMLButtonElement | null): void => button?.scrollIntoView({ block: "nearest" });
+
+export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: { hasBegun(): boolean; onReset(): void }) {
   const activeTool = useStore(labStore, (state) => state.activeTool);
   const listId = useId();
   const [search, setSearch] = useState("");
@@ -103,6 +105,8 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
   const [highlight, setHighlight] = useState(-1);
   // Only one placement form is open at a time, and it takes the library's place.
   const [openForm, setOpenForm] = useState<string | null>(null);
+  // The joint asked for during a run, which offers Reset in place of being picked.
+  const [resetFor, setResetFor] = useState<string | null>(null);
   // The Ball row shows the shape picked in its open form.
   const [ballShape, setBallShape] = useState<BallShape>(DEFAULT_PROJECTILE_PROPERTIES.ballShape);
   const [projectileFormError, setProjectileFormError] = useState<string | null>(
@@ -149,6 +153,13 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
   function choose(object: LibraryObject): void {
     const fieldKind = FIELD_OBJECT_KINDS.find((kind) => kind === object.id);
     const tool = object.tool ?? (fieldKind === undefined ? undefined : { kind: "place", entityKind: fieldKind } as const);
+
+    if (tool !== undefined && isJointTool(tool) && hasBegun()) {
+      setResetFor((id) => id === object.id ? null : object.id);
+      return;
+    }
+
+    setResetFor(null);
 
     if (tool !== undefined) {
       setOpenForm(null);
@@ -699,6 +710,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
                 </Tooltip>
 
                 {forms[object.id]}
+                {resetFor === object.id && <button className="reset-to-add" type="button" ref={scrollToButton} onClick={() => { onReset(); choose(object); }}><RotateCcw size={13} />Reset to add</button>}
               </li>
             ))}
           </Fragment>

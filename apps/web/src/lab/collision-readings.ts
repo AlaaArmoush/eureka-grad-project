@@ -1,4 +1,4 @@
-import type { Body, CollisionEnergyLosses, ContactObservation, DynamicBody, GroundContactEvent, Vector2, Velocity } from "@eureka/contracts";
+import type { Body, CollisionEnergyLosses, ContactObservation, DynamicBody, Snapshot, TargetEnteredEvent, Vector2, Velocity } from "@eureka/contracts";
 
 // Momentum and kinetic energy of one body on one side of the contact.
 export interface MotionQuantities {
@@ -95,31 +95,51 @@ export function readCollision(contact: ContactObservation, bodies: readonly Body
 
 export interface RecordedCollision {
   readonly contact: ContactObservation;
+  // How fast the two part where they touch, over how fast they came together there; 0 when they stay together.
+  readonly bounce: number;
   readonly bodies: readonly Body[];
   readonly losses: CollisionEnergyLosses | undefined;
   // The tick length the impulse was delivered over.
   readonly stepSeconds: number;
 }
 
-// The impact recorded with a hit: the same two bodies within one tick of the hit's time.
-export function impactForHit(collisions: readonly RecordedCollision[], hit: GroundContactEvent): RecordedCollision | undefined {
-  return collisions.find(({ contact, stepSeconds }) =>
-    Math.abs(contact.timeSeconds - hit.timeSeconds) <= stepSeconds &&
-    ((contact.bodyAId === hit.bodyId && contact.bodyBId === hit.surfaceBodyId) || (contact.bodyBId === hit.bodyId && contact.bodyAId === hit.surfaceBodyId)));
+// The body a hit is told about, with its speed just before and after: the faster of the two before it, never the fixed one.
+export function strikerOf({ contact, bodies }: RecordedCollision): { readonly id: string; readonly otherId: string; readonly before: number; readonly after: number } {
+  const speed = ({ linearMetersPerSecond: { x, y } }: Velocity): number => Math.hypot(x, y);
+  const a = { id: contact.bodyAId, otherId: contact.bodyBId, before: speed(contact.bodyAVelocityBefore), after: speed(contact.bodyAVelocityAfter) };
+  const b = { id: contact.bodyBId, otherId: contact.bodyAId, before: speed(contact.bodyBVelocityBefore), after: speed(contact.bodyBVelocityAfter) };
+  const isFixed = (id: string): boolean => bodies.some((body) => body.id === id && body.kind === "static");
+  return isFixed(a.id) || (b.before > a.before && !isFixed(b.id)) ? b : a;
 }
 
-// One body's speed just before and after an impact, and the bounce ratio e = −(relative normal speed after) / (before).
-export function impactSpeeds(contact: ContactObservation, bodyId: string): { readonly before: number; readonly after: number; readonly bounce: number | undefined } {
-  const isA = contact.bodyAId === bodyId;
-  const before = (isA ? contact.bodyAVelocityBefore : contact.bodyBVelocityBefore).linearMetersPerSecond;
-  const after = (isA ? contact.bodyAVelocityAfter : contact.bodyBVelocityAfter).linearMetersPerSecond;
-  const relativeNormal = (a: Vector2, b: Vector2) => (b.x - a.x) * contact.normal.x + (b.y - a.y) * contact.normal.y;
-  const approach = relativeNormal(contact.bodyAVelocityBefore.linearMetersPerSecond, contact.bodyBVelocityBefore.linearMetersPerSecond);
-  const separation = relativeNormal(contact.bodyAVelocityAfter.linearMetersPerSecond, contact.bodyBVelocityAfter.linearMetersPerSecond);
-  return { before: Math.hypot(before.x, before.y), after: Math.hypot(after.x, after.y), bounce: Math.abs(approach) > 1e-9 ? -separation / approach : undefined };
+// How fast two bodies come together at the point where they touch, in the tick that ended with this snapshot.
+export function closingSpeed({ bodyAId, bodyBId, pointMeters, normal, timeSeconds }: ContactObservation, { bodies, simulationTimeSeconds }: Snapshot, velocityA: Velocity, velocityB: Velocity): number {
+  const alongNormal = (id: string, { linearMetersPerSecond: { x, y }, angularRadiansPerSecond }: Velocity): number => {
+    const body = bodies.find((item) => item.id === id);
+
+    if (body === undefined || angularRadiansPerSecond === 0) {
+      return x * normal.x + y * normal.y;
+    }
+
+    // The arm runs from where the centre was when they touched.
+    const { pose: { positionMeters: centre }, velocity: { linearMetersPerSecond: velocity } } = body;
+    const since = simulationTimeSeconds - timeSeconds;
+    const arm = { x: pointMeters.x - centre.x + velocity.x * since, y: pointMeters.y - centre.y + velocity.y * since };
+    return (x - angularRadiansPerSecond * arm.y) * normal.x + (y + angularRadiansPerSecond * arm.x) * normal.y;
+  };
+  return alongNormal(bodyAId, velocityA) - alongNormal(bodyBId, velocityB);
 }
 
 // The impacts one body took part in; every impact when no body is given.
 export function impactsInvolving(collisions: readonly RecordedCollision[], bodyId: string | null): readonly RecordedCollision[] {
   return bodyId === null ? collisions : collisions.filter(({ contact }) => contact.bodyAId === bodyId || contact.bodyBId === bodyId);
+}
+
+// One thing that happened in the run: a hit, or a body entering a target.
+export type RunEntry = RecordedCollision | TargetEnteredEvent;
+
+export const timeOf = (entry: RunEntry): number => "contact" in entry ? entry.contact.timeSeconds : entry.timeSeconds;
+
+export function runEntries(collisions: readonly RecordedCollision[], events: readonly TargetEnteredEvent[]): readonly RunEntry[] {
+  return [...collisions, ...events].sort((a, b) => timeOf(a) - timeOf(b));
 }

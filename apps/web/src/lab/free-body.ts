@@ -48,7 +48,7 @@ function torque(centre: Vector2, point: Vector2, force: Vector2): number {
 }
 
 // The pushes of charges, planets and field regions, from the fields of everything but the body itself at its centre.
-function fieldForces(scene: SceneDefinition, bodies: readonly SnapshotBody[], body: DynamicBody): FreeBodyForce[] {
+export function fieldForces(scene: SceneDefinition, bodies: readonly SnapshotBody[], body: DynamicBody): FreeBodyForce[] {
   const self = bodies.find((candidate) => candidate.id === body.id);
 
   if (self === undefined || !sceneHasFields(scene)) {

@@ -6,7 +6,7 @@ import { measureText, powerText } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { niceCeiling } from "./graph-axis.js";
 import { labStore } from "./store.js";
-import { timescaleOf } from "./timescale.js";
+import { timeUnitFor } from "./timescale.js";
 import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
@@ -107,7 +107,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
 }) {
   const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
-  const timeUnit = timescaleOf(timescale).unit;
+  const timeUnit = timeUnitFor(reading.timeSeconds, timescale);
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
   const waiting = snapshot.tick === 0;
   const [lineOf] = useState(createLineWriter);

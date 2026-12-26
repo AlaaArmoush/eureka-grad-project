@@ -1,15 +1,15 @@
-import { useLayoutEffect, useRef, type ReactNode } from "react";
+import { memo, useLayoutEffect, useRef, type ReactNode } from "react";
 import { ChevronRight } from "../icons.js";
-import type { Body, Diagnostic, FieldRegion, Snapshot, SnapshotEvent, TargetTrigger } from "@eureka/contracts";
+import type { Body, Diagnostic, FieldRegion, Snapshot, TargetTrigger } from "@eureka/contracts";
 import { useStore } from "zustand";
-import { impactForHit, impactSpeeds, momentOfInertia, type RecordedCollision } from "./collision-readings.js";
+import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
 import { isPlanet, isPoint, isSatellite, particleOf, regionObject, surfaceGravity } from "./field-objects.js";
-import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, sizeUnit, speedMeasure, withoutNoise, type Measure } from "./length-units.js";
+import { chargeMeasure, componentOf, exactText, measureText, positionText, positionUnit, sizeUnit, speedMeasure, withoutNoise, type GridFrame, type Measure } from "./length-units.js";
 import { swatchColor } from "./materials.js";
 import { labStore } from "./store.js";
 import { describeDiagnostic, eventLimitNote, objectName, pointText, pullWorkText } from "./lab-messages.js";
 import { RUN_EVENT_LIMIT } from "./controller.js";
-import { timescaleOf, timeText } from "./timescale.js";
+import { timeText, timeUnitFor } from "./timescale.js";
 import { trackLengthMeters } from "./tracks.js";
 
 // Below this the speed reads 0.0000 m/s, so the body has no direction to show.
@@ -96,16 +96,17 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   readonly regions?: readonly FieldRegion[] | undefined;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
-  const unit = useStore(labStore, (state) => timescaleOf(state.timescaleSeconds).unit);
+  const unit = useStore(labStore, (state) => timeUnitFor(snapshot.simulationTimeSeconds, state.timescaleSeconds));
   const hasFields = useStore(labStore, (state) => state.grid.hasFields);
+  const waits = useStore(labStore, ({ size, sizes, sizeOf }) => selectedEntityId !== null && sizes.length > 1 && sizeOf.has(selectedEntityId) && sizeOf.get(selectedEntityId) !== size);
   const target = targets.find((item) => item.id === selectedEntityId);
   const region = regions.find((item) => item.id === selectedEntityId);
-  // A target or region is not in the snapshot; it never moves, so its scene pose is its position.
-  const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (target === undefined && region === undefined ? undefined : { pose: target?.pose ?? { positionMeters: region?.centerMeters ?? { x: 0, y: 0 }, angleRadians: 0 }, velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
   const definition = bodies.find((item) => item.id === selectedEntityId);
+  const entity = definition ?? target ?? (region === undefined ? undefined : regionObject(region));
+  // A target or region is not in the snapshot, and neither is a body just added during a run: those stand where the scene has them.
+  const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (entity === undefined ? undefined : { pose: entity.pose, velocity: entity.kind === "dynamic" ? entity.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
   const moving = definition?.kind === "dynamic" ? definition : undefined;
   const fixed = definition?.kind === "static" ? definition : undefined;
-  const entity = definition ?? target ?? (region === undefined ? undefined : regionObject(region));
   const sizeTitle = definition !== undefined && isPlanet(definition) ? "Size and mass" : definition?.chargeCoulombs === undefined ? "Size" : "Size and charge";
   const velocity = body?.velocity.linearMetersPerSecond;
   const spin = body?.velocity.angularRadiansPerSecond;
@@ -161,10 +162,13 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
           {selectedEntityId !== null && body === undefined && <span>Measurement unavailable</span>}
           {pullWorkJoules !== 0 && <span>{pullWorkText(pullWorkJoules, hasFields)}</span>}
         </div>
-        <div className="readouts-clock">
-          <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds, 4, hasFields)}</b> {unit.symbol}</span>
-          <span>Tick <b>{snapshot.tick}</b></span>
-        </div>
+        {/* The clock shown is not that of an object of another size. */}
+        {!waits && (
+          <div className="readouts-clock">
+            <span>Time <b>{formatMeasurement(snapshot.simulationTimeSeconds / unit.seconds, 4, hasFields)}</b> {unit.symbol}</span>
+            <span>Tick <b>{snapshot.tick}</b></span>
+          </div>
+        )}
       </header>
       <div className="readout-cards">
         {/* What never moves: its position, its size and what it acts with. */}
@@ -221,13 +225,51 @@ export function ObservationNotebook({ snapshot, selectedEntityId, bodies = [], t
   );
 }
 
-// The Events tab: the run's events for the selection, one row each with the hit's measured speeds and bounce.
-// A hit row has a button beside its name that opens that impact in the Collisions tab. The log keeps the newest event in view while scrolled to the bottom.
-export function EventLog({ events, runEventCount, selectedEntityId, collisions, onOpenImpact, onChoose }: {
-  events: readonly SnapshotEvent[];
-  runEventCount: number;
+// A hit row has a button beside its name that opens that impact in the Collisions tab.
+const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, grid, onOpenImpact, onChoose }: {
+  entry: RunEntry;
+  previousSeconds: number | undefined;
+  timescale: number;
+  grid: GridFrame;
+  onOpenImpact: (contactId: string) => void;
+  onChoose?: (() => void) | undefined;
+}) {
+  const hit = "contact" in entry ? entry : undefined;
+  const { timeSeconds, tick } = "contact" in entry ? entry.contact : entry;
+  const striker = hit === undefined ? undefined : strikerOf(hit);
+  const satellite = isSatellite(hit?.bodies.find((item) => item.id === striker?.id));
+  const speedText = (value: number | undefined): string => {
+    const shown = value === undefined ? undefined : speedMeasure(value, satellite, 2, grid.hasFields);
+    return shown === undefined ? "–" : `${shown.text} ${shown.unit}`;
+  };
+  const open = hit === undefined || striker === undefined ? undefined : () => {
+    labStore.getState().selectEntity(striker.id);
+    onChoose?.();
+    onOpenImpact(hit.contact.id);
+  };
+
+  return (
+    <tr className={hit === undefined ? "is-enter" : "is-hit"}>
+      <td data-tip={`${exactText(timeSeconds)} s, tick ${tick}`}>{timeText(timeSeconds, timescale)}</td>
+      <td>{previousSeconds === undefined ? "–" : `+${timeText(timeSeconds - previousSeconds, timescale)}`}</td>
+      <td>
+        <span className="event-name">{"contact" in entry ? `${objectName(striker?.id ?? "")} hit ${objectName(striker?.otherId ?? "")}` : `${objectName(entry.bodyId)} entered ${objectName(entry.targetId)}`}</span>
+        {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
+      </td>
+      <td>{hit === undefined ? "–" : pointText(hit.contact.pointMeters, grid)}</td>
+      <td>{speedText(striker?.before)}</td>
+      <td>{speedText(striker && componentOf(striker.after, striker.before, grid.hasFields))}</td>
+      <td>{hit === undefined ? "–" : hit.bounce.toFixed(2)}</td>
+    </tr>
+  );
+});
+
+// The Events tab: the run's hits and target entries for the selection, one row each with the hit's measured speeds and bounce.
+// The log keeps the newest event in view while scrolled to the bottom.
+export const EventLog = memo(function EventLog({ entries, runEntryCount, selectedEntityId, onOpenImpact, onChoose }: {
+  entries: readonly RunEntry[];
+  runEntryCount: number;
   selectedEntityId: string | null;
-  collisions: readonly RecordedCollision[];
   onOpenImpact: (contactId: string) => void;
   onChoose?: (() => void) | undefined;
 }) {
@@ -242,7 +284,7 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
     if (log !== null && following.current) {
       log.scrollTop = log.scrollHeight;
     }
-  }, [events.length]);
+  }, [entries.length]);
 
   const head = (
     <thead>
@@ -250,13 +292,13 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
     </thead>
   );
 
-  if (events.length === 0) {
+  if (entries.length === 0) {
     return (
       <div className="event-log">
         <table className="event-table is-empty">
           {head}
           <tbody>
-            <tr><td colSpan={7}>{selectedEntityId === null || runEventCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</td></tr>
+            <tr><td colSpan={7}>{selectedEntityId === null || runEntryCount === 0 ? "No events yet" : `No events for ${objectName(selectedEntityId)}`}</td></tr>
             {[0, 1].map((row) => <tr key={row} aria-hidden="true"><td colSpan={7}><span className="ghost-line" /></td></tr>)}
           </tbody>
         </table>
@@ -269,42 +311,16 @@ export function EventLog({ events, runEventCount, selectedEntityId, collisions, 
       <table className="event-table">
         {head}
         <tbody>
-          {events.map((event, index) => {
-            const previous = events[index - 1];
-            const impact = event.kind === "groundContact" ? impactForHit(collisions, event) : undefined;
-            const speeds = impact === undefined ? undefined : impactSpeeds(impact.contact, event.bodyId);
-            const satellite = isSatellite(impact?.bodies.find((item) => item.id === event.bodyId));
-            const speedText = (value: number | undefined): string => {
-              const shown = value === undefined ? undefined : speedMeasure(value, satellite, 2, grid.hasFields);
-              return shown === undefined ? "–" : `${shown.text} ${shown.unit}`;
-            };
-            const open = impact === undefined ? undefined : () => {
-              labStore.getState().selectEntity(event.bodyId);
-              onChoose?.();
-              onOpenImpact(impact.contact.id);
-            };
-
-            return (
-              <tr key={event.id} className={event.kind === "targetEntered" ? "is-enter" : "is-hit"}>
-                <td data-tip={`${exactText(event.timeSeconds)} s, tick ${event.tick}`}>{timeText(event.timeSeconds, timescale)}</td>
-                <td>{previous === undefined ? "–" : `+${timeText(event.timeSeconds - previous.timeSeconds, timescale)}`}</td>
-                <td>
-                  <span className="event-name">{event.kind === "targetEntered" ? `${objectName(event.bodyId)} entered ${objectName(event.targetId)}` : `${objectName(event.bodyId)} hit ${objectName(event.surfaceBodyId)}`}</span>
-                  {open !== undefined && <button type="button" className="event-open" onClick={open}>Inspect in Collisions<ChevronRight size={12} aria-hidden="true" /></button>}
-                </td>
-                <td>{event.kind === "groundContact" ? pointText(event.pointMeters, grid) : "–"}</td>
-                <td>{speedText(speeds?.before)}</td>
-                <td>{speedText(speeds?.after)}</td>
-                <td>{speeds?.bounce === undefined ? "–" : speeds.bounce.toFixed(2)}</td>
-              </tr>
-            );
+          {entries.map((entry, index) => {
+            const previous = entries[index - 1];
+            return <EventRow key={"contact" in entry ? entry.contact.id : entry.id} entry={entry} previousSeconds={previous === undefined ? undefined : timeOf(previous)} timescale={timescale} grid={grid} onOpenImpact={onOpenImpact} onChoose={onChoose} />;
           })}
         </tbody>
       </table>
-      {runEventCount >= RUN_EVENT_LIMIT && <p className="event-limit">{eventLimitNote(RUN_EVENT_LIMIT)}</p>}
+      {runEntryCount >= RUN_EVENT_LIMIT && <p className="event-limit">{eventLimitNote(RUN_EVENT_LIMIT)}</p>}
     </div>
   );
-}
+});
 
 // The Notes tab: the engine's notes about the displayed tick, in learner wording. With none, a quiet sheet and one line.
 export function SimulationNotes({ diagnostics }: { diagnostics: readonly Diagnostic[] }) {
