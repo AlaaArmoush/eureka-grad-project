@@ -21,6 +21,11 @@ import { GROUP_NAMES, GROUPS, type Group } from "./lab-messages.js";
 import { ObjectIcon, type ObjectIconKind } from "./ObjectIcons.js";
 import { Tooltip } from "./Tooltip.js";
 
+// What the forms start from.
+const START_BALL = { ...DEFAULT_PROJECTILE_PROPERTIES, ...DEFAULT_FRICTION };
+const START_BOX = { ...DEFAULT_MOVING_BOX_PROPERTIES, ...DEFAULT_FRICTION };
+const START_RAMP = { ...DEFAULT_RAMP_PROPERTIES, ...DEFAULT_FRICTION };
+
 interface LibraryObject {
   readonly id: string;
   readonly name: string;
@@ -31,18 +36,20 @@ interface LibraryObject {
   readonly words: string;
   // Chosen straight away, as the field objects are; any other object without one opens its placement form.
   readonly tool?: LabTool;
+  // What dragging its picture puts in the hand while its form is closed.
+  readonly dragTool?: LabTool;
 }
 
 // To add an object: one entry here, and its form in `forms` below if it has one.
 const OBJECTS: readonly LibraryObject[] = [
-  { id: "projectile", name: "Ball", group: "bodies", icon: "solidSphere", tip: "A ball with mass and initial velocity.", words: "projectile sphere disk disc circle round puck marble shot throw" },
-  { id: "box", name: "Box", group: "bodies", icon: "box", tip: "A moving box with mass and initial velocity.", words: "block crate cube brick cart trolley sled square rectangle" },
-  { id: "platform", name: "Wall / platform", group: "surfaces", icon: "platform", tip: "A fixed rectangular collision surface.", words: "floor ground table shelf ledge barrier surface fixed rectangle" },
-  { id: "ramp", name: "Ramp", group: "surfaces", icon: "ramp", tip: "A fixed platform placed at an angle.", words: "slope incline inclined plane wedge hill slide" },
+  { id: "projectile", name: "Ball", group: "bodies", icon: "solidSphere", tip: "A ball with mass and initial velocity.", words: "projectile sphere disk disc circle round puck marble shot throw", dragTool: { kind: "place", entityKind: "projectile", projectileProperties: START_BALL } },
+  { id: "box", name: "Box", group: "bodies", icon: "box", tip: "A moving box with mass and initial velocity.", words: "block crate cube brick cart trolley sled square rectangle", dragTool: { kind: "place", entityKind: "box", boxProperties: START_BOX } },
+  { id: "platform", name: "Wall / platform", group: "surfaces", icon: "platform", tip: "A fixed rectangular collision surface.", words: "floor ground table shelf ledge barrier surface fixed rectangle", dragTool: { kind: "place", entityKind: "platform", platformProperties: DEFAULT_PLATFORM_PROPERTIES } },
+  { id: "ramp", name: "Ramp", group: "surfaces", icon: "ramp", tip: "A fixed platform placed at an angle.", words: "slope incline inclined plane wedge hill slide", dragTool: { kind: "place", entityKind: "ramp", rampProperties: START_RAMP } },
   { id: "trackSlope", name: "Slope track", group: "surfaces", icon: "trackSlope", tip: "A smooth slope that curves into a flat; a ball rides it from either side.", words: "ramp incline curve rail path", tool: { kind: "place", entityKind: "track", preset: "slope" } },
   { id: "trackValley", name: "Valley track", group: "surfaces", icon: "trackValley", tip: "A smooth dip between two slopes.", words: "bowl dip curve rail path swing", tool: { kind: "place", entityKind: "track", preset: "valley" } },
   { id: "trackHill", name: "Hill track", group: "surfaces", icon: "trackHill", tip: "A smooth bump between two slopes.", words: "bump crest curve rail path", tool: { kind: "place", entityKind: "track", preset: "hill" } },
-  { id: "target", name: "Target zone", group: "surfaces", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish" },
+  { id: "target", name: "Target zone", group: "surfaces", icon: "target", tip: "A pass-through circular sensor that detects entry.", words: "goal sensor detector bullseye hole finish", dragTool: { kind: "place", entityKind: "target", targetProperties: DEFAULT_TARGET_PROPERTIES } },
   { id: "pin", name: "Pin", group: "connectors", icon: "pin", tip: "Click a ball or box: that point stays fixed, the body can still turn.", words: "hinge pivot joint axis nail anchor peg hook", tool: { kind: "place", entityKind: "pin" } },
   { id: "rope", name: "Rope", group: "connectors", icon: "rope", tip: "Click two bodies to tie their centres; click a pulley between them to run it over the pulley.", words: "string cord cable thread wire chain line tension joint", tool: { kind: "place", entityKind: "rope", firstBodyId: null, pulleyId: null } },
   { id: "spring", name: "Spring", group: "connectors", icon: "spring", tip: "Click two bodies to join their centres. It starts relaxed; drag a body to stretch it.", words: "coil elastic bungee stretch stiffness oscillation joint", tool: { kind: "place", entityKind: "spring", firstBodyId: null } },
@@ -92,8 +99,8 @@ function matchScore(object: LibraryObject, query: readonly string[]): number | n
   return total;
 }
 
-// Dragging a picture picks it as a click does; while its form is open, dragging the picture or the Place button submits the form. What that
-// puts in the hand is let go on the canvas; anywhere else, or with Escape, it is dropped.
+// Dragging a picture puts the object in the hand, with its starting values if it has a form; while its form is open, dragging the picture
+// or the Place button submits the form. What is in the hand is let go on the canvas; anywhere else, or with Escape, it is dropped.
 function dragOut(press: PointerEvent<HTMLElement>): void {
   const pressed = press.target instanceof Element ? press.target.closest<HTMLButtonElement>(".object-tool-button, button[type=submit]") : null;
 
@@ -130,7 +137,15 @@ function dragOut(press: PointerEvent<HTMLElement>): void {
       setActiveTool({ kind: "move" });
     }
 
-    (pressed.closest("li")?.querySelector<HTMLButtonElement>("button[type=submit]") ?? pressed).click();
+    const submit = pressed.closest("li")?.querySelector<HTMLButtonElement>("button[type=submit]");
+    const dragTool = OBJECTS.find(({ id }) => id === pressed.dataset.object)?.dragTool;
+
+    if (submit || dragTool === undefined) {
+      (submit ?? pressed).click();
+    } else {
+      setActiveTool(dragTool);
+    }
+
     labStore.setState({ carriesFromLibrary: labStore.getState().activeTool.kind === "place" });
   }, { signal });
   window.addEventListener("pointerup", (event) => {
@@ -301,16 +316,13 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             kind: "place",
             entityKind: "projectile",
             projectileProperties: {
+              ...START_BALL,
               massKilograms: mass,
               radiusMeters: radius,
               ballShape,
               launchSpeedMetersPerSecond: speed,
               launchAngleDegrees: angle,
               restitution,
-              sticky: false,
-              bodyAngleDegrees: 0,
-              spinRadiansPerSecond: 0,
-              ...DEFAULT_FRICTION,
             },
           });
 
@@ -382,16 +394,14 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             kind: "place",
             entityKind: "box",
             boxProperties: {
+              ...START_BOX,
               massKilograms: mass,
               widthMeters: width,
               heightMeters: height,
               launchSpeedMetersPerSecond: speed,
               launchAngleDegrees: angle,
               restitution,
-              sticky: false,
               bodyAngleDegrees: bodyAngle,
-              spinRadiansPerSecond: 0,
-              ...DEFAULT_FRICTION,
             },
           });
 
@@ -563,11 +573,11 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
             kind: "place",
             entityKind: "ramp",
             rampProperties: {
+              ...START_RAMP,
               widthMeters: width,
               heightMeters: height,
               angleDegrees: angle,
               restitution,
-              ...DEFAULT_FRICTION,
             },
           });
 
@@ -735,6 +745,7 @@ export const ObjectLibrary = memo(function ObjectLibrary() {
                     <button
                       className="object-tool-button"
                       id={optionId(object)}
+                      data-object={object.id}
                       type="button"
                       {...(openForm === null
                         ? { role: "option", "aria-selected": active === object, "aria-checked": armed(object) }
