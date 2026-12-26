@@ -68,7 +68,7 @@ export const PANEL_INKS: Inks = DAY;
 
 const INKS: Readonly<Record<LookName, Inks>> = {
   lab: EVENING,
-  city: EVENING,
+  city: { ...EVENING, grid: 0x4b7179 },
   small: NIGHT,
   space: { ...NIGHT, halo: 0x0c1424, ink: 0xfffaf0, muted: 0xeef1f8, velocity: 0xb3d0ff, gravity: 0x93ebb8, axisX: 0xffc9bc, axisY: 0xbcd6ff },
 };
