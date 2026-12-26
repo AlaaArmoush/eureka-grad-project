@@ -260,7 +260,7 @@ export function placeFieldObject(scene: SceneDefinition, kind: FieldObjectKind, 
     case "planet":
       // A planet pulls by itself, so the uniform gravity goes, unless there is a room that it holds together.
       return {
-        ...withBody({ id, kind: "static", shape: { kind: "circle", radiusMeters: EARTH.radiusMeters }, material: { restitution: 0, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 }, pose, attractingMassKilograms: EARTH.massKilograms }),
+        ...withBody({ id, kind: "static", shape: { kind: "circle", radiusMeters: EARTH.radiusMeters }, material: { restitution: 0.5, staticFrictionCoefficient: 0.5, kineticFrictionCoefficient: 0.4 }, pose, attractingMassKilograms: EARTH.massKilograms }),
         ...(scene.bodies.some((body) => body.kind === "dynamic" && !isPoint(body) && !isAlone(body, scene)) ? {} : { environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } } }),
       };
     case "satellite": {
