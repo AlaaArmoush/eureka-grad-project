@@ -139,7 +139,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
   // Something picked elsewhere comes into view, in the middle of the list.
   useLayoutEffect(() => {
     const list = listRef.current;
-    const row = revealedId === undefined || !props.shown ? null : list?.querySelector(`[data-tip="${CSS.escape(revealedId)}"]`);
+    const row = revealedId === undefined || !props.shown ? null : list?.querySelector(`[data-id="${CSS.escape(revealedId)}"]`);
 
     if (list === null || row === null || row === undefined) {
       return;
@@ -215,7 +215,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                     props.onRename(entity.id, text);
 
                     if (byKey) {
-                      requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`button[data-tip="${CSS.escape(entity.id)}"]`)?.focus());
+                      requestAnimationFrame(() => listRef.current?.querySelector<HTMLButtonElement>(`button[data-id="${CSS.escape(entity.id)}"]`)?.focus());
                     }
                   }} />
                   <small>{objectSummary(entity, props.hasBegun)}</small>
@@ -237,7 +237,8 @@ export const SceneOutline = memo(function SceneOutline(props: {
             >
               <button
                 type="button"
-                data-tip={entity.id}
+                data-id={entity.id}
+                data-tip={objectName(entity.id)}
                 aria-pressed={props.selectedEntityIds.includes(entity.id)}
                 onDoubleClick={() => {
                   labStore.getState().selectEntity(entity.id);

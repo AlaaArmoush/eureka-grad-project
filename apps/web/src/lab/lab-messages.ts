@@ -172,12 +172,6 @@ export function eventLimitNote(limit: number): string {
   return `Only the first ${limit} events of this run are listed.`;
 }
 
-// Rounded up, so that a rope of the length named does reach.
-export function ropeTooShort(shortestMeters: number): string {
-  const step = 10 ** (Math.floor(Math.log10(shortestMeters)) - 2);
-  return `Too short to reach. It needs at least ${shortLength(Number((Math.ceil(shortestMeters / step - 1e-6) * step).toPrecision(6)))}.`;
-}
-
 // Plain names for the scene fields a diagnostic path can point at.
 const FIELD_NAMES: readonly (readonly [string, string])[] = [
   ["attractingMassKilograms", "Mass"],

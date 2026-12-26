@@ -138,7 +138,7 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
             <Tooltip text="Off: moving bodies pass through each other.">
               {(tip) => (
                 <label className="property-check" {...tip.anchor}>
-                  <input type="checkbox" name="environment-collide" aria-describedby={tip.describedBy} defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} disabled={props.playing === true} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
+                  <input type="checkbox" name="environment-collide" aria-describedby={tip.describedBy} defaultChecked={props.editableScene.environment.movingBodiesCollide !== false} onChange={(event) => event.currentTarget.form?.requestSubmit()} />
                   <strong>Body collisions</strong>
                 </label>
               )}
@@ -152,7 +152,7 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
             )}
             <div className="property-editor-inline__actions">
               <button type="reset">Cancel</button>
-              <button type="submit" disabled={props.playing ?? false}>Apply</button>
+              <button type="submit">Apply</button>
             </div>
           </form>
         </section>

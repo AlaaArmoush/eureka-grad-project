@@ -73,7 +73,7 @@ import {
 import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
 import { liftRiders } from "./lifting.js";
 import { namedThings, renameInScene, typedName, withName } from "./names.js";
-import { PULL_NEEDS_RUN, ropeTooShort } from "./lab-messages.js";
+import { PULL_NEEDS_RUN } from "./lab-messages.js";
 import { isSeen, runSceneOf, sizeInView, sizeOfFixed, sizesIn, sortBySize, type LabSize, type SizeOf, type ViewFrame } from "./sizes.js";
 import type { CameraRequest } from "./store.js";
 import { isTooLong, MOST_TICK_SPLITS, outgrowsTick, sceneTime, withFittingTick } from "./timescale.js";
@@ -206,7 +206,6 @@ export interface MotionEdit {
 }
 
 export interface LabController {
-  queueRunEdit(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }>;
   // Pull a ball toward the pointer with a spring while the run plays.
   startPull(bodyId: string, localAnchorMeters: Vector2, targetPositionMeters: Vector2): EngineStatus;
   movePull(targetPositionMeters: Vector2): EngineStatus;
@@ -1014,8 +1013,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       unableToMaintainRealTimeSpeed: waiting || slowUntilMilliseconds > lastFrameTimeMilliseconds,
       waiting,
       droppedWallTimeSeconds,
-      canUndo: canUndo && !playing,
-      canRedo: (hasBegun() ? undoneAdditions : redoScenes).length > 0 && !playing,
+      canUndo,
+      canRedo: (hasBegun() ? undoneAdditions : redoScenes).length > 0,
     };
   }
 
@@ -1875,30 +1874,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return result.ok ? restored : result;
   }
 
-  function queueRunEdit(payload: CommandPayload): EngineResult<{ readonly appliesAtTick: number }> {
-    const status = pausedAuthoringStatus();
-
-    if (!status.ok) {
-      return status;
-    }
-
-    const snapshotResult = copySnapshot();
-
-    if (!snapshotResult.ok) {
-      return snapshotResult;
-    }
-
-    // At tick zero an edit belongs to the starting scene, which Reset must keep.
-    if (snapshotResult.value.tick === 0) {
-      return {
-        ok: false,
-        diagnostics: [{ code: "OUT_OF_RANGE", path: "playback.tick", message: "Press Step or Run first: before the run starts, edits change the starting scene." }],
-      };
-    }
-
-    return enqueueAtCurrentTick(payload);
-  }
-
   // Only a playing run can be pulled, so the starting scene is never changed.
   function startPull(bodyId: string, localAnchorMeters: Vector2, targetPositionMeters: Vector2): EngineStatus {
     const status = activeStatus();
@@ -2409,17 +2384,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ok: true };
   }
 
-  // Undo moves a start from undoScenes to the current one (the current going to redoScenes); Redo the other way.
+  // Undo moves a start from undoScenes to the current one (the current going to redoScenes); Redo the other way. Only the setup has
+  // this history; a run's other edits are undone by Reset.
   function stepHistory(from: SceneDefinition[], to: SceneDefinition[], nothingLeft: string): EngineResult<SceneDefinition> {
     const status = pausedAuthoringStatus();
 
     if (!status.ok) {
       return status;
-    }
-
-    // Only the setup has a history; a run's other edits are undone by Reset.
-    if (hasBegun()) {
-      return { ok: false, diagnostics: [{ code: "RUN_IN_PROGRESS", path: "history", message: "Press Reset to undo or redo setup changes." }] };
     }
 
     const saved = from.at(-1);
@@ -2458,7 +2429,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   }
 
   function updateEnvironment(environment: SceneDefinition["environment"]): EngineResult<SceneDefinition> {
-    const result = applySceneEdit((base) => ({ ok: true, value: { scene: updateEnvironmentInScene(base, environment) } }));
+    const result = applySceneEdit((base) => ({ ok: true, value: { scene: updateEnvironmentInScene(base, environment) } }), undefined, true);
     return result.ok ? { ok: true, value: result.value.scene } : result;
   }
 
@@ -2617,8 +2588,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
         return missingEntity("jointId", jointId);
       }
 
-      const shortest = ropeLengthMeters(base.bodies, joint) ?? 0;
-      return lengthMeters < shortest * (1 - 1e-9) ? refused(ropeTooShort(shortest)) : { ok: true, value: updateRopeLengthInScene(base, jointId, lengthMeters) };
+      // A rope too short to reach stops at the length that does.
+      return { ok: true, value: updateRopeLengthInScene(base, jointId, Math.max(lengthMeters, ropeLengthMeters(base.bodies, joint) ?? 0)) };
     }, undefined, true);
   }
 
@@ -2722,7 +2693,6 @@ export function createLabController(options: LabControllerOptions): EngineResult
   return {
     ok: true,
     value: {
-      queueRunEdit,
       startPull,
       movePull,
       endPull,
@@ -2758,8 +2728,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       deleteEntities,
       pasteEntities,
       transformEntity,
-      undo: () => keepInSight(() => hasBegun() && !playing ? undoAddition() : stepHistory(undoScenes, redoScenes, "There is nothing to undo.")),
-      redo: () => keepInSight(() => hasBegun() && !playing ? redoAddition() : stepHistory(redoScenes, undoScenes, "There is nothing to redo.")),
+      undo: () => keepInSight(() => hasBegun() ? undoAddition() : stepHistory(undoScenes, redoScenes, "There is nothing to undo.")),
+      redo: () => keepInSight(() => hasBegun() ? redoAddition() : stepHistory(redoScenes, undoScenes, "There is nothing to redo.")),
     },
   };
 }
