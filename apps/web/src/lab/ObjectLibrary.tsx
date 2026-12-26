@@ -1,4 +1,4 @@
-import { Fragment, memo, useEffect, useId, useState, type ReactNode } from "react";
+import { Fragment, memo, useEffect, useId, useState, type PointerEvent, type ReactNode } from "react";
 import { Search } from "../icons.js";
 import { useStore } from "zustand";
 import {
@@ -92,6 +92,66 @@ function matchScore(object: LibraryObject, query: readonly string[]): number | n
   }
 
   return total;
+}
+
+// Dragging a picture picks it as a click does; while its form is open, dragging the picture or the Place button submits the form. What that
+// puts in the hand is let go on the canvas; anywhere else, or with Escape, it is dropped.
+function dragOut(press: PointerEvent<HTMLElement>): void {
+  const pressed = press.target instanceof Element ? press.target.closest<HTMLButtonElement>(".object-tool-button, button[type=submit]") : null;
+
+  if (pressed === null || press.button !== 0) {
+    return;
+  }
+
+  // A finger keeps its events on the button unless it lets go of them.
+  pressed.releasePointerCapture(press.pointerId);
+  const { setActiveTool } = labStore.getState();
+  const listeners = new AbortController();
+  const { signal } = listeners;
+  let isOut = false;
+  const end = (isDropped: boolean) => {
+    listeners.abort();
+
+    if (labStore.getState().carriesFromLibrary) {
+      labStore.setState({ carriesFromLibrary: false });
+
+      if (isDropped) {
+        setActiveTool({ kind: "move" });
+      }
+    }
+  };
+
+  window.addEventListener("pointermove", (event) => {
+    if (isOut || (event.target instanceof Node && pressed.contains(event.target))) {
+      return;
+    }
+
+    isOut = true;
+
+    if (labStore.getState().activeTool.kind === "place") {
+      setActiveTool({ kind: "move" });
+    }
+
+    (pressed.closest("li")?.querySelector<HTMLButtonElement>("button[type=submit]") ?? pressed).click();
+    labStore.setState({ carriesFromLibrary: labStore.getState().activeTool.kind === "place" });
+  }, { signal });
+  window.addEventListener("pointerup", (event) => {
+    end(!(event.target instanceof HTMLCanvasElement));
+
+    // Back on the button, the browser would add a click of its own.
+    if (isOut) {
+      const skip = (click: MouseEvent) => click.stopPropagation();
+      window.addEventListener("click", skip, true);
+      window.setTimeout(() => window.removeEventListener("click", skip, true));
+    }
+  }, { signal });
+  window.addEventListener("pointercancel", () => end(true), { signal });
+  window.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && isOut) {
+      event.stopPropagation();
+      end(true);
+    }
+  }, { signal, capture: true });
 }
 
 const scrollToButton = (button: HTMLButtonElement | null): void => button?.scrollIntoView({ block: "nearest" });
@@ -653,6 +713,7 @@ export const ObjectLibrary = memo(function ObjectLibrary({ hasBegun, onReset }: 
         id={listId}
         role={openForm === null ? "listbox" : undefined}
         aria-label="Objects"
+        onPointerDown={dragOut}
         onClick={(event) => {
           if (event.target instanceof Element) {
             restoreLibraryFocus(event.target.closest("form"));

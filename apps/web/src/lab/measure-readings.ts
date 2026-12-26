@@ -83,10 +83,10 @@ export function endPosition(end: MeasureEnd, bodies: readonly SnapBody[]): Vecto
 }
 
 // A box's corners counter-clockwise from its lower left, in the world.
-function boxCorners(body: SnapBody, shape: BoxShape): readonly Vector2[] {
+export function boxCorners(shape: BoxShape, position: Vector2, angleRadians: number): readonly Vector2[] {
   const hw = shape.widthMeters / 2;
   const hh = shape.heightMeters / 2;
-  return [{ x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh }].map((local) => toWorld(local, body.position, body.angleRadians));
+  return [{ x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh }].map((local) => toWorld(local, position, angleRadians));
 }
 
 function nearestOnSegment(point: Vector2, a: Vector2, b: Vector2): Vector2 {
@@ -115,7 +115,7 @@ export function snapPoint(point: Vector2, bodies: readonly SnapBody[], gridStepM
     consider(body, body.position, "centre");
 
     if (body.shape.kind === "box") {
-      const corners = boxCorners(body, body.shape);
+      const corners = boxCorners(body.shape, body.position, body.angleRadians);
       corners.forEach((corner, index) => {
         const next = corners[(index + 1) % 4] ?? corner;
         consider(body, corner, "corner");
@@ -134,7 +134,7 @@ export function snapPoint(point: Vector2, bodies: readonly SnapBody[], gridStepM
     }
 
     // Counter-clockwise, an edge's outward normal is (dy, -dx): the top edge is the one running most to the left.
-    const corners = boxCorners(body, body.shape);
+    const corners = boxCorners(body.shape, body.position, body.angleRadians);
     const edges = corners.map((corner, index) => ({ a: corner, b: corners[(index + 1) % 4] ?? corner }));
     const top = edges.reduce((highest, edge) => edge.b.x - edge.a.x < highest.b.x - highest.a.x ? edge : highest);
     consider(body, nearestOnSegment(point, top.a, top.b), "surface");

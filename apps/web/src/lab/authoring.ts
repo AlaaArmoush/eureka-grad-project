@@ -87,6 +87,8 @@ export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
 export type PlacementRequest = PlacementDefinition & {
   readonly positionMeters: Vector2;
+  // How a box lies on the surface it was placed on.
+  readonly angleRadians?: number;
   // What the canvas shows, which sizes a new region and says whether a particle joins an atom.
   readonly view: ViewSize;
 };
@@ -94,6 +96,8 @@ export type PlacementRequest = PlacementDefinition & {
 export interface MoveEntityRequest {
   readonly entityId: string;
   readonly positionMeters: Vector2;
+  // Only for one that turned to lie on a surface; it has no joints.
+  readonly angleRadians?: number;
 }
 
 // A change to several objects at once: the new scene and the objects it touched.
@@ -712,7 +716,7 @@ function boxCurveLift(pose: Pose, shape: BoxShape, surface: StaticBody): Lift | 
 }
 
 // The shortest way out of another rectangle, across one of the four faces' directions; undefined when they are apart.
-function boxLift(pose: Pose, shape: BoxShape, otherPose: Pose, other: BoxShape): Lift | undefined {
+export function boxLift(pose: Pose, shape: BoxShape, otherPose: Pose, other: BoxShape): Lift | undefined {
   const apart = { x: pose.positionMeters.x - otherPose.positionMeters.x, y: pose.positionMeters.y - otherPose.positionMeters.y };
   const reach = ({ widthMeters, heightMeters }: BoxShape, turn: number): number => (widthMeters * Math.abs(Math.cos(turn)) + heightMeters * Math.abs(Math.sin(turn))) / 2;
   const lifts = [pose.angleRadians, pose.angleRadians + Math.PI / 2, otherPose.angleRadians, otherPose.angleRadians + Math.PI / 2].map((angle): Lift => {
@@ -810,7 +814,7 @@ export function placeEntityInScene(
     case "box":
       bodies = [
         ...scene.bodies,
-        createMovingBox(id, request.positionMeters, request.boxProperties),
+        { ...createMovingBox(id, request.positionMeters, request.boxProperties), pose: { positionMeters: { ...request.positionMeters }, angleRadians: request.angleRadians ?? 0 } },
       ];
       break;
     case "platform":
@@ -1294,6 +1298,7 @@ export function moveEntityInScene(
   scene: SceneDefinition,
   entityId: string,
   positionMeters: Vector2,
+  angleRadians?: number,
 ): SceneDraftChange {
   const movedBodies = scene.bodies.map((body) => {
     if (body.id !== entityId) {
@@ -1303,8 +1308,8 @@ export function moveEntityInScene(
     return {
       ...body,
       pose: {
-        ...body.pose,
         positionMeters: { ...positionMeters },
+        angleRadians: angleRadians ?? body.pose.angleRadians,
       },
     };
   });
@@ -1360,7 +1365,7 @@ export function moveEntityInScene(
 }
 // Several objects moved in one change, each joined object following as it does when moved alone.
 export function moveEntitiesInScene(scene: SceneDefinition, moves: readonly MoveEntityRequest[]): SceneGroupChange {
-  const moved = moves.reduce((current, move) => moveEntityInScene(current, move.entityId, move.positionMeters).scene, scene);
+  const moved = moves.reduce((current, move) => moveEntityInScene(current, move.entityId, move.positionMeters, move.angleRadians).scene, scene);
   return { scene: { ...moved, revision: scene.revision + 1 }, entityIds: moves.map((move) => move.entityId) };
 }
 

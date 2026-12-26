@@ -118,6 +118,8 @@ export interface LabEditorState {
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
+  // The object of the Place tool was dragged out of the library and the button is still down.
+  readonly carriesFromLibrary: boolean;
 
   // The ruler's dimensions: world coordinates only, never part of the scene, its commands or Undo.
   readonly measure: MeasureState;
@@ -264,6 +266,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   ballColours: new Map(),
 
   activeTool: { kind: "select" },
+  carriesFromLibrary: false,
 
   // A hint belongs to the tool that gave it.
   setActiveTool: (activeTool) => {
