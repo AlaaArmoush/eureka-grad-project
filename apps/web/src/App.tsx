@@ -562,9 +562,9 @@ export function App() {
       challenge.resetAttempt();
     }
 
-    // The first run of the untouched opening scene lets go of its ball, so the ball's arrows don't stand there to the end.
+    // The first run of the untouched opening scene lets go of its ball unless the view follows it, so the ball's arrows don't stand there to the end.
     if (action === "play") {
-      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id) {
+      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id && labStore.getState().followedId === null) {
         labStore.getState().selectEntity(null);
       }
       openingSelectionRef.current = false;

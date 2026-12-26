@@ -85,6 +85,8 @@ export interface LabEditorState {
   // A new object for every request, so asking twice moves twice.
   readonly cameraRequest: CameraRequest | null;
   requestCamera(request: CameraRequest): void;
+  // The moving object the view stays with; the renderer sets it, and anyone may clear it.
+  readonly followedId: string | null;
   // Set by the renderer as the view and scene change.
   readonly grid: GridFrame;
   readonly pendingCameraView: CameraView | null;
@@ -174,6 +176,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   canvasHeightPixels: 0,
   cameraInitialized: false,
   cameraRequest: null,
+  followedId: null,
   requestCamera: (request) => set({ cameraRequest: { ...request }, pendingCameraView: null }),
   grid: SCENE_GRID,
   pendingCameraView: null,

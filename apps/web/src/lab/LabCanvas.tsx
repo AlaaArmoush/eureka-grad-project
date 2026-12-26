@@ -254,7 +254,8 @@ export function LabCanvas(props: LabCanvasProps) {
         controller.pause();
       }
 
-      if (state.cameraCenterWorldMeters !== previous.cameraCenterWorldMeters || state.pixelsPerMeter !== previous.pixelsPerMeter) {
+      // A view that goes along with an object moves all the time, and only its zoom and its start and end count.
+      if (state.pixelsPerMeter !== previous.pixelsPerMeter || state.followedId !== previous.followedId || (state.followedId === null && state.cameraCenterWorldMeters !== previous.cameraCenterWorldMeters)) {
         window.clearTimeout(settling);
         settling = window.setTimeout(() => {
           controller.followView(labStore.getState().askedSize ?? undefined);

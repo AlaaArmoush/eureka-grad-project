@@ -1,7 +1,7 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
 import type { Joint, SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
-import { ChevronDown, ChevronRight, Layers, Pencil, Search } from "../icons.js";
+import { ChevronDown, ChevronRight, Crosshair, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
 import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
@@ -91,6 +91,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
   onClose(): void;
 }) {
   const ballColours = useStore(labStore, (state) => state.ballColours);
+  const followedId = useStore(labStore, (state) => state.followedId);
   // Group by kind so related objects sit together: balls, then surfaces, then targets, then joints. A pulley's own pin is part of the pulley.
   const entities = [
     ...props.scene.bodies.filter((body) => body.kind === "dynamic"),
@@ -262,6 +263,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
                 </span>
               </button>
               {props.onStartRename && <button type="button" className="rename-button" aria-label="Rename" data-tip="Rename" onClick={() => props.onStartRename?.(entity.id)}><Pencil size={15} /></button>}
+              {entity.id === followedId && <button type="button" className="follow-button" aria-label={`Stop following ${objectName(entity.id)}`} data-tip="Stop following" onClick={() => labStore.setState({ followedId: null })}><Crosshair size={16} /></button>}
             </li>
           );
         })}

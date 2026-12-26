@@ -434,12 +434,18 @@ export function mountLabRenderer(
   const notebook = createNotebookGrid();
   // Everything that belongs to the scene and not to the page, so a jump can fade it.
   const view = new Container();
+  // The object the view stays with, where it was in the last frame and the time shown then.
+  let followed: { readonly entityId: string; readonly at: Vector2; readonly seconds: number; readonly pulled: boolean } | null = null;
+  // While an object is followed, a camera motion counts from it, so a travel arrives where the object has got to.
   const cameraMotion = createCameraMotion({
-    camera: () => ({ center: labStore.getState().cameraCenterWorldMeters, pixelsPerMeter: labStore.getState().pixelsPerMeter }),
+    camera: () => {
+      const { cameraCenterWorldMeters: { x, y }, pixelsPerMeter } = labStore.getState();
+      const { x: fromX, y: fromY } = followed?.at ?? { x: 0, y: 0 };
+      return { center: { x: x - fromX, y: y - fromY }, pixelsPerMeter };
+    },
     setCamera: ({ center, pixelsPerMeter }) => {
-      movingCamera = true;
-      labStore.getState().setCamera(center, pixelsPerMeter);
-      movingCamera = false;
+      const { x, y } = followed?.at ?? { x: 0, y: 0 };
+      placeCamera({ x: center.x + x, y: center.y + y }, pixelsPerMeter);
     },
     setAppearance: (alpha, scale) => {
       const { width, height } = application.screen;
@@ -488,12 +494,61 @@ export function mountLabRenderer(
     }) };
   }
 
+  // A camera change that is not the learner's.
+  function placeCamera(center: Vector2, pixelsPerMeter: number): void {
+    movingCamera = true;
+    labStore.getState().setCamera(center, pixelsPerMeter);
+    movingCamera = false;
+  }
+
+  function follow(entityId: string | null): void {
+    const item = entityId === null ? undefined : renderItems.get(entityId);
+    cameraMotion.stop();
+    followed = item === undefined ? null : { entityId: item.entityId, at: item.positionMeters, seconds: currentSnapshot.simulationTimeSeconds, pulled: false };
+
+    if (labStore.getState().followedId !== (followed?.entityId ?? null)) {
+      labStore.setState({ followedId: followed?.entityId ?? null });
+    }
+  }
+
+  // Take the view along as far as the followed object moved with time. An edit, or the pointer that holds the object, leaves the view where it is.
+  function keepFollowing(): void {
+    if (followed === null) {
+      return;
+    }
+
+    const { entityId, at, seconds, pulled } = followed;
+    const item = renderItems.get(entityId);
+
+    if (item === undefined) {
+      follow(null);
+      return;
+    }
+
+    const isPulled = pullState?.entityId === entityId;
+    const { simulationTimeSeconds } = currentSnapshot;
+    const { x, y } = item.positionMeters;
+
+    if (!isPulled && dragState === null && previewScene === null && simulationTimeSeconds !== seconds && (x !== at.x || y !== at.y)) {
+      const { cameraCenterWorldMeters: center, pixelsPerMeter } = labStore.getState();
+      placeCamera({ x: center.x + x - at.x, y: center.y + y - at.y }, pixelsPerMeter);
+    }
+
+    followed = { entityId, at: { x, y }, seconds: simulationTimeSeconds, pulled: isPulled };
+
+    if (pulled && !isPulled) {
+      cameraMotion.travel({ center: { x: 0, y: 0 }, pixelsPerMeter: labStore.getState().pixelsPerMeter }, Math.hypot(application.screen.width, application.screen.height));
+    }
+  }
+
   function travelTo(target: CameraPose): void {
+    follow(null);
     cameraMotion.travel(target, Math.hypot(application.screen.width, application.screen.height));
     requestRender();
   }
 
   function jumpTo(target: CameraPose): void {
+    follow(null);
     cameraMotion.jump(target);
     requestRender();
   }
@@ -509,7 +564,16 @@ export function mountLabRenderer(
     const entity = sceneObjects(scene).find((candidate) => candidate.id === entityId);
 
     if (entity !== undefined) {
-      travelTo(objectView(entity, entity.pose.positionMeters, getViewport()));
+      const target = objectView(entity, entity.pose.positionMeters, getViewport());
+
+      if (entity.kind !== "dynamic") {
+        travelTo(target);
+        return;
+      }
+
+      follow(entityId);
+      cameraMotion.travel({ center: { x: 0, y: 0 }, pixelsPerMeter: target.pixelsPerMeter }, Math.hypot(application.screen.width, application.screen.height));
+      requestRender();
       return;
     }
 
@@ -1987,6 +2051,7 @@ export function mountLabRenderer(
       backgroundHeight = height;
     }
 
+    keepFollowing();
     const cameraStillMoving = cameraMotion.advance(performance.now());
     let editorState = labStore.getState();
 
@@ -2232,6 +2297,7 @@ export function mountLabRenderer(
     }
 
     fitPending = true;
+    follow(null);
     currentScene = structuredClone(nextScene);
     previewScene = null;
     labStore.setState({ ballColours: new Map() });
@@ -2985,6 +3051,13 @@ export function mountLabRenderer(
     const pinch = event.ctrlKey && Math.abs(event.deltaY) < NOTCH_PIXELS / 2;
     const notches = event.deltaMode === 1 ? event.deltaY / NOTCH_LINES : event.deltaMode === 2 ? event.deltaY : event.deltaY / (pinch ? PINCH_NOTCH_PIXELS : NOTCH_PIXELS);
     const scale = clampScale(viewport.pixelsPerMeter * ZOOM_PER_NOTCH ** -notches);
+
+    // A followed object stays in the middle.
+    if (followed !== null) {
+      placeCamera(followed.at, scale);
+      return;
+    }
+
     labStore.getState().setCamera({
       x: world.x - (pointer.x - viewport.widthPixels / 2) / scale,
       y: world.y + (pointer.y - viewport.heightPixels / 2) / scale,
@@ -3274,6 +3347,13 @@ export function mountLabRenderer(
       // Any other camera change is the learner's, and takes over.
       if (!movingCamera && (state.cameraCenterWorldMeters !== previousState.cameraCenterWorldMeters || state.pixelsPerMeter !== previousState.pixelsPerMeter)) {
         cameraMotion.stop();
+
+        if (state.cameraCenterWorldMeters !== previousState.cameraCenterWorldMeters) {
+          follow(null);
+        }
+      }
+      if (state.followedId === null && followed !== null) {
+        follow(null);
       }
       if (state.activeTool !== previousState.activeTool) {
         stopPan();
@@ -3331,6 +3411,8 @@ export function mountLabRenderer(
     if (disposed) {
       return;
     }
+
+    follow(null);
 
     disposed = true;
 
