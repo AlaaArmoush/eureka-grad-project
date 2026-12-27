@@ -1,8 +1,11 @@
 // Owns pigment, exact hit geometry and upright captions for one scene object.
 import type { FieldRegion, Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
-import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, TARGET_TONES, wheelPieces, type TargetState } from "./art/objects.js";
-import { DEGREE } from "./art/geometry.js";
+import { cratePieces, diskPieces, ironRingPieces, mirrorBallPieces, mirrorBoxPieces, pulleyPieces, spherePieces, TARGET_TONES, wheelPieces, type TargetState } from "./art/objects.js";
+import { DEGREE, type Shape } from "./art/geometry.js";
+import { opticOutline, opticPieces } from "./art/optics.js";
+import { paintPieces } from "./art/pieces.js";
+import { OPTIC_NAMES, opticKind, type OpticObject } from "./optic-objects.js";
 import { inksAt, lineTone, mix, type Tone } from "./art/palette.js";
 import { railSize, spineSide } from "./art/surfaces.js";
 import { SharedDrawing } from "./art-cache.js";
@@ -81,9 +84,69 @@ const ANGLE_STEP = 6 * DEGREE;
 // A ball pinned at its centre is a pulley while a rope runs over it, and a wheel otherwise.
 export type Pinned = false | "pulley" | "wheel";
 
+// An optical device: drawn at angle 0 and turned, clickable inside its outline.
+function createOpticVisual(entity: OpticObject) {
+  const { element } = entity;
+  const graphic = new Container({ eventMode: "static", cursor: "pointer" });
+  const geometry = new Graphics({ eventMode: "none" });
+  const selection = new Graphics({ eventMode: "none" });
+  const name = element.name ?? OPTIC_NAMES[opticKind(element)];
+  const caption = notebookLabel(name);
+  graphic.addChild(geometry, selection, caption);
+  let paintedFor: readonly unknown[] = [];
+  let drawnFor: readonly unknown[] = [];
+  let outline: Shape = [];
+
+  function update(scale: number, angle: number, selected: boolean, _entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, _viewportHeight: number, moveMode: boolean): void {
+    const inputs = [scale, angle, selected, labels, position.x, position.y, viewportWidth, moveMode];
+
+    if (sameValues(inputs, drawnFor)) {
+      return;
+    }
+
+    drawnFor = inputs;
+    const inks = inksAt(scale);
+    const look = [scale, selected, moveMode];
+    // One far larger than the canvas is left out, as other huge things are; its light is still drawn.
+    const { widthMeters, heightMeters } = entity.shape;
+    geometry.visible = selection.visible = Math.max(widthMeters, heightMeters) * scale <= HUGE_PIXELS;
+
+    if (!sameValues(look, paintedFor)) {
+      paintedFor = look;
+      outline = opticOutline(element, scale);
+      paintPieces(geometry.clear(), opticPieces(element, scale));
+      selection.clear();
+
+      if (selected) {
+        const path = outline.flatMap(([x, y]) => [x, y]);
+        selection.poly(path).stroke({ color: inks.halo, width: 6.5, join: "round" });
+        selection.poly(path).stroke({ color: moveMode ? inks.velocity : inks.ink, width: 2.8, join: "round" });
+      }
+    }
+
+    // The canvas turns clockwise, the scene counterclockwise.
+    geometry.rotation = selection.rotation = -angle;
+    graphic.position.set(position.x, position.y);
+    const cosine = Math.cos(angle);
+    const sine = Math.sin(angle);
+    const turned = outline.map(([x, y]) => ({ x: x * cosine + y * sine, y: y * cosine - x * sine }));
+    graphic.hitArea = geometry.visible ? new Polygon(turned) : NOTHING;
+    caption.visible = labels && geometry.visible;
+    caption.style.fontSize = viewportWidth < 520 ? 15 : 17;
+    tintLabel(caption, inks.ink, inks.halo);
+    caption.position.set(-caption.width / 2, Math.max(0, ...turned.map(({ y }) => y)) + 6);
+  }
+
+  return { graphic, update };
+}
+
 // ballIndex is this ball's place among the scene's balls; it picks the ball's colour. A pulley is a ball pinned at its centre.
 // isTaken says whether another object is drawn at a canvas point.
 export function createEntityVisual(entity: EditorObject, gravity: () => boolean, ballIndex = 0, pinned: Pinned = false, isTaken: (x: number, y: number, particle: Container) => boolean = () => false) {
+  if (entity.kind === "optic") {
+    return createOpticVisual(entity);
+  }
+
   const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
   const graphic = new Container({ eventMode: "static", cursor: "pointer" });
   const geometry = new Graphics({ eventMode: "none" });
@@ -94,6 +157,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   const isRound = entity.kind !== "target" && entity.kind !== "region" && entity.shape.kind === "circle" && particleOf(entity) === undefined && !isSatellite(entity) && (pulley || (entity.chargeCoulombs ?? 0) === 0);
   const ownTone = entity.kind === "target" || entity.kind === "region" ? undefined : bodyTone(entity, ballIndex);
   const ballShape = entity.kind === "dynamic" && entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : isPlanet(entity) || isFixedBall(entity) ? "solidSphere" : "solidDisk";
+  const isMirrored = "mirrored" in entity && entity.mirrored === true;
   const isGround = entity.id.toLowerCase().includes("ground");
   const isRamp = entity.id.toLowerCase().includes("ramp");
   const name = (entity.kind === "region" ? entity.region.name : entity.name) ?? fieldObjectName(entity) ?? (entity.kind === "target" ? "Target zone" : pulley ? "Pulley" : entity.kind === "dynamic" ? entity.shape.kind === "box" ? "Box" : "Ball" : entity.shape.kind === "track" ? "Track" : isGround ? "Ground" : isRamp ? "Inclined plane" : "Platform");
@@ -155,8 +219,9 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     const kind = box !== undefined ? "crate" : pinned !== false ? pinned : ballShape;
     const long = box === undefined ? 1 : (box.right - box.left) / size;
     const tall = box === undefined ? 1 : (box.bottom - box.top) / size;
-    const key = [kind, pinned === false ? tone.rim : dark, long.toFixed(3), tall.toFixed(3), band, steps, lit].join();
-    art.show(key, () => box !== undefined ? cratePieces(band * long, band * tall, tone, angle, lit)
+    const key = [kind, isMirrored, pinned === false || isMirrored ? tone.rim : dark, long.toFixed(3), tall.toFixed(3), band, steps, lit].join();
+    art.show(key, () => isMirrored ? box !== undefined ? mirrorBoxPieces(band * long, band * tall, tone, angle, lit) : mirrorBallPieces(band, tone, angle, pulley ? ink : undefined)
+      : box !== undefined ? cratePieces(band * long, band * tall, tone, angle, lit)
       : kind === "pulley" ? pulleyPieces(band, angle, lit, dark, ink)
       : kind === "wheel" ? wheelPieces(band, angle, lit, ink)
       : kind === "hollow" ? ironRingPieces(band, tone, angle, lit)

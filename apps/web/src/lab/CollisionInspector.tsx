@@ -352,18 +352,17 @@ function EmptyCollisions({ hint }: { hint: string }) {
   );
 }
 
-const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, timescale, isChosen, choose, onChoose }: {
+const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, timescale, isChosen, choose }: {
   impact: RecordedCollision;
   timescale: number;
   isChosen: boolean;
   choose: (contactId: string) => void;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
   return (
     <li>
-      <button type="button" aria-pressed={isChosen} onClick={() => { choose(contact.id); onChoose?.(); }}>
+      <button type="button" aria-pressed={isChosen} onClick={() => choose(contact.id)}>
         <strong>
           <span><i style={bodyColor(contact.bodyAId, bodies)} aria-hidden="true" />{objectName(contact.bodyAId)}</span>
           <span><i style={bodyColor(contact.bodyBId, bodies)} aria-hidden="true" />{objectName(contact.bodyBId)}</span>
@@ -375,14 +374,13 @@ const ImpactItem = memo(function ImpactItem({ impact: { contact, bodies }, times
 });
 
 // The Collisions tab: the selection's impacts (every impact when nothing is selected) beside the chosen one's table.
-export const CollisionsPanel = memo(function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, runEntryCount, selectedEntityId, onChoose }: {
+export const CollisionsPanel = memo(function CollisionsPanel({ initialChosenId = null, impacts, runImpactCount, runEntryCount, selectedEntityId }: {
   initialChosenId?: string | null;
   impacts: readonly RecordedCollision[];
   // Every impact of the run, to tell an empty run from an empty selection.
   runImpactCount: number;
   runEntryCount: number;
   selectedEntityId: string | null;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
@@ -403,7 +401,7 @@ export const CollisionsPanel = memo(function CollisionsPanel({ initialChosenId =
   return (
     <div className="collisions-panel">
       <ul className="impact-list" aria-label="Impacts in this run">
-        {impacts.map((impact) => <ImpactItem key={impact.contact.id} impact={impact} timescale={timescale} isChosen={impact === chosen} choose={setChosenId} onChoose={onChoose} />)}
+        {impacts.map((impact) => <ImpactItem key={impact.contact.id} impact={impact} timescale={timescale} isChosen={impact === chosen} choose={setChosenId} />)}
         {runEntryCount >= RUN_EVENT_LIMIT && <li className="event-limit">{eventLimitNote(RUN_EVENT_LIMIT)}</li>}
       </ul>
       <CollisionInspector collision={chosen} />

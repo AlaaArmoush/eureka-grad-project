@@ -7,6 +7,7 @@ import { labStore } from "./store.js";
 // Supplies the same colours the canvas draws each object in.
 import { bodyTone, colorPigment, isQuay } from "./materials.js";
 import { ballShapeOf, isAxle, isPulley } from "./authoring.js";
+import { opticKind } from "./optic-objects.js";
 import { ObjectIcon } from "./ObjectIcons.js";
 // Supplies readable object names and kinds.
 import { GROUP_NAMES, GROUPS, objectName, objectSummary, type Group } from "./lab-messages.js";
@@ -20,6 +21,10 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
     return <ObjectIcon kind={entity.kind} size={size} />;
   }
 
+  if (entity.kind === "optic") {
+    return <ObjectIcon kind={opticKind(entity.element)} size={size} />;
+  }
+
   if (entity.kind === "region") {
     return <ObjectIcon kind={entity.region.electricFieldNewtonsPerCoulomb === undefined ? "magnetic-region" : "electric-region"} size={size} />;
   }
@@ -27,6 +32,7 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
   const ballCharge = entity.shape.kind === "circle" ? entity.chargeCoulombs ?? 0 : 0;
   const special = particleOf(entity) ?? (isPoint(entity) ? "satellite" : isPlanet(entity) ? "planet" : ballCharge < 0 ? "negative-ball" : ballCharge > 0 ? "charged-ball" : undefined);
   const own = entity.color === undefined ? undefined : colorPigment(entity.color).fill;
+  const mirrored = "mirrored" in entity && entity.mirrored === true;
 
   if (special !== undefined) {
     return <ObjectIcon kind={special} size={size} color={own} />;
@@ -34,7 +40,7 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
   if (entity.kind === "static") {
     const kind = entity.shape.kind === "track" ? "trackSlope" : isQuay(entity) ? "ground" : entity.id.toLowerCase().includes("ramp") ? "ramp" : "platform";
-    return <ObjectIcon kind={kind} size={size} color={own} />;
+    return <ObjectIcon kind={kind} size={size} color={own} mirrored={mirrored} />;
   }
 
   if (isPulley(scene, entity)) {
@@ -44,7 +50,7 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
   // Until the canvas has given a ball its colour, it is the one the ball's place in the scene will get.
   const color = bodyTone(entity, ballColours.get(entity.id) ?? scene.bodies.filter((body) => body.kind === "dynamic").findIndex((body) => body.id === entity.id)).rim;
-  return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={size} color={color} />;
+  return <ObjectIcon kind={entity.shape.kind === "circle" ? ballShapeOf(entity.momentOfInertiaKilogramMetersSquared, entity.massKilograms, entity.shape.radiusMeters) : "box"} size={size} color={color} mirrored={mirrored} />;
 }
 
 // A list this short, or of one kind, has no headings.
@@ -59,7 +65,7 @@ function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
   }
 
   if (entity.kind !== "dynamic" && entity.kind !== "static") {
-    return entity.kind === "region" ? "fields" : "connectors";
+    return entity.kind === "region" ? "fields" : entity.kind === "optic" ? "light" : "connectors";
   }
 
   if ((entity.shape.kind === "circle" && (entity.chargeCoulombs ?? 0) !== 0) || particleOf(entity) !== undefined || isPoint(entity) || isPlanet(entity)) {
@@ -98,6 +104,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
     ...props.scene.bodies.filter((body) => body.kind === "static"),
     ...props.scene.triggers,
     ...sceneObjects(props.scene).filter((object) => object.kind === "region"),
+    ...sceneObjects(props.scene).filter((object) => object.kind === "optic"),
     ...(props.scene.joints ?? []).filter((joint) => !isAxle(props.scene, joint)),
   ];
   const [search, setSearch] = useState("");

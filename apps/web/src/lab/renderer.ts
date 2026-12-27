@@ -1,5 +1,8 @@
-import type { Body, DynamicBody, DynamicCircleBody, Joint, RopeJoint, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
+import type { OpticalElement, Body, DynamicBody, DynamicCircleBody, Joint, RopeJoint, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
 
+import { createOpticsLayer } from "./optics-layer.js";
+import { editOpticInScene, fitOptics, opticObject, wrapAngle } from "./optic-objects.js";
+import { opticOutline } from "./art/optics.js";
 import {
   Application,
   Bounds,
@@ -135,7 +138,7 @@ const SEEN_MOVE_PIXELS = 0.01;
 const ITEM_DESTROY_OPTIONS = { children: true, context: true, style: true };
 
 interface RenderItem {
-  readonly kind: "body" | "target" | "region";
+  readonly kind: "body" | "target" | "region" | "optic";
   // Changes only when the object must be redrawn from scratch.
   readonly visualKey: string;
   readonly graphic: Container;
@@ -172,6 +175,8 @@ interface DragState {
   pointerPixels: Vector2;
   // Null until the pointer has moved far enough for a drag.
   held: HeldObject | null;
+  // Where glass last fitted on its way, when it is dragged.
+  fittedMeters?: Vector2;
 }
 
 // A selection rectangle being dragged on empty canvas; `base` is what stays selected when the drag adds to it.
@@ -237,14 +242,14 @@ interface Overlay {
 }
 
 function visualKey(entity: EditorObject, colourIndex: number, pulley: Pinned): string {
-  return JSON.stringify(entity.kind === "dynamic"
-    ? [entity.kind, entity.name, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity)]
-    : entity.kind === "static" ? [entity.kind, entity.name, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.name, entity.shape]);
+  return JSON.stringify(entity.kind === "optic" ? [entity.kind, { ...entity.element, centerMeters: undefined, angleRadians: undefined }] : entity.kind === "dynamic"
+    ? [entity.kind, entity.name, entity.shape, entity.massKilograms, entity.momentOfInertiaKilogramMetersSquared, entity.material, entity.color, colourIndex, pulley, entity.chargeCoulombs, isPoint(entity), "mirrored" in entity]
+    : entity.kind === "static" ? [entity.kind, entity.name, entity.shape, entity.material, entity.color, entity.chargeCoulombs, "attractingMassKilograms" in entity, "mirrored" in entity] : entity.kind === "region" ? [entity.kind, { ...entity.region, centerMeters: undefined }] : [entity.kind, entity.name, entity.shape]);
 }
 
 // A ball pinned at its centre is drawn as a pulley where a rope runs over it, and as a wheel otherwise.
 function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
-  if (entity.kind === "target" || entity.kind === "region" || !isPulley(scene, entity)) {
+  if (entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || !isPulley(scene, entity)) {
     return false;
   }
 
@@ -254,7 +259,7 @@ function isPulleyEntity(scene: SceneDefinition, entity: EditorObject): Pinned {
 function createRenderItem(entity: EditorObject, pose: Body["pose"], colourIndex: number, pulley: Pinned, gravity: () => boolean, isTaken: (x: number, y: number, particle: Container) => boolean): RenderItem {
   const visual = createEntityVisual(entity, gravity, colourIndex, pulley, isTaken);
   return {
-    kind: entity.kind === "target" || entity.kind === "region" ? entity.kind : "body",
+    kind: entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" ? entity.kind : "body",
     visualKey: visualKey(entity, colourIndex, pulley),
     graphic: visual.graphic,
     positionMeters: { ...pose.positionMeters },
@@ -330,6 +335,7 @@ export function mountLabRenderer(
   onTrackReshape: (entityId: string, change: TrackReshape) => boolean,
   pullHandlers: PullHandlers,
   onContextMenuRequested: (request: ContextMenuRequest) => void,
+  onOpticTurn: (element: OpticalElement) => void,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -405,6 +411,9 @@ export function mountLabRenderer(
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
   // Field regions lie under the paths and everything in them.
   const regionLayer = new Container();
+  // Optical devices stand over the bodies, so a mirror or sensor lying on a face is seen.
+  const opticLayer = new Container();
+  const opticsLayer = createOpticsLayer();
   // One handle per point of the selected track, reused between selections.
   const trackHandleLayer = new Container();
   const trackHandles: Graphics[] = [];
@@ -415,6 +424,15 @@ export function mountLabRenderer(
   // A track point being dragged, and the scene with the track as it would look, until the pointer is let go.
   let trackHandleDrag: { readonly entityId: string; readonly index: number; readonly pointerId: number; preview: Body | null } | null = null;
   let trackDragScene: SceneDefinition | null = null;
+  // An optical element being turned by its handle, as it last fitted.
+  let opticTurn: { readonly pointerId: number; readonly side: number; element: OpticalElement } | null = null;
+  // A round grip on a short stem above the selected element.
+  const rotateStem = new Graphics({ eventMode: "none" });
+  const rotateGrip = new Graphics({ eventMode: "static" });
+  rotateGrip.hitArea = new Circle(0, 0, 13);
+  const rotateReading = notebookLabel("", undefined, 16);
+  rotateReading.anchor.set(0.5);
+  const rotateLayer = new Container({ children: [rotateStem, rotateGrip, rotateReading] });
   // The last press on an object or on empty paper (null), to tell a double-click from two single ones.
   let lastPress: { readonly entityId: string | null; readonly time: number; readonly x: number; readonly y: number } | null = null;
   // A newly loaded scene is fitted on the next draw.
@@ -707,7 +725,7 @@ export function mountLabRenderer(
     const hit = application.renderer.events.rootBoundary.hitTest(point.x, point.y);
     const item = [...renderItems.values()].find((candidate) => candidate.graphic === hit);
 
-    const isHandle = trackHandles.some((handle) => handle === hit);
+    const isHandle = hit === rotateGrip || trackHandles.some((handle) => handle === hit);
     const entityId = isHandle ? labStore.getState().selectedEntityId : jointOver(point, item)?.id ?? item?.entityId ?? null;
 
     if (entityId !== null && !labStore.getState().selectedEntityIds.includes(entityId)) {
@@ -812,6 +830,40 @@ export function mountLabRenderer(
     }) };
   }
 
+  // The optics where they were last drawn elsewhere than the scene has them, during a drag.
+  let movedOptics: { readonly from: readonly OpticalElement[]; readonly list: readonly OpticalElement[] } | null = null;
+
+  // What light is followed through: everything where it is drawn now. The list of optics stays the same one while none of them
+  // moves, so light is not followed again for nothing.
+  function sceneAsLit(): SceneDefinition {
+    const scene = shownScene();
+
+    if (scene.optics === undefined) {
+      return scene;
+    }
+
+    const from = scene.optics;
+    const moved = from.map((element) => {
+      const item = renderItems.get(element.id);
+      return item === undefined || (item.positionMeters.x === element.centerMeters.x && item.positionMeters.y === element.centerMeters.y && item.angleRadians === element.angleRadians) ? element : { ...element, centerMeters: item.positionMeters, angleRadians: item.angleRadians };
+    });
+
+    if (moved.every((element, index) => element === from[index])) {
+      return sceneAsDrawn();
+    }
+
+    const same = movedOptics?.from === from && moved.every((element, index) => {
+      const last = movedOptics?.list[index];
+      return last !== undefined && last.centerMeters.x === element.centerMeters.x && last.centerMeters.y === element.centerMeters.y && last.angleRadians === element.angleRadians;
+    });
+
+    if (!same) {
+      movedOptics = { from, list: moved };
+    }
+
+    return { ...sceneAsDrawn(), optics: movedOptics?.list ?? moved };
+  }
+
   // A body of the shown scene by its ID.
   function shownBody(entityId: string | null): Body | undefined {
     return entityId === null ? undefined : bodiesOf(shownScene()).get(entityId);
@@ -825,7 +877,7 @@ export function mountLabRenderer(
 
   // Bodies stand where the snapshot puts them, unless a paused edit moved them.
   function shownPose(entity: EditorObject): Body["pose"] | undefined {
-    return previewScene !== null || entity.kind === "target" || entity.kind === "region" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
+    return previewScene !== null || entity.kind === "target" || entity.kind === "region" || entity.kind === "optic" || entity.id === trackHandleDrag?.entityId ? entity.pose : currentSnapshot.bodies.find((body) => body.id === entity.id)?.pose;
   }
 
   // Every body draws its own trail in its own colour, selected or not.
@@ -959,7 +1011,7 @@ export function mountLabRenderer(
     const away = Math.hypot(x - particle.x, y - particle.y);
     return [...renderItems.values()].some(({ entityId, kind, graphic }) => {
       const body = shownBody(entityId);
-      return graphic !== particle && kind !== "region" && (body !== undefined && isParticle(body) ? Math.hypot(x - graphic.x, y - graphic.y) < away : graphic.hitArea?.contains(x - graphic.x, y - graphic.y) === true);
+      return graphic !== particle && kind !== "region" && kind !== "optic" && (body !== undefined && isParticle(body) ? Math.hypot(x - graphic.x, y - graphic.y) < away : graphic.hitArea?.contains(x - graphic.x, y - graphic.y) === true);
     });
   }
 
@@ -1962,6 +2014,131 @@ export function mountLabRenderer(
     }
   }
 
+  // Glass moves only as far as it still fits; what is dragged with it moves the same way.
+  function fittedDrag(drag: DragState, target: Vector2): Vector2 {
+    const scene = placedScene();
+    const ids = new Set([drag.entityId, ...drag.companions.map(({ entityId }) => entityId)]);
+    const glass = scene.optics?.find((element) => element.kind === "glass" && ids.has(element.id));
+
+    if (glass === undefined) {
+      return target;
+    }
+
+    const { x, y } = drag.acceptedPositionMeters;
+    const shifted = (to: Vector2): SceneDefinition => ({ ...scene, optics: (scene.optics ?? []).map((element) => !ids.has(element.id) ? element : { ...element, centerMeters: { x: element.centerMeters.x + to.x - x, y: element.centerMeters.y + to.y - y } }) });
+    const moved = fitOptics(shifted(drag.fittedMeters ?? drag.acceptedPositionMeters), shifted(target)).optics?.find(({ id }) => id === glass.id)?.centerMeters ?? glass.centerMeters;
+    drag.fittedMeters = { x: x + moved.x - glass.centerMeters.x, y: y + moved.y - glass.centerMeters.y };
+    return drag.fittedMeters;
+  }
+
+  // The one selected optical element and its handle's place, or nothing while the tool or the selection has none.
+  function turnable(viewport: ViewportTransform, state: LabEditorState): { readonly element: OpticalElement; readonly side: number; readonly grip: Vector2; readonly from: Vector2 } | undefined {
+    const id = (state.activeTool.kind === "select" || state.activeTool.kind === "move") && state.selectedEntityIds.length === 1 ? state.selectedEntityId : null;
+    const element = shownScene().optics?.find((candidate) => candidate.id === id);
+    const item = element === undefined ? undefined : renderItems.get(element.id);
+
+    if (element === undefined || item === undefined || dragState !== null) {
+      return undefined;
+    }
+
+    const centre = worldToScreen(item.positionMeters, viewport);
+    // Off the axis, out of the light's path, on the side that is up; a turn under way keeps the side it began on.
+    const side = opticTurn?.side ?? (Math.cos(item.angleRadians) < -1e-9 ? -1 : 1);
+    const reach = Math.max(0, ...opticOutline(element, viewport.pixelsPerMeter).map(([, y]) => -side * y));
+    const angle = item.angleRadians + side * Math.PI / 2;
+    const out = (pixels: number): Vector2 => ({ x: centre.x + pixels * Math.cos(angle), y: centre.y - pixels * Math.sin(angle) });
+    return { element, side, from: out(reach), grip: out(reach + 30) };
+  }
+
+  function redrawRotateHandle(viewport: ViewportTransform, state: LabEditorState): void {
+    const shown = turnable(viewport, state);
+    rotateLayer.visible = shown !== undefined;
+
+    if (shown === undefined) {
+      return;
+    }
+
+    const { element, from, grip } = shown;
+    const inks = inksAt(viewport.pixelsPerMeter);
+    rotateStem.clear().moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.halo, width: 5 }).moveTo(from.x, from.y).lineTo(grip.x, grip.y).stroke({ color: inks.ink, width: 2 });
+    paintPieces(rotateGrip.clear(), handlePieces(false, opticTurn !== null, inks));
+    rotateGrip.position.set(grip.x, grip.y);
+    rotateGrip.cursor = canvasCursor("bend");
+    rotateReading.visible = opticTurn !== null;
+    rotateReading.text = `${Math.round(element.angleRadians * 180 / Math.PI) + 0}°`.replace("-", "−");
+    tintLabel(rotateReading, inks.ink, inks.halo);
+    // Past the grip, clear of the element.
+    const out = 26 / Math.hypot(grip.x - from.x, grip.y - from.y);
+    rotateReading.position.set(grip.x + (grip.x - from.x) * out, grip.y + (grip.y - from.y) * out);
+  }
+
+  function startOpticTurn(event: FederatedPointerEvent): void {
+    const shown = turnable(getViewport(), labStore.getState());
+
+    if (event.button !== 0 || !event.isPrimary || panState !== null || opticTurn !== null || shown === undefined) {
+      return;
+    }
+
+    opticTurn = { pointerId: event.pointerId, side: shown.side, element: shown.element };
+    event.stopPropagation();
+    requestRender();
+  }
+
+  // The element follows the pointer as a preview; the engine hears of it once, when the pointer is let go.
+  function moveOpticTurn(event: FederatedPointerEvent): void {
+    if (opticTurn === null || opticTurn.pointerId !== event.pointerId) {
+      return;
+    }
+
+    if ((event.buttons & 1) === 0) {
+      cancelOpticTurn();
+      return;
+    }
+
+    const viewport = getViewport();
+    const centre = worldToScreen(opticTurn.element.centerMeters, viewport);
+    const step = (event.shiftKey ? 15 : 1) * Math.PI / 180;
+    // The handle stands a quarter turn off the axis; the screen's y points down.
+    const angleRadians = wrapAngle(Math.round((Math.atan2(centre.y - event.global.y, event.global.x - centre.x) - opticTurn.side * Math.PI / 2) / step) * step);
+    const base = previewScene ?? currentScene;
+    const last = editOpticInScene(base, opticTurn.element);
+    trackDragScene = fitOptics(last, editOpticInScene(last, { ...opticTurn.element, angleRadians }));
+    opticTurn.element = trackDragScene.optics?.find(({ id }) => id === opticTurn?.element.id) ?? opticTurn.element;
+    syncRenderItems();
+    requestRender();
+  }
+
+  function cancelOpticTurn(): void {
+    if (opticTurn === null) {
+      return;
+    }
+
+    opticTurn = null;
+    trackDragScene = null;
+    syncRenderItems();
+    requestRender();
+  }
+
+  function finishOpticTurn(event: FederatedPointerEvent): void {
+    const turn = opticTurn;
+
+    if (turn === null || turn.pointerId !== event.pointerId) {
+      return;
+    }
+
+    opticTurn = null;
+    trackDragScene = null;
+    const before = (previewScene ?? currentScene).optics?.find(({ id }) => id === turn.element.id);
+
+    if (before !== undefined && before.angleRadians !== turn.element.angleRadians) {
+      onOpticTurn(turn.element);
+    }
+
+    syncRenderItems();
+    requestRender();
+  }
+  rotateGrip.on("pointerdown", startOpticTurn);
+
   const fieldOverlay = createFieldOverlay({ shown: shownScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes });
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
@@ -1976,6 +2153,7 @@ export function mountLabRenderer(
   ];
   const arrowOverlays: readonly Overlay[] = [
     { graphic: trackHandleLayer, draw: redrawTrackHandles },
+    { graphic: rotateLayer, draw: redrawRotateHandle },
     { graphic: placementPreview, draw: redrawPlacementPreview },
     { graphic: landingLayer, draw: redrawLanding },
     { graphic: ropePreview, draw: redrawRopePreview },
@@ -2081,7 +2259,7 @@ export function mountLabRenderer(
     const { activeTool } = editorState;
     const toolCursor = canvasCursor(
       panState !== null || dragState !== null || pullState !== null ? "hold" :
-        trackHandleDrag !== null ? "bend" :
+        trackHandleDrag !== null || opticTurn !== null ? "bend" :
           activeTool.kind === "place" ? activeTool.entityKind === "pin" || "firstBodyId" in activeTool ? "tie" : "place" :
             activeTool.kind,
     );
@@ -2120,6 +2298,8 @@ export function mountLabRenderer(
     }
 
     shadowLayer.update(viewport, shownScene(), renderItems.values(), labStore.getState().ballColours);
+    const { normals, virtualRays } = editorState.overlayVisibility;
+    const shining = opticsLayer.redraw(sceneAsLit(), viewport, editorState.selectedEntityId, { normals, virtualRays });
     application.render();
 
     const cursors = `${toolCursor} ${itemCursor}`;
@@ -2129,7 +2309,7 @@ export function mountLabRenderer(
       refreshCursor();
     }
 
-    if (cameraStillMoving || readingDue || fading) {
+    if (cameraStillMoving || readingDue || fading || shining) {
       readingDue = false;
       requestRender();
     }
@@ -2640,6 +2820,11 @@ export function mountLabRenderer(
   }
 
   function previewDrag(event: FederatedPointerEvent): void {
+    if (opticTurn !== null) {
+      moveOpticTurn(event);
+      return;
+    }
+
     if (trackHandleDrag !== null) {
       moveTrackHandle(event);
       return;
@@ -2705,7 +2890,7 @@ export function mountLabRenderer(
     }
 
     const { positionMeters, angleRadians, isGliding } = held.show(performance.now());
-    moveDragged(dragState, positionMeters, angleRadians, held.snap?.landing === true ? HELD_ALPHA : 1);
+    moveDragged(dragState, fittedDrag(dragState, positionMeters), angleRadians, held.snap?.landing === true ? HELD_ALPHA : 1);
 
     if (isGliding) {
       requestRender();
@@ -2718,6 +2903,7 @@ export function mountLabRenderer(
 
   function cancelActiveDrag(): void {
     cancelTrackHandleDrag();
+    cancelOpticTurn();
 
     // Ending a pull removes the force; the ball keeps moving.
     if (pullState !== null) {
@@ -2764,7 +2950,8 @@ export function mountLabRenderer(
       return;
     }
 
-    const { x, y } = held?.positionMeters ?? completedDrag.acceptedPositionMeters;
+    const positionMeters = held === null ? completedDrag.acceptedPositionMeters : fittedDrag(completedDrag, held.positionMeters);
+    const { x, y } = positionMeters;
 
     if (held === null || (x === completedDrag.acceptedPositionMeters.x && y === completedDrag.acceptedPositionMeters.y && held.angleRadians === completedDrag.acceptedAngleRadians)) {
       putBack(completedDrag);
@@ -2772,7 +2959,7 @@ export function mountLabRenderer(
       return;
     }
 
-    moveDragged(completedDrag, held.positionMeters, held.angleRadians, 1);
+    moveDragged(completedDrag, positionMeters, held.angleRadians, 1);
     const moves = [item, ...completedDrag.companions.flatMap(({ entityId }) => renderItems.get(entityId) ?? [])].map((moved) => ({
       entityId: moved.entityId,
       positionMeters: { ...moved.positionMeters },
@@ -2797,6 +2984,8 @@ export function mountLabRenderer(
     requestRender();
   }
 
+  const layerOf = ({ kind }: RenderItem): Container => kind === "region" ? regionLayer : kind === "optic" ? opticLayer : bodyLayer;
+
   // Draw the selected object above the others, so a ball hidden under another ball shows when picked.
   function raiseSelected(): void {
     const item = renderItems.get(labStore.getState().selectedEntityId ?? "");
@@ -2805,7 +2994,7 @@ export function mountLabRenderer(
       return;
     }
 
-    const layer = item.kind === "region" ? regionLayer : bodyLayer;
+    const layer = layerOf(item);
     layer.setChildIndex(item.graphic, layer.children.length - 1);
   }
 
@@ -2863,7 +3052,7 @@ export function mountLabRenderer(
     item.graphic.on("pointerupoutside", finishDrag);
     item.graphic.on("pointercancel", cancelPointerDrag);
 
-    (item.kind === "region" ? regionLayer : bodyLayer).addChild(item.graphic);
+    layerOf(item).addChild(item.graphic);
   }
 
   // The removal may come from this item's own pointer handler, so destroy it after the event finishes.
@@ -2891,6 +3080,7 @@ export function mountLabRenderer(
       ...currentScene,
       bodies: currentScene.bodies.filter((body) => ids.has(body.id) || (isGroundPlane(body) && isNear(body.pose.positionMeters))),
       triggers: currentScene.triggers.filter(({ id }) => ids.has(id)),
+      ...(currentScene.optics === undefined ? {} : { optics: currentScene.optics.filter((element) => room.length === 0 || isNear(element.centerMeters)) }),
       ...(currentScene.regions === undefined ? {} : { regions: currentScene.regions.filter((region) => sizeOfFixed(regionObject(region)) === "room" && isNear(region.centerMeters)) }),
     };
   }
@@ -3004,13 +3194,22 @@ export function mountLabRenderer(
         path.forEach(({ x, y }) => include(x, y, radius, radius));
       }
     }
-    const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length;
+    // Light added at a pause is framed before the run takes it in.
+    const optics = previewScene?.optics ?? scene.optics ?? [];
+    for (const { shape, pose: { positionMeters, angleRadians } } of optics.map(opticObject)) {
+      const cosine = Math.abs(Math.cos(angleRadians));
+      const sine = Math.abs(Math.sin(angleRadians));
+      include(positionMeters.x, positionMeters.y, (shape.widthMeters * cosine + shape.heightMeters * sine) / 2, (shape.widthMeters * sine + shape.heightMeters * cosine) / 2);
+    }
+    const count = scene.bodies.length + scene.triggers.length + (scene.regions ?? []).length + optics.length;
     if (count === 0) {
       return { center: { x: 0, y: 0 }, pixelsPerMeter: CAMERA_ZOOM.basePixelsPerMeter };
     }
     // An ordinary scene is shown at least 1 m wide and never closer than 100%, or than the loaded question's own closer scale.
     // A tiny scene, or one with fields, is shown at its own size; a lone object keeps some space around it.
     const ownSize = hasFields || Math.max(bounds.width, bounds.height) < SMALL_SCENE_METERS;
+    // Optics are bench-sized: a fit may go closer than 100%.
+    const hasOptics = optics.length > 0;
     const least = ownSize ? Math.max(SMALLEST_FIT_METERS, count === 1 ? 4 * standingSize : 0) : 1;
     const { width, height } = application.screen;
     const groundTops = scene.bodies.filter(isGroundPlane).map((ground) => ground.pose.positionMeters.y + ground.shape.heightMeters / 2);
@@ -3022,7 +3221,7 @@ export function mountLabRenderer(
     // Under a ground there is only room for its numbers and the scale bar; the deeper it is drawn, the lower they stand.
     const viewWith = (top: number, bottom = groundTop === undefined ? hasFields ? .13 * height : 40 : FIT_GROUND_PIXELS): CameraPose => {
       const scale = Math.min(
-        ownSize ? Infinity : editorState.maximumFitPixelsPerMeter,
+        ownSize || hasOptics ? Infinity : editorState.maximumFitPixelsPerMeter,
         Math.max(1, width - 2 * side) / Math.max(least, bounds.width),
         Math.max(1, height - top - bottom) / Math.max(least, bounds.y + bounds.height - lowest),
       );
@@ -3173,7 +3372,7 @@ export function mountLabRenderer(
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
     const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
     // The field drawing lies under the regions, so a region's tint weakens the lines of equal potential that reach into it.
-    view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, paths, bodyLayer, shadowLayer.shadows, notebook.front, arrows);
+    view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, paths, bodyLayer, shadowLayer.shadows, opticLayer, opticsLayer.rays, notebook.front, opticsLayer.marks, arrows);
     application.stage.addChild(backdrop.graphic, view);
     application.stage.addChildAt(background, 0);
     syncRenderItems();
@@ -3315,6 +3514,9 @@ export function mountLabRenderer(
     application.stage.on("pointerup", finishPan);
     application.stage.on("pointerupoutside", finishPan);
     application.stage.on("pointercancel", finishPan);
+    application.stage.on("pointerup", finishOpticTurn);
+    application.stage.on("pointerupoutside", finishOpticTurn);
+    application.stage.on("pointercancel", cancelOpticTurn);
     application.stage.on("pointerup", finishTrackHandleDrag);
     application.stage.on("pointerupoutside", finishTrackHandleDrag);
     application.stage.on("pointercancel", cancelTrackHandleDrag);
@@ -3442,6 +3644,7 @@ export function mountLabRenderer(
     jointDrawings.forEach(({ view }) => view.destroy());
     previewView.forEach((view) => view.destroy());
     jointArt.destroy();
+    opticsLayer.destroy();
     if (initialized) {
       application.destroy({ removeView: true }, { children: true });
     } else {
@@ -3452,7 +3655,8 @@ export function mountLabRenderer(
 
       background.destroy();
       bodyLayer.destroy();
-      regionLayer.destroy();
+      opticLayer.destroy({ children: true, context: true });
+    regionLayer.destroy();
       shadowLayer.destroy();
       notebook.root.destroy({ children: true });
       notebook.front.destroy({ children: true });

@@ -52,6 +52,7 @@ export function sizeOfFixed(object: EditorObject): LabSize {
     return widthMeters < SMALLEST_ROOM_REGION_METERS ? "atom" : widthMeters > ROOM_REACH_METERS ? "planet" : "room";
   }
 
+  // Light has no clock; on its own it counts as a room's.
   return isPlanet(object) ? "planet" : isParticle(object) ? "atom" : "room";
 }
 

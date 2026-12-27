@@ -1,9 +1,10 @@
 // Rejects bad input before it reaches the simulation, so the solver can assume every number is finite and every
 // reference points at something real. It checks whole scenes when an engine is created or restarted and each
 // command when it is queued, and reports exactly which field is wrong.
-import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type Material, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
+import { OBJECT_NAME_LIMIT, type Body, type BoxShape, type CircleShape, type Command, type FieldRegion, type Joint, type Material, type OpticalElement, type SceneDefinition, type SinusoidalForceDefinition, type TargetTrigger, type TrackShape, type Vector2 } from "@eureka/contracts";
 import { failure, type EngineFailure, type EngineResult } from "./diagnostics.js";
 import { findInitialSurfaceOverlap } from "./geometry.js";
+import { glassOverlaps, placeGlass, type GlassPiece } from "./glass.js";
 
 function checkId(value: string, path: string): EngineFailure | undefined {
   if (value.trim().length === 0) {
@@ -119,6 +120,10 @@ function validateBodyCommon(body: Body, path: string): EngineFailure | undefined
 
 function validateBodyKind(body: Body, path: string): EngineFailure | undefined {
   const isCircle = body.shape.kind === "circle";
+  const isTrack = body.shape.kind === "track";
+  if ("mirrored" in body && body.mirrored !== undefined && isTrack) {
+    return failure("INVALID_BODY_KIND", `${path}.mirrored`, "Only a ball or box can have a mirror surface.", body.id);
+  }
   if ("point" in body && body.point !== undefined && !(isCircle && body.kind === "dynamic")) {
     return failure("INVALID_BODY_KIND", `${path}.point`, "Only a moving circle can be a point.", body.id);
   }
@@ -177,6 +182,79 @@ function validateRegions(regions: readonly FieldRegion[], path: string, entityId
     }
 
     entityIds.add(region.id);
+  }
+
+  return undefined;
+}
+
+function validateOpticalElement(element: OpticalElement, path: string): EngineFailure | undefined {
+  const placeFailure = validateVector(element.centerMeters, `${path}.centerMeters`) ?? checkFinite(element.angleRadians, `${path}.angleRadians`);
+  if (placeFailure !== undefined) {
+    return placeFailure;
+  }
+
+  switch (element.kind) {
+    case "light":
+      return checkSafeInteger(element.rayCount, `${path}.rayCount`, 1) ??
+        checkNonnegative(element.beamWidthMeters, `${path}.beamWidthMeters`) ??
+        checkNonnegative(element.spreadRadians, `${path}.spreadRadians`) ??
+        (element.spreadRadians > 2 * Math.PI ? failure("OUT_OF_RANGE", `${path}.spreadRadians`, "A light cannot spread over more than a full circle.", element.id) : undefined);
+
+    case "mirror": {
+      const reflectivity = element.reflectivity ?? 1;
+      return checkPositive(element.lengthMeters, `${path}.lengthMeters`) ??
+        checkFinite(reflectivity, `${path}.reflectivity`) ??
+        (reflectivity < 0 || reflectivity > 1 ? failure("OUT_OF_RANGE", `${path}.reflectivity`, "Reflectivity must be between zero and one.", element.id) : undefined) ??
+        (element.radiusMeters === undefined ? undefined : checkPositive(element.radiusMeters, `${path}.radiusMeters`) ??
+          (element.lengthMeters > 2 * element.radiusMeters ? failure("OUT_OF_RANGE", `${path}.lengthMeters`, "A curved mirror cannot be longer than its circle is wide.", element.id) : undefined));
+    }
+
+    case "sensor":
+      return checkPositive(element.lengthMeters, `${path}.lengthMeters`);
+
+    case "glass": {
+      const { shape, refractiveIndex } = element;
+      const shapeFailure = shape.kind === "block"
+        ? checkPositive(shape.widthMeters, `${path}.shape.widthMeters`) ?? checkPositive(shape.heightMeters, `${path}.shape.heightMeters`)
+        : checkPositive(shape.sideMeters, `${path}.shape.sideMeters`) ?? checkPositive(shape.apexRadians, `${path}.shape.apexRadians`) ??
+          (shape.apexRadians >= Math.PI ? failure("OUT_OF_RANGE", `${path}.shape.apexRadians`, "An apex angle must be less than half a turn.", element.id) : undefined);
+      return shapeFailure ??
+        checkFinite(refractiveIndex, `${path}.refractiveIndex`) ??
+        (refractiveIndex < 1 ? failure("OUT_OF_RANGE", `${path}.refractiveIndex`, "A refractive index must be at least one.", element.id) : undefined);
+    }
+
+    case "lens":
+      return checkPositive(element.heightMeters, `${path}.heightMeters`) ??
+        checkFinite(element.focalLengthMeters, `${path}.focalLengthMeters`) ??
+        (element.focalLengthMeters === 0 ? failure("OUT_OF_RANGE", `${path}.focalLengthMeters`, "A focal length cannot be zero.", element.id) : undefined);
+  }
+}
+
+// Adds each element's ID to the ones already taken.
+function validateOptics(optics: readonly OpticalElement[], path: string, entityIds: Set<string>): EngineFailure | undefined {
+  const pieces: GlassPiece[] = [];
+  for (const [index, element] of optics.entries()) {
+    const elementPath = `${path}[${index}]`;
+    const elementFailure =
+      checkId(element.id, `${elementPath}.id`) ??
+      checkName(element.name, `${elementPath}.name`) ??
+      (entityIds.has(element.id) ? failure("DUPLICATE_ENTITY_ID", `${elementPath}.id`, `Entity ID "${element.id}" is duplicated.`, element.id) : undefined) ??
+      validateOpticalElement(element, elementPath);
+
+    if (elementFailure !== undefined) {
+      return elementFailure;
+    }
+
+    if (element.kind === "glass") {
+      const piece = placeGlass(element);
+      const overlapped = pieces.find((earlier) => glassOverlaps(earlier, piece));
+      if (overlapped !== undefined) {
+        return failure("INVALID_INITIAL_OVERLAP", elementPath, `Glass "${element.id}" overlaps glass "${overlapped.objectId}".`, element.id);
+      }
+      pieces.push(piece);
+    }
+
+    entityIds.add(element.id);
   }
 
   return undefined;
@@ -414,7 +492,7 @@ export function validateScene(scene: SceneDefinition): EngineResult<SceneDefinit
     entityIds.add(trigger.id);
   }
 
-  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
+  const relationFailure = validateRegions(scene.regions ?? [], "regions", entityIds) ?? validateOptics(scene.optics ?? [], "optics", entityIds) ?? validateSinusoidalForces(scene.sinusoidalForces ?? [], "sinusoidalForces", scene.bodies) ?? validateJoints(scene, entityIds);
 
   if (relationFailure !== undefined) {
     return relationFailure;
@@ -590,5 +668,8 @@ export function validateCommand(command: Command): EngineFailure | undefined {
     // Checked against the bodies it pushes.
     case "setDrives":
       return undefined;
+
+    case "setOptics":
+      return validateOptics(payload.optics, "payload.optics", new Set());
   }
 }

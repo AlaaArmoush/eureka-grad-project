@@ -1,6 +1,6 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 // Supplies the portable scene and snapshot records.
-import type { SceneDefinition, Snapshot, TargetEnteredEvent } from "@eureka/contracts";
+import type { OpticalElement, SceneDefinition, Snapshot, TargetEnteredEvent } from "@eureka/contracts";
 // Creates the headless physical-state owner for this mounted lab.
 import { createEngine, type EngineStatus } from "@eureka/engine";
 // Supplies typed placement and movement requests from Pixi to React.
@@ -10,6 +10,7 @@ import type { SwingRecord } from "./oscillation-readings.js";
 // Creates and types the lab lifetime coordinator.
 import { createLabController, type LabController, type LabSceneView, type PlaybackBrowser, type PlaybackState } from "./controller.js";
 // Owns the mounted renderer.
+import { isOpticKind } from "./optic-objects.js";
 import { mountLabRenderer, type ContextMenuRequest, type LabRenderer, type PullHandlers } from "./renderer.js";
 // Names a failed tick so App can tell it apart from other rejected actions.
 import { placementStep, PULL_FAILED, RUN_STOPPED } from "./lab-messages.js";
@@ -93,6 +94,8 @@ interface LabCanvasProps {
   onDeleteRequested(entityIds: readonly string[]): boolean;
   onTrackReshape(entityId: string, change: TrackReshape): boolean;
   onContextMenuRequested(request: ContextMenuRequest): void;
+  // The rotate handle let go: the element with its new angle.
+  onOpticTurn(element: OpticalElement): void;
   onTick?(snapshot: Snapshot): void;
 }
 
@@ -193,6 +196,7 @@ export function LabCanvas(props: LabCanvasProps) {
       (entityId, change) => latest.current.onTrackReshape(entityId, change),
       pullHandlers,
       (request) => latest.current.onContextMenuRequested(request),
+      (element) => latest.current.onOpticTurn(element),
     );
 
     rendererRef.current = renderer;
@@ -249,8 +253,8 @@ export function LabCanvas(props: LabCanvasProps) {
     const stopWarmUp = warmUpEngine(source, () => controller.getPlaybackState().playing);
     let settling = 0;
     const stopFollowing = labStore.subscribe((state, previous) => {
-      // Picking an object to add stops the run, so it lands in the moment shown.
-      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place") {
+      // Picking an object to add stops the run, so it lands in the moment shown. Light does not care when it is added.
+      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place" && !isOpticKind(state.activeTool.entityKind)) {
         controller.pause();
       }
 

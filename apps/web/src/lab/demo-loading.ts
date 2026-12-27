@@ -39,7 +39,7 @@ function combineSetups(sceneA: SceneDefinition, sceneB: SceneDefinition): SceneD
   const staticsB = sceneB.bodies.filter((body) => body.kind === "static");
 
   // Setups whose moving bodies collide would hit each other in one world.
-  if (sceneA.environment.movingBodiesCollide !== false || JSON.stringify(sceneA.environment) !== JSON.stringify(sceneB.environment) || JSON.stringify(staticsA) !== JSON.stringify(staticsB)) {
+  if (sceneA.environment.movingBodiesCollide !== false || JSON.stringify(sceneA.environment) !== JSON.stringify(sceneB.environment) || JSON.stringify(staticsA) !== JSON.stringify(staticsB) || JSON.stringify(sceneA.optics) !== JSON.stringify(sceneB.optics)) {
     return undefined;
   }
 
@@ -73,7 +73,7 @@ function hangSideBySide(sceneA: SceneDefinition, sceneB: SceneDefinition): Scene
   const shared = (scene: SceneDefinition) => scene.bodies.filter((body) => !heldIds(scene).has(body.id));
   const onlySwings = (scene: SceneDefinition) => findOscillators(scene).length === scene.bodies.filter((body) => body.kind === "dynamic").length;
 
-  if (!onlySwings(sceneA) || !onlySwings(sceneB) || JSON.stringify([sceneA.environment, shared(sceneA)]) !== JSON.stringify([sceneB.environment, shared(sceneB)])) {
+  if (!onlySwings(sceneA) || !onlySwings(sceneB) || JSON.stringify([sceneA.environment, shared(sceneA), sceneA.optics]) !== JSON.stringify([sceneB.environment, shared(sceneB), sceneB.optics])) {
     return undefined;
   }
 

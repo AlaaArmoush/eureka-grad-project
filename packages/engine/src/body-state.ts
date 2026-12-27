@@ -12,6 +12,8 @@ interface MutableBodyBase {
   readonly color: string | undefined;
   readonly name: string | undefined;
   chargeCoulombs: number | undefined;
+  // Only light sees it; carried so a saved scene keeps it.
+  mirrored: true | undefined;
   pose: {
     positionMeters: { x: number; y: number };
     angleRadians: number;
@@ -89,7 +91,7 @@ export function cannotMove(body: MutableBodyState): boolean {
 const IN_NO_TARGET: readonly string[] = [];
 
 // A new moving body's record; whatever a run adds to it starts empty.
-export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "material" | "shape" | "massKilograms" | "declaredMomentOfInertiaKilogramMetersSquared"> & { readonly color?: string | undefined; readonly name?: string | undefined; readonly chargeCoulombs?: number | undefined; readonly point?: true | undefined; readonly launchTick: number }, position: Vector2, angleRadians: number, velocity: Vector2, spin: number): MutableDynamicBody {
+export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "material" | "shape" | "massKilograms" | "declaredMomentOfInertiaKilogramMetersSquared"> & { readonly color?: string | undefined; readonly name?: string | undefined; readonly chargeCoulombs?: number | undefined; readonly mirrored?: true | undefined; readonly point?: true | undefined; readonly launchTick: number }, position: Vector2, angleRadians: number, velocity: Vector2, spin: number): MutableDynamicBody {
   const record: MutableDynamicBody = {
     id: body.id,
     kind: "dynamic",
@@ -97,6 +99,7 @@ export function createDynamicRecord(body: Pick<MutableDynamicBody, "id" | "mater
     color: body.color,
     name: body.name,
     chargeCoulombs: body.chargeCoulombs,
+    mirrored: body.mirrored,
     pose: { positionMeters: { x: position.x, y: position.y }, angleRadians },
     velocity: { linearMetersPerSecond: { x: velocity.x, y: velocity.y }, angularRadiansPerSecond: spin },
     startVelocityX: 0,
@@ -131,10 +134,11 @@ export function refreshInverses(body: MutableDynamicBody): void {
 // Create engine-owned body data without retaining scene references.
 export function createMutableBody(body: Body, launchTick = 0): MutableBodyState {
   const { id, material, color, name, chargeCoulombs, pose } = body;
+  const mirrored = "mirrored" in body ? body.mirrored : undefined;
   if (body.kind === "dynamic") {
     const { shape, massKilograms, momentOfInertiaKilogramMetersSquared, velocity } = body;
     const point = "point" in body && body.point ? body.point : undefined;
-    return createDynamicRecord({ id, material: { ...material }, color, name, chargeCoulombs, shape: { ...shape }, massKilograms, declaredMomentOfInertiaKilogramMetersSquared: momentOfInertiaKilogramMetersSquared, point, launchTick }, pose.positionMeters, pose.angleRadians, velocity.linearMetersPerSecond, velocity.angularRadiansPerSecond);
+    return createDynamicRecord({ id, material: { ...material }, color, name, chargeCoulombs, mirrored, shape: { ...shape }, massKilograms, declaredMomentOfInertiaKilogramMetersSquared: momentOfInertiaKilogramMetersSquared, point, launchTick }, pose.positionMeters, pose.angleRadians, velocity.linearMetersPerSecond, velocity.angularRadiansPerSecond);
   }
 
   return {
@@ -144,6 +148,7 @@ export function createMutableBody(body: Body, launchTick = 0): MutableBodyState 
     color,
     name,
     chargeCoulombs,
+    mirrored,
     pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 },
     startVelocityX: 0,
@@ -167,6 +172,7 @@ export function copyDynamicBody(body: MutableDynamicBody): MutableDynamicBody {
     color: body.color,
     name: body.name,
     chargeCoulombs: body.chargeCoulombs,
+    mirrored: body.mirrored,
     pose: { positionMeters: { x: pose.positionMeters.x, y: pose.positionMeters.y }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { x: velocity.linearMetersPerSecond.x, y: velocity.linearMetersPerSecond.y }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
     startVelocityX: body.startVelocityX,
@@ -199,6 +205,7 @@ export function copyStaticBody(body: MutableStaticBody): MutableStaticBody {
     color: body.color,
     name: body.name,
     chargeCoulombs: body.chargeCoulombs,
+    mirrored: body.mirrored,
     pose: { positionMeters: { ...pose.positionMeters }, angleRadians: pose.angleRadians },
     velocity: { linearMetersPerSecond: { ...velocity.linearMetersPerSecond }, angularRadiansPerSecond: velocity.angularRadiansPerSecond },
     startVelocityX: 0,
@@ -247,6 +254,7 @@ export function describeBody(body: MutableBodyState): Body {
     positionMeters: { ...body.pose.positionMeters },
     angleRadians: body.pose.angleRadians,
   };
+  const mirrored = body.mirrored === undefined ? {} : { mirrored: body.mirrored };
 
   if (body.kind === "dynamic") {
     // Everything except the shape is the same for moving circles and boxes.
@@ -269,6 +277,7 @@ export function describeBody(body: MutableBodyState): Body {
         linearMetersPerSecond: { ...body.velocity.linearMetersPerSecond },
         angularRadiansPerSecond: body.velocity.angularRadiansPerSecond,
       },
+      ...mirrored,
     };
 
     // Checking the shape tag lets TypeScript match a circle body or a box body exactly.
@@ -291,8 +300,8 @@ export function describeBody(body: MutableBodyState): Body {
     return { ...fixedBody, shape: { ...body.shape } };
   }
   if (body.shape.kind === "circle") {
-    return { ...fixedBody, shape: { ...body.shape }, ...(body.attractingMassKilograms === undefined ? {} : { attractingMassKilograms: body.attractingMassKilograms }) };
+    return { ...fixedBody, ...mirrored, shape: { ...body.shape }, ...(body.attractingMassKilograms === undefined ? {} : { attractingMassKilograms: body.attractingMassKilograms }) };
   }
 
-  return { ...fixedBody, shape: { ...body.shape } };
+  return { ...fixedBody, ...mirrored, shape: { ...body.shape } };
 }

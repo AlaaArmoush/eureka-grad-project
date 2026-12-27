@@ -59,6 +59,8 @@ interface DynamicBodyProperties extends Named {
   readonly momentOfInertiaKilogramMetersSquared?: number;
   // Missing means uncharged.
   readonly chargeCoulombs?: number;
+  // A polished surface: reflects light fully instead of blocking it, with no effect on motion. Missing means it blocks light.
+  readonly mirrored?: true;
 }
 
 // A moving circle has a radius
@@ -109,6 +111,8 @@ interface StaticBodyProperties extends Named {
 
 export interface StaticBoxBody extends StaticBodyProperties {
   readonly shape: BoxShape;
+  // As on a moving body.
+  readonly mirrored?: true;
 }
 
 export interface StaticTrackBody extends StaticBodyProperties {
@@ -120,6 +124,8 @@ export interface StaticCircleBody extends StaticBodyProperties {
   readonly shape: CircleShape;
   // A planet's mass, which pulls every moving body by Newton's law; nonnegative, missing means none.
   readonly attractingMassKilograms?: number;
+  // As on a moving body.
+  readonly mirrored?: true;
 }
 
 export type StaticBody = StaticBoxBody | StaticTrackBody | StaticCircleBody;
@@ -215,6 +221,75 @@ export interface FieldRegion extends Named {
   readonly magneticFieldTeslas?: number;
 }
 
+interface OpticalElementProperties extends Named {
+  readonly id: string;
+  // The middle of a light's beam where it starts, of a mirror's, lens's or sensor's surface (on the arc when curved), or of the glass.
+  readonly centerMeters: Vector2;
+  // Direction of the element's axis from +x, counterclockwise. A light shoots along it; a mirror, lens or sensor stands across it, so the axis is its normal.
+  readonly angleRadians: number;
+}
+
+// Emits a total power of 1, split equally between its rays. Rays start evenly spaced across the beam and fan evenly over the
+// spread, edges included, both from the clockwise side to the counterclockwise side; a single ray leaves the centre along the axis.
+export interface LightElement extends OpticalElementProperties {
+  readonly kind: "light";
+  readonly rayCount: number;
+  // Zero: all rays start from one point.
+  readonly beamWidthMeters: number;
+  // Total angle between the outer rays; zero: parallel.
+  readonly spreadRadians: number;
+  // Missing means on.
+  readonly off?: true;
+}
+
+// Reflects on both sides, so the back of a concave mirror is a convex one.
+export interface MirrorElement extends OpticalElementProperties {
+  readonly kind: "mirror";
+  // Straight distance between the edges, also when curved; at most twice the radius.
+  readonly lengthMeters: number;
+  // Positive; the hollow side faces along the axis, so the circle's centre is centre + radius × axis. Missing means flat.
+  readonly radiusMeters?: number;
+  // From 0 to 1; the rest is absorbed. Missing means 1.
+  readonly reflectivity?: number;
+}
+
+// An ideal thin lens. A ray past its edge goes by unchanged.
+export interface LensElement extends OpticalElementProperties {
+  readonly kind: "lens";
+  readonly heightMeters: number;
+  // Nonzero: positive converges, negative diverges.
+  readonly focalLengthMeters: number;
+}
+
+// At angle 0 the width is along x and the height along y.
+export interface GlassBlockShape {
+  readonly kind: "block";
+  readonly widthMeters: number;
+  readonly heightMeters: number;
+}
+
+// Two equal sides meet at the apex. At angle 0 the apex points up (+y) and the base is level; the centre is the triangle's centroid.
+export interface GlassPrismShape {
+  readonly kind: "prism";
+  readonly sideMeters: number;
+  readonly apexRadians: number;
+}
+
+export interface GlassElement extends OpticalElementProperties {
+  readonly kind: "glass";
+  readonly shape: GlassBlockShape | GlassPrismShape;
+  // At least 1; outside is air, 1.
+  readonly refractiveIndex: number;
+}
+
+// A screen: absorbs and measures the light that reaches it.
+export interface SensorElement extends OpticalElementProperties {
+  readonly kind: "sensor";
+  readonly lengthMeters: number;
+}
+
+export type OpticalElement = LightElement | MirrorElement | LensElement | GlassElement | SensorElement;
+
 export interface SceneDefinition {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -232,6 +307,7 @@ export interface SceneDefinition {
   readonly triggers: readonly TargetTrigger[];
   readonly joints?: readonly Joint[];
   readonly regions?: readonly FieldRegion[];
+  readonly optics?: readonly OpticalElement[];
 }
 
 // The fields at one point, or the body the point lies inside, where no value is given.
@@ -247,6 +323,61 @@ export type FieldSample =
     readonly gravityMetersPerSecondSquared: Vector2;
     readonly magneticFieldTeslas: number;
   };
+
+// One straight stretch of a ray. Power is on the scale where each light that is on emits 1.
+export interface RaySegment {
+  readonly startMeters: Vector2;
+  // Unit vector.
+  readonly direction: Vector2;
+  // Missing only on the last segment of a ray that escapes.
+  readonly endMeters?: Vector2;
+  readonly power: number;
+}
+
+interface RayHitProperties {
+  // The optical element or body the ray met.
+  readonly objectId: string;
+  readonly pointMeters: Vector2;
+  // From the surface normal, 0 to π/2.
+  readonly incomingAngleRadians: number;
+}
+
+export type RayHit =
+  | RayHitProperties & {
+    // "totallyReflected" is inside glass; "focused" is through a lens.
+    readonly kind: "reflected" | "totallyReflected" | "refracted" | "focused";
+    // From the surface normal, 0 to π/2; given even when the ray is cut off at this hit.
+    readonly outgoingAngleRadians: number;
+  }
+  | RayHitProperties & { readonly kind: "absorbed" };
+
+export interface TracedRay {
+  readonly lightId: string;
+  // In order from the light; each segment with an end stops at the hit of the same index.
+  readonly segments: readonly RaySegment[];
+  readonly hits: readonly RayHit[];
+  // "sensor" and "absorbed": stopped by a sensor or by anything else. "tooWeak": fell below 1e-4 of its light's power.
+  // "cutOff": reached a limit of the trace. The last two leave their power untraced.
+  readonly ended: "sensor" | "absorbed" | "escaped" | "tooWeak" | "cutOff";
+}
+
+// Where all light goes at one moment. Not part of a snapshot, restart state or energy ledger.
+export interface OpticalTrace {
+  // Lights in scene order, each light's rays from the clockwise side to the counterclockwise side.
+  readonly rays: readonly TracedRay[];
+  // Every sensor, also one that no light reaches.
+  readonly sensors: readonly { readonly sensorId: string; readonly power: number }[];
+  // Together they equal the emitted power: 1 for each light that is on.
+  readonly totals: {
+    readonly sensorPower: number;
+    // Absorbed anywhere but at a sensor.
+    readonly absorbedPower: number;
+    readonly escapedPower: number;
+    readonly untracedPower: number;
+  };
+  // False when a ray was cut off at 32 hits or the whole trace at 4096 segments.
+  readonly complete: boolean;
+}
 
 export interface Diagnostic {
   readonly code: string;
@@ -424,6 +555,8 @@ export interface EditBodyCommand {
     readonly chargeCoulombs?: number;
     // Only for a fixed circle.
     readonly attractingMassKilograms?: number;
+    // Only for a ball or box: true gives it a mirror surface, false takes it away.
+    readonly mirrored?: boolean;
   };
 }
 
@@ -493,6 +626,12 @@ export interface SetDrivesCommand {
   readonly drives: readonly SinusoidalForceDefinition[];
 }
 
+// Replaces the whole list of optical elements from the command's tick.
+export interface SetOpticsCommand {
+  readonly kind: "setOptics";
+  readonly optics: readonly OpticalElement[];
+}
+
 export type CommandPayload =
   | EditBodyCommand
   | LaunchBodyCommand
@@ -504,7 +643,8 @@ export type CommandPayload =
   | EditTargetCommand
   | SetEnvironmentCommand
   | SetRegionsCommand
-  | SetDrivesCommand;
+  | SetDrivesCommand
+  | SetOpticsCommand;
 
 export interface Command {
   readonly commandVersion: 1;

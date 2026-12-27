@@ -13,7 +13,7 @@ import { ENGINE_BUILD, findSnapshotFailure, makeSnapshot, type SnapshotSource } 
 import { repeatedSleepingContacts, sleepLinks, updateSleep, wakeAll } from "./sleeping.js";
 import { exportRunState, firstNonfinitePath, parseRunState } from "./restart.js";
 import { makeEnergyLedger, startingTotals, storedEnergyJoules, type EnergyTotals } from "./energy.js";
-import { referencedEntityIds, findReferenceFailure, defaultForceUsable, applyCommands } from "./commands.js";
+import { referencedEntityIds, findReferenceFailure, defaultForceUsable, applyCommands, onlyAffectsLight } from "./commands.js";
 
 export interface CommandAcceptance {
   readonly sequence: number;
@@ -217,7 +217,7 @@ class EngineInstance implements Engine {
         editedEnergyJoules = due.length === 0 ? 0 : storedEnergyJoules(draft, this.#finestSubstepSeconds) - storedEnergyJoules(this.#world, this.#finestSubstepSeconds);
 
         // Edits, pulls and scheduled pushes act on any body, so nothing sleeps through them.
-        if (due.length > 0 || draft.interactions.size > 0 || draft.sinusoidalForces.length > 0) {
+        if (due.some((command) => !onlyAffectsLight(command.payload)) || draft.interactions.size > 0 || draft.sinusoidalForces.length > 0) {
           wakeAll(draft.bodies);
         }
 
@@ -340,6 +340,7 @@ class EngineInstance implements Engine {
         ...(this.#world.joints.length === 0 ? {} : { joints: this.#world.joints.map((state) => structuredClone(state.joint)) }),
         ...(this.#world.sinusoidalForces.length === 0 ? {} : { sinusoidalForces: structuredClone(this.#world.sinusoidalForces) }),
         ...(this.#world.regions.length === 0 ? {} : { regions: structuredClone(this.#world.regions) }),
+        ...(this.#world.optics.length === 0 ? {} : { optics: structuredClone(this.#world.optics) }),
       },
     };
   }

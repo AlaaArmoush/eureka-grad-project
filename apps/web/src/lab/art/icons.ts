@@ -1,11 +1,13 @@
 // The small pictures of the panels, in a square 48 each way: the canvas drawings at a fixed size, on the light look.
-import type { ObjectIconKind } from "../ObjectIcons.js";
+import type { OpticalElement } from "@eureka/contracts";
+import type { ObjectIconKind, OpticIconKind } from "../ObjectIcons.js";
 import { colorPigment } from "../materials.js";
 import { cssColor } from "../object-style.js";
 import { chargedBall, electricRegion, magneticRegion, particle } from "./fields.js";
-import { walk, type Point, type Shape } from "./geometry.js";
+import { DEGREE, walk, type Point, type Shape } from "./geometry.js";
 import { coilStrands, eyePieces, knotPieces, pinPieces, ropeColours, rodPieces, springColours, strand } from "./joints.js";
-import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, targetPieces, toneOfColor, wheelPieces } from "./objects.js";
+import { beamPieces, GLASS, lampPieces, laserPieces, opticPieces } from "./optics.js";
+import { cratePieces, diskPieces, ironRingPieces, pulleyPieces, spherePieces, targetPieces, toneOfColor, wheelPieces, mirrorBallPieces, mirrorBoxPieces } from "./objects.js";
 import { PANEL_INKS, TONES, type Inks, type Tone } from "./palette.js";
 import { line, type Piece } from "./pieces.js";
 import { groundLook, quayPieces, railPieces, timberPieces, trackLook, wallLook, wallPieces } from "./surfaces.js";
@@ -60,11 +62,40 @@ const toneFor = (color: number): Tone => Object.values(TONES).find(({ rim }) => 
 
 const span = (width: number, height: number) => ({ left: -width / 2, right: width / 2, top: -height / 2, bottom: height / 2 });
 
+// The light things around the middle of the square, each with the light it sends or changes.
+function opticIconPieces(kind: OpticIconKind): Piece[] {
+  const base = { id: kind, centerMeters: { x: 0, y: 0 }, angleRadians: 0 };
+  // As on the canvas, but on a pale panel light and the edges of glass need deeper colours.
+  const drawn = (element: OpticalElement) => opticPieces(element, 90).map((piece): Piece => piece.color === GLASS.edge ? { ...piece, color: 0x3a86d8, alpha: .9 } : piece);
+  const placed = (pieces: readonly Piece[], x: number, y: number, angle = 0) => movePieces(pieces, x, y, angle);
+  const ray = (...way: readonly Point[]) => line(way, 0xf2a900, 2.6);
+
+  switch (kind) {
+    case "laser": return placed([ray([0, 0], [13, 0]), ...laserPieces(34, true)], 9, -5, -.5);
+    case "light-beam": return [...[-12, -4, 4, 12].map((y) => ray([-2, y], [22, y])), ...placed(beamPieces(17, 34, true, []), 0, 0)];
+    case "point-lamp": return [...[-54, -18, 18, 54].map((angle) => ray([3 + 14 * Math.cos(angle * DEGREE), 14 * Math.sin(angle * DEGREE)], [3 + 20 * Math.cos(angle * DEGREE), 20 * Math.sin(angle * DEGREE)])), ...placed(lampPieces(38, true).slice(2), 3, 0)];
+    case "flat-mirror": return [ray([-20, -13], [8, 0], [-20, 13]), ...placed(drawn({ ...base, kind: "mirror", lengthMeters: .33 }), 8, 0)];
+    case "curved-mirror": return [ray([-20, -10], [10, -10], [-4, 0]), ray([-20, 10], [10, 10], [-4, 0]), ...placed(drawn({ ...base, kind: "mirror", lengthMeters: .32, radiusMeters: .3 }), 13, 0, Math.PI)];
+    case "lens": return [...drawn({ ...base, kind: "lens", heightMeters: .42, focalLengthMeters: .4 }), ray([-22, -9], [0, -9], [21, 0]), ray([-22, 9], [0, 9], [21, 0])];
+    case "glass-block": return [...drawn({ ...base, kind: "glass", shape: { kind: "block", widthMeters: .42, heightMeters: .27 }, refractiveIndex: 1.5 }), ray([-18, -20], [-5, -12], [5, 12], [18, 20])];
+    case "prism": return [...placed(drawn({ ...base, kind: "glass", shape: { kind: "prism", sideMeters: .43, apexRadians: 60 * DEGREE }, refractiveIndex: 1.5 }), 0, 4), ray([-22, 8], [-9, 0], [9, 0], [22, 8])];
+    case "sensor": return [ray([-22, 0], [5, 0]), ...placed(drawn({ ...base, kind: "sensor", lengthMeters: .31 }), 8, 0)];
+  }
+}
+
 // `color` is missing for what has its natural one.
-export function iconPieces(kind: ObjectIconKind, color: number | undefined): Piece[] {
+export function iconPieces(kind: ObjectIconKind, color: number | undefined, mirrored = false): Piece[] {
   const inks = PANEL_INKS;
   const own = color === undefined ? undefined : toneFor(color);
   const centred = (pieces: readonly Piece[]) => movePieces(pieces, 24, 24);
+
+  // A mirrored ball, box or wall, polished as on the canvas.
+  if (mirrored) {
+    if (kind === "solidSphere" || kind === "solidDisk" || kind === "hollow") return centred(mirrorBallPieces(19, own ?? TONES.coral, -.55));
+    if (kind === "box") return centred(mirrorBoxPieces(38, 38, own ?? TONES.violet, 0, true));
+    if (kind === "platform" || kind === "ground") return centred(mirrorBoxPieces(44, 18, own ?? TONES.teal, 0, false));
+    if (kind === "ramp") return movePieces(mirrorBoxPieces(46, 12, own ?? TONES.amber, 0, false), 24, 24, -.5);
+  }
 
   switch (kind) {
     case "solidSphere": return centred(spherePieces(19, own ?? TONES.coral, -.55, true));
@@ -126,6 +157,15 @@ export function iconPieces(kind: ObjectIconKind, color: number | undefined): Pie
       const pigment = colorPigment(cssColor(color ?? 0x4d9fd0));
       return centred(planet(color === undefined ? "earth" : isRocky(color) ? "rocky" : "gas", 21, pigment));
     }
+    case "laser":
+    case "light-beam":
+    case "point-lamp":
+    case "flat-mirror":
+    case "curved-mirror":
+    case "lens":
+    case "glass-block":
+    case "prism":
+    case "sensor": return centred(opticIconPieces(kind));
     case "satellite": return movePieces(satellite(21.5, own ?? TONES.amber, 0x38404f), 23, 26);
   }
 }

@@ -33,6 +33,8 @@ export const OVERLAY_OPTIONS: Readonly<Record<OverlayKey, { readonly label: stri
   momentum: { label: "Momentum vector", description: "Mass × velocity of the selected body.", on: true },
   forces: { label: "Free-body forces", description: "The forces on the selected body: gravity, contacts, ropes, rods, springs, drive, fields, air resistance and your pull.", on: true },
   protractor: { label: "Protractor", description: "The selected pendulum's angle from vertical.", on: true },
+  normals: { label: "Normals and angles", description: "Where light meets a surface: the normal and the angles to it.", on: false },
+  virtualRays: { label: "Virtual rays", description: "Where light seems to come from, traced straight back.", on: false },
   events: { label: "Target entry", description: "Reported target-entry markers.", on: true },
   fieldArrows: { label: "Field arrows", description: "Which way charges and planets push and pull, darker where the field is stronger.", on: true },
   equipotentials: { label: "Equipotential lines", description: "Lines of equal potential around charges and planets.", on: true },

@@ -64,6 +64,15 @@ const OBJECTS: readonly LibraryObject[] = [
   { id: "ion", name: "Ion", group: "fields", icon: "ion", tip: "A charged atom whose charge and mass you choose.", words: "particle sodium atom charge mass" },
   { id: "planet", name: "Planet", group: "fields", icon: "planet", tip: "Pulls by Newton's law, with Earth's values to start. The uniform gravity is turned off.", words: "earth gravity moon star sun gravitation" },
   { id: "satellite", name: "Satellite", group: "fields", icon: "satellite", tip: "Near a planet it starts on a circular orbit.", words: "orbit moon spacecraft space station gravity" },
+  { id: "laser", name: "Laser", group: "light", icon: "laser", tip: "A single beam of light. Turn it to aim.", words: "optics ray light beam aim source", tool: { kind: "place", entityKind: "laser" } },
+  { id: "light-beam", name: "Parallel beam", group: "light", icon: "light-beam", tip: "Parallel rays side by side.", words: "optics rays light source collimated wide", tool: { kind: "place", entityKind: "light-beam" } },
+  { id: "point-lamp", name: "Point lamp", group: "light", icon: "point-lamp", tip: "Rays spreading from one point.", words: "optics rays light source bulb fan divergent", tool: { kind: "place", entityKind: "point-lamp" } },
+  { id: "flat-mirror", name: "Flat mirror", group: "light", icon: "flat-mirror", tip: "Reflects light. Both sides shine.", words: "optics reflect reflection plane", tool: { kind: "place", entityKind: "flat-mirror" } },
+  { id: "curved-mirror", name: "Curved mirror", group: "light", icon: "curved-mirror", tip: "A concave mirror; its back is a convex one.", words: "optics concave convex spherical reflect focus", tool: { kind: "place", entityKind: "curved-mirror" } },
+  { id: "lens", name: "Thin lens", group: "light", icon: "lens", tip: "Bends rays towards or away from its focal point.", words: "optics converging diverging convex concave focus focal", tool: { kind: "place", entityKind: "lens" } },
+  { id: "glass-block", name: "Glass block", group: "light", icon: "glass-block", tip: "Light bends as it goes in and out.", words: "optics refraction slab refractive snell window", tool: { kind: "place", entityKind: "glass-block" } },
+  { id: "prism", name: "Prism", group: "light", icon: "prism", tip: "A triangle of glass that turns a ray.", words: "optics refraction deviation triangle dispersion", tool: { kind: "place", entityKind: "prism" } },
+  { id: "sensor", name: "Sensor", group: "light", icon: "sensor", tip: "Absorbs light and reads how much arrives.", words: "optics screen detector meter measure", tool: { kind: "place", entityKind: "sensor" } },
 ];
 
 const wordsOf = (text: string): string[] => text.toLowerCase().split(/[^a-z0-9]+/).filter((word) => word !== "");

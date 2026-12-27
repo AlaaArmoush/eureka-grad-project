@@ -11,6 +11,7 @@ import { JointFigure } from "./JointFigure.js";
 import { JointProperties } from "./JointProperties.js";
 import { fieldText, positionText, positionUnit } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
+import { MirrorToggle, OpticProperties } from "./OpticProperties.js";
 import { STILL_SPEED_METERS_PER_SECOND } from "./ObservationNotebook.js";
 import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
@@ -274,7 +275,7 @@ export function PropertiesPanel(props: {
       {selectedJoint !== undefined && <JointFigure joint={selectedJoint} scene={editableScene} bodies={queuedForTick !== null ? editableScene.bodies : editableScene.bodies.map((body) => ({ ...body, pose: displayedSnapshot.bodies.find(({ id }) => id === body.id)?.pose ?? body.pose }))} />}
       {selectedPosition !== undefined && (
         <div className="property-group">
-          {(["x", "y"] as const).map((axis) => playing ? (
+          {(["x", "y"] as const).map((axis) => playing && selectedDefinition?.kind !== "optic" ? (
             // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
             <div key={axis} className="property-editor-inline coordinate-editor">
               <label>
@@ -302,14 +303,14 @@ export function PropertiesPanel(props: {
                 }
               }}
             >
-              {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. */}
-              <NumberField key={`${selectedEntityId}:${displayedSnapshot.tick}:${selectedPosition[axis]}`} label={axis.toUpperCase()} name={`edit-position-${axis}`} defaultValue={selectedPosition[axis]} quantity={axis} />
+              {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. Light stands still in a run. */}
+              <NumberField key={`${selectedEntityId}:${selectedDefinition?.kind === "optic" ? "" : displayedSnapshot.tick}:${selectedPosition[axis]}`} label={axis.toUpperCase()} name={`edit-position-${axis}`} defaultValue={selectedPosition[axis]} quantity={axis} />
             </form>
           ))}
         </div>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && !isPulley(editableScene, selectedDefinition) && (
+      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && selectedDefinition.kind !== "optic" && !isPulley(editableScene, selectedDefinition) && (
         <ColorField
           key={selectedDefinition.id}
           color={selectedDefinition.color}
@@ -327,6 +328,9 @@ export function PropertiesPanel(props: {
       )}
       {selectedPoint !== undefined && (
         <PointProperties key={`${selectedPoint.id}-${editableScene.revision}`} objectId={selectedPoint.id} point={selectedPoint} playing={playing} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
+      )}
+      {selectedDefinition?.kind === "optic" && (
+        <OpticProperties key={`${selectedDefinition.id}-${editableScene.revision}`} element={selectedDefinition.element} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}
       {selectedDefinition?.kind === "region" && (
         <RegionProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} region={selectedDefinition.region} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
@@ -524,6 +528,9 @@ export function PropertiesPanel(props: {
       }
       {selectedMoving?.shape.kind === "circle" && selectedPoint === undefined && (selectedMoving.chargeCoulombs ?? 0) !== 0 && (
         <HeldToggle objectId={selectedMoving.id} held={false} playing={playing} controllerRef={controllerRef} />
+      )}
+      {(selectedDefinition?.kind === "dynamic" || selectedDefinition?.kind === "static") && selectedDefinition.shape.kind !== "track" && selectedPoint === undefined && !isPlanet(selectedDefinition) && !isPulley(editableScene, selectedDefinition) && (
+        <MirrorToggle key={`mirror-${selectedDefinition.id}`} bodyId={selectedDefinition.id} mirrored={"mirrored" in selectedDefinition && selectedDefinition.mirrored === true} controllerRef={controllerRef} />
       )}
       {selectedMoving !== undefined && selectedPoint === undefined && (
         <DriveProperties

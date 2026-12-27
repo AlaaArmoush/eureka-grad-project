@@ -1,3 +1,5 @@
+import type { OpticalElement } from "@eureka/contracts";
+import { drawnOptics, OPTIC_NAMES, opticKind, opticObject, sensorLight } from "./optic-objects.js";
 import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
 import { ChevronRight, Pencil } from "../icons.js";
 import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
@@ -230,7 +232,8 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
   const region = regions.find((item) => item.id === selectedEntityId);
   const definition = bodies.find((item) => item.id === selectedEntityId);
   const joint = scene.joints?.find((item) => item.id === selectedEntityId);
-  const entity = definition ?? target ?? (region === undefined ? undefined : regionObject(region));
+  const element = scene.optics?.find((item) => item.id === selectedEntityId);
+  const entity = definition ?? target ?? (region !== undefined ? regionObject(region) : element === undefined ? undefined : opticObject(element));
   // A target or region is not in the snapshot, and neither is a body just added during a run: those stand where the scene has them.
   const body = snapshot.bodies.find((item) => item.id === selectedEntityId) ?? (entity === undefined ? undefined : { pose: entity.pose, velocity: entity.kind === "dynamic" ? entity.velocity : { linearMetersPerSecond: { x: 0, y: 0 }, angularRadiansPerSecond: 0 } });
   const bodyOf = (id: string): SnapshotBody | undefined => {
@@ -290,6 +293,34 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
     { label: "Mass", symbol: "M", unit: "kg", value: fixed.attractingMassKilograms },
     { label: "Surface gravity", symbol: "g", tip: "g = GM/R²", unit: "m/s²", value: surfaceGravity(fixed), shown: { text: measureText(Number(surfaceGravity(fixed).toPrecision(3)), 2, true), unit: "m/s²" } },
   ];
+  // The key numbers of the selected optical element. A sensor reads the light as it falls on it now.
+  function opticReadings(shown: OpticalElement): readonly Reading[] {
+    const length = (label: string, symbol: string, value: number): Reading => ({ label, symbol, unit: "m", length: "size", value });
+    const number = (label: string, symbol: string, value: number, unit = "", decimals = 0): Reading => ({ label, symbol, unit, value, decimals });
+
+    switch (shown.kind) {
+      case "light": return [
+        ...(opticKind(shown) === "laser" ? [] : [number("Rays", "", shown.rayCount)]),
+        ...(shown.beamWidthMeters > 0 ? [length("Beam width", "", shown.beamWidthMeters)] : []),
+        ...(shown.spreadRadians > 0 ? [number("Spread", "", shown.spreadRadians * 180 / Math.PI, "°", 1)] : []),
+      ];
+      case "mirror": return [
+        length("Length", "", shown.lengthMeters),
+        ...(shown.radiusMeters === undefined ? [] : [length("Radius", "R", shown.radiusMeters), length("Focal length", "f", shown.radiusMeters / 2)]),
+        number("Reflectivity", "", (shown.reflectivity ?? 1) * 100, "%"),
+      ];
+      case "lens": return [length("Focal length", "f", shown.focalLengthMeters), length("Height", "", shown.heightMeters)];
+      case "glass": return [
+        number("Refractive index", "n", shown.refractiveIndex, "", 2),
+        ...(shown.shape.kind === "block" ? [length("Width", "", shown.shape.widthMeters), length("Height", "", shown.shape.heightMeters)] : [length("Side", "", shown.shape.sideMeters), number("Apex", "", shown.shape.apexRadians * 180 / Math.PI, "°", 1)]),
+      ];
+      case "sensor": {
+        const drawn = drawnOptics(scene, (id) => editsQueued ? undefined : snapshot.bodies.find((item) => item.id === id)?.pose);
+        return [number("Light", "", 100 * (sensorLight(drawn.scene, drawn.bodies).get(shown.id) ?? 0), "%"), length("Length", "", shown.lengthMeters)];
+      }
+    }
+  }
+  const optic = element === undefined ? [] : opticReadings(element);
   // Older snapshots omit the work total, which means zero.
   const pullWorkJoules = snapshot.userInteractionWorkJoules ?? 0;
 
@@ -324,9 +355,14 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         )}
       </header>
       {/* Many forces, or a charge, leave the velocity no room for its dial on a laptop. */}
-      <div className={joint === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
+      <div className={joint === undefined && element === undefined ? "readout-cards" : "readout-cards is-joint"} data-crowded={forces.length > 4 || (!point && chargeReadings.length > 0) ? "" : undefined}>
         {/* What never moves: its position, its size and what it acts with. */}
-        {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : target !== undefined || fixed !== undefined || region !== undefined ? (
+        {joint !== undefined ? <JointCards joint={joint} scene={scene} snapshot={snapshot} known={snapshot.tick > 0 && !editsQueued} bodyOf={bodyOf} /> : element !== undefined ? (
+          <>
+            <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
+            {optic.length > 0 && <ReadoutCard kind="size" title={OPTIC_NAMES[opticKind(element)]} columns={2} readings={optic} />}
+          </>
+        ) : target !== undefined || fixed !== undefined || region !== undefined ? (
           <>
             <ReadoutCard kind="position" title="Position" columns={2} readings={positionReadings} />
             <ReadoutCard kind="size" title={sizeTitle} columns={2} readings={[...sizeReadings(), ...planetReadings, ...chargeReadings]} />
@@ -364,13 +400,12 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
 }
 
 // A hit row has a button beside its name that opens that impact in the Collisions tab.
-const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, grid, onOpenImpact, onChoose }: {
+const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, grid, onOpenImpact }: {
   entry: RunEntry;
   previousSeconds: number | undefined;
   timescale: number;
   grid: GridFrame;
   onOpenImpact: (contactId: string) => void;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
@@ -384,7 +419,6 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
   };
   const open = hit === undefined || striker === undefined ? undefined : () => {
     labStore.getState().selectEntity(striker.id);
-    onChoose?.();
     onOpenImpact(hit.contact.id);
   };
 
@@ -405,13 +439,12 @@ const EventRow = memo(function EventRow({ entry, previousSeconds, timescale, gri
 });
 
 // The Events tab: the run's hits and target entries for the selection, one row each with the hit's measured speeds and bounce.
-// The log keeps the newest event in view while scrolled to the bottom.
-export const EventLog = memo(function EventLog({ entries, runEntryCount, selectedEntityId, onOpenImpact, onChoose }: {
+// The log keeps the newest event in view while scrolled to the bottom, except under the pointer, where rows must hold still.
+export const EventLog = memo(function EventLog({ entries, runEntryCount, selectedEntityId, onOpenImpact }: {
   entries: readonly RunEntry[];
   runEntryCount: number;
   selectedEntityId: string | null;
   onOpenImpact: (contactId: string) => void;
-  onChoose?: (() => void) | undefined;
 }) {
   // Drawn again when a name changes.
   useStore(labStore, (state) => state.objectNames);
@@ -423,7 +456,7 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
   useLayoutEffect(() => {
     const log = logRef.current;
 
-    if (log !== null && following.current) {
+    if (log !== null && following.current && !log.matches(":hover")) {
       log.scrollTop = log.scrollHeight;
     }
   }, [entries.length]);
@@ -455,7 +488,7 @@ export const EventLog = memo(function EventLog({ entries, runEntryCount, selecte
         <tbody>
           {entries.map((entry, index) => {
             const previous = entries[index - 1];
-            return <EventRow key={"contact" in entry ? entry.contact.id : entry.id} entry={entry} previousSeconds={previous === undefined ? undefined : timeOf(previous)} timescale={timescale} grid={grid} onOpenImpact={onOpenImpact} onChoose={onChoose} />;
+            return <EventRow key={"contact" in entry ? entry.contact.id : entry.id} entry={entry} previousSeconds={previous === undefined ? undefined : timeOf(previous)} timescale={timescale} grid={grid} onOpenImpact={onOpenImpact} />;
           })}
         </tbody>
       </table>

@@ -1,6 +1,6 @@
 // How a user command changes a world. Each command is first checked against the world it will act on (the body
 // exists, it can be moved, a force has a usable limit), then applied: edits, launches, adds, removes, pulls,
-// joints, environment, region and scheduled-force changes, with the contacts, welds and joints of a changed body started fresh. Placements and
+// joints, environment, region, optics and scheduled-force changes, with the contacts, welds and joints of a changed body started fresh. Placements and
 // target membership are rechecked once the whole batch is in. The engine uses it both to try a command when it
 // is queued and to apply the due commands at the start of every tick.
 import type { Command, CommandPayload, EditBodyCommand, Joint, LaunchBodyCommand, RemoveEntityCommand } from "@eureka/contracts";
@@ -39,6 +39,12 @@ export function referencedEntityIds(payload: CommandPayload): readonly string[] 
   }
 }
 
+// Changes that no motion can notice, so nothing at rest wakes and no contact, weld or joint starts fresh.
+export function onlyAffectsLight(payload: CommandPayload): boolean {
+  return payload.kind === "setOptics" ||
+    (payload.kind === "editBody" && payload.changes.mirrored !== undefined && Object.entries(payload.changes).every(([key, value]) => key === "mirrored" || value === undefined));
+}
+
 function hasEntity(world: WorldState, id: string): boolean {
   return (
     world.bodies.some((body) => body.id === id) ||
@@ -51,7 +57,7 @@ function hasEntity(world: WorldState, id: string): boolean {
 const JOINT_REACH_TOLERANCE = 1e-3;
 
 function findJointFailure(joint: Joint, world: WorldState): EngineFailure | undefined {
-  if (hasEntity(world, joint.id) || world.regions.some((region) => region.id === joint.id)) {
+  if (hasEntity(world, joint.id) || [...world.regions, ...world.optics].some(({ id }) => id === joint.id)) {
     return failure("DUPLICATE_ENTITY_ID", "payload.joint.id", `Entity ID "${joint.id}" already exists.`, joint.id);
   }
   const jointFailure = validateJoint(joint, "payload.joint", { bodies: world.bodies.map(describeBody), joints: world.joints.map((state) => state.joint) });
@@ -78,6 +84,13 @@ function findPulleyFailure(pinId: string, world: WorldState): EngineFailure | un
   return isNeeded ? failure("INVALID_BODY_KIND", "payload.entityId", "A rope runs over this pulley, so its pin has to stay.", pinId) : undefined;
 }
 
+// The first entry of a new list whose ID something outside that list already has.
+function findTakenId(entries: readonly { readonly id: string }[], path: string, others: readonly { readonly id: string }[], world: WorldState): EngineFailure | undefined {
+  const index = entries.findIndex(({ id }) => hasEntity(world, id) || world.joints.some((state) => state.joint.id === id) || others.some((other) => other.id === id));
+  const taken = entries[index];
+  return taken === undefined ? undefined : failure("DUPLICATE_ENTITY_ID", `${path}[${index}].id`, `Entity ID "${taken.id}" already exists.`, taken.id);
+}
+
 // Check a command's references against a world without changing it.
 export function findReferenceFailure(
   payload: CommandPayload,
@@ -89,14 +102,14 @@ export function findReferenceFailure(
     case "setEnvironment":
       return undefined;
 
-    case "setRegions": {
-      const index = payload.regions.findIndex((region) => hasEntity(world, region.id));
-      const taken = payload.regions[index];
-      return taken === undefined ? undefined : failure("DUPLICATE_ENTITY_ID", `payload.regions[${index}].id`, `Entity ID "${taken.id}" already exists.`, taken.id);
-    }
+    case "setRegions":
+      return findTakenId(payload.regions, "payload.regions", world.optics, world);
+
+    case "setOptics":
+      return findTakenId(payload.optics, "payload.optics", world.regions, world);
 
     case "addEntity":
-      return hasEntity(world, payload.entity.id) || world.regions.some((region) => region.id === payload.entity.id)
+      return hasEntity(world, payload.entity.id) || [...world.regions, ...world.optics].some(({ id }) => id === payload.entity.id)
         ? failure(
             "DUPLICATE_ENTITY_ID",
             "payload.entity.id",
@@ -181,6 +194,10 @@ export function findReferenceFailure(
     return failure("INVALID_BODY_KIND", "payload.changes.attractingMassKilograms", "Only a fixed circle can have an attracting mass.", targetBody.id);
   }
 
+  if (payload.kind === "editBody" && payload.changes.mirrored !== undefined && targetBody.shape.kind === "track") {
+    return failure("INVALID_BODY_KIND", "payload.changes.mirrored", "Only a ball or box can have a mirror surface.", targetBody.id);
+  }
+
   if (
     payload.kind === "setForceInteraction" &&
     payload.maximumForceNewtons === undefined &&
@@ -251,6 +268,10 @@ function applyBodyCommand(
 
   if (payload.changes.attractingMassKilograms !== undefined && body.kind === "static") {
     body.attractingMassKilograms = payload.changes.attractingMassKilograms;
+  }
+
+  if (payload.changes.mirrored !== undefined) {
+    body.mirrored = payload.changes.mirrored || undefined;
   }
 
   if (payload.changes.material !== undefined) {
@@ -353,6 +374,9 @@ export function applyCommands(
     }
 
     applyCommand(command, world, changes, defaultMaximumForceNewtons);
+    if (onlyAffectsLight(command.payload)) {
+      continue;
+    }
 
     // An edited, launched or removed body starts its contacts fresh.
     const payload = command.payload;
@@ -428,6 +452,10 @@ function applyCommand(
 
     case "setDrives":
       world.sinusoidalForces = [...payload.drives];
+      return;
+
+    case "setOptics":
+      world.optics = payload.optics;
       return;
 
     case "addEntity": {

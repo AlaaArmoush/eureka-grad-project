@@ -1,6 +1,7 @@
 // Decides where the camera should go: the view an object is added in, the view that shows one object, and where the grid counts
 // from. It only works out poses from the scene; camera-motion.ts moves there and the renderer draws.
 import type { FieldRegion, SceneDefinition, StaticCircleBody, Vector2 } from "@eureka/contracts";
+import { isOpticKind } from "./optic-objects.js";
 import { findBodyAt } from "./authoring.js";
 import type { CameraPose } from "./camera-motion.js";
 import { SATELLITE_SPAN } from "./field-art.js";
@@ -76,7 +77,7 @@ export function arrivalOf(tool: LabTool): { readonly kind: ArrivalKind; readonly
     case "ion": return { kind: "particle", sizeMeters: 1 };
     case "planet": return { kind: "planet", sizeMeters: 1 };
     case "satellite": return { kind: "satellite", sizeMeters: 1 };
-    default: return null;
+    default: return isOpticKind(tool.entityKind) ? { kind: "body", sizeMeters: 2 } : null;
   }
 }
 

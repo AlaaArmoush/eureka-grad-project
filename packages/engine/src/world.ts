@@ -1,7 +1,7 @@
 // The engine's world: everything about a run that commands can change and ticks advance, gathered in one record
 // so a tick can work on a full copy and the engine can swap it in only when the tick succeeds. It builds that
 // record from a scene at the start of a run or after a reset, and makes the copies each tick works on.
-import type { FieldRegion, SceneDefinition, SinusoidalForceDefinition, TargetTrigger } from "@eureka/contracts";
+import type { FieldRegion, OpticalElement, SceneDefinition, SinusoidalForceDefinition, TargetTrigger } from "@eureka/contracts";
 import { copyDynamicBody, copyStaticBody, createMutableBody, refreshInverses, type MutableBodyState, type MutableStaticBody } from "./body-state.js";
 import type { SavedPush } from "./tick-context.js";
 import { noteTargetsInside } from "./targets.js";
@@ -24,6 +24,7 @@ export interface WorldState {
   sinusoidalForces: SinusoidalForceDefinition[]; // scheduled pushes, replaced as a whole
   joints: JointState[];
   regions: readonly FieldRegion[]; // replaced as a whole, never changed in place
+  optics: readonly OpticalElement[]; // the same; no tick reads them
   layout: SceneLayout | undefined; // worked out by the first tick after a change
   neighbours: Neighbours | undefined; // left by the last tick for the next; it only saves work
 }
@@ -88,6 +89,7 @@ export function createWorld(scene: SceneDefinition): WorldState {
     sinusoidalForces: [...(scene.sinusoidalForces ?? [])],
     joints: createJointStates(scene.joints ?? [], bodies),
     regions: scene.regions ?? [],
+    optics: scene.optics ?? [],
     layout: undefined,
     neighbours: undefined,
   };
@@ -107,6 +109,7 @@ export function copyWorld(world: WorldState, forEditing: boolean): WorldState {
     sinusoidalForces: [...world.sinusoidalForces],
     joints: world.joints.map(copyJointState),
     regions: world.regions,
+    optics: world.optics,
     layout: forEditing ? undefined : world.layout,
     neighbours: forEditing ? undefined : world.neighbours,
   };
