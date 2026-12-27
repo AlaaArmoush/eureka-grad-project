@@ -68,3 +68,15 @@ it("makes a wide parallel ray on a concave mirror miss the focus", () => {
   expectNear(-wide.x, radius - radius ** 2 / (2 * Math.sqrt(radius ** 2 - 1)), exact);
   expect(wide.ahead).toBe(true);
 });
+
+it("lets a ray that only grazes a curved mirror go straight on", () => {
+  // A tangent touches the circle at one point, the vertex, and meets it at 90° to the normal, so its reflection keeps its direction.
+  const axis = 165 * Math.PI / 180;
+  const along = axis + Math.PI / 2;
+  const vertex = { x: 1, y: 2 };
+  const start = { x: vertex.x - Math.cos(along), y: vertex.y - Math.sin(along) };
+  const ray = rayOf(traceScene(makeScene({ optics: [oneRayLight("light", start, along), { ...mirror(2), centerMeters: vertex, angleRadians: axis }] })));
+  const { direction } = segmentOf(ray, ray.segments.length - 1);
+  expectNear(direction.x, Math.cos(along), 1e-6);
+  expectNear(direction.y, Math.sin(along), 1e-6);
+});

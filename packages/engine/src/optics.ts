@@ -306,11 +306,11 @@ function meetArc(ray: RayState, surface: Surface, arc: ArcShape, slack: number, 
   if (rootSquared < -2 * slack / radiusMeters) {
     return;
   }
-  // The crossing that loses no digits, then the other from their known product.
+  // The crossing that loses no digits, then the other from their known product. A tangent ray has only the one.
   const root = Math.sqrt(Math.max(0, rootSquared));
   const crossing = facing < 0 ? facing - root : facing + root;
   meetArcAt(crossing * radiusMeters - along, ray, surface, arc, slack, nearest);
-  if (crossing !== 0) {
+  if (root > 0) {
     meetArcAt(passMeters * bend / crossing - along, ray, surface, arc, slack, nearest);
   }
 }
