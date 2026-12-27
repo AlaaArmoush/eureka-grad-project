@@ -160,7 +160,6 @@ export function App() {
       labStore.getState().selectEntity(SHOWCASE_SCENE.bodies[0].id);
     }
   });
-  const openingSelectionRef = useRef(true);
   const [navigation] = useState(() => createWorkspaceNavigation(window));
   const activePage = useSyncExternalStore(navigation.subscribe, navigation.getSnapshot, navigation.getSnapshot);
 
@@ -563,14 +562,6 @@ export function App() {
 
     if (challengeActive && action === "reset") {
       challenge.resetAttempt();
-    }
-
-    // The first run of the untouched opening scene lets go of its ball unless the view follows it, so the ball's arrows don't stand there to the end.
-    if (action === "play") {
-      if (openingSelectionRef.current && editableScene.id === SHOWCASE_SCENE.id && editableScene.revision === SHOWCASE_SCENE.revision && labStore.getState().selectedEntityId === SHOWCASE_SCENE.bodies[0].id && labStore.getState().followedId === null) {
-        labStore.getState().selectEntity(null);
-      }
-      openingSelectionRef.current = false;
     }
 
     reportLabResult(context, controller[action]());
