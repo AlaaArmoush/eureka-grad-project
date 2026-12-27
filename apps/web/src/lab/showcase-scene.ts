@@ -258,14 +258,14 @@ export const SHOWCASE_SCENE = {
 
     // Without its prop the catapult drops its weight and throws the boulder into the tower.
     wall("prop-bracket", 13.65, 7.75, 0.25, 4.29, STEADY, FIXED),
-    box("prop", 13.87, 2.71, 0.12, 1.499, 12, TRIGGER, { restitution: 0, staticFrictionCoefficient: 0.02, kineticFrictionCoefficient: 0.02 }),
+    box("prop", 13.87, 2.6755, 0.1, 1.569, 7, TRIGGER, { restitution: 0.3, staticFrictionCoefficient: 0.2, kineticFrictionCoefficient: 0.2 }),
     wall("charge-stand", 12.875, 1.85, 0.2, 1.85, GRIPPY, FIXED),
     wall("charge-catch", 12.4, 1.97, 1.15, 0.12, STICKY, TRIGGER),
     box("catapult-arm", PIVOT.x - 1.42, PIVOT.y, 3.76, 0.18, 0.8, KNOCKED, ROUGH),
     pressed(box("catapult-clamp", PIVOT.x + 0.56, PIVOT.y + 0.23, 0.2, 0.64, 0.3, HEAVY, STICKY), -1),
     pressed(box("catapult-weight", PIVOT.x + 1.07, PIVOT.y, 0.82, 0.82, 180, HEAVY, ROUGH), 0.15),
     pressed(box("catapult-plate", PIVOT.x - 3.05, PIVOT.y - 0.15, 0.9, 0.12, 0.1, TRIGGER, STICKY)),
-    pressed(box("catapult-lip", PIVOT.x - 3.4, PIVOT.y + 0.155, 0.2, 0.49, 0.1, KNOCKED, STEADY)),
+    pressed(box("catapult-lip", PIVOT.x - 3.4, PIVOT.y + 0.12, 0.2, 0.42, 0.1, KNOCKED, STEADY)),
     ball("boulder", PIVOT.x - 2.8, PIVOT.y + 0.54, 0.45, 6, HEAVY, { ...GRIPPY, restitution: 0.3 }),
     ramp("catapult-leg", PIVOT.x - 0.08, PIVOT.y - 0.35, PIVOT.x - 1.4, 0, 0.18, FIXED),
     ...TOWER_BLOCKS,
