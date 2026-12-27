@@ -1121,6 +1121,22 @@ export function App() {
               {inspectorOpen && <div className="dock-resizer inspector-resizer resize-corner" aria-hidden="true" onPointerDown={(event) => startResize(event, "inspector", true)} />}
               <div className="workbench-column">
                 <div className="playback-bar">
+                  {/* Each panel's button stands on its panel's side. */}
+                  <div className="scene-actions">
+                    <button
+                      ref={outlineToggleRef}
+                      className="tool-btn"
+                      type="button"
+                      aria-label="Scene"
+                      data-tip="Scene objects"
+                      aria-expanded={sceneOutlineOpen}
+                      aria-controls="editor-panels"
+                      onClick={toggleSceneOutline}
+                    >
+                      <PanelLeft size={14} />
+                    </button>
+                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /></button>
+                  </div>
                   <div className="transport-controls">
                     <span className="playback-action" data-tip={playbackState?.playing ? "Pause (Space)" : "Run (Space)"}>
                       <button
@@ -1173,20 +1189,6 @@ export function App() {
                       </button>
                     </span>
                     <span className="transport-divider" />
-                    <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /></button>
-                    <button
-                      ref={outlineToggleRef}
-                      className="tool-btn"
-                      type="button"
-                      aria-label="Scene"
-                      data-tip="Scene objects"
-                      aria-expanded={sceneOutlineOpen}
-                      aria-controls="editor-panels"
-                      onClick={toggleSceneOutline}
-                    >
-                      <PanelLeft size={14} />
-                    </button>
-                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /></button>
                     <button
                       className="tool-btn"
                       type="button"
@@ -1197,6 +1199,7 @@ export function App() {
                     >
                       {viewportExpanded ? <Shrink size={14} /> : <Expand size={14} />}
                     </button>
+                    <button ref={inspectorToggleRef} className="tool-btn" type="button" aria-label="Toggle inspector" data-tip="Toggle inspector" aria-expanded={inspectorOpen} aria-controls="inspector-dock" onClick={toggleInspector}><Settings2 size={14} /></button>
                   </div>
                 </div>
                 {/* The canvas takes all the height the playback bar and the measurement drawer leave. */}

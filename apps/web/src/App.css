@@ -324,8 +324,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .playback-status.is-playing .status-dot::before { inset: -4px; background: rgb(35 160 127); opacity: 0; animation: status-pulse 1.4s ease-in-out infinite; }
 @keyframes status-pulse { 0%, 100% { opacity: 0; transform: scale(.43); } 50% { opacity: .2; transform: none; } }
 .viewport-actions { display: flex; align-items: center; gap: 2px; padding-left: 10px; border-left: 1px solid var(--line); border-left-color: transparent; }
-.playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--accent-wash); }
-[data-theme="dark"] .playback-bar .viewport-actions .tool-btn[aria-expanded="true"] { background: var(--bg-3); }
+.scene-actions { display: flex; gap: 2px; }
+.playback-bar .tool-btn[aria-expanded="true"] { color: var(--text); background: var(--accent-wash); }
+[data-theme="dark"] .playback-bar .tool-btn[aria-expanded="true"] { background: var(--bg-3); }
 /* A narrow canvas column keeps the bar on one row: the status shows as its dot alone (its text is still announced). */
 @container workbench (max-width: 640px) {
   .playback-status { font-size: 0; }
@@ -1131,6 +1132,7 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 /* Everything up to the CSV button stays on Run's line, whatever is left for the ruler; the undo and view buttons drop to a second one. */
 @container workbench (max-width: 1020px) {
   .playback-bar .viewport-actions { flex-basis: 100%; }
+  .viewport-actions > :last-child { margin-left: auto; }
 }
 @container workbench (max-width: 700px) {
   .playback-bar { column-gap: 4px; }
