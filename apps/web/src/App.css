@@ -546,7 +546,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readout-section.is-rotation { --wide: 138px; }
 .readout-section.is-momentum { --wide: 150px; }
 .readout-section.is-forces { --wide: 96px; }
-.readout-section:not(:has(button)) { flex-grow: 0; min-width: 200px; }
+.readout-section.is-plain { flex-grow: 0; min-width: 200px; }
 .readout-section:has(button) { background: var(--card); cursor: pointer; }
 .readout-section h4 { margin-bottom: 7px; line-height: 22px; }
 .readout-section:has(button) h4 { width: fit-content; color: var(--accent-2); text-decoration: underline 1.5px var(--accent-line); text-underline-offset: 4px; }

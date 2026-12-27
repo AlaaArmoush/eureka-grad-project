@@ -81,13 +81,16 @@ function SymbolText({ reading }: { readonly reading: Reading }) {
 
 // Readings under one title, down two rows and then on in the next column. A section with a drawing is a button as a whole: pressed, it
 // stands on the canvas in place of the last one, and pressed again it goes.
-function ReadoutSection({ title, readings, opens, leads = 0 }: {
+function ReadoutSection({ title, readings, id, isEmpty = false, leads = 0 }: {
   readonly title: string;
   readonly readings: readonly Reading[];
-  readonly opens?: SectionId | undefined;
+  readonly id?: SectionId;
+  // While nothing is selected it keeps its size and cannot be pressed.
+  readonly isEmpty?: boolean;
   // How many of the top row are what the section is about, written larger.
   readonly leads?: number;
 }) {
+  const opens = isEmpty ? undefined : id;
   const isOpen = useStore(labStore, (state) => state.openSection === opens);
   // Dragging over a number selects it and presses nothing.
   const press = () => {
@@ -97,7 +100,7 @@ function ReadoutSection({ title, readings, opens, leads = 0 }: {
   };
 
   return (
-    <section className={`readout-section${opens === undefined ? "" : ` is-${opens}`}`} aria-label={title} onClick={press}>
+    <section className={`readout-section ${id === undefined ? "is-plain" : `is-${id}`}`} aria-label={title} onClick={press}>
       {opens !== undefined && <button type="button" aria-label={`${title} on the canvas`} aria-pressed={isOpen} />}
       <h4>{title}</h4>
       <dl>
@@ -370,17 +373,17 @@ export function ObservationNotebook({ snapshot: live, selectedEntityId, scene, r
                 </>
               ) : (
                 <>
-                  <ReadoutSection title="Velocity" opens={moving && "velocity"} leads={2} readings={[speedReading("Speed", "v", "v", speed), speedReading("Velocity X", <>v<sub>x</sub></>, "vx", component(velocity?.x)), direction, speedReading("Velocity Y", <>v<sub>y</sub></>, "vy", component(velocity?.y))]} />
-                  {!point && <ReadoutSection title="Rotation" opens={moving && "rotation"} leads={1} readings={[motionReading("Spin", "ω", "rad/s", "ω", spin), { label: "Angular accel.", symbol: "α", unit: "rad/s²", decimals: 2, value: spinUp }]} />}
-                  <ReadoutSection title="Momentum" opens={moving && "momentum"} leads={1} readings={[
+                  <ReadoutSection title="Velocity" id="velocity" isEmpty={moving === undefined} leads={2} readings={[speedReading("Speed", "v", "v", speed), speedReading("Velocity X", <>v<sub>x</sub></>, "vx", component(velocity?.x)), direction, speedReading("Velocity Y", <>v<sub>y</sub></>, "vy", component(velocity?.y))]} />
+                  {!point && <ReadoutSection title="Rotation" id="rotation" isEmpty={moving === undefined} leads={1} readings={[motionReading("Spin", "ω", "rad/s", "ω", spin), { label: "Angular accel.", symbol: "α", unit: "rad/s²", decimals: 2, value: spinUp }]} />}
+                  <ReadoutSection title="Momentum" id="momentum" isEmpty={moving === undefined} leads={1} readings={[
                     motionReading("Magnitude", "p", "kg·m/s", "p", mass === undefined || speed === undefined ? undefined : mass * speed),
                     { label: "Mass", symbol: "m", unit: "kg", value: mass },
                   ]} />
-                  <ReadoutSection title="Kinetic energy" opens={moving && "energy"} leads={1} readings={[
+                  <ReadoutSection title="Kinetic energy" id="energy" isEmpty={moving === undefined} leads={1} readings={[
                     motionReading("Total", "K", "J", "K", kinetic === undefined ? undefined : kinetic.moving + kinetic.turning),
                     ...(point ? [] : [energyPart("Moving", "½mv²", "Kv", kinetic?.moving), energyPart("Turning", "½Iω²", "Kω", kinetic?.turning), { label: "Inertia", symbol: "I", unit: "kg·m²", value: inertia, shown: { text: inertiaText(inertia ?? 0, hasFields), unit: "kg·m²" } }]),
                   ]} />
-                  {forces.length > 0 && <ReadoutSection title="Forces" opens={moving && "forces"} readings={forces} />}
+                  {forces.length > 0 && <ReadoutSection title="Forces" id="forces" isEmpty={moving === undefined} readings={forces} />}
                 </>
               )}
       </div>
