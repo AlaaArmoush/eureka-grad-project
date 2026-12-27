@@ -59,8 +59,6 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
 // A list this short, or of one kind, has no headings.
 const UNGROUPED_OBJECTS = 7;
-// A scene with more objects than this starts with its groups folded.
-const OPEN_OBJECTS = 20;
 
 // The object library's group for what the object is now.
 function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
@@ -119,15 +117,10 @@ export const SceneOutline = memo(function SceneOutline(props: {
   const primaryId = props.selectedEntityIds.at(-1);
   const groups = new Map(entities.map((entity) => [entity.id, groupOf(entity, props.scene)]));
   const grouped = entities.length > UNGROUPED_OBJECTS && new Set(groups.values()).size > 1;
-  // Null while the scene is empty: what comes next starts afresh.
-  const [folded, setFolded] = useState<ReadonlySet<Group> | null>(null);
+  const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set());
   // A search opens every group and leaves the folding above as it was.
   const [searchFolded, setSearchFolded] = useState<ReadonlySet<Group>>(new Set());
   const closed = searching ? searchFolded : folded;
-
-  if ((folded === null) !== (entities.length === 0)) {
-    setFolded(entities.length === 0 ? null : new Set(grouped && entities.length > OPEN_OBJECTS ? GROUPS : []));
-  }
 
   // Something picked elsewhere opens its group, once the scene has it.
   const [revealedId, setRevealedId] = useState(primaryId);
@@ -136,14 +129,14 @@ export const SceneOutline = memo(function SceneOutline(props: {
   if (primaryId !== revealedId && (primaryId === undefined || primaryGroup !== undefined)) {
     setRevealedId(primaryId);
 
-    if (primaryGroup !== undefined && folded?.has(primaryGroup) && !(searching && visibleEntities.some(({ id }) => id === primaryId))) {
+    if (primaryGroup !== undefined && folded.has(primaryGroup) && !(searching && visibleEntities.some(({ id }) => id === primaryId))) {
       setFolded(toggled(folded, primaryGroup));
     }
   }
 
   const rows = !grouped ? visibleEntities : GROUPS.flatMap((group) => {
     const members = visibleEntities.filter(({ id }) => groups.get(id) === group);
-    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed?.has(group) ? members.filter(({ id }) => id === props.renamingId) : members)];
+    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed.has(group) ? members.filter(({ id }) => id === props.renamingId) : members)];
   });
   const outlineRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -202,14 +195,14 @@ export const SceneOutline = memo(function SceneOutline(props: {
         {rows.map((entity) => {
           if ("group" in entity) {
             const { group, count } = entity;
-            const open = !closed?.has(group);
+            const open = !closed.has(group);
             return (
               <li key={group} className="outline-group">
                 <button
                   type="button"
                   aria-expanded={open}
                   data-holds-selection={!open && props.selectedEntityIds.some((id) => groups.get(id) === group) || undefined}
-                  onClick={() => (searching ? setSearchFolded : setFolded)(toggled(closed ?? new Set(), group))}
+                  onClick={() => (searching ? setSearchFolded : setFolded)(toggled(closed, group))}
                 >
                   {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   {GROUP_NAMES[group]} <small>{count}</small>
