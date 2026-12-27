@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type PointerEvent as ReactPointerEvent } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type KeyboardEvent as ReactKeyboardEvent, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent } from "react";
 import { SHOWCASE_SCENE } from "./lab/showcase-scene.js";
 import { copyEntities, groupCentre, type CopiedGroup, type EntityTransform, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./lab/authoring";
 import { isPoint, sceneObjects, type EditorObject } from "./lab/field-objects";
@@ -227,6 +227,15 @@ export function App() {
     setDockTab("scene");
     if (!sceneOutlineOpen && window.matchMedia("(max-width: 900px)").matches) {
       setInspectorOpen(false);
+    }
+  }
+
+  // Picking something on the canvas shows it in the list; placing an object leaves the library open for the next one.
+  const pressedToSelectRef = useRef(false);
+
+  function showPickedInList({ target }: ReactMouseEvent): void {
+    if (pressedToSelectRef.current && target instanceof HTMLCanvasElement && labStore.getState().selectedEntityIds.length > 0) {
+      setDockTab("scene");
     }
   }
 
@@ -1133,7 +1142,7 @@ export function App() {
                       aria-controls="editor-panels"
                       onClick={toggleSceneOutline}
                     >
-                      <PanelLeft size={14} />
+                      <Layers size={14} />
                     </button>
                     <button className="tool-btn add-object-toolbar" type="button" aria-label="Add an object" data-tip="Add an object" onClick={openObjectLibrary}><Plus size={14} /></button>
                   </div>
@@ -1204,7 +1213,7 @@ export function App() {
                 </div>
                 {/* The canvas takes all the height the playback bar and the measurement drawer leave. */}
                 <section className="canvas" aria-label="Scene viewport">
-                  <div ref={canvasPageRef} className="canvas-page" onPointerMove={(event) => { canvasPointerRef.current = { x: event.clientX, y: event.clientY }; }} onPointerLeave={() => { canvasPointerRef.current = null; }}>
+                  <div ref={canvasPageRef} className="canvas-page" onPointerDownCapture={() => { pressedToSelectRef.current = labStore.getState().activeTool.kind === "select"; }} onClick={showPickedInList} onPointerMove={(event) => { canvasPointerRef.current = { x: event.clientX, y: event.clientY }; }} onPointerLeave={() => { canvasPointerRef.current = null; }}>
                     <div className="canvas-heading">
                       <CanvasTools />
                     </div>

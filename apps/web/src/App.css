@@ -215,8 +215,9 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .scene-dock-tabs > button[aria-pressed="true"], .inspector-tabs > button[aria-selected="true"], .measurement-drawer.is-open .drawer-tabs > button[aria-selected="true"] { background: var(--accent-wash); color: var(--text); font-weight: 600; }
 .scene-dock-tabs > button[aria-pressed="true"]::after, .inspector-tabs > button[aria-selected="true"]::after, .measurement-drawer.is-open .drawer-tabs > button[aria-selected="true"]::after { position: absolute; right: 10px; bottom: -1px; left: 10px; height: 2px; border-radius: 2px 2px 0 0; background: var(--accent); content: none; }
 .scene-dock-tabs svg, .drawer-tabs svg { color: var(--text-3); }
-/* Only a floating dock has its own close button: there it lies over the one in the bar. */
-.scene-dock-tabs .dock-close { align-self: center; margin-left: auto; border: 0; border-radius: var(--r-sm); background: transparent; display: none; place-items: center; }
+/* Only a floating dock shows its own close button: there it lies over the one in the bar. */
+.scene-dock-tabs .dock-close { align-self: center; margin-left: auto; border: 0; border-radius: var(--r-sm); background: transparent; place-items: center; }
+:is(.scene-dock-tabs, .panel-heading) .dock-close { display: none; }
 .scene-dock-tabs .dock-close:hover { background: var(--bg-3); color: var(--text); }
 
 /* contain: size stops a dock's contents from growing the row: both docks match the canvas column's height and scroll inside. */
@@ -748,6 +749,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .inspector-resizer { right: min(var(--inspector-width), 100%); z-index: 9; }
   .inspector-dock { grid-column: auto; grid-row: auto; position: absolute; z-index: 8; top: 0; right: 0; bottom: 0; width: min(var(--inspector-width), 100%); box-shadow: var(--shadow-pop); }
   .scene-inspector { max-width: 100%; }
+  .panel-heading .dock-close { display: inline-flex; }
 }
 @media (max-width: 700px) {
   .eureka-app, .eureka-app.navigation-open { grid-template-columns: 48px minmax(0, 1fr); }

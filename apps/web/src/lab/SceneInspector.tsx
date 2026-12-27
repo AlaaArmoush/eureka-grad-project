@@ -117,7 +117,7 @@ export function SceneInspector({ onClose, selectedCount, ...props }: ComponentPr
           <button id="inspector-tab-environment" type="button" role="tab" aria-selected={activeTab === "environment"} aria-controls="inspector-environment" tabIndex={activeTab === "environment" ? 0 : -1} onClick={() => setActiveTab("environment")}>Environment</button>
           <button id="inspector-tab-display" type="button" role="tab" aria-selected={activeTab === "display"} aria-controls="inspector-display" tabIndex={activeTab === "display" ? 0 : -1} onClick={() => setActiveTab("display")}>Display</button>
         </div>
-        <button className="tool-btn" type="button" aria-label="Close inspector" onClick={onClose}><X size={14} /></button>
+        <button className="tool-btn dock-close" type="button" aria-label="Close inspector" onClick={onClose}><X size={14} /></button>
       </header>
       <div id="inspector-properties" role="tabpanel" aria-labelledby="inspector-tab-properties" hidden={activeTab !== "properties"}>
         {selectedCount > 1 ? <section className="properties"><p className="property-empty"><strong>{selectedCount} objects</strong></p></section> : <PropertiesPanel {...props} />}
