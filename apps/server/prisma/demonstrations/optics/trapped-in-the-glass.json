@@ -1,0 +1,143 @@
+{
+  "schemaVersion": 1,
+  "id": "trapped-in-the-glass",
+  "revision": 1,
+  "topic": "optics",
+  "order": 3,
+  "title": "Trapped in the glass",
+  "question": "Can light that is inside glass always get out?",
+  "summary": "A laser inside a glass block, refractive index 1.5, aims up at the top face. A sensor in the glass catches light that the face sends back down.",
+  "prediction": {
+    "prompt": "At 30° the light gets out (setup A). What happens at 45° (setup B)?",
+    "choices": [
+      "None of it gets out: the face reflects all of it back into the glass",
+      "It gets out at about 70°, closer to the surface than before",
+      "Half of it gets out and half is reflected"
+    ],
+    "answerIndex": 0,
+    "reason": "Leaving glass, Snell's law is 1.5 sin i = sin r. At 30°, sin r = 0.75, so r = 48.6°. At 45° it would need sin r = 1.06, and no angle has that, so all the light is reflected. The limit is the critical angle, sin θc = 1 / 1.5, θc = 41.8°: at 40° the light still gets out, at 74.6°, and at 60° none does."
+  },
+  "scenarioReference": "T07-F 2 (total internal reflection)",
+  "primary": {
+    "key": "angle",
+    "label": "Angle in",
+    "options": [
+      {
+        "value": "30",
+        "label": "30°"
+      },
+      {
+        "value": "40",
+        "label": "40°"
+      },
+      {
+        "value": "45",
+        "label": "45°"
+      },
+      {
+        "value": "60",
+        "label": "60°"
+      }
+    ]
+  },
+  "reference": "30",
+  "comparison": "45",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "normals": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "trapped-in-the-glass-{angle}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "laser",
+        "kind": "light",
+        "centerMeters": {
+          "x": 0,
+          "y": -0.1
+        },
+        "angleRadians": 1.0471975511965976,
+        "rayCount": 1,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
+      },
+      {
+        "id": "glass",
+        "kind": "glass",
+        "centerMeters": {
+          "x": 0.1,
+          "y": -0.13
+        },
+        "angleRadians": 0,
+        "shape": {
+          "kind": "block",
+          "widthMeters": 0.9,
+          "heightMeters": 0.26
+        },
+        "refractiveIndex": 1.5
+      },
+      {
+        "id": "sensor",
+        "kind": "sensor",
+        "centerMeters": {
+          "x": 0.28,
+          "y": -0.1
+        },
+        "angleRadians": 1.5707963267948966,
+        "lengthMeters": 0.34
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "angle",
+      "path": "optics.0.angleRadians",
+      "scale": -0.017453292519943295,
+      "offset": 1.5707963267948966
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.4,
+      "right": 0.65,
+      "bottom": 0.33,
+      "top": 0.27
+    },
+    "pixelsPerMeter": 600
+  }
+}

@@ -1,0 +1,133 @@
+{
+  "schemaVersion": 1,
+  "id": "least-bending",
+  "revision": 1,
+  "topic": "optics",
+  "order": 4,
+  "title": "Where a prism bends least",
+  "question": "At which angle does a prism turn light the least?",
+  "summary": "A laser shines into a glass prism with a 60° apex and refractive index 1.5. Turning the prism changes the angle at which the light meets its first face.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 30° in, B: 48.6° in), where is the light turned less from its first direction?",
+    "choices": [
+      "At 30°, because light that meets the face more nearly head-on bends less",
+      "Both the same, because it is the same prism and the same glass",
+      "At 48.6°, where the ray inside runs parallel to the base"
+    ],
+    "answerIndex": 2,
+    "reason": "The ray is turned by δ = i₁ + i₂ − 60°. At 30° in it leaves at 77.1°, so δ = 47.1°. At 48.6° in it runs parallel to the base and leaves at 48.6°, so δ = 37.2°, the least this prism can do. On either side δ grows again: 38.5° at 40° and 45.7° at 75°."
+  },
+  "scenarioReference": "T07-F 3 (prism)",
+  "primary": {
+    "key": "angle",
+    "label": "Angle in",
+    "options": [
+      {
+        "value": "30",
+        "label": "30°"
+      },
+      {
+        "value": "40",
+        "label": "40°"
+      },
+      {
+        "value": "48.6",
+        "label": "48.6°"
+      },
+      {
+        "value": "75",
+        "label": "75°"
+      }
+    ]
+  },
+  "reference": "30",
+  "comparison": "48.6",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "normals": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "least-bending-{angle}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "laser",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.27,
+          "y": 0.08
+        },
+        "angleRadians": 0,
+        "rayCount": 1,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
+      },
+      {
+        "id": "prism",
+        "kind": "glass",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "shape": {
+          "kind": "prism",
+          "sideMeters": 0.35,
+          "apexRadians": 1.0471975511965976
+        },
+        "refractiveIndex": 1.5
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "angle",
+      "path": "optics.1.angleRadians",
+      "scale": -0.017453292519943295,
+      "offset": 0.5235987755982988
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.55,
+      "right": 0.28,
+      "bottom": 0.23,
+      "top": 0.27
+    },
+    "pixelsPerMeter": 600
+  }
+}

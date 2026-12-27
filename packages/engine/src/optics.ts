@@ -2,15 +2,17 @@
 // reading sensors. Light arrives at once, so the app asks with the bodies' current positions; it never changes a run.
 // Everything light can meet is laid out once as lines, arcs, discs and boxes; each ray then goes from one nearest
 // meeting to the next, found exactly, until it is stopped, escapes or reaches a limit. A ray always knows which glass
-// piece it is in, so a face is only ever crossed from the side the ray is on.
+// piece it is in, so a face is only ever crossed from the side the ray is on. White light is seven rays of one color each,
+// and glass has its own refractive index for each.
 import type { LightElement, OpticalTrace, RayHit, RaySegment, SceneDefinition, SnapshotBody, TracedRay, Vector2 } from "@eureka/contracts";
-import { ROUNDING, goesOnInside, metersOutside, placeGlass, type GlassPiece } from "./glass.js";
+import { ROUNDING, YELLOW_METERS, goesOnInside, metersOutside, placeGlass, type GlassPiece } from "./glass.js";
 import { placeTrack } from "./track.js";
 
 const MAXIMUM_HITS_PER_RAY = 32;
 const MAXIMUM_SEGMENTS_PER_TRACE = 4096;
 // Of its light's power, which is 1.
 const WEAKEST_RAY_POWER = 1e-4;
+const WHITE_METERS = [700e-9, 650e-9, 600e-9, 550e-9, 500e-9, 450e-9, 400e-9];
 
 // Seen from both sides and without thickness; the axis is its normal.
 interface LineShape {
@@ -59,6 +61,8 @@ interface Surface {
   readonly shape: LineShape | ArcShape | DiscShape | BoxShape;
   // The largest number in the shape, which sets how coarsely it is rounded.
   readonly largestMeters: number;
+  // No part of a line, disc or box is farther than this from its centre, with a margin. Not used for arcs.
+  readonly reachMeters: number;
   // Zero blocks light.
   readonly reflectivity: number;
   // Only on a sensor.
@@ -103,7 +107,8 @@ interface Tally {
 
 function makeSurface(objectId: string, shape: Surface["shape"], reflectivity: number, reading?: SensorReading, focalLengthMeters?: number): Surface {
   const sizeMeters = shape.kind === "line" ? shape.halfMeters : shape.kind === "box" ? Math.max(shape.halfWidth, shape.halfHeight) : shape.kind === "disc" ? shape.radiusMeters : shape.sizeMeters;
-  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reflectivity, reading, focalLengthMeters };
+  const reachMeters = (shape.kind === "box" ? Math.hypot(shape.halfWidth, shape.halfHeight) : sizeMeters) * (1 + 1e-6) + 1e-6;
+  return { objectId, shape, largestMeters: Math.max(Math.abs(shape.centre.x), Math.abs(shape.centre.y), sizeMeters), reachMeters, reflectivity, reading, focalLengthMeters };
 }
 
 // Lenses come first, so light goes through one before it meets what the lens lies on, and through it again on the way back.
@@ -199,6 +204,15 @@ function findNearest(ray: RayState, surfaces: readonly Surface[], pieces: readon
   for (const surface of surfaces) {
     const { shape } = surface;
     const slack = ROUNDING * Math.max(ray.largestMeters, surface.largestMeters);
+    // Most surfaces are off the ray's line, behind it or past what it has already met, and need no closer look. Arcs are
+    // always looked at, so that no rounding of theirs near a tangent comes out differently.
+    const towardX = shape.centre.x - ray.x;
+    const towardY = shape.centre.y - ray.y;
+    const along = towardX * ray.directionX + towardY * ray.directionY;
+    const reach = surface.reachMeters + 2 * slack;
+    if (shape.kind !== "arc" && (Math.abs(towardX * ray.directionY - towardY * ray.directionX) > reach || along < -reach || along > nearest.meters + reach)) {
+      continue;
+    }
     if (shape.kind === "arc") {
       meetArc(ray, surface, shape, slack, nearest);
     } else if (surface === ray.left) {
@@ -460,12 +474,12 @@ function enterGlass(ray: RayState, piece: GlassPiece, nearest: Meeting): void {
   keep(nearest, undefined, piece, meters, ray.x + meters * ray.directionX, ray.y + meters * ray.directionY, normal.x, normal.y);
 }
 
-function traceRay(light: LightElement, start: Vector2, angleRadians: number, surfaces: readonly Surface[], pieces: readonly GlassPiece[], nearest: Meeting, tally: Tally): TracedRay {
+function traceRay(light: LightElement, wavelengthMeters: number, wholePower: number, start: Vector2, angleRadians: number, surfaces: readonly Surface[], pieces: readonly GlassPiece[], nearest: Meeting, tally: Tally): TracedRay {
   const segments: RaySegment[] = [];
   const hits: RayHit[] = [];
-  const finish = (ended: TracedRay["ended"]): TracedRay => ({ lightId: light.id, segments, hits, ended });
+  const finish = (ended: TracedRay["ended"]): TracedRay => ({ lightId: light.id, wavelengthMeters, segments, hits, ended });
   const ray: RayState = { x: start.x, y: start.y, directionX: Math.cos(angleRadians), directionY: Math.sin(angleRadians), arrivalX: 0, arrivalY: 0, left: undefined, crossed: [], glass: undefined, largestMeters: Math.max(Math.abs(start.x), Math.abs(start.y)) };
-  let power = 1 / light.rayCount;
+  let power = wholePower;
 
   // A body lets nothing out, mirrored or not: light that starts inside one stops where it starts.
   const around = surfaces.find((surface) => holdsPoint(surface, start));
@@ -579,31 +593,41 @@ function traceRay(light: LightElement, start: Vector2, angleRadians: number, sur
 }
 
 // Shapes and mirror surfaces come from the scene, current positions from the bodies. The scene must be a valid one.
-export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBody[]): OpticalTrace {
+// A light that turns on at a target is dark unless that target's ID is among the entered ones.
+export function traceOptics(scene: SceneDefinition, bodies: readonly SnapshotBody[], enteredTargetIds?: ReadonlySet<string>): OpticalTrace {
   const sensors: SensorReading[] = [];
   const surfaces = layOutSurfaces(scene, bodies, sensors);
-  const pieces = (scene.optics ?? []).filter((element) => element.kind === "glass").map(placeGlass);
+  const glass = (scene.optics ?? []).filter((element) => element.kind === "glass");
+  const placed = new Map<number, readonly GlassPiece[]>();
+  const piecesFor = (wavelengthMeters: number): readonly GlassPiece[] => {
+    const pieces = placed.get(wavelengthMeters) ?? glass.map((element) => placeGlass(element, wavelengthMeters));
+    placed.set(wavelengthMeters, pieces);
+    return pieces;
+  };
   const nearest: Meeting = { surface: undefined, glass: undefined, meters: Infinity, x: 0, y: 0, normalX: 0, normalY: 0 };
   const tally: Tally = { segments: 0, absorbed: 0, escaped: 0, untraced: 0, complete: true };
   const rays: TracedRay[] = [];
 
   for (const light of scene.optics ?? []) {
-    if (light.kind !== "light" || light.off) {
+    if (light.kind !== "light" || light.off || (light.turnsOnAt !== undefined && !enteredTargetIds?.has(light.turnsOnAt))) {
       continue;
     }
-    const { centerMeters, angleRadians, rayCount, beamWidthMeters, spreadRadians } = light;
-    for (let index = 0; index < rayCount; index += 1) {
+    const { centerMeters, angleRadians, rayCount, beamWidthMeters, spreadRadians, wavelengthMeters = YELLOW_METERS } = light;
+    const colors = wavelengthMeters === "white" ? WHITE_METERS : [wavelengthMeters];
+    const raysInAll = rayCount * colors.length;
+    for (let index = 0; index < raysInAll; index += 1) {
       // Rays that no segment is left for are only counted, so a huge ray count costs nothing.
       if (tally.segments === MAXIMUM_SEGMENTS_PER_TRACE) {
-        tally.untraced += (rayCount - index) / rayCount;
+        tally.untraced += (raysInAll - index) / raysInAll;
         tally.complete = false;
         break;
       }
       // From −½ on the clockwise side to ½ on the counterclockwise side.
-      const place = rayCount === 1 ? 0 : index / (rayCount - 1) - 0.5;
+      const place = rayCount === 1 ? 0 : Math.floor(index / colors.length) / (rayCount - 1) - 0.5;
       const acrossMeters = place * beamWidthMeters;
       const start = { x: centerMeters.x - acrossMeters * Math.sin(angleRadians), y: centerMeters.y + acrossMeters * Math.cos(angleRadians) };
-      rays.push(traceRay(light, start, angleRadians + place * spreadRadians, surfaces, pieces, nearest, tally));
+      const color = colors[index % colors.length] ?? YELLOW_METERS;
+      rays.push(traceRay(light, color, 1 / raysInAll, start, angleRadians + place * spreadRadians, surfaces, piecesFor(color), nearest, tally));
     }
   }
 

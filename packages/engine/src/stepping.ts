@@ -675,7 +675,7 @@ function advanceWorldSubstep(substepStartSeconds: number, substepEndSeconds: num
       return plan;
     }
     const handledSurfaces = context.pressedPairs.size === 0 ? [] : placedSurfaces.flatMap((_, surfacePlace) => (context.pressedPairs.has(bodyPairKey(context.staticSurfaces[surfacePlace]!.id, body.id)) ? [surfacePlace] : []));
-    cards.push({ body, place, forces, handledSurfaces, aimedImpulses, plan: plan.value, eventAdvanceCount: 0, hitBall: false, stalledHits: 0, flownX: NaN, flownY: 0, flownVelocityX: 0, flownVelocityY: 0, pathChanges: 0, clearOfSurfacesAt: -1 });
+    cards.push({ body, place, forces, handledSurfaces, aimedImpulses, plan: plan.value, eventAdvanceCount: 0, hitBall: false, stalledHits: 0, flownX: NaN, flownY: 0, flownVelocityX: 0, flownVelocityY: 0, pathChanges: 0, clearOfSurfacesAt: -1, searchedAt: -1, searchedSeconds: 0, foundContact: undefined });
   }
 
   const mayCrossRegion = ({ body }: PlannedBody) => settings.regions.length > 0 && (body.chargeCoulombs ?? 0) !== 0;

@@ -15,6 +15,7 @@ interface GlassFace {
 
 export interface GlassPiece {
   readonly objectId: string;
+  // For light of the wavelength it was placed for.
   readonly refractiveIndex: number;
   readonly centre: Vector2;
   readonly faces: readonly GlassFace[];
@@ -24,7 +25,16 @@ export interface GlassPiece {
   readonly largestMeters: number;
 }
 
-export function placeGlass({ id, centerMeters, angleRadians, shape, refractiveIndex }: GlassElement): GlassPiece {
+// What a refractive index is stated for: the yellow light of sodium.
+export const YELLOW_METERS = 589.3e-9;
+
+// Cauchy's formula, taken from yellow light.
+export function indexAt({ refractiveIndex, dispersionMetersSquared = 0 }: GlassElement, wavelengthMeters: number): number {
+  return refractiveIndex + dispersionMetersSquared * (1 / wavelengthMeters ** 2 - 1 / YELLOW_METERS ** 2);
+}
+
+export function placeGlass(element: GlassElement, wavelengthMeters = YELLOW_METERS): GlassPiece {
+  const { id, centerMeters, angleRadians, shape } = element;
   const cosine = Math.cos(angleRadians);
   const sine = Math.sin(angleRadians);
   const turn = (x: number, y: number): Vector2 => ({ x: cosine * x - sine * y, y: sine * x + cosine * y });
@@ -47,7 +57,7 @@ export function placeGlass({ id, centerMeters, angleRadians, shape, refractiveIn
     corners = [turn(0, 2 * third), turn(-halfBase, -third), turn(halfBase, -third)];
   }
   const sizeMeters = Math.max(...corners.map(({ x, y }) => Math.hypot(x, y)));
-  return { objectId: id, refractiveIndex, centre: centerMeters, faces, corners, largestMeters: Math.max(Math.abs(centerMeters.x), Math.abs(centerMeters.y), sizeMeters) };
+  return { objectId: id, refractiveIndex: indexAt(element, wavelengthMeters), centre: centerMeters, faces, corners, largestMeters: Math.max(Math.abs(centerMeters.x), Math.abs(centerMeters.y), sizeMeters) };
 }
 
 // How far a point is in front of a face; negative behind it.

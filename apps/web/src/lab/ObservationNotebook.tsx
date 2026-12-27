@@ -1,8 +1,8 @@
 import type { OpticalElement } from "@eureka/contracts";
-import { drawnOptics, OPTIC_NAMES, opticKind, opticObject, sensorLight } from "./optic-objects.js";
+import { drawnOptics, litScene, OPTIC_NAMES, opticKind, opticObject, sensorLight } from "./optic-objects.js";
 import { memo, useLayoutEffect, useRef, type CSSProperties, type ReactNode, useState } from "react";
 import { ChevronRight, Pencil } from "../icons.js";
-import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody } from "@eureka/contracts";
+import type { DynamicBody, Joint, SceneDefinition, Snapshot, SnapshotBody, TargetEnteredEvent } from "@eureka/contracts";
 import { useStore } from "zustand";
 import { momentOfInertia, strikerOf, timeOf, type RunEntry } from "./collision-readings.js";
 import { isPulley, ropeLengthMeters } from "./authoring.js";
@@ -209,12 +209,14 @@ function JointCards({ joint, scene, snapshot, known, bodyOf }: { readonly joint:
 
 // The Readouts tab: the selected object's values from the displayed snapshot, never from drawn pixels, in four cards:
 // where it is, how it moves, its momentum and energy, and the forces on it.
-export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQueued, swing, onRename }: {
+export function ObservationNotebook({ snapshot, selectedEntityId, scene, runEvents, editsQueued, swing, onRename }: {
   // Missing while the scene is locked.
   readonly onRename: ((entityId: string, text: string) => void) | undefined;
   snapshot: LabSnapshot;
   selectedEntityId: string | null;
   readonly scene: SceneDefinition;
+  // The run's target entries, which turn lights on.
+  readonly runEvents: readonly TargetEnteredEvent[];
   // A queued paused edit makes the last tick describe the old scene, so its forces are not shown then.
   readonly editsQueued: boolean;
   // The swing of the selected body, or of the body the selected joint holds.
@@ -303,6 +305,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
         ...(opticKind(shown) === "laser" ? [] : [number("Rays", "", shown.rayCount)]),
         ...(shown.beamWidthMeters > 0 ? [length("Beam width", "", shown.beamWidthMeters)] : []),
         ...(shown.spreadRadians > 0 ? [number("Spread", "", shown.spreadRadians * 180 / Math.PI, "°", 1)] : []),
+        ...(opticKind(shown) === "laser" && shown.wavelengthMeters !== "white" ? [number("Wavelength", "λ", (shown.wavelengthMeters ?? 589.3e-9) * 1e9, "nm", 1)] : []),
       ];
       case "mirror": return [
         length("Length", "", shown.lengthMeters),
@@ -316,7 +319,7 @@ export function ObservationNotebook({ snapshot, selectedEntityId, scene, editsQu
       ];
       case "sensor": {
         const drawn = drawnOptics(scene, (id) => editsQueued ? undefined : snapshot.bodies.find((item) => item.id === id)?.pose);
-        return [number("Light", "", 100 * (sensorLight(drawn.scene, drawn.bodies).get(shown.id) ?? 0), "%"), length("Length", "", shown.lengthMeters)];
+        return [number("Light", "", 100 * (sensorLight(litScene(drawn.scene, new Set(runEvents.map(({ targetId }) => targetId))), drawn.bodies).get(shown.id) ?? 0), "%"), length("Length", "", shown.lengthMeters)];
       }
     }
   }

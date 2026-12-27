@@ -832,6 +832,14 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .preview-panel { position: relative; }
 .preview-panel .setup-key { position: absolute; top: 10px; left: 10px; }
 .preview-sky { fill: #f4f6f1; }
+/* Light questions: rays, the dashed way back to a virtual image, and the angles of a single ray. */
+.preview-ray { fill: none; stroke: #e8540a; stroke-width: 2.2; stroke-linecap: round; }
+.preview-ray.is-virtual { stroke-width: 1.5; stroke-dasharray: 6 6; opacity: .75; }
+.preview-ray-edge { fill: none; stroke: var(--bg-0); stroke-width: 4; stroke-dasharray: 6 6; stroke-linecap: round; }
+.preview-image { fill: #fff; stroke: #e8540a; stroke-width: 2.2; }
+.preview-normal { fill: none; stroke: var(--text-3); stroke-width: 1; stroke-dasharray: 3 4; }
+.preview-arc { fill: none; stroke: var(--text-2); stroke-width: 1.5; }
+.preview-angle { fill: var(--text); font: 600 13px var(--font-sans); paint-order: stroke; stroke: #f4f6f1; stroke-width: 4px; }
 .preview-grid { stroke-width: 1; stroke: var(--line-2); }
 .preview-tick { fill: var(--text-3); font: 500 15px var(--font-sans); }
 .preview-ground { fill: #ddd8c6; stroke: #8f8a6d; stroke-width: 1.5; }
@@ -1042,6 +1050,8 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .measurement-drawer { --spring: #e6b0cd; --electric: #86cfda; }
 [data-theme="dark"] .topic-preview, [data-theme="dark"] .preview-sky { background: var(--bg-0); fill: var(--bg-0); }
 [data-theme="dark"] .preview-grid { stroke: var(--line); }
+[data-theme="dark"] .preview-ray { stroke: #ffa057; }
+[data-theme="dark"] .preview-angle { stroke: var(--bg-0); }
 [data-theme="dark"] .preview-ground { fill: var(--bg-4); stroke: var(--line-3); }
 [data-theme="dark"] .preview-solid { fill: var(--bg-4); stroke: var(--line-3); }
 [data-theme="dark"] .preview-track { stroke: #b3c0ea; }

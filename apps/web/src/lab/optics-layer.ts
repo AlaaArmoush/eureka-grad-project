@@ -2,15 +2,18 @@
 // Rays are one mesh of soft-edged strips and the light between them another, both cut to the canvas first, so they stay right at any zoom
 // and light that goes on for ever costs no more than light that ends.
 // Over them come the marks: normals and angles, the dashed lines back to where light seems to come from, focal points and sensor numbers.
-import type { Body, OpticalElement, OpticalTrace, RayHit, SceneDefinition, TracedRay, Vector2 } from "@eureka/contracts";
+import type { Body, LightElement, OpticalElement, OpticalTrace, RayHit, SceneDefinition, TracedRay, Vector2 } from "@eureka/contracts";
 import { traceOptics } from "@eureka/engine";
 import { BufferImageSource, Container, Graphics, Mesh, MeshGeometry, Texture, type Text } from "pixi.js";
 import { clamp } from "./art/geometry.js";
 import { inksAt } from "./art/palette.js";
-import { bulbRadius, LIGHT, lightLook } from "./art/optics.js";
+import { lightColors } from "./art/light-colors.js";
+import { bulbRadius, lightLook } from "./art/optics.js";
 import { worldToScreen, type ViewportTransform } from "./coordinates.js";
+import { apart, isBetween, isSamePath, lengthOf } from "./light-paths.js";
 import { sensorLight } from "./optic-objects.js";
 import { clearDrawing, notebookLabel, sameValues, tintLabel, type LabelBox } from "./sketchbook.js";
+import { emptyPatches, findColors, layColors, PATCH_COLUMNS, PATCH_ROWS, type ColoredRay } from "./split-light.js";
 
 const FILL_COLOR = 0xffaa3a;
 // How far a ray's glow reaches to each side.
@@ -57,6 +60,8 @@ const FAN_ROOM_PIXELS = 170;
 const MOST_MARKS = 4;
 // Lines that meet farther off than this many times their distance from each other are parallel but for rounding.
 const PARALLEL = 1e7;
+// Angles closer than this are written alike.
+const SAME_ANGLE = .05 * Math.PI / 180;
 
 export interface OpticsSwitches {
   readonly normals: boolean;
@@ -72,15 +77,16 @@ interface Placed {
   readonly mirrored: boolean;
 }
 
-function lightTexture(): Texture {
+function lightTexture(wavelengthMeters: LightElement["wavelengthMeters"]): Texture {
+  const colors = lightColors(wavelengthMeters);
   const pixels = new Uint8Array(2 * TEXTURE_SIZE * TEXTURE_SIZE * 4);
   const channel = (color: number, shift: number) => (color >> shift & 255) / 255;
   const write = (column: number, row: number, line: number, glow: number, inner: number) => {
     const at = 4 * (row * 2 * TEXTURE_SIZE + column);
     // Colour with little cover adds light to what is behind it; the line itself covers.
     [16, 8, 0].forEach((shift, index) => {
-      const solid = channel(LIGHT.body, shift) * (1 - inner) + channel(LIGHT.core, shift) * inner;
-      pixels[at + index] = Math.round(255 * Math.min(1, solid * line + channel(LIGHT.glow, shift) * glow * (1 - line)));
+      const solid = channel(colors.body, shift) * (1 - inner) + channel(colors.core, shift) * inner;
+      pixels[at + index] = Math.round(255 * Math.min(1, solid * line + channel(colors.glow, shift) * glow * (1 - line)));
     });
     pixels[at + 3] = Math.round(255 * Math.min(1, line + .35 * glow * (1 - line)));
   };
@@ -168,7 +174,6 @@ function normalAt(incoming: Vector2, outgoing: Vector2, hit: Exclude<RayHit, { k
   return one !== undefined && other !== undefined && one.off <= other.off ? one.normal : other?.normal ?? back;
 }
 
-const lengthOf = ({ startMeters, endMeters }: TracedRay["segments"][number]): number => endMeters === undefined ? Infinity : Math.hypot(endMeters.x - startMeters.x, endMeters.y - startMeters.y);
 const samePath = (a: TracedRay, b: TracedRay | undefined, upTo: number): b is TracedRay => b !== undefined && b.lightId === a.lightId && b.segments.length > upTo + 1 && a.hits.slice(0, upTo + 1).every((hit, index) => b.hits[index]?.objectId === hit.objectId && b.hits[index]?.kind === hit.kind);
 
 // One ray of a fill, at its place in the beam or fan from −½ to ½.
@@ -196,58 +201,7 @@ interface Sector {
 
 type Light = Extract<OpticalElement, { kind: "light" }>;
 
-const isSamePath = (a: TracedRay, b: TracedRay): boolean => a.ended === b.ended && a.hits.length === b.hits.length && a.hits.every(({ objectId, kind }, index) => b.hits[index]?.objectId === objectId && b.hits[index]?.kind === kind);
-
-// How far apart two rays get while they take the same path; `reach` is as far as escaping light is seen.
-function apart(a: TracedRay, b: TracedRay, reach: number): number {
-  let most = 0;
-
-  for (const [index, one] of a.segments.entries()) {
-    const other = b.segments[index];
-
-    if (other === undefined) {
-      break;
-    }
-
-    most = Math.max(most, Math.hypot(one.startMeters.x - other.startMeters.x, one.startMeters.y - other.startMeters.y));
-    const [endA, endB] = [one.endMeters, other.endMeters];
-    const isShared = endA !== undefined && endB !== undefined && a.hits[index]?.objectId === b.hits[index]?.objectId;
-    most = Math.max(most, isShared ? Math.hypot(endA.x - endB.x, endA.y - endB.y) : reach * Math.hypot(one.direction.x - other.direction.x, one.direction.y - other.direction.y));
-
-    if (!isShared) {
-      break;
-    }
-  }
-
-  return most;
-}
-
-// Whether the ray between two others goes as they do, so that nothing bends or ends in between.
-function isBetween(a: TracedRay, middle: TracedRay, b: TracedRay, reach: number, slack: number): boolean {
-  return isSamePath(a, middle) && isSamePath(middle, b) && middle.segments.every(({ direction, endMeters }, index) => {
-    const [before, after] = [a.segments[index], b.segments[index]];
-
-    if (before === undefined || after === undefined) {
-      return false;
-    }
-
-    // Light that leaves a corner of glass by two faces jumps in direction.
-    const sum = { x: before.direction.x + after.direction.x, y: before.direction.y + after.direction.y };
-    const turn = Math.abs(direction.x * sum.y - direction.y * sum.x) / (Math.hypot(sum.x, sum.y) || 1);
-
-    if (turn * reach > 10 * slack) {
-      return false;
-    }
-
-    if (endMeters === undefined || before.endMeters === undefined || after.endMeters === undefined) {
-      return true;
-    }
-
-    const [chordX, chordY] = [after.endMeters.x - before.endMeters.x, after.endMeters.y - before.endMeters.y];
-    const off = Math.abs((endMeters.x - before.endMeters.x) * chordY - (endMeters.y - before.endMeters.y) * chordX) / (Math.hypot(chordX, chordY) || 1);
-    return off <= slack;
-  });
-}
+const isWhiteLaser = ({ rayCount, wavelengthMeters }: Light): boolean => rayCount === 1 && wavelengthMeters === "white";
 
 // How far the light of one lamp or beam is seen.
 interface Sight {
@@ -487,7 +441,13 @@ export function createOpticsLayer() {
   const strokes = new Container({ eventMode: "none" });
   rays.addChild(fills, strokes);
   const fillQuads = createQuads(fills, fillTexture);
-  const rayQuads = createQuads(strokes, lightTexture);
+  // One mesh for the rays of each colour that shines.
+  const rayQuads = new Map<LightElement["wavelengthMeters"], ReturnType<typeof createQuads>>();
+  // White laser light, whose colours are drawn by themselves.
+  const patches = emptyPatches();
+  const patchSource = new BufferImageSource({ resource: patches.pixels, width: PATCH_COLUMNS, height: PATCH_ROWS, format: "rgba8unorm", alphaMode: "premultiplied-alpha", scaleMode: "linear" });
+  const patchQuads = createQuads(strokes, () => new Texture({ source: patchSource }));
+  let whites: { readonly optics: SceneDefinition["optics"]; readonly bodies: readonly Placed[]; readonly scale: number; readonly reach: number; readonly lights: ReadonlyMap<string, readonly ColoredRay[]> } | undefined;
   // The light between the rays of each lamp and beam, and what it was last found for.
   let filled: { readonly optics: SceneDefinition["optics"]; readonly bodies: readonly Placed[]; readonly scale: number; readonly reach: number; readonly lights: ReadonlyMap<string, Filled> } | undefined;
   let trace: OpticalTrace | undefined;
@@ -529,7 +489,7 @@ export function createOpticsLayer() {
   // Strips are collected first, as start, end, half width and place in the texture: a mesh of the right size is made after.
   type Strip = readonly [x0: number, y0: number, x1: number, y1: number, half: number, u0: number, u1: number];
 
-  function writeStrips(strips: readonly Strip[]): void {
+  function writeStrips(strips: readonly Strip[], quads: ReturnType<typeof createQuads>): void {
     const positions: number[] = [];
     const uvs: number[] = [];
 
@@ -540,7 +500,7 @@ export function createOpticsLayer() {
       uvs.push(u0, 0, u0, 1, u1, 0, u1, 1);
     }
 
-    rayQuads.write(positions, uvs);
+    quads.write(positions, uvs);
   }
 
   // Finds the light between the rays again, but only of the lamps in whose light something has moved.
@@ -577,6 +537,31 @@ export function createOpticsLayer() {
     const placed = moved === undefined || last === undefined ? bodies : bodies.map((body, index) => moved.includes(body) ? body : last.bodies[index] ?? body);
     filled = { optics: scene.optics, bodies: placed, scale, reach, lights: isSameLight ? last.lights : new Map(lights) };
     return filled.lights;
+  }
+
+  // Follows the colours of white lasers again, but only of those in whose light something has moved.
+  function part(scene: SceneDefinition, bodies: readonly Placed[], { pixelsPerMeter, widthPixels, heightPixels }: ViewportTransform): ReadonlyMap<string, readonly ColoredRay[]> {
+    const scale = ZOOM_STEP ** Math.ceil(Math.log(pixelsPerMeter) / Math.log(ZOOM_STEP));
+    const reach = Math.hypot(widthPixels, heightPixels);
+    const last = whites;
+    const moved = last !== undefined && last.optics === scene.optics && last.scale === scale && last.reach === reach ? movedSince(last.bodies, bodies) : undefined;
+
+    if (last !== undefined && moved?.length === 0) {
+      return last.lights;
+    }
+
+    const lights = (scene.optics ?? []).flatMap((element) => {
+      if (element.kind !== "light" || !isWhiteLaser(element) || element.off === true) {
+        return [];
+      }
+
+      const known = last?.lights.get(element.id);
+      const isKnown = known !== undefined && moved?.every((body) => !known.some(({ ray }, index) => ray.hits.some(({ objectId }) => objectId === body.id) || isInLight(body, ray, known[index + 1]?.ray))) === true;
+      return [[element.id, isKnown ? known : findColors(element, scene, posesOf(scene), scale, reach)] as const];
+    });
+    const isSameLight = last !== undefined && moved !== undefined && lights.every(([id, light]) => last.lights.get(id) === light);
+    whites = { optics: scene.optics, bodies, scale, reach, lights: isSameLight ? last.lights : new Map(lights) };
+    return whites.lights;
   }
 
   // One ray of a run as corners along it, close together where the light changes fast. They depend on the ray and its two neighbours only,
@@ -684,7 +669,7 @@ export function createOpticsLayer() {
   }
 
   // As bright as its power over its width. Where two neighbours cross, the light between them is two triangles.
-  function drawFill(lights: ReadonlyMap<string, Filled>, viewport: ViewportTransform, lamps: ReadonlySet<string>): void {
+  function drawFill(lights: ReadonlyMap<string, Filled>, viewport: ViewportTransform, lamps: ReadonlyMap<string, LightElement>): void {
     const { widthPixels, heightPixels, pixelsPerMeter, centerWorldMeters } = viewport;
     const before = laid;
     laid = new Map();
@@ -701,7 +686,8 @@ export function createOpticsLayer() {
       const [positions, uvs]: [number[], number[]] = [[], []];
       laid.set(lightId, { of, positions, uvs });
       const shot = shootReach(lightId, viewport);
-      const bulb = lamps.has(lightId) ? .9 * bulbRadius(viewport.pixelsPerMeter) : 0;
+      const lamp = lamps.get(lightId);
+      const bulb = lamp === undefined ? 0 : .9 * bulbRadius(lamp, viewport.pixelsPerMeter);
 
       for (const run of runs) {
         const done = run.map(() => 0);
@@ -749,14 +735,35 @@ export function createOpticsLayer() {
     return Math.hypot(viewport.widthPixels, viewport.heightPixels) * share ** 1.6;
   }
 
-  function drawRays({ rays: all }: OpticalTrace, viewport: ViewportTransform, lights: ReadonlyMap<string, Light>, lamps: ReadonlySet<string>): void {
-    const strips: Strip[] = [];
+  function drawColors(viewport: ViewportTransform, colors: ReadonlyMap<string, readonly ColoredRay[]>): void {
+    patches.positions.length = 0;
+    patches.uvs.length = 0;
+    patches.rows = 0;
+    colors.forEach((light, id) => { layColors(light, viewport, shootReach(id, viewport), clamp(viewport.pixelsPerMeter / 150, .6, 1), patches); });
+
+    if (patches.rows > 0) {
+      patchSource.update();
+    }
+
+    patchQuads.write(patches.positions, patches.uvs);
+  }
+
+  function drawRays({ rays: all }: OpticalTrace, viewport: ViewportTransform, lights: ReadonlyMap<string, Light>, lamps: ReadonlyMap<string, LightElement>): void {
+    const strips = new Map<LightElement["wavelengthMeters"], Strip[]>([...rayQuads.keys()].map((color) => [color, []]));
     const reaches = new Map([...lights.keys()].map((id) => [id, shootReach(id, viewport)]));
     const scale = viewport.pixelsPerMeter;
     const place = (power: number) => (.5 + power * (TEXTURE_SIZE - 1)) / (2 * TEXTURE_SIZE);
 
     for (const { lightId, segments, ended } of all) {
-      const { rayCount: count = 1, beamWidthMeters = 0, spreadRadians = 0 } = lights.get(lightId) ?? {};
+      const light = lights.get(lightId);
+
+      if (light === undefined || isWhiteLaser(light)) {
+        continue;
+      }
+
+      const { rayCount: count, beamWidthMeters, spreadRadians, wavelengthMeters } = light;
+      const own = strips.get(wavelengthMeters) ?? [];
+      strips.set(wavelengthMeters, own);
       const reach = reaches.get(lightId) ?? Infinity;
       // Rays side by side are drawn finer, so they stay apart, and all of them where a room is small on screen.
       const size = (count > 1 ? .62 : 1) * clamp(scale / 150, .6, 1);
@@ -783,9 +790,10 @@ export function createOpticsLayer() {
         if (part !== undefined) {
           const [enter, to] = part;
           // Within a bulb there is only its glow, or the rays would hide it.
-          const from = index === 0 && lamps.has(lightId) ? Math.min(Math.max(enter, .9 * bulbRadius(scale)), to) : enter;
+          const lamp = index === 0 ? lamps.get(lightId) : undefined;
+          const from = lamp === undefined ? enter : Math.min(Math.max(enter, .9 * bulbRadius(lamp, scale)), to);
           const before = done;
-          const strip = (a: number, b: number, strength: number) => strips.push([x + a * dx, y + a * dy, x + b * dx, y + b * dy, size * GLOW_PIXELS, place(strength * shareAt(before + a)), place(strength * shareAt(before + b))]);
+          const strip = (a: number, b: number, strength: number) => own.push([x + a * dx, y + a * dy, x + b * dx, y + b * dy, size * GLOW_PIXELS, place(strength * shareAt(before + a)), place(strength * shareAt(before + b))]);
 
           if (isLast && ended === "cutOff") {
             // Light that is followed no further breaks up on its way.
@@ -802,7 +810,7 @@ export function createOpticsLayer() {
 
           if (isLast && (ended === "absorbed" || ended === "sensor") && length === whole && to === whole) {
             const spot = size * SPOT_PIXELS * (.35 + .65 * power);
-            strips.push([x + (whole - spot) * dx, y + (whole - spot) * dy, x + (whole + spot) * dx, y + (whole + spot) * dy, spot, .5 + 1 / (4 * TEXTURE_SIZE), 1 - 1 / (4 * TEXTURE_SIZE)]);
+            own.push([x + (whole - spot) * dx, y + (whole - spot) * dy, x + (whole + spot) * dx, y + (whole + spot) * dy, spot, .5 + 1 / (4 * TEXTURE_SIZE), 1 - 1 / (4 * TEXTURE_SIZE)]);
           }
         }
 
@@ -810,7 +818,11 @@ export function createOpticsLayer() {
       }
     }
 
-    writeStrips(strips);
+    strips.forEach((own, color) => {
+      const quads = rayQuads.get(color) ?? createQuads(strokes, () => lightTexture(color));
+      rayQuads.set(color, quads);
+      writeStrips(own, quads);
+    });
   }
 
   function write(text: string, x: number, y: number, viewport: ViewportTransform, size = 15): Text {
@@ -919,6 +931,33 @@ export function createOpticsLayer() {
     }
   }
 
+  // For the marks a white ray is one ray as far as its colours go together, and up to the end of the stretch on which they part.
+  function markedRays({ rays: all }: OpticalTrace, lights: ReadonlyMap<string, Light>): { readonly rays: readonly TracedRay[]; readonly parting: ReadonlyMap<string, number> } {
+    const parting = new Map<string, number>();
+    const marked = all.flatMap((ray, index) => {
+      const light = lights.get(ray.lightId);
+
+      if (light === undefined || !isWhiteLaser(light)) {
+        return [ray];
+      }
+
+      if (all[index - 1]?.lightId === ray.lightId) {
+        return [];
+      }
+
+      const violet = all.filter(({ lightId }) => lightId === ray.lightId).at(-1);
+      const parts = ray.hits.findIndex((hit, place) => { const other = violet?.hits[place]; return other === undefined || other.kind !== hit.kind || (hit.kind !== "absorbed" && other.kind !== "absorbed" && Math.abs(hit.outgoingAngleRadians - other.outgoingAngleRadians) > SAME_ANGLE); });
+
+      if (parts < 0) {
+        return [ray];
+      }
+
+      parting.set(ray.lightId, parts);
+      return [{ ...ray, segments: ray.segments.slice(0, parts + 2), hits: ray.hits.slice(0, parts + 1) }];
+    });
+    return { rays: marked, parting };
+  }
+
   // How far behind a hit the light that leaves it seems to start, in metres; undefined where it gathers or comes from no one place.
   function virtualMeters(all: readonly TracedRay[], index: number, hitIndex: number, count: number, objects: ReadonlyMap<string, OpticalElement | Body>): number | undefined {
     const ray = all[index];
@@ -965,7 +1004,7 @@ export function createOpticsLayer() {
     return !Number.isFinite(along) || Math.abs(along) > PARALLEL * Math.hypot(gapX, gapY) ? travelled() : along < 0 ? -along : undefined;
   }
 
-  function drawVirtualRays({ rays: all }: OpticalTrace, counts: ReadonlyMap<string, number>, objects: ReadonlyMap<string, OpticalElement | Body>, viewport: ViewportTransform): void {
+  function drawVirtualRays(all: readonly TracedRay[], counts: ReadonlyMap<string, number>, objects: ReadonlyMap<string, OpticalElement | Body>, viewport: ViewportTransform): void {
     // First a dark edge, so they also read over a bright lamp.
     for (const [color, width, alpha] of [[inksAt(viewport.pixelsPerMeter).halo, 4.4, .7], [0xffe9a3, 1.7, .9]] as const) {
       for (const [index, ray] of all.entries()) {
@@ -988,7 +1027,7 @@ export function createOpticsLayer() {
     }
   }
 
-  function drawAngles({ rays: all }: OpticalTrace, counts: ReadonlyMap<string, number>, selectedId: string | null, viewport: ViewportTransform): void {
+  function drawAngles(all: readonly TracedRay[], parting: ReadonlyMap<string, number>, counts: ReadonlyMap<string, number>, selectedId: string | null, viewport: ViewportTransform): void {
     const inks = inksAt(viewport.pixelsPerMeter);
     const marked: Vector2[] = [];
     // The middle rays of a fan first, so what is left out is at its edges.
@@ -1027,6 +1066,11 @@ export function createOpticsLayer() {
         ];
 
         for (const [place, { from, to, size }] of angles.entries()) {
+          // Each colour leaves at an angle of its own.
+          if (place === 1 && parting.get(ray.lightId) === index) {
+            continue;
+          }
+
           // Straight back along the normal both angles are the same nothing.
           if (place === 1 && !passes && size <= .001) {
             continue;
@@ -1076,9 +1120,10 @@ export function createOpticsLayer() {
 
     const isShooting = shooting.size > 0;
     const lights = fill(scene, traced?.bodies ?? [], viewport);
-    const isDue = measureSensors(scene, [trace, lights]);
+    const colors = part(scene, traced?.bodies ?? [], viewport);
+    const isDue = measureSensors(scene, [trace, lights, colors]);
     const { widthPixels, heightPixels, pixelsPerMeter, centerWorldMeters: { x, y } } = viewport;
-    const inputs = [trace, widthPixels, heightPixels, pixelsPerMeter, x, y, selectedId, normals, virtualRays, isShooting, lights, measured?.light];
+    const inputs = [trace, widthPixels, heightPixels, pixelsPerMeter, x, y, selectedId, normals, virtualRays, isShooting, lights, colors, measured?.light];
 
     if (!isShooting && sameValues(inputs, drawnFor)) {
       return isDue;
@@ -1086,9 +1131,10 @@ export function createOpticsLayer() {
 
     const shining = new Map(optics.flatMap((element) => element.kind === "light" && element.off !== true ? [[element.id, element]] : []));
     const counts = new Map([...shining].map(([id, { rayCount }]) => [id, rayCount]));
-    const lamps = new Set(optics.flatMap((element) => element.kind === "light" && lightLook(element) === "lamp" ? [element.id] : []));
+    const lamps = new Map(optics.flatMap((element) => element.kind === "light" && lightLook(element) === "lamp" ? [[element.id, element]] : []));
     drawFill(lights, viewport, lamps);
     drawRays(trace, viewport, shining, lamps);
+    drawColors(viewport, colors);
 
     if (sameValues(inputs, drawnFor)) {
       return true;
@@ -1104,8 +1150,9 @@ export function createOpticsLayer() {
     // They belong to light that has arrived.
     if (!isShooting) {
       const objects = new Map<string, OpticalElement | Body>([...optics, ...scene.bodies].map((object) => [object.id, object]));
-      if (virtualRays) drawVirtualRays(trace, counts, objects, viewport);
-      if (normals) drawAngles(trace, counts, selectedId, viewport);
+      const { rays: marked, parting } = markedRays(trace, shining);
+      if (virtualRays) drawVirtualRays(marked, counts, objects, viewport);
+      if (normals) drawAngles(marked, parting, counts, selectedId, viewport);
     }
 
     for (const label of labels.slice(usedLabels)) {
@@ -1117,7 +1164,9 @@ export function createOpticsLayer() {
 
   function destroy(): void {
     fillQuads.destroy();
-    rayQuads.destroy();
+    rayQuads.forEach((quads) => { quads.destroy(); });
+    patchQuads.destroy();
+    patchSource.destroy();
     rays.destroy({ children: true });
     marks.destroy({ children: true, context: true, style: true });
   }

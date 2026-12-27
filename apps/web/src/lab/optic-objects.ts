@@ -1,7 +1,8 @@
 // Optical elements as the editor sees them: what a new one starts with, how large it counts as, and the edits only they have.
 // Everything here turns one scene into another; the controller sends the difference to the engine.
-import type { GlassElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
+import type { GlassElement, LightElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { traceOptics, validateScene } from "@eureka/engine";
+import { LIGHT_SIZE_METERS } from "./art/optics.js";
 
 export const OPTIC_KINDS = ["laser", "light-beam", "point-lamp", "flat-mirror", "curved-mirror", "lens", "glass-block", "prism", "sensor"] as const;
 export type OpticKind = (typeof OPTIC_KINDS)[number];
@@ -20,13 +21,17 @@ export function opticKind(element: OpticalElement): OpticKind {
   }
 }
 
-// The size a light's device counts as when it is boxed or framed; it has no size of its own.
-const LIGHT_SIZE_METERS = 0.1;
+// Cauchy's B of crown glass and of dense flint, in m².
+export const COLOR_SPREADS = { ordinary: 4.2e-15, strong: 1.34e-14 } as const;
 
 // The centred box that holds an element at angle 0.
 function boxOf(element: OpticalElement): { readonly widthMeters: number; readonly heightMeters: number } {
   switch (element.kind) {
-    case "light": return { widthMeters: LIGHT_SIZE_METERS, heightMeters: Math.max(LIGHT_SIZE_METERS, element.beamWidthMeters) };
+    case "light": {
+      // The device lies behind the light's start, which is the middle of the box.
+      const { sizeMeters = LIGHT_SIZE_METERS, beamWidthMeters } = element;
+      return { widthMeters: 2 * sizeMeters, heightMeters: Math.max(0.4 * sizeMeters, beamWidthMeters) };
+    }
     case "lens": return { widthMeters: 0, heightMeters: element.heightMeters };
     case "sensor": return { widthMeters: 0, heightMeters: element.lengthMeters };
     case "mirror": {
@@ -71,8 +76,8 @@ function newElement(kind: OpticKind, id: string, centerMeters: Vector2): Optical
     case "flat-mirror": return { ...facing, kind: "mirror", lengthMeters: 2 };
     case "curved-mirror": return { ...facing, kind: "mirror", lengthMeters: 2, radiusMeters: 5 };
     case "lens": return { ...at, kind: "lens", heightMeters: 2, focalLengthMeters: 2 };
-    case "glass-block": return { ...at, kind: "glass", shape: { kind: "block", widthMeters: 2, heightMeters: 1 }, refractiveIndex: 1.5 };
-    case "prism": return { ...at, kind: "glass", shape: { kind: "prism", sideMeters: 2, apexRadians: Math.PI / 3 }, refractiveIndex: 1.5 };
+    case "glass-block": return { ...at, kind: "glass", shape: { kind: "block", widthMeters: 2, heightMeters: 1 }, refractiveIndex: 1.5, dispersionMetersSquared: COLOR_SPREADS.ordinary };
+    case "prism": return { ...at, kind: "glass", shape: { kind: "prism", sideMeters: 2, apexRadians: Math.PI / 3 }, refractiveIndex: 1.5, dispersionMetersSquared: COLOR_SPREADS.strong };
     case "sensor": return { ...at, kind: "sensor", lengthMeters: 1 };
   }
 }
@@ -252,6 +257,8 @@ export function drawnOptics(scene: SceneDefinition, poseOf: (id: string) => { re
 
 // Rays that stand for a lamp's or beam's light when a sensor measures it, far more than are drawn.
 const MEASURED_RAYS = 201;
+// And for the colours of a white laser, evenly from 700 to 400 nm.
+const MEASURED_COLORS = 101;
 
 // The light on each sensor, where 1 is all the light of one lamp. Each lamp is followed by itself, so all have the whole trace's limit.
 export function sensorLight(scene: SceneDefinition, bodies: readonly SnapshotBody[]): ReadonlyMap<string, number> {
@@ -260,10 +267,58 @@ export function sensorLight(scene: SceneDefinition, bodies: readonly SnapshotBod
 
   for (const lamp of light.size === 0 ? [] : optics) {
     if (lamp.kind === "light" && lamp.off !== true) {
-      const alone = optics.flatMap((element): OpticalElement[] => element.kind !== "light" ? [element] : element === lamp ? [lamp.rayCount === 1 ? lamp : { ...lamp, rayCount: MEASURED_RAYS }] : []);
-      traceOptics({ ...scene, optics: alone }, bodies).sensors.forEach(({ sensorId, power }) => light.set(sensorId, (light.get(sensorId) ?? 0) + power));
+      const shone: LightElement[] = lamp.rayCount > 1 ? [{ ...lamp, rayCount: MEASURED_RAYS }]
+        : lamp.wavelengthMeters === "white" ? Array.from({ length: MEASURED_COLORS }, (_, index) => ({ ...lamp, wavelengthMeters: (700 - 300 * index / (MEASURED_COLORS - 1)) * 1e-9 })) : [lamp];
+      const alone = optics.flatMap((element): OpticalElement[] => element.kind !== "light" ? [element] : element === lamp ? shone : []);
+      traceOptics({ ...scene, optics: alone }, bodies).sensors.forEach(({ sensorId, power }) => light.set(sensorId, (light.get(sensorId) ?? 0) + power / (lamp.rayCount === 1 ? shone.length : 1)));
     }
   }
 
   return light;
+}
+
+// The light without a target to wait for.
+export function alwaysOn(light: LightElement): LightElement {
+  const copy: LightElement & { turnsOnAt?: string } = { ...light };
+  delete copy.turnsOnAt;
+  return copy;
+}
+
+const litLists = new WeakMap<readonly OpticalElement[], { readonly waiting: string; readonly list: readonly OpticalElement[] }>();
+
+// The scene as its light stands: a light that waits for a target is off until a body has entered it, and an ordinary light after.
+// The same list comes back while the same lights wait, so light is not followed again for nothing.
+export function litScene(scene: SceneDefinition, entered: ReadonlySet<string>): SceneDefinition {
+  const { optics } = scene;
+
+  if (optics?.some((element) => element.kind === "light" && element.turnsOnAt !== undefined) !== true) {
+    return scene;
+  }
+
+  const waiting = JSON.stringify(optics.flatMap((element) => element.kind === "light" && element.turnsOnAt !== undefined && !entered.has(element.turnsOnAt) ? [element.id] : []));
+  let lit = litLists.get(optics);
+
+  if (lit?.waiting !== waiting) {
+    lit = { waiting, list: optics.map((element) => {
+      if (element.kind !== "light" || element.turnsOnAt === undefined) {
+        return element;
+      }
+
+      return entered.has(element.turnsOnAt) ? alwaysOn(element) : { ...alwaysOn(element), off: true };
+    }) };
+    litLists.set(optics, lit);
+  }
+
+  return { ...scene, optics: lit.list };
+}
+
+// A light cannot wait for a target that is gone.
+export function withoutLostTargets(scene: SceneDefinition): SceneDefinition {
+  const isLost = (element: OpticalElement) => element.kind === "light" && element.turnsOnAt !== undefined && !scene.triggers.some(({ id }) => id === element.turnsOnAt);
+
+  if (scene.optics?.some(isLost) !== true) {
+    return scene;
+  }
+
+  return { ...scene, optics: scene.optics.map((element) => element.kind === "light" && isLost(element) ? alwaysOn(element) : element) };
 }

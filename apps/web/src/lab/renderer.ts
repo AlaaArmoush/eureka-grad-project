@@ -1,7 +1,7 @@
 import type { OpticalElement, Body, DynamicBody, DynamicCircleBody, Joint, RopeJoint, SceneDefinition, Snapshot, SnapshotEvent, StaticBoxBody, Vector2 } from "@eureka/contracts";
 
 import { createOpticsLayer } from "./optics-layer.js";
-import { editOpticInScene, fitOptics, opticObject, wrapAngle } from "./optic-objects.js";
+import { editOpticInScene, fitOptics, litScene, opticObject, wrapAngle } from "./optic-objects.js";
 import { opticOutline } from "./art/optics.js";
 import {
   Application,
@@ -2299,7 +2299,7 @@ export function mountLabRenderer(
 
     shadowLayer.update(viewport, shownScene(), renderItems.values(), labStore.getState().ballColours);
     const { normals, virtualRays } = editorState.overlayVisibility;
-    const shining = opticsLayer.redraw(sceneAsLit(), viewport, editorState.selectedEntityId, { normals, virtualRays });
+    const shining = opticsLayer.redraw(litScene(sceneAsLit(), enteredTargetIds), viewport, editorState.selectedEntityId, { normals, virtualRays });
     application.render();
 
     const cursors = `${toolCursor} ${itemCursor}`;
@@ -2625,6 +2625,7 @@ export function mountLabRenderer(
     trailsDirty = true;
 
     if (initialized) {
+      syncRenderItems();
       requestRender();
     }
   }
@@ -3004,7 +3005,8 @@ export function mountLabRenderer(
 
   // Add, redraw or remove only the objects whose drawing changed; move the rest.
   function syncRenderItems(): void {
-    const scene = shownScene();
+    // A light that waits for its target is drawn off.
+    const scene = litScene(shownScene(), enteredTargetIds);
     const entities = sceneObjects(scene);
     const keptIds = new Set(entities.map((entity) => entity.id));
 

@@ -1,0 +1,120 @@
+{
+  "schemaVersion": 1,
+  "id": "turning-a-mirror",
+  "revision": 1,
+  "topic": "optics",
+  "order": 1,
+  "title": "Turning a mirror",
+  "question": "If a mirror turns by 10°, how far does the reflected ray turn?",
+  "summary": "A laser shines along the same line onto a flat mirror. Turning the mirror changes the angle in, which is measured from the normal, a line at right angles to the mirror.",
+  "prediction": {
+    "prompt": "With the starting setups (A: 45° in, B: 55° in, the mirror turned by 10°), how far apart are the two reflected rays?",
+    "choices": [
+      "5°, half as far as the mirror turned",
+      "10°, the same as the mirror turned",
+      "20°, twice as far as the mirror turned"
+    ],
+    "answerIndex": 2,
+    "reason": "The angle out equals the angle in, both measured from the normal. The normal turns with the mirror, so the angle in grows from 45° to 55° and the angle out does too. The angle between the arriving and the reflected ray grows twice as much: from 90° to 110°. So the ray is turned from its first direction by 90° in A and 70° in B, which is 20° apart."
+  },
+  "scenarioReference": "T07-F 5 (reflection)",
+  "primary": {
+    "key": "angle",
+    "label": "Angle in",
+    "options": [
+      {
+        "value": "45",
+        "label": "45°"
+      },
+      {
+        "value": "55",
+        "label": "55°"
+      }
+    ]
+  },
+  "reference": "45",
+  "comparison": "55",
+  "shared": [],
+  "sharedDefaults": {},
+  "overlays": {
+    "trail": false,
+    "velocity": false,
+    "components": false,
+    "forces": false,
+    "events": false,
+    "grid": true,
+    "labels": false,
+    "normals": true
+  },
+  "scene": {
+    "schemaVersion": 1,
+    "id": "turning-a-mirror-{angle}",
+    "revision": 1,
+    "seed": 17,
+    "numericalProfile": {
+      "fixedTimeStepSeconds": 0.016666666666666666,
+      "substeps": 4,
+      "scales": {
+        "lengthMeters": 1,
+        "massKilograms": 1,
+        "timeSeconds": 1
+      }
+    },
+    "environment": {
+      "gravityMetersPerSecondSquared": {
+        "x": 0,
+        "y": -9.81
+      },
+      "linearDragKilogramsPerSecond": 0
+    },
+    "bodies": [],
+    "triggers": [],
+    "optics": [
+      {
+        "id": "laser",
+        "kind": "light",
+        "centerMeters": {
+          "x": -0.35,
+          "y": 0
+        },
+        "angleRadians": 0,
+        "rayCount": 1,
+        "beamWidthMeters": 0,
+        "spreadRadians": 0,
+        "sizeMeters": 0.17
+      },
+      {
+        "id": "mirror",
+        "kind": "mirror",
+        "centerMeters": {
+          "x": 0,
+          "y": 0
+        },
+        "angleRadians": 2.356194490192345,
+        "lengthMeters": 0.3
+      }
+    ]
+  },
+  "bindings": [
+    {
+      "setting": "angle",
+      "path": "optics.1.angleRadians",
+      "scale": -0.017453292519943295,
+      "offset": 3.141592653589793
+    }
+  ],
+  "framing": {
+    "flight": {
+      "kind": "fixed",
+      "widthMeters": 0,
+      "heightMeters": 0
+    },
+    "marginsMeters": {
+      "left": 0.56,
+      "right": 0.3,
+      "bottom": 0.22,
+      "top": 0.37
+    },
+    "pixelsPerMeter": 600
+  }
+}

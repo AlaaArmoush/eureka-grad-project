@@ -1060,6 +1060,7 @@ export function App() {
           onOpenOscillations={() => navigateTo("oscillations")}
           onOpenEnergyMeasurement={() => navigateTo("energyMeasurement")}
           onOpenFields={() => navigateTo("fields")}
+          onOpenOptics={() => navigateTo("optics")}
           onShowTopics={() => navigateTo("curriculum")}
           error={labError}
           onOpen={handleDemonstrationOpen}
