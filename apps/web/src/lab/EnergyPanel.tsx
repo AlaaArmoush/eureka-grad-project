@@ -142,8 +142,8 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
   // Everything a point's place depends on besides its sample.
   const axes = [bodyId, size.width, size.height, timeUnit.symbol, span, axis.min, axis.max, ...[...lowest].filter(([, joules]) => joules < 0).flat()].join(" ");
-  // Total is drawn last, over the others.
-  const lines = [...visible.filter(({ id }) => id !== "total"), ...visible.filter(({ id }) => id === "total")];
+  // Where lines lie on each other, the first in the row of bars is seen, and Total over all.
+  const lines = [...visible.filter(({ id }) => id !== "total").reverse(), ...visible.filter(({ id }) => id === "total")];
 
   return (
     <div className="energy-tab">

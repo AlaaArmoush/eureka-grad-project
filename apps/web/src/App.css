@@ -581,6 +581,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .energy-columns:has(b small) b { display: grid; align-content: end; min-height: 34px; }
 .energy-name { color: var(--text-2); font-size: 12px; font-weight: 500; white-space: nowrap; }
 .energy-name sub { font-size: .75em; line-height: 0; }
+/* The colour of its line, also while its bar is empty. */
+.energy-name::before { content: ""; display: inline-block; width: 9px; height: 9px; margin-right: 6px; border-radius: 50%; background: var(--channel); }
 .energy-tab .is-kinetic { --channel: var(--kinetic); }
 .energy-tab .is-gravitational { --channel: var(--potential); }
 .energy-tab .is-spring { --channel: var(--spring); }
