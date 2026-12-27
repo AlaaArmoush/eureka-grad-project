@@ -16,6 +16,9 @@ const chevrons = (far: number, spread: number): string => lines([[0, -1], [1, 0]
   const at = (a: number, b: number) => `${16 + u * a - v * b} ${16 + v * a + u * b}`;
   return `M${at(far - spread, -spread)}L${at(far, 0)}L${at(far - spread, spread)}`;
 }).join(""), 2.4);
+// One palm for the open and the closed hand; only the fingers and thumb change.
+const PALM = "M9 20Q16 18.8 24 20Q24 28.4 16.8 28.4Q13.2 28.4 11 25.8L9 23.4Z";
+const hand = (fingers: string): string => path(fingers, "none", CREAM, 7.2) + path(PALM, CREAM, CREAM, 5) + path(fingers, "none", INK, 3.8) + path(PALM, INK, INK, 1.6);
 const grip = (radius: number): string => `<circle cx="16" cy="16" r="${radius}" fill="${INK}" stroke="${CREAM}" stroke-width="1.7"/>`;
 const ends = [[19, 26.5], [26.5, 19]];
 const rope = "M19 26.5L26.5 19";
@@ -27,7 +30,8 @@ const stretch = (degrees: number, keyword: string) => ({ hot: "16 16", keyword, 
 const CURSORS = {
   select: { hot: "4 3", keyword: "default", art: pointer },
   link: { hot: "4 3", keyword: "pointer", art: path(ARROW, GREEN, CREAM, 4.6) + path(ARROW, GREEN, GREEN, 1.4) },
-  pan: { hot: "16 16", keyword: "grab", art: chevrons(12.6, 3.6) + grip(2.4) },
+  pan: { hot: "16 21", keyword: "grab", art: hand("M10.1 20L8 9.8M14.4 20L13.6 6M18.9 20L19.7 6.4M22.9 19L25.2 10.4M12 25L4.8 18.2") },
+  panning: { hot: "16 21", keyword: "grabbing", art: hand("M10 20L9.8 15.8M14.3 20V14.4M18.7 20V14.4M22.9 19L23 15.8M12 25L7.4 21.4") },
   hold: { hot: "16 16", keyword: "grabbing", art: chevrons(11.4, 2.8) + grip(6) },
   place: { hot: "4 3", keyword: "copy", art: pointer + badge(TONES.green.rim, TONES.green.side, path("M23.5 19.9V26.1M20.4 23H26.6", "none", "#fff", 2.2)) },
   tie: { hot: "4 3", keyword: "crosshair", art: pointer + path(rope, "none", CREAM, 7) + ends.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="3" fill="${CREAM}" stroke="${CREAM}" stroke-width="5"/>`).join("") + path(rope, "none", INK, 2.2) + ends.map(([x, y]) => `<circle cx="${x}" cy="${y}" r="2.8" fill="${hex(TONES.amber.rim)}" stroke="${INK}" stroke-width="1.8"/>`).join("") },

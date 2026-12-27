@@ -2572,10 +2572,11 @@ export function mountLabRenderer(
     // Apply editor choices without changing the physical snapshot.
     const { activeTool } = editorState;
     const toolCursor = gripDrag !== null && gripDrag.grip !== null ? gripCursor(gripDrag.object, gripDrag.grip) : canvasCursor(
-      panState !== null || dragState !== null || pullState !== null ? "hold" :
-        trackHandleDrag !== null || gripDrag !== null ? "bend" :
-          activeTool.kind === "place" ? activeTool.entityKind === "pin" || "firstBodyId" in activeTool ? "tie" : "place" :
-            activeTool.kind,
+      panState !== null ? "panning" :
+        dragState !== null || pullState !== null ? "hold" :
+          trackHandleDrag !== null || gripDrag !== null ? "bend" :
+            activeTool.kind === "place" ? activeTool.entityKind === "pin" || "firstBodyId" in activeTool ? "tie" : "place" :
+              activeTool.kind,
     );
     // Over an object, Select shows that it can be pressed.
     const itemCursor = activeTool.kind === "select" && panState === null && dragState === null && pullState === null && trackHandleDrag === null && gripDrag === null ? canvasCursor("link") : toolCursor;
@@ -3777,9 +3778,9 @@ export function mountLabRenderer(
           cameraCenterWorldMeters: { ...editorState.cameraCenterWorldMeters },
           pixelsPerMeter: editorState.pixelsPerMeter,
         };
-        host.style.setProperty("--hold-cursor", canvasCursor("hold"));
+        host.style.setProperty("--hold-cursor", canvasCursor("panning"));
         host.classList.add("is-panning");
-        background.cursor = canvasCursor("hold");
+        background.cursor = canvasCursor("panning");
         requestRender();
         event.preventDefault();
         event.stopImmediatePropagation();

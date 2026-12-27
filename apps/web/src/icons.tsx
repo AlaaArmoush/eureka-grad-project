@@ -53,7 +53,7 @@ export const Scan = icon(<path d="M4.5 9V6.5A2 2 0 0 1 6.5 4.5H9M15 4.5H17.5A2 2
 export const Expand = icon(<><path d="M14.5 9.5L18 6M9.5 14.5L6 18" {...line} /><path d="M14 4.5H19.5V10ZM10 19.5H4.5V14Z" {...solid} /></>);
 export const Shrink = icon(<><path d="M16 8L20 4M8 16L4 20" {...line} /><path d="M13.5 5V10.5H19ZM10.5 19V13.5H5Z" {...solid} /></>);
 export const MousePointer2 = icon(<path d="M5 4.5L19 10.2L12.8 12.8L10.2 19Z" {...solid} strokeWidth="2.6" />);
-export const Hand = icon(<><path d="M8 11.5V6.5M11.5 11V4.5M15 11.5V5.5M18.5 12.5V8.5" {...line} strokeWidth="2.7" /><path d="M6.7 11.2H19.9V14.5A7 7 0 0 1 12.9 21.3C9.8 21.3 8.3 20 6.9 17.8L4 13.3A1.5 1.5 0 0 1 6.5 11.7Z" /></>);
+export const Hand = icon(<><path d="M8.1 14.6L6.4 6.5M11.5 14.6L10.9 3.4M15.1 14.6L15.8 3.8M18.3 14.6L20.2 7M9.6 18.6L3.8 13.2" {...line} /><path d="M6.8 14Q13 13 19.7 14Q19.7 22 13.4 22Q10.2 22 8.3 19.8L6.8 18Z" /></>);
 export const Trash2 = icon(<><path d="M4.5 6H19.5M9.5 3.4H14.5" {...line} strokeWidth="2.6" /><path d="M6 9.3H18L17.2 19A2.5 2.5 0 0 1 14.7 21.3H9.3A2.5 2.5 0 0 1 6.8 19Z" /></>);
 export const Pencil = icon(<path d="M4.5 19.5L5.5 15L15.6 4.9A2.4 2.4 0 0 1 19.1 8.4L9 18.5ZM13.4 7.1L16.9 10.6" {...line} strokeWidth="2" />);
 export const Crosshair = icon(<><circle cx="12" cy="12" r="6.5" {...line} /><path d="M12 2.8V5.5M12 18.5V21.2M2.8 12H5.5M18.5 12H21.2" {...line} />{ball(12, 12, 2.4)}</>);
