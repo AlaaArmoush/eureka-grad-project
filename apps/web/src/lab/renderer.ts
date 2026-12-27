@@ -61,7 +61,7 @@ export const VELOCITY_ARROW_SCALE = {
   pixelsPerNewtonSecond: 6,
 } as const;
 
-// Each free-body diagram is scaled so its largest force is this long on screen; the other arrows are in proportion,
+// Each free-body diagram is scaled so its largest force is this long on screen, and longer on a body drawn large; the other arrows are in proportion,
 // so lengths compare within one body at any mass or zoom until one would be too short to read, and the labels give the sizes.
 export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
 // No arrow is drawn shorter than this, however weak what it shows or small its body: a stub shows no direction.
@@ -71,6 +71,9 @@ const MOMENTUM_SHIFT_PIXELS = 11;
 const SMALL_BODY_PIXELS = 40;
 // Beside a body drawn smaller than this its arrows shrink with it, as if they were part of the scene.
 const FULL_ARROWS_BODY_PIXELS = 20;
+// On a body drawn larger than this its arrows grow with it, until the longest takes this share of the canvas.
+const GROWING_ARROWS_BODY_PIXELS = 45;
+const LONGEST_ARROW_SHARE = 0.35;
 // Around a body drawn smaller than this only its velocity and forces are drawn, with their numbers in a list beside it.
 const CROWDED_BODY_PIXELS = 15;
 // Beside one this small a number would cover the scene around it.
@@ -1046,9 +1049,20 @@ export function mountLabRenderer(
     return body !== undefined && isPoint(body) ? drawnShare(entityId, viewport) * FULL_ARROWS_BODY_PIXELS : bodyReachPixels(entityId, viewport);
   }
 
-  // How large a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out.
+  // How long a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out, and more
+  // on one drawn large, so they are not lost on it.
   function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
-    return entityId === null ? 0 : Math.min(1, arrowBodyPixels(entityId, viewport) / FULL_ARROWS_BODY_PIXELS);
+    if (entityId === null) {
+      return 0;
+    }
+    const reach = arrowBodyPixels(entityId, viewport);
+    const largest = Math.min(viewport.widthPixels, viewport.heightPixels) * LONGEST_ARROW_SHARE / FORCE_ARROW_SCALE.largestArrowPixels;
+    return reach < FULL_ARROWS_BODY_PIXELS ? reach / FULL_ARROWS_BODY_PIXELS : Math.max(1, Math.min(largest, reach / GROWING_ARROWS_BODY_PIXELS));
+  }
+
+  // No arrow of a body is shorter than this.
+  function shortestArrowPixels(size: number): number {
+    return READABLE_ARROW_PIXELS * Math.max(1, size);
   }
 
   // Whether a body is drawn too small for all of its arrows, or for any.
@@ -1073,13 +1087,13 @@ export function mountLabRenderer(
 
   // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
   function motionArrowPixels(naturalPixels: number, size: number, viewport: ViewportTransform): number {
-    const maximumLengthPixels = Math.min(Math.max(READABLE_ARROW_PIXELS, VELOCITY_ARROW_SCALE.maximumLengthPixels * size), Math.min(viewport.widthPixels, viewport.heightPixels) * 0.35);
-    return Math.min(maximumLengthPixels, Math.max(READABLE_ARROW_PIXELS, naturalPixels * size));
+    const maximumLengthPixels = Math.min(Math.max(READABLE_ARROW_PIXELS, VELOCITY_ARROW_SCALE.maximumLengthPixels * size), Math.min(viewport.widthPixels, viewport.heightPixels) * LONGEST_ARROW_SHARE);
+    return Math.min(maximumLengthPixels, Math.max(shortestArrowPixels(size), naturalPixels * size));
   }
 
   // Settles what the arrows and labels of the selected body start from in this frame.
   function beginArrows(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
-    arrowLabels.begin({ playing: pullHandlers.isPlaying(), bodyId: selectedEntityId, tick: currentSnapshot.tick, size: arrowSize(selectedEntityId, viewport) });
+    arrowLabels.begin({ playing: pullHandlers.isPlaying(), bodyId: selectedEntityId, tick: currentSnapshot.tick, size: Math.min(1, arrowSize(selectedEntityId, viewport)) });
     const selected = selectedDynamic(selectedEntityId);
     const velocity = (selected !== undefined && previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selected?.id))?.velocity.linearMetersPerSecond;
     const speed = velocity === undefined ? 0 : Math.hypot(velocity.x, velocity.y);
@@ -1469,7 +1483,7 @@ export function mountLabRenderer(
     for (const { kind, shown, shownNewtons, size } of arrows) {
       // Screen y points down, so the force's y is flipped.
       const start = { x: centre.x + shown.x / shownNewtons * gap, y: centre.y - shown.y / shownNewtons * gap };
-      const lengthPixels = Math.max(READABLE_ARROW_PIXELS, shownNewtons * pixelsPerNewton);
+      const lengthPixels = Math.max(shortestArrowPixels(arrowSize(body.id, viewport)), shownNewtons * pixelsPerNewton);
       const tip = { x: start.x + shown.x / shownNewtons * lengthPixels, y: start.y - shown.y / shownNewtons * lengthPixels };
       const inks = inksAt(viewport.pixelsPerMeter);
       const color = inks[kind === "planet" ? "gravity" : kind];
@@ -1603,7 +1617,7 @@ export function mountLabRenderer(
           momentumSide = along.x * along.y <= 0 ? 1 : -1;
         }
 
-        const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT_PIXELS, y: 0 }, true)?.shown.x ?? 0;
+        const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT_PIXELS * Math.max(1, Math.min(2, size)), y: 0 }, true)?.shown.x ?? 0;
         const from = arrowStart(selected, renderItems.get(selected.id)?.positionMeters ?? motion.pose.positionMeters, velocity, viewport);
         const beside = { x: from.x + along.y * shift, y: from.y - along.x * shift };
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };

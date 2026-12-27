@@ -18,7 +18,7 @@ const SHAPES = {
   normal: { width: 2.6, head: 12, half: 7 },
 } as const;
 
-// `size` is below 1 beside a body drawn small.
+// `size` is below 1 beside a body drawn small; above 1 only the length grows.
 export function arrowPieces(start: Point, tip: Point, color: number, halo: number, kind: ArrowKind, size = 1): Piece[] {
   const length = Math.hypot(tip[0] - start[0], tip[1] - start[1]);
 
