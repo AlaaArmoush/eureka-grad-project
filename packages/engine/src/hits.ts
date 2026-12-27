@@ -542,9 +542,15 @@ export interface PlannedBody {
   flownVelocityY: number;
   pathChanges: number;
   clearOfSurfacesAt: number; // the count when its path was last found to reach no surface in the time left
+  // The last search of the surfaces. It still holds while the count and the time left are the same.
+  searchedAt: number;
+  searchedSeconds: number;
+  foundContact: SelectedStaticContact | undefined;
 }
 
-export function noteHandledSurface({ handledSurfaces }: PlannedBody, surfacePlace: number): void {
+export function noteHandledSurface(card: PlannedBody, surfacePlace: number): void {
+  const { handledSurfaces } = card;
+  card.searchedAt = -1;
   if (!handledSurfaces.includes(surfacePlace)) {
     handledSurfaces.push(surfacePlace);
     handledSurfaces.sort((left, right) => left - right);
@@ -597,11 +603,7 @@ export function ballPairKey(first: PlannedBody, second: PlannedBody, context: Ti
 }
 
 // when these two balls touch, unless the pair is no new hit.
-function findCirclePairTouch(first: PlannedBody, second: PlannedBody, handledPairs: ReadonlySet<number>, remainingTimeSeconds: number, context: TickContext): CircleContactCandidate | "undecided" | undefined {
-  // Already handled this pair earlier in this substep, or both are held.
-  if ((cannotMove(first.body) && cannotMove(second.body)) || handledPairs.has(ballPairKey(first, second, context))) {
-    return undefined;
-  }
+function findCirclePairTouch(first: PlannedBody, second: PlannedBody, remainingTimeSeconds: number, context: TickContext): CircleContactCandidate | "undecided" | undefined {
   // Between two touching ends the straight path cuts inside the curve, which is no hit.
   if (context.pressedPairs.size > 0 && context.pressedPairs.has(bodyPairKey(first.body.id, second.body.id))) {
     return undefined;
@@ -680,6 +682,11 @@ interface BallPair {
   readonly second: PlannedBody;
   clearAtFirst: number;
   clearAtSecond: number;
+  // The last search of this pair. It still holds while both counts and the time left are the same.
+  searchedAtFirst: number;
+  searchedAtSecond: number;
+  searchedSeconds: number;
+  found: CircleContactCandidate | "undecided" | undefined;
 }
 
 // The balls of a substep and the pairs of them near enough to meet, taken from the neighbours of all bodies.
@@ -718,7 +725,7 @@ function refreshNearbyPairs(nearby: NearbyBalls, remainingTimeSeconds: number, {
     const first = nearby.cardAt.get(pair.first);
     const second = nearby.cardAt.get(pair.second);
     if (first !== undefined && second !== undefined) {
-      nearby.pairs.push({ first, second, clearAtFirst: -1, clearAtSecond: -1 });
+      nearby.pairs.push({ first, second, clearAtFirst: -1, clearAtSecond: -1, searchedAtFirst: -1, searchedAtSecond: -1, searchedSeconds: 0, found: undefined });
     }
   }
 }
@@ -729,7 +736,15 @@ export function findEarliestWorldEvent(nearby: NearbyBalls, handledPairs: Readon
 
   // every ball against the walls.
   for (const card of nearby.balls) {
-    const contact = cannotMove(card.body) || card.clearOfSurfacesAt === card.pathChanges ? undefined : findEarliestContact(card, remainingTimeSeconds, context);
+    if (cannotMove(card.body) || card.clearOfSurfacesAt === card.pathChanges) {
+      continue;
+    }
+    if (card.searchedAt !== card.pathChanges || card.searchedSeconds !== remainingTimeSeconds) {
+      card.foundContact = findEarliestContact(card, remainingTimeSeconds, context);
+      card.searchedAt = card.pathChanges;
+      card.searchedSeconds = remainingTimeSeconds;
+    }
+    const contact = card.foundContact;
     if (contact === undefined) {
       continue;
     }
@@ -752,7 +767,14 @@ export function findEarliestWorldEvent(nearby: NearbyBalls, handledPairs: Readon
     if (pair.clearAtFirst === first.pathChanges && pair.clearAtSecond === second.pathChanges) {
       continue;
     }
-    const candidate = cannotMeet(first, second, remainingTimeSeconds) ? undefined : findCirclePairTouch(first, second, handledPairs, remainingTimeSeconds, context);
+    if (pair.searchedAtFirst !== first.pathChanges || pair.searchedAtSecond !== second.pathChanges || pair.searchedSeconds !== remainingTimeSeconds) {
+      pair.found = cannotMeet(first, second, remainingTimeSeconds) ? undefined : findCirclePairTouch(first, second, remainingTimeSeconds, context);
+      pair.searchedAtFirst = first.pathChanges;
+      pair.searchedAtSecond = second.pathChanges;
+      pair.searchedSeconds = remainingTimeSeconds;
+    }
+    // Two held balls and a pair already handled this substep give no new hit.
+    const candidate = pair.found === undefined || (cannotMove(first.body) && cannotMove(second.body)) || handledPairs.has(ballPairKey(first, second, context)) ? undefined : pair.found;
     // Pulled alike, two balls that do not meet now meet no later either, unless something changes a path.
     if (candidate === undefined && first.plan.constantAcceleration !== undefined && first.plan.constantAcceleration === second.plan.constantAcceleration) {
       pair.clearAtFirst = first.pathChanges;
