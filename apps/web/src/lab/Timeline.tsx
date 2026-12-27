@@ -54,7 +54,8 @@ interface TimelineInput {
 
 const TimelineContext = createContext<TimelineInput | null>(null);
 
-function useTimeline(): TimelineInput {
+// eslint-disable-next-line react-refresh/only-export-components -- the Energy graph is a second way to move along the run.
+export function useTimeline(): TimelineInput {
   const input = useContext(TimelineContext);
 
   if (input === null) {

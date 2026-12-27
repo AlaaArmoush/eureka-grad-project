@@ -1,12 +1,13 @@
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useState, type CSSProperties, type PointerEvent, type ReactNode } from "react";
 import { useStore } from "zustand";
 import type { Snapshot } from "@eureka/contracts";
-import { formatJoules, fromLowest, lossReadings, totalJoules, workReadings, type EnergyChannelId, type EnergyChannels, type EnergyReading, type EnergySample } from "./energy-readings.js";
-import { measureText, powerText } from "./length-units.js";
+import { formatJoules, fromZero, lossReadings, totalJoules, workReadings, type EnergyChannelId, type EnergyChannels, type EnergyReading, type EnergySample, type EnergyZeros } from "./energy-readings.js";
+import { measureText, positionText, positionUnit, powerText, type GridFrame } from "./length-units.js";
 import { objectName } from "./lab-messages.js";
 import { niceCeiling } from "./graph-axis.js";
 import { labStore } from "./store.js";
-import { timeUnitFor } from "./timescale.js";
+import { timeText, timeUnitFor } from "./timescale.js";
+import { useTimeline } from "./Timeline.js";
 import { useElementSize } from "./useElementSize.js";
 
 // Room for the axis names and numbers, in pixels.
@@ -41,10 +42,12 @@ function breakdown(readings: readonly EnergyReading[], none: string, hasFields: 
   return parts.length === 0 ? none : parts.join(", ");
 }
 
-function tipOf(id: EnergyChannelId, snapshot: Snapshot, body: boolean, planet: boolean, electric: boolean, spring: boolean, hasFields: boolean): string {
+function tipOf(id: EnergyChannelId, snapshot: Snapshot, body: boolean, planet: boolean, electric: boolean, spring: boolean, restLevel: number, grid: GridFrame): string {
+  const { hasFields } = grid;
+
   switch (id) {
     case "kinetic": return body ? "Kinetic energy, K = ½mv² + ½Iω²" : "Kinetic energy, K = ½mv² + ½Iω² of every moving body";
-    case "gravitational": return planet ? PLANET_TIP : GRAVITY_TIP;
+    case "gravitational": return planet ? PLANET_TIP : !body ? GRAVITY_TIP : `Gravitational energy, Ug = mgh, with h from ${restLevel === 0 ? "the origin" : `y = ${positionText(restLevel, "y", grid)} ${positionUnit(restLevel, "y", grid).symbol}, the lowest it can hang or lie here`}`;
     case "spring": return `Spring energy, Us = ½kx² ${body ? "for each spring attached to it" : "over every spring"}, with x the stretch from its natural length`;
     case "electric": return body ? "Electric energy, Ue = kq₁q₂/r with each other charge; two moving charges share it equally" : "Electric energy, Ue = kq₁q₂/r over pairs of charges, below zero when they attract";
     case "thermal": return `Energy turned into heat: ${breakdown(lossReadings(snapshot), "none yet", hasFields)}`;
@@ -92,14 +95,63 @@ function createLineWriter() {
   };
 }
 
+// The timeline laid over the graph: a press or a drag takes the run to that moment, as on the ruler. The run after the moment shown
+// stays, fainter. It has its own updates, so moving along the run does not draw the lines again.
+function GraphTimeline({ left, top, width, height, secondsPerPixel }: { readonly left: number; readonly top: number; readonly width: number; readonly height: number; readonly secondsPerPixel: number }) {
+  const { shown, position, lastTick, tickSeconds, off, slide, trackShift, keys, settle } = useTimeline();
+  const timescale = useStore(labStore, (state) => state.timescaleSeconds);
+  const [hoverTick, setHoverTick] = useState<number | null>(null);
+  const [dragging, setDragging] = useState(false);
+  const toX = (tick: number): number => Math.min(width, tick * tickSeconds / secondsPerPixel);
+  const tickAt = (event: PointerEvent<HTMLElement>): number => Math.round((event.clientX - event.currentTarget.getBoundingClientRect().left) * secondsPerPixel / tickSeconds);
+  const drop = () => {
+    setDragging(false);
+    settle();
+  };
+
+  return (
+    <div className="graph-timeline" style={{ left, top, width, height }} role="slider" aria-label="Moment on the graph" aria-valuemin={0} aria-valuemax={lastTick} aria-valuenow={shown} aria-valuetext={timeText(shown * tickSeconds, timescale)} aria-disabled={off}
+      tabIndex={off ? -1 : 0}
+      onKeyDown={off ? undefined : keys}
+      onKeyUp={off ? undefined : settle}
+      onBlur={settle}
+      onPointerDown={(event) => {
+        if (off || event.button !== 0) {
+          return;
+        }
+
+        event.currentTarget.setPointerCapture(event.pointerId);
+        trackShift(event.shiftKey);
+        setDragging(true);
+        slide(tickAt(event));
+      }}
+      onPointerMove={off ? undefined : (event) => {
+        trackShift(event.shiftKey);
+        setHoverTick(Math.max(0, Math.min(lastTick, tickAt(event))));
+
+        if (dragging) {
+          slide(tickAt(event));
+        }
+      }}
+      onPointerUp={drop}
+      onPointerCancel={drop}
+      onPointerLeave={() => setHoverTick(null)}
+    >
+      <i className="graph-later" style={{ left: toX(position), width: Math.max(0, toX(lastTick) - toX(position)) }} />
+      {hoverTick !== null && !off && <i className="graph-guide" style={{ left: toX(hoverTick) }}><span className="ruler-bubble">{timeText(hoverTick * tickSeconds, timescale, 2)}</span></i>}
+      <i className="graph-playhead" style={{ left: toX(position) }} />
+    </div>
+  );
+}
+
 // Energy against time for the run, beside the energy now as vertical bars, for the selected body or, with none, the whole scene. The
 // same layout shows before the run, with empty axes and bars.
-export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, hasSprings, bodyId, swatch }: {
+export function EnergyPanel({ snapshot, now: reading, history: samples, zeros, tickSeconds: runTickSeconds, hasSprings, bodyId, swatch }: {
   snapshot: Snapshot;
   now: EnergySample;
   history: readonly EnergySample[];
-  // Each body's lowest Ug in the run, which its Ug is counted from.
-  lowest: ReadonlyMap<string, number>;
+  readonly zeros: EnergyZeros;
+  readonly tickSeconds: number;
   readonly hasSprings: boolean;
   // The selected body; undefined means the whole scene.
   bodyId: string | undefined;
@@ -107,12 +159,15 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
 }) {
   const { ref: frameRef, size } = useElementSize<HTMLDivElement>();
   const timescale = useStore(labStore, (state) => state.timescaleSeconds);
-  const timeUnit = timeUnitFor(reading.timeSeconds, timescale);
-  const hasFields = useStore(labStore, (state) => state.grid.hasFields);
-  const waiting = snapshot.tick === 0;
+  const grid = useStore(labStore, (state) => state.grid);
+  const { hasFields } = grid;
+  // Back at the start of a run its graph stays.
+  const lastSeconds = Math.max(reading.timeSeconds, samples.at(-1)?.timeSeconds ?? 0);
+  const waiting = lastSeconds === 0;
+  const timeUnit = timeUnitFor(lastSeconds, timescale);
   const [lineOf] = useState(createLineWriter);
-  const past = waiting ? [] : samples.flatMap((sample): PastEnergy[] => { const channels = fromLowest(sample, lowest, bodyId); return channels === undefined ? [] : [{ sample, channels }]; });
-  const current = waiting ? undefined : fromLowest(reading, lowest, bodyId);
+  const past = waiting ? [] : samples.flatMap((sample): PastEnergy[] => { const channels = fromZero(sample, zeros, bodyId); return channels === undefined ? [] : [{ sample, channels }]; });
+  const current = waiting ? undefined : fromZero(reading, zeros, bodyId);
   const worked = past.some(({ channels }) => (channels.work ?? 0) !== 0) || (current?.work ?? 0) !== 0;
   const electric = [...reading.bodies.values()].some((channels) => channels.electric !== undefined);
   const planet = [...reading.bodies.values()].some((channels) => channels.planet !== undefined);
@@ -126,9 +181,9 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const visible = shown.some(({ id }) => !hidden.includes(id)) ? shown.filter(({ id }) => !hidden.includes(id)) : shown;
   const axis = axisOf([...past.map(({ channels }) => channels), ...(current === undefined ? [] : [current])].flatMap((channels) => visible.map(({ read }) => read(channels) ?? 0)), hasFields);
   const range = axis.max - axis.min;
-  const tickSeconds = waiting ? timescale / 60 : snapshot.simulationTimeSeconds / snapshot.tick;
+  const tickSeconds = waiting ? timescale / 60 : runTickSeconds;
   // The time axis, in the chosen unit.
-  const span = niceCeiling(Math.max(SHORTEST_SPAN_TICKS * tickSeconds, past.at(-1)?.sample.timeSeconds ?? 0) / timeUnit.seconds);
+  const span = niceCeiling(Math.max(SHORTEST_SPAN_TICKS * tickSeconds, lastSeconds) / timeUnit.seconds);
   const plotWidth = Math.max(0, size.width - MARGIN.left - MARGIN.right);
   const plotHeight = Math.max(0, size.height - MARGIN.top - MARGIN.bottom);
   const toX = (seconds: number): number => MARGIN.left + seconds / timeUnit.seconds / span * plotWidth;
@@ -141,7 +196,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
   const timeStep = niceCeiling(span / 10);
   const timeTicks = Array.from({ length: Math.floor(span / timeStep + 1e-9) + 1 }, (_, index) => Number((index * timeStep).toPrecision(12)));
   // Everything a point's place depends on besides its sample.
-  const axes = [bodyId, size.width, size.height, timeUnit.symbol, span, axis.min, axis.max, ...[...lowest].filter(([, joules]) => joules < 0).flat()].join(" ");
+  const axes = [bodyId, size.width, size.height, timeUnit.symbol, span, axis.min, axis.max, ...(bodyId === undefined ? [...zeros.lowest].filter(([, joules]) => joules < 0).flat() : [zeros.restLevels.get(bodyId)])].join(" ");
   // Where lines lie on each other, the first in the row of bars is seen, and Total over all.
   const lines = [...visible.filter(({ id }) => id !== "total").reverse(), ...visible.filter(({ id }) => id === "total")];
 
@@ -181,6 +236,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
             <path key={id} className={`energy-line is-${id}`} d={lineOf(id, axes, past, ({ sample, channels }) => `${toX(sample.timeSeconds).toFixed(1)},${toY(read(channels) ?? 0).toFixed(1)}`)} />
           ))}
         </svg>
+        {!waiting && plotWidth > 0 && <GraphTimeline left={MARGIN.left} top={MARGIN.top} width={plotWidth} height={plotHeight} secondsPerPixel={span * timeUnit.seconds / plotWidth} />}
       </div>
       <div className="energy-columns" style={{ "--zero": `${(-axis.min / range) * 100}%` } as CSSProperties}>
         {shown.map(({ id, name, label, read }) => {
@@ -192,7 +248,7 @@ export function EnergyPanel({ snapshot, now: reading, history: samples, lowest, 
           const [mantissa, tenPower] = text.split(" × ");
           const on = visible.some((channel) => channel.id === id);
           return (
-            <button key={id} type="button" className={`energy-column is-${id}`} aria-pressed={on} aria-label={`${name} ${text} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined, planet, electric, spring, hasFields)}
+            <button key={id} type="button" className={`energy-column is-${id}`} aria-pressed={on} aria-label={`${name} ${text} J`} data-tip={tipOf(id, snapshot, bodyId !== undefined, planet, electric, spring, zeros.restLevels.get(bodyId ?? "") ?? 0, grid)}
               // The last one shown stays.
               onClick={() => { if (!on || visible.length > 1) toggleEnergy(id); }}>
               <b>{mantissa}{tenPower !== undefined && <small>× {tenPower}</small>}</b>

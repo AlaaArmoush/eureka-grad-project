@@ -1,10 +1,13 @@
 // What the Energy tab shows: the energy channels of the whole scene or of one body, read from a snapshot, and the run's history of
 // them. The engine's ledger is for the whole scene, so a single body's K, Ug, Us and Ue are computed here from its mass, pose
 // and velocity, the springs attached to it and the charges and planets around it; its losses and work are not booked per body, so they are left out.
-import type { Body, Joint, Snapshot, Vector2 } from "@eureka/contracts";
+import type { Body, DynamicBody, Joint, SceneDefinition, Snapshot, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
+import { oncePerScene } from "./authoring.js";
 import { momentOfInertia } from "./collision-readings.js";
 import { measureText } from "./length-units.js";
+import { findOscillators } from "./oscillation-readings.js";
+import { trackLinePixels } from "./tracks.js";
 
 export type EnergyChannelId = "kinetic" | "gravitational" | "spring" | "electric" | "thermal" | "work" | "total";
 
@@ -20,9 +23,11 @@ export interface EnergyChannels {
   readonly work?: number;
 }
 
-// Until fromLowest adds it to the rest, a body's energy in the planets' gravity is kept apart: it counts from infinity, not from a height.
+// Until fromZero adds it to the rest, a body's energy in the planets' gravity is kept apart: it counts from infinity, not from a height.
 export interface BodyEnergyChannels extends EnergyChannels {
   readonly planet?: number;
+  // How much its Ug grows with each metre of height.
+  readonly weightNewtons: number;
 }
 
 export interface EnergySample {
@@ -68,7 +73,7 @@ export function totalJoules({ kinetic, gravitational, spring, electric = 0, ther
   return kinetic + gravitational + spring + electric + thermal;
 }
 
-type BodyChannels = { kinetic: number; gravitational: number; spring: number; electric?: number; planet?: number };
+type BodyChannels = { kinetic: number; gravitational: number; spring: number; electric?: number; planet?: number; weightNewtons: number };
 
 // Springs join body centres; each end takes the spring's whole energy. A pair of charges is shared equally between two moving ones and
 // belongs whole to one moving near a fixed one, so the bodies' Ue add up to the scene's.
@@ -87,6 +92,7 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
         kinetic: 0.5 * body.massKilograms * (velocity.x ** 2 + velocity.y ** 2) + 0.5 * momentOfInertia(body) * spin ** 2,
         gravitational: -body.massKilograms * (gravity.x * x + gravity.y * y),
         spring: 0,
+        weightNewtons: -body.massKilograms * gravity.y,
         ...(charged ? { electric: 0 } : {}),
       });
     }
@@ -149,13 +155,60 @@ export function readEnergy(snapshot: Snapshot, bodies: readonly Body[], joints: 
   };
 }
 
-// Each body's Ug counted from y = 0, or from the lowest centre it has had in the run if that went below y = 0, so it is never negative and
-// a hanging pendulum trades K and Ug. A planet's gravity counts from infinity, so it is below zero and added as it is. The scene's Ug is the sum of the bodies'. The engine's ledger always counts from y = 0.
-// Undefined bodyId means the whole scene.
-export function fromLowest(sample: EnergySample, lowest: ReadonlyMap<string, number>, bodyId: string | undefined): EnergyChannels | undefined {
+// What heights are counted from: for one body its rest level, for the whole scene the lowest Ug each body has had in the run.
+export interface EnergyZeros {
+  readonly restLevels: ReadonlyMap<string, number>;
+  readonly lowest: ReadonlyMap<string, number>;
+}
+
+// A box lies on its longer side. Resting things sink into a surface, and ropes give, by less than this share of the reach.
+const reachOf = (shape: DynamicBody["shape"]): number => shape.kind === "circle" ? shape.radiusMeters : Math.min(shape.widthMeters, shape.heightMeters) / 2;
+const SINK_SHARE = 0.1;
+
+const oscillatorsOf = oncePerScene(findOscillators);
+
+// The lowest a body's centre can get from where it is: hanging straight down from a fixed point, else lying at the lowest end of the
+// fixed surface below it, else y = 0. It depends on the scene and not on the fall, so a falling body's total energy stays level.
+function restLevel({ id, shape }: DynamicBody, { x, y }: Vector2, scene: SceneDefinition): number {
+  const { x: sideways, y: upward } = scene.environment.gravityMetersPerSecondSquared;
+
+  // Nothing rests on a surface below it where gravity is tilted or points up.
+  if (sideways !== 0 || upward >= 0) {
+    return 0;
+  }
+
+  const swing = oscillatorsOf(scene).find(({ bodyId }) => bodyId === id);
+  const reach = reachOf(shape);
+  const levels = swing?.kind === "pendulum" ? [swing.anchorMeters.y - swing.lengthMeters] : scene.bodies.flatMap((body): number[] => {
+    if (body.kind !== "static" || body.shape.kind === "circle") {
+      return [];
+    }
+
+    const { positionMeters: place, angleRadians } = body.pose;
+
+    if (body.shape.kind === "box") {
+      const [cosine, sine] = [Math.abs(Math.cos(angleRadians)), Math.abs(Math.sin(angleRadians))];
+      const [halfWidth, halfHeight] = [body.shape.widthMeters / 2, body.shape.heightMeters / 2];
+      // The lower end of the side that faces up.
+      const top = cosine >= sine ? cosine * halfHeight - sine * halfWidth : sine * halfWidth - cosine * halfHeight;
+      return Math.abs(x - place.x) <= cosine * halfWidth + sine * halfHeight ? [place.y + top + reach] : [];
+    }
+
+    // These points have y down.
+    const line = trackLinePixels(body.shape, angleRadians, 1);
+    const across = line.map((point) => place.x + point.x);
+    return x >= Math.min(...across) && x <= Math.max(...across) ? [place.y - Math.max(...line.map((point) => point.y)) + reach] : [];
+  });
+  const below = levels.filter((level) => level <= y + SINK_SHARE * reach);
+  return below.length === 0 ? 0 : Math.max(...below);
+}
+
+// Undefined bodyId means the whole scene, whose Ug is the sum of the bodies', each counted from y = 0 or its lowest place below that. A
+// planet's gravity counts from infinity, so it is below zero and added as it is. The engine's ledger always counts from y = 0.
+export function fromZero(sample: EnergySample, { restLevels, lowest }: EnergyZeros, bodyId: string | undefined): EnergyChannels | undefined {
   if (bodyId !== undefined) {
     const channels = sample.bodies.get(bodyId);
-    return channels && { ...channels, gravitational: channels.gravitational - Math.min(0, lowest.get(bodyId) ?? 0) + (channels.planet ?? 0) };
+    return channels && { ...channels, gravitational: channels.gravitational - channels.weightNewtons * (restLevels.get(bodyId) ?? 0) + (channels.planet ?? 0) };
   }
 
   if (sample.scene === undefined) {
@@ -178,66 +231,79 @@ const MOST_SAMPLES = 1500;
 export interface EnergyRecorder {
   // Take one snapshot's reading; runTicks is the furthest tick on the timeline. Tick 0 of a new run starts the history over, and
   // what lies past the timeline's end, a future an edit gave up, is dropped.
-  observe(tick: number, sample: EnergySample, runTicks: number): void;
-  // Up to the tick last observed; a rewind hides what came after it without forgetting it.
+  observe(snapshot: Snapshot, sample: EnergySample, scene: SceneDefinition, runTicks: number): void;
+  // The whole run so far, also what comes after the tick shown.
   read(): readonly EnergySample[];
-  // The lowest Ug (−m g·r) each body has had up to that tick, from every observation and not only the kept samples.
-  lowest(): ReadonlyMap<string, number>;
+  // From every observation and not only the kept samples.
+  zeros(): EnergyZeros;
+}
+
+interface Low {
+  readonly tick: number;
+  readonly id: string;
+  readonly value: number;
 }
 
 export function createEnergyRecorder(): EnergyRecorder {
   let samples: { readonly tick: number; readonly sample: EnergySample }[] = [];
   let interval = FIRST_INTERVAL_TICKS;
-  let now = 0;
-  // Each time a body's lowest Ug fell.
-  let lows: { readonly tick: number; readonly id: string; readonly value: number }[] = [];
-  // The furthest tick observed, and the lowest values up to `now`: while the run only goes on, neither has to be looked for in the lists.
+  // The furthest tick observed.
   let furthest = 0;
-  let low = new Map<string, number>();
+  // Each time a body's lowest Ug fell, and each rest level it has had: a body that gets below one goes on to the next, in one step.
+  let lows: Low[] = [];
+  let levels: Low[] = [];
+  let lowest = new Map<string, number>();
+  let restLevels = new Map<string, number>();
 
-  function lowestAt(tick: number): Map<string, number> {
-    const found = new Map<string, number>();
-
-    for (const kept of lows) {
-      if (kept.tick <= tick) {
-        found.set(kept.id, Math.min(kept.value, found.get(kept.id) ?? Infinity));
-      }
-    }
-
-    return found;
-  }
+  // Later ones are lower.
+  const latest = (kept: readonly Low[]) => new Map(kept.map(({ id, value }) => [id, value]));
 
   return {
-    observe(tick, sample, runTicks) {
+    observe({ tick, bodies }, sample, scene, runTicks) {
       const end = Math.max(tick, runTicks);
       const startsOver = tick === 0 && runTicks === 0;
 
+      if (startsOver || furthest > end) {
+        samples = startsOver ? [] : samples.filter((kept) => kept.tick <= end);
+        lows = startsOver ? [] : lows.filter((kept) => kept.tick <= end);
+        levels = startsOver ? [] : levels.filter((kept) => kept.tick <= end);
+        lowest = latest(lows);
+        restLevels = latest(levels);
+        furthest = end;
+      }
+
       if (startsOver) {
-        samples = [];
         interval = FIRST_INTERVAL_TICKS;
-        lows = [];
-      } else if (furthest > end) {
-        samples = samples.filter((kept) => kept.tick <= end);
-        lows = lows.filter((kept) => kept.tick <= end);
       }
 
-      if (startsOver || tick < furthest || now < furthest) {
-        low = lowestAt(tick);
-      }
-
-      furthest = startsOver ? 0 : Math.max(tick, Math.min(furthest, end));
-      now = tick;
+      furthest = Math.max(furthest, tick);
 
       for (const [id, { gravitational }] of sample.bodies) {
-        if (gravitational < (low.get(id) ?? Infinity)) {
+        if (gravitational < (lowest.get(id) ?? Infinity)) {
           lows.push({ tick, id, value: gravitational });
-          low.set(id, gravitational);
+          lowest.set(id, gravitational);
+        }
+      }
+
+      const placeOf = new Map(bodies.map(({ id, pose }) => [id, pose.positionMeters]));
+
+      for (const body of scene.bodies) {
+        const place = placeOf.get(body.id);
+        const level = restLevels.get(body.id);
+
+        if (body.kind === "dynamic" && place !== undefined && (level === undefined || place.y < level - SINK_SHARE * reachOf(body.shape))) {
+          const next = restLevel(body, place, scene);
+
+          if (level === undefined || next < level) {
+            levels.push({ tick, id: body.id, value: next });
+            restLevels.set(body.id, next);
+          }
         }
       }
 
       const last = samples.at(-1);
 
-      if (tick === 0 || (last !== undefined && tick - last.tick < interval)) {
+      if (last !== undefined && tick - last.tick < interval) {
         return;
       }
 
@@ -248,8 +314,8 @@ export function createEnergyRecorder(): EnergyRecorder {
         interval *= 2;
       }
     },
-    read: () => samples.filter((kept) => kept.tick <= now).map((kept) => kept.sample),
-    lowest: () => low,
+    read: () => samples.map((kept) => kept.sample),
+    zeros: () => ({ restLevels, lowest }),
   };
 }
 

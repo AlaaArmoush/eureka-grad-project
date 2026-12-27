@@ -568,8 +568,15 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 /* Energy: one graph over the run, with the energy now as vertical bars beside it. */
 .energy-tab { --thermal: var(--red); --work: var(--accent); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(280px, 36%); height: 100%; }
 .energy-tab > .readouts-head { grid-column: 1 / -1; }
-.energy-plot { min-width: 0; min-height: 0; overflow: hidden; }
+.energy-plot { position: relative; min-width: 0; min-height: 0; overflow: hidden; }
 .energy-plot svg { display: block; }
+.graph-timeline { position: absolute; cursor: pointer; touch-action: none; user-select: none; }
+.graph-timeline[aria-disabled="true"] { cursor: default; }
+.graph-timeline:focus-visible { outline: 2px solid var(--accent-line); outline-offset: 1px; border-radius: 4px; }
+.graph-timeline > i { position: absolute; top: 0; bottom: 0; pointer-events: none; }
+.graph-later { background: var(--results); opacity: .6; }
+.graph-playhead { width: 2px; margin-left: -1px; border-radius: 1px; background: var(--sun); }
+.graph-guide { width: 1px; background: color-mix(in srgb, var(--accent) 45%, transparent); font-style: normal; }
 .energy-line { fill: none; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .energy-line.is-total { stroke-width: 3.5; }
 .energy-columns { display: flex; align-items: stretch; gap: 4px; min-width: 0; margin: 0 14px 14px 0; padding: 14px 14px 10px; border-left: 0; border-radius: 16px; background: var(--block); }

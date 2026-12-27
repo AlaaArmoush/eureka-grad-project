@@ -103,7 +103,7 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
   const ballColours = useStore(labStore, (state) => state.ballColours);
   const runTicks = useStore(labStore, (state) => state.timeline.lastTick);
   const energyNow = readEnergy(snapshot, running.bodies, running.joints ?? [], running.environment.gravityMetersPerSecondSquared);
-  energyRecorder.observe(snapshot.tick, energyNow, runTicks);
+  energyRecorder.observe(snapshot, energyNow, running, runTicks);
   const energyBody = running.bodies.find((body) => body.kind === "dynamic" && body.id === selectedEntityId);
 
   // Both lists keep their identity between readouts, so a long one is drawn again only when it changes.
@@ -115,7 +115,7 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
     readouts,
     { id: "events", label: "Events", count: entries.length, content: () => <EventLog entries={entries} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} onOpenImpact={openImpact} /> },
     { id: "collisions", label: "Collisions", count: impacts.length, content: () => <CollisionsPanel initialChosenId={openedImpactId} impacts={impacts} runImpactCount={collisions.length} runEntryCount={runEvents.length + collisions.length} selectedEntityId={selectedEntityId} /> },
-    { id: "energy", label: "Energy", content: () => <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} lowest={energyRecorder.lowest()} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
+    { id: "energy", label: "Energy", content: () => <EnergyPanel snapshot={snapshot} now={energyNow} history={energyRecorder.read()} zeros={energyRecorder.zeros()} tickSeconds={running.numericalProfile.fixedTimeStepSeconds} hasSprings={joints.some((joint) => joint.kind === "spring")} bodyId={energyBody?.id} swatch={energyBody === undefined ? undefined : swatchColor(energyBody, bodies, ballColours)} /> },
     { id: "notes", label: "Notes", content: () => <NotesPage /> },
   ];
 
