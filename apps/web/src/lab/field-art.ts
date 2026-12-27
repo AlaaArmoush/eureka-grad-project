@@ -94,5 +94,5 @@ export function satelliteOutline(radius: number, margin: number): Vector2[] {
   return corners.map(([x, y]) => ({ x: (x * Math.cos(SATELLITE_LEAN) - y * Math.sin(SATELLITE_LEAN)) * unit, y: (x * Math.sin(SATELLITE_LEAN) + y * Math.cos(SATELLITE_LEAN)) * unit }));
 }
 
-// How far past a charged ball's edge its marks reach.
-export const CHARGE_MARK_REACH = 9;
+// How far past a charged ball's edge its marks stand: nearer on one drawn small, and none on one too small to read them.
+export const chargeMarkReach = (radius: number): number => radius < 7 ? 0 : Math.min(9, .75 * radius);

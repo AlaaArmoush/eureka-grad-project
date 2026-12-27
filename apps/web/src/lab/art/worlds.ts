@@ -55,11 +55,23 @@ export function planet(kind: WorldKind, radius: number, pigment: BallPigment, ai
 // `radius` is half the span, wings included. `body` is the colour of the foil-wrapped box.
 export function satellite(radius: number, body: Tone, lens: number): Piece[] {
   const unit = radius / SATELLITE_SPAN;
+
+  if (radius < 3) {
+    return [dot(0, 0, Math.min(radius, 1.8), body.lit)];
+  }
+
   const [c, s] = [Math.cos(-20 * DEGREE), Math.sin(-20 * DEGREE)];
   const at = ([u, v]: Point): Point => [(u * c - v * s) * unit, (u * s + v * c) * unit];
   const poly = (points: readonly Point[], color: number) => fill(points.map(at), color);
   const box = (l: number, t: number, r: number, b: number, color: number) => poly([[l, t], [r, t], [r, b], [l, b]], color);
   const { blue, stone, red } = TONES;
+
+  // Too small for its parts: the box between its two wings, thick enough to be seen.
+  if (radius < 12) {
+    const half = Math.max(.62, 1 / unit);
+    return [line([at([-1.2, 0]), at([1.2, 0])], stone.side, unit * .3), box(-3.2, -half, -1.1, half, blue.lit), box(1.1, -half, 3.2, half, blue.lit), box(-.85, -1.4 * half, .85, 1.4 * half, body.rim)];
+  }
+
   const wing = (from: number, to: number): Piece[] => [box(from, -.62, to, .62, blue.side), ...[0, 1, 2].flatMap((i) => {
     const width = (to - from) / 3;
     const left = from + i * width + .06;

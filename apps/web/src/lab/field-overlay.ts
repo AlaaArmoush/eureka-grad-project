@@ -10,8 +10,8 @@ import { findBodyAt, oncePerScene } from "./authoring.js";
 import { LONG_LINE_PIXELS, screenToWorld, worldToScreen, type ViewportTransform } from "./coordinates.js";
 import { closedLines, contourLevels, drawnSources, electricSources, gravitySources, potentialGrid, rounded, type PotentialSource } from "./field-readings.js";
 import { gridStepMeters } from "./length-units.js";
-import { isParticle, isPoint, isSatellite } from "./field-objects.js";
-import { circleReachPixels, particleDetail } from "./materials.js";
+import { isParticle, isPoint } from "./field-objects.js";
+import { circleReachPixels } from "./materials.js";
 import { clearDrawing, sameValues, type LabelBox } from "./sketchbook.js";
 import type { LabEditorState } from "./store.js";
 
@@ -23,12 +23,13 @@ const ARROW_STEPS = 8;
 // Arrows around a charge or planet are whole up to the first distance from its edge and gone at the second, so the rest of the paper stays clear.
 const ARROWS_FULL_PIXELS = 30;
 const ARROWS_GONE_PIXELS = 95;
-// Lines of equal potential that reach farther than this from every charge or planet are left out whole, so none is cut open.
-const LINES_REACH_PIXELS = 85;
-// A charged ball drawn smaller than this has neither, or they would outgrow the scene as it is zoomed out.
-const SMALLEST_SOURCE_PIXELS = 6;
+// All this belongs to the scene. Round a source drawn smaller than this radius it keeps its places in metres and shrinks with it.
+const FULL_RADIUS_PIXELS = { ball: 18, planet: 90 } as const;
+// It fades between these shares of its full size, and a source drawn smaller has none.
+const FADE = { gone: .22, whole: .4 } as const;
+// A single particle has no size of its own to count from: it counts as this share of the room it moves in.
+const PARTICLE_ROOM_SHARE = .02;
 const REGION_NAME_PIXELS = 118;
-const SMALLEST_RING_PIXELS = 18;
 
 // One drawing for each mark and colour, shared by every place that shows it.
 const contexts = new Map<string, GraphicsContext>();
@@ -61,6 +62,9 @@ export interface FieldOverlayHost {
   shown(): SceneDefinition;
   // Where a body is drawn now.
   positionOf(body: Body): Vector2;
+  // How much of its picture a particle or satellite shows, and how wide what it moves in is.
+  detailOf(body: Body): number;
+  surroundingsMeters(body: Body): number;
   // The numbers written on the grid.
   gridLabels(): readonly LabelBox[];
 }
@@ -73,8 +77,9 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   const lines = new Graphics();
   // Each kind of potential. A source that is the only one of its kind has circles, drawn about its own centre, so they just move with it.
   const lineKinds = [
-    { of: electricSources, stepped: true, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
-    { of: gravitySources, stepped: false, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+    // `reach` is how many radii from every source a line may go; one that goes farther is left out whole, so none is cut open.
+    { of: electricSources, stepped: true, reach: 6, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
+    { of: gravitySources, stepped: false, reach: 2.5, rings: new Graphics(), ringsFor: [] as readonly unknown[] },
   ];
   const marks = new Container({ label: "field-marks", isRenderGroup: true });
   const potentials = new Container({ children: [lines, ...lineKinds.map(({ rings }) => rings)] });
@@ -90,6 +95,25 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
   const sourcesOf = oncePerScene(drawnSources);
   const placedAt = (bodies: readonly Body[]): Body[] => bodies.map((body): Body => ({ ...body, pose: { ...body.pose, positionMeters: host.positionOf(body) } }));
+
+  // How large what surrounds a source is drawn, 1 beside one drawn large.
+  function sizeAround(body: Body, pixelsPerMeter: number): number {
+    if (isPoint(body) || isParticle(body)) {
+      return host.detailOf(body);
+    }
+
+    const { shape } = body;
+    const radiusMeters = shape.kind === "circle" ? shape.radiusMeters : shape.kind === "box" ? Math.min(shape.widthMeters, shape.heightMeters) / 2 : Infinity;
+    return Math.min(1, radiusMeters * pixelsPerMeter / FULL_RADIUS_PIXELS["attractingMassKilograms" in body ? "planet" : "ball"]);
+  }
+
+  const shareOf = (size: number): number => Math.max(0, Math.min(1, (size - FADE.gone) / (FADE.whole - FADE.gone)));
+
+  // The view in which the largest of these sources has its full size: what is worked out in it and drawn that much smaller stands still.
+  function fullView(sources: readonly Body[], viewport: ViewportTransform): { readonly size: number; readonly full: ViewportTransform } {
+    const size = Math.max(...sources.map((body) => sizeAround(body, viewport.pixelsPerMeter)));
+    return { size, full: { ...viewport, widthPixels: viewport.widthPixels / size, heightPixels: viewport.heightPixels / size, pixelsPerMeter: viewport.pixelsPerMeter / size } };
+  }
 
   function mark(context: GraphicsContext, x: number, y: number, alpha: number, rotation = 0): void {
     const pool = pools.get(context) ?? { items: [], used: 0 };
@@ -121,11 +145,11 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   }
 
   // The bodies that could stand in the way of a mark: those near a source with arrows.
-  function bodiesInTheWay(scene: SceneDefinition, viewport: ViewportTransform, sources: readonly Body[]): Body[] {
+  function bodiesInTheWay(scene: SceneDefinition, viewport: ViewportTransform, sources: readonly Body[], size: number): Body[] {
     const { pixelsPerMeter } = viewport;
     const reachOf = (body: Body): number => {
       const { shape } = body;
-      return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, pixelsPerMeter, particleDetail(pixelsPerMeter)) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * pixelsPerMeter : Infinity;
+      return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, pixelsPerMeter, host.detailOf(body) / size) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * pixelsPerMeter : Infinity;
     };
     const near = sources.map((source) => ({ ...host.positionOf(source), reach: reachOf(source) + ARROWS_GONE_PIXELS }));
     return scene.bodies.filter((body) => {
@@ -135,23 +159,25 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     });
   }
 
-  // The bodies stand where they are drawn; `inTheWay` are those that can hide a mark.
-  function drawMarks(scene: SceneDefinition, sources: Body[], inTheWay: Body[], viewport: ViewportTransform, editor: LabEditorState): void {
+  // The bodies stand where they are drawn; `inTheWay` are those that can hide a mark. All is laid out in the full view, `size` times
+  // larger than it is seen.
+  function drawMarks(scene: SceneDefinition, sources: Body[], inTheWay: Body[], viewport: ViewportTransform, size: number, editor: LabEditorState): void {
     const { widthPixels, heightPixels, pixelsPerMeter } = viewport;
-    const inks = inksAt(pixelsPerMeter);
+    const inks = inksAt(pixelsPerMeter * size);
+    marks.scale.set(size);
     const regions = scene.regions ?? [];
 
     // Planets alone, without the uniform gravity, which is the same everywhere and needs no arrows.
     const sampled: SceneDefinition = { ...scene, bodies: sources, environment: { ...scene.environment, gravityMetersPerSecondSquared: { x: 0, y: 0 } } };
     const placed = placedBodies(sampled);
-    const circles = inTheWay.flatMap((body) => body.shape.kind === "circle" ? [{ ...worldToScreen(body.pose.positionMeters, viewport), reach: circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter, particleDetail(pixelsPerMeter)) + ARROW_HALF_PIXELS + 2 }] : []);
+    const circles = inTheWay.flatMap((body) => body.shape.kind === "circle" ? [{ ...worldToScreen(body.pose.positionMeters, viewport), reach: circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter, host.detailOf(body) / size) + ARROW_HALF_PIXELS + 2 }] : []);
     const others = { ...scene, bodies: inTheWay.filter((body) => body.shape.kind !== "circle") };
     // A region's name stands in its upper left corner.
     const names = !editor.overlayVisibility.labels ? [] : regions.map(({ name = "", centerMeters, widthMeters, heightMeters }) => {
       const corner = worldToScreen({ x: centerMeters.x - widthMeters / 2, y: centerMeters.y + heightMeters / 2 }, viewport);
-      return { ...corner, width: Math.max(REGION_NAME_PIXELS, 9 * name.length), height: 26 };
+      return { ...corner, width: Math.max(REGION_NAME_PIXELS, 9 * name.length) / size, height: 26 / size };
     });
-    const numbers = [...host.gridLabels(), ...names];
+    const numbers = [...host.gridLabels().map(({ x, y, width, height }) => ({ x: x / size, y: y / size, width: width / size, height: height / size })), ...names];
     // The lattice divides the grid's squares, so its marks stand between the lines and move with the paper.
     const square = gridStepMeters(pixelsPerMeter) * pixelsPerMeter;
     const spacing = square / Math.max(1, Math.round(square / ARROW_SPACING_PIXELS));
@@ -160,10 +186,12 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       numbers.every((number) => x < number.x - reach || x > number.x + number.width + reach || y < number.y - reach || y > number.y + number.height + reach) &&
       findBodyAt(others, screenToWorld({ x, y }, viewport)) === undefined;
     const aroundSources = (of: readonly SceneDefinition["bodies"][number][]) => {
-      const detail = particleDetail(pixelsPerMeter);
-      // A particle's arrows fade with its picture.
-      const edges = of.map((body) => ({ ...worldToScreen(body.pose.positionMeters, viewport), radius: body.shape.kind === "circle" ? circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter, detail) : 0, share: isParticle(body) ? detail : 1 }));
-      return (x: number, y: number): number => Math.max(...edges.map((edge) => edge.share * Math.max(0, Math.min(1, (ARROWS_GONE_PIXELS - Math.hypot(edge.x - x, edge.y - y) + edge.radius) / (ARROWS_GONE_PIXELS - ARROWS_FULL_PIXELS)))));
+      const edges = of.map((body) => {
+        const own = sizeAround(body, pixelsPerMeter * size);
+        const radius = body.shape.kind === "circle" ? circleReachPixels(body, body.shape.radiusMeters, pixelsPerMeter, host.detailOf(body) / size) : 0;
+        return { ...worldToScreen(body.pose.positionMeters, viewport), radius, size: own / size, share: shareOf(own) };
+      });
+      return (x: number, y: number): number => Math.max(...edges.map((edge) => edge.share * Math.max(0, Math.min(1, (ARROWS_GONE_PIXELS * edge.size - Math.hypot(edge.x - x, edge.y - y) + edge.radius) / ((ARROWS_GONE_PIXELS - ARROWS_FULL_PIXELS) * edge.size)))));
     };
     // `shownAt` says how strongly a mark shows at a place, 0 for none.
     const eachPlace = (shiftX: number, shiftY: number, reach: number, shownAt: (x: number, y: number, pointMeters: Vector2) => number, visit: (x: number, y: number, field: Extract<FieldSample, { kind: "field" }>, pointMeters: Vector2, shown: number) => void): void => {
@@ -249,14 +277,14 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
   const stepColors = (level: number, inks: Inks) => STEP_COLORS[inks.dark ? "dark" : "light"][level > 0 ? "plus" : "minus"];
 
-  // Alone, a source has a circle for each value.
-  function drawRings(rings: Graphics, { strength, radiusMeters }: PotentialSource, stepped: boolean, alpha: number, pixelsPerMeter: number): void {
+  // Alone, a source has a circle for each value. Which values follows from the source alone, so a circle keeps its place at every zoom.
+  function drawRings(rings: Graphics, { strength, radiusMeters }: PotentialSource, stepped: boolean, reach: number, alpha: number, pixelsPerMeter: number): void {
     const inks = inksAt(pixelsPerMeter);
     rings.clear();
     // From the outermost in.
     const levels = contourLevels(0, Math.abs(strength) / radiusMeters)
       .map((level) => ({ level: level * Math.sign(strength), radius: Math.abs(strength) / level * pixelsPerMeter }))
-      .filter(({ radius }) => radius <= radiusMeters * pixelsPerMeter + LINES_REACH_PIXELS)
+      .filter(({ radius }) => radius <= reach * radiusMeters * pixelsPerMeter)
       .sort((a, b) => b.radius - a.radius);
 
     for (const [index, { level, radius }] of levels.entries()) {
@@ -272,12 +300,25 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     }
   }
 
-  function drawLines(sources: readonly PotentialSource[], stepped: boolean, alpha: number, viewport: ViewportTransform): void {
-    const inks = inksAt(viewport.pixelsPerMeter);
-    const grid = potentialGrid(sources, viewport);
-    const edges = sources.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, viewport), reach: radiusMeters * viewport.pixelsPerMeter + LINES_REACH_PIXELS }));
+  // `full` is the view they are laid out in, `size` times larger than they are seen.
+  function drawLines(sources: readonly PotentialSource[], stepped: boolean, reach: number, alpha: number, full: ViewportTransform, size: number): void {
+    const inks = inksAt(full.pixelsPerMeter * size);
+    const edgesIn = (view: ViewportTransform) => sources.map(({ position, radiusMeters }) => ({ ...worldToScreen(position, view), reach: reach * radiusMeters * view.pixelsPerMeter }));
+    // Only the part of the canvas they can reach, one cell wider.
+    const all = edgesIn(full);
+    const [left, right] = [Math.max(0, Math.min(...all.map((edge) => edge.x - edge.reach)) - 14), Math.min(full.widthPixels, Math.max(...all.map((edge) => edge.x + edge.reach)) + 14)];
+    const [top, bottom] = [Math.max(0, Math.min(...all.map((edge) => edge.y - edge.reach)) - 14), Math.min(full.heightPixels, Math.max(...all.map((edge) => edge.y + edge.reach)) + 14)];
+
+    if (left >= right || top >= bottom) {
+      return;
+    }
+
+    const view = { widthPixels: right - left, heightPixels: bottom - top, pixelsPerMeter: full.pixelsPerMeter, centerWorldMeters: screenToWorld({ x: (left + right) / 2, y: (top + bottom) / 2 }, full) };
+    const edges = edgesIn(view);
     const staysNear = (x: number, y: number): boolean => edges.some((edge) => (edge.x - x) ** 2 + (edge.y - y) ** 2 <= edge.reach ** 2);
-    const contours = [...grid.contours(contourLevels(grid.lowest, grid.highest), staysNear)].filter(([, segments]) => segments.length > 0);
+    const strongest = sources.map(({ strength, radiusMeters }) => strength / radiusMeters);
+    const contours = [...potentialGrid(sources, view).contours(contourLevels(Math.min(0, ...strongest), Math.max(0, ...strongest)), staysNear)].filter(([, segments]) => segments.length > 0);
+    const placed = (line: readonly number[]): number[] => line.map((value, index) => size * (value + (index % 2 === 0 ? left : top)));
 
     for (const way of [1, -1]) {
       // From the outermost in, each step laid over the ones around it.
@@ -285,7 +326,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       let covered = 0;
 
       for (const [index, [level, segments]] of levels.entries()) {
-        const closed = closedLines(segments).map(rounded);
+        const closed = closedLines(segments).map((line) => placed(rounded(line)));
 
         if (stepped) {
           const [color, from, to] = stepColors(level, inks);
@@ -306,14 +347,14 @@ export function createFieldOverlay(host: FieldOverlayHost) {
   function redrawLines(sources: readonly Body[], viewport: ViewportTransform): void {
     const { pixelsPerMeter } = viewport;
     const placed = placedAt(sources);
-    const alpha = sources.every(isParticle) ? particleDetail(pixelsPerMeter) : 1;
+    const { size, full } = fullView(placed, viewport);
+    const alpha = shareOf(size);
     clearDrawing(lines);
 
     for (const kind of lineKinds) {
-      const { of, stepped, rings } = kind;
-      // Lines start at the edge of what is drawn, so they keep their places while a small charge moves.
-      const shown = of(placed).map((source) => ({ ...source, radiusMeters: Math.max(source.radiusMeters, SMALLEST_RING_PIXELS / pixelsPerMeter) }));
-      const alone = shown.length === 1 && shown[0] !== undefined && shown[0].radiusMeters * pixelsPerMeter < LONG_LINE_PIXELS / 2 ? shown[0] : undefined;
+      const { of, stepped, reach, rings } = kind;
+      const shown = placed.flatMap((body) => of([body]).map((source) => isParticle(body) || isPoint(body) ? { ...source, radiusMeters: Math.max(source.radiusMeters, PARTICLE_ROOM_SHARE * host.surroundingsMeters(body)) } : source));
+      const alone = shown.length === 1 && shown[0] !== undefined && reach * shown[0].radiusMeters * pixelsPerMeter < LONG_LINE_PIXELS ? shown[0] : undefined;
       rings.visible = alone !== undefined;
 
       if (alone !== undefined) {
@@ -323,10 +364,10 @@ export function createFieldOverlay(host: FieldOverlayHost) {
 
         if (!sameValues(ringsFor, kind.ringsFor)) {
           kind.ringsFor = ringsFor;
-          drawRings(rings, alone, stepped, alpha, pixelsPerMeter);
+          drawRings(rings, alone, stepped, reach, alpha, pixelsPerMeter);
         }
       } else if (shown.length > 0) {
-        drawLines(shown, stepped, alpha, viewport);
+        drawLines(shown, stepped, reach, alpha, full, size);
       }
     }
   }
@@ -370,7 +411,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
     draw(viewport: ViewportTransform, editor: LabEditorState): void {
       const scene = host.shown();
       cutRegions(scene, viewport);
-      const sources = sourcesOf(scene).filter((body) => isPoint(body) ? isSatellite(body) || particleDetail(viewport.pixelsPerMeter) > 0 : body.shape.kind !== "circle" || "attractingMassKilograms" in body || body.shape.radiusMeters * viewport.pixelsPerMeter >= SMALLEST_SOURCE_PIXELS);
+      const sources = sourcesOf(scene).filter((body) => sizeAround(body, viewport.pixelsPerMeter) > FADE.gone);
       const { fieldArrows, equipotentials, labels } = editor.overlayVisibility;
       const view = [scene, viewport.widthPixels, viewport.heightPixels, viewport.pixelsPerMeter, viewport.centerWorldMeters.x, viewport.centerWorldMeters.y];
       const placesOf = (bodies: readonly Body[]): unknown[] => bodies.flatMap((body) => {
@@ -385,7 +426,8 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       }
 
       const arrowSources = fieldArrows ? sources : [];
-      const inTheWay = arrowSources.length === 0 ? [] : bodiesInTheWay(scene, viewport, arrowSources);
+      const { size, full } = arrowSources.length === 0 ? { size: 1, full: viewport } : fullView(arrowSources, viewport);
+      const inTheWay = arrowSources.length === 0 ? [] : bodiesInTheWay(scene, full, arrowSources, size);
       const newMarksFor = arrowSources.length === 0 ? [] : [...view, editor.grid.zeroMeters, host.gridLabels(), fieldArrows, labels, ...placesOf(arrowSources), ...placesOf(inTheWay)];
 
       if (sameValues(newMarksFor, marksFor)) {
@@ -396,7 +438,7 @@ export function createFieldOverlay(host: FieldOverlayHost) {
       pools.forEach((pool) => { pool.used = 0; });
 
       if (newMarksFor.length > 0) {
-        drawMarks(scene, placedAt(arrowSources), placedAt(inTheWay), viewport, editor);
+        drawMarks(scene, placedAt(arrowSources), placedAt(inTheWay), full, size, editor);
       }
 
       for (const { items, used } of pools.values()) {

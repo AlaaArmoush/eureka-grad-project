@@ -35,10 +35,10 @@ export function axlePieces(radius: number, { dark, ink, halo }: Inks): Piece[] {
   const slot = radius * .56;
   const edge = dark ? halo : ink;
   return [
-    dot(0, 0, radius + 1.4, edge),
+    dot(0, 0, radius + Math.min(1.4, radius * .4), edge),
     fill(foot, tone.side),
     fill(clip(foot, shift(foot, [0, -radius * .4])), tone.rim),
-    line([[-slot * .76, slot * .64], [slot * .76, -slot * .64]], edge, Math.max(1.4, radius * .28)),
+    line([[-slot * .76, slot * .64], [slot * .76, -slot * .64]], edge, Math.min(radius * .4, Math.max(1.4, radius * .28))),
   ];
 }
 
@@ -52,7 +52,7 @@ export function rodPieces(length: number, width: number, { dark, halo }: Inks): 
   const groove = rect(length / 2, 0, Math.max(0, length - end * 2.9), width * .36, width * .18);
   const shapes = [bar, circle(0, 0, end), circle(length, 0, end)];
   return [
-    ...shapes.flatMap((shape) => [fill(shape, dark ? halo : ROD.side), line(shape, dark ? halo : ROD.side, 2.4, { closed: true })]),
+    ...shapes.flatMap((shape) => [fill(shape, dark ? halo : ROD.side), line(shape, dark ? halo : ROD.side, Math.min(2.4, width * .35), { closed: true })]),
     ...shapes.flatMap((shape) => {
       const upper = clip(shape, shift(shape, [0, -lip]));
       return [fill(shape, ROD.side), fill(upper, ROD.lit), fill(clip(upper, shift(shape, [0, lip])), ROD.rim)];
@@ -104,15 +104,15 @@ export function coilStrands(length: number, half: number, turns: number) {
     return [lead + pitch * a + bulge * (1 - Math.cos(2 * Math.PI * a)) * .5, half * Math.sin(2 * Math.PI * a)];
   });
   return {
-    wire: Math.max(1.5, Math.min(4.4, pitch * .3)),
+    wire: Math.max(1, Math.min(4.4, pitch * .3, half * .45)),
     leads: [[[0, 0], [lead, 0]], [[length - lead, 0], [length, 0]]] as const,
     behind: Array.from({ length: turns }, (_, index) => run(index + .25, index + .75)),
     front: Array.from({ length: turns + 1 }, (_, index) => run(index - (index > 0 ? .25 : 0), index === turns ? turns : index + .25)),
   };
 }
 
-// The line round a selected joint, `radius` from the way it runs.
-export function selectionPieces(way: Shape, radius: number, { ink, halo }: Inks): Piece[] {
+// The line round a selected joint, `radius` from the way it runs, `size` times as bold as usual.
+export function selectionPieces(way: Shape, radius: number, size: number, { ink, halo }: Inks): Piece[] {
   const [first, second, beforeLast, last] = [way[0], way[1], way.at(-2), way.at(-1)];
 
   if (first === undefined || second === undefined || beforeLast === undefined || last === undefined) {
@@ -124,7 +124,7 @@ export function selectionPieces(way: Shape, radius: number, { ink, halo }: Inks)
     return Array.from({ length: 13 }, (_, index): Point => [x + radius * Math.cos(facing + (index * 15 - 90) * DEGREE), y + radius * Math.sin(facing + (index * 15 - 90) * DEGREE)]);
   };
   const outline = [...beside(way, -radius), ...cap(last, beforeLast), ...beside(way, radius).reverse(), ...cap(first, second)];
-  return [line(outline, halo, 6.5, { closed: true }), line(outline, ink, 2.8, { closed: true })];
+  return [line(outline, halo, 6.5 * size, { closed: true }), line(outline, ink, 2.8 * size, { closed: true })];
 }
 
 // From the grabbed point to the pointer while a body is pulled.

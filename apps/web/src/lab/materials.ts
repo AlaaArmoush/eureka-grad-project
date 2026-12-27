@@ -1,6 +1,6 @@
 import type { Body, FieldRegion, Vector2 } from "@eureka/contracts";
 import type { Graphics } from "pixi.js";
-import { CHARGE_MARK_REACH, SATELLITE_SPAN } from "./field-art.js";
+import { chargeMarkReach, SATELLITE_SPAN } from "./field-art.js";
 import { PARTICLE_TONES } from "./art/fields.js";
 import { paintHugePlanet, paintOwn, paintPin, paintRegion } from "./field-paint.js";
 import { isPlanet, isSatellite, particleOf, PARTICLES, type EditorObject } from "./field-objects.js";
@@ -48,19 +48,22 @@ export type EntityPaint =
   | { readonly kind: "box"; readonly box: BoxPaint }
   | { readonly kind: "track"; readonly lines: readonly (readonly Vector2[])[] };
 
-// A round object under 3 pixels wide is a 5 pixel dot, so it can still be seen and clicked.
+// A round object is never drawn smaller than a 4 pixel dot, so it can still be seen.
 export function drawnRadiusPixels(radiusMeters: number, pixelsPerMeter: number): number {
-  const radius = radiusMeters * pixelsPerMeter;
-  return radius < 1.5 ? 2.5 : radius;
+  return Math.max(2, radiusMeters * pixelsPerMeter);
 }
 
 const PARTICLE_RING_PIXELS = 6;
 // Among everyday objects a particle is a plain dot of this radius.
-const PARTICLE_DOT_PIXELS = 3;
+const PARTICLE_DOT_PIXELS = 2.5;
 // It is that dot at the first zoom, the Room size of the menu, and its whole picture at the second.
 const DOT_PIXELS_PER_METER = 80;
 const PICTURE_PIXELS_PER_METER = 350;
-const SATELLITE_LEAST_PIXELS = 25;
+// Half a satellite's span while its planet is drawn large. Beside a planet drawn smaller it is this share of the planet's radius, and in
+// the end a dot smaller than the planet's.
+const SATELLITE_PIXELS = 25;
+const SATELLITE_PLANET_SHARE = .22;
+const SATELLITE_DOT_PIXELS = 1.25;
 // A satellite keeps its parts much closer than a ball does its shading; past this one part fills the canvas.
 export const SATELLITE_HUGE_PIXELS = 1e6;
 
@@ -70,11 +73,14 @@ export function particleDetail(pixelsPerMeter: number): number {
   return along * along * (3 - 2 * along);
 }
 
-// A particle keeps the size of its picture, and a satellite that of a small one, until its true size is larger.
-// `share` makes a particle's drawing smaller.
+// How much of its picture a satellite shows beside a planet that reaches this far on screen.
+export const satelliteDetail = (planetPixels: number): number => Math.min(1, SATELLITE_PLANET_SHARE * planetPixels / SATELLITE_PIXELS);
+
+// A particle or satellite is a picture until its true size is larger. `detail` is the share of the way from a mere dot to that picture,
+// `share` makes a particle smaller still.
 export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPerMeter: number, detail = 1, share = 1): Extract<EntityPaint, { kind: "circle" }> {
   if (isSatellite(object)) {
-    return { kind: "circle", radius: Math.max(SATELLITE_LEAST_PIXELS, SATELLITE_SPAN * radiusMeters * pixelsPerMeter) };
+    return { kind: "circle", radius: Math.max(SATELLITE_DOT_PIXELS, detail * SATELLITE_PIXELS, SATELLITE_SPAN * radiusMeters * pixelsPerMeter) };
   }
 
   const particle = particleOf(object);
@@ -82,11 +88,11 @@ export function circlePaint(object: EditorObject, radiusMeters: number, pixelsPe
   const radius = radiusMeters * pixelsPerMeter;
 
   if (radius < dot) {
-    return { kind: "circle", radius: share * (PARTICLE_DOT_PIXELS + detail * (dot - PARTICLE_DOT_PIXELS)), ring: detail * PARTICLE_RING_PIXELS, detail };
+    return { kind: "circle", radius: share * (PARTICLE_DOT_PIXELS + detail * (dot - PARTICLE_DOT_PIXELS)), ring: share * detail * PARTICLE_RING_PIXELS, detail: Math.min(1, 2.5 * detail) };
   }
 
-  const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && object.kind !== "optic" && object.kind !== "text" && (object.chargeCoulombs ?? 0) !== 0 && radius >= 5;
-  return { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter), ...(hasMarks ? { ring: CHARGE_MARK_REACH } : {}) };
+  const hasMarks = particle === undefined && object.kind !== "target" && object.kind !== "region" && object.kind !== "optic" && object.kind !== "text" && (object.chargeCoulombs ?? 0) !== 0;
+  return { kind: "circle", radius: drawnRadiusPixels(radiusMeters, pixelsPerMeter), ...(hasMarks ? { ring: chargeMarkReach(radius) } : {}) };
 }
 
 // How far a round object's drawing reaches from its centre.

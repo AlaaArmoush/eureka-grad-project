@@ -73,8 +73,8 @@ export interface ArrowFrame {
   readonly playing: boolean;
   readonly bodyId: string | null;
   readonly tick: number;
-  // From 0 to 1: how large the arrows and labels are beside a body drawn small.
-  readonly size: number;
+  // How large the numbers are written.
+  readonly textPixels: number;
 }
 
 export interface Obstacles {
@@ -90,7 +90,7 @@ export interface Obstacles {
 }
 
 // Whether the line from a to b comes within a box around a point.
-function lineMeetsBox(a: Vector2, b: Vector2, x: number, y: number, halfWidth: number, halfHeight: number): boolean {
+export function lineMeetsBox(a: Vector2, b: Vector2, x: number, y: number, halfWidth: number, halfHeight: number): boolean {
   let from = 0;
   let to = 1;
 
@@ -194,7 +194,7 @@ export function createArrowLabels(labels: readonly Quantity[]) {
   const steadied = new Map<string, Steadied>();
   const places = new Map<Quantity, Place>();
   const tags = new Map<Quantity, Tag>();
-  let frame: ArrowFrame = { playing: false, bodyId: null, tick: 0, size: 1 };
+  let frame: ArrowFrame = { playing: false, bodyId: null, tick: 0, textPixels: FULL_TEXT_PIXELS };
   let now = 0;
   let elapsed = 0;
   // Whether this frame goes on from the last one of the same run.
@@ -354,7 +354,6 @@ export function createArrowLabels(labels: readonly Quantity[]) {
     }
 
     const placed: LabelBox[] = obstacles.readings.map(({ x, y, boxWidth, boxHeight }) => ({ x, y, width: boxWidth, height: boxHeight }));
-    const textPixels = Math.max(SMALLEST_TEXT_PIXELS, Math.round(FULL_TEXT_PIXELS * frame.size));
 
     for (const [index, label] of labels.entries()) {
       const tag = tags.get(label);
@@ -369,7 +368,7 @@ export function createArrowLabels(labels: readonly Quantity[]) {
       // The labels still to be placed can make room, but one that need not move is better.
       const waiting = running ? labels.slice(index + 1).flatMap((other) => other.visible && tags.has(other) ? [{ x: other.x, y: other.y, width: other.boxWidth, height: other.boxHeight }] : []) : [];
 
-      label.setTextPixels(textPixels);
+      label.setTextPixels(frame.textPixels);
       const { boxWidth: width, boxHeight: height } = label;
       const offsetOf = (spot: Spot) => offsetAt(tag, spot, width / 2, height / 2);
       const costAt = (spot: Spot): number => {

@@ -105,7 +105,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 @keyframes slide-in-left { from { opacity: 0; transform: translateX(-14px); } }
 
 /* Section label: the one small heading style used inside every panel. */
-.outline-heading h3, .display-panel h3, .joined-group h3, .shared-title, .challenge-panel h3, .readout-card h4 {
+.outline-heading h3, .display-panel h3, .joined-group h3, .shared-title, .challenge-panel h3, .readout-section h4 {
   margin: 0; font-weight: 600; color: var(--text); font-size: 14px; letter-spacing: -.005em; line-height: 20px; text-transform: none;
 }
 
@@ -497,7 +497,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .drawer-tabs .count-badge[data-empty] { visibility: hidden; display: none; }
 .drawer-toggle { margin-left: auto; width: var(--h-sm); min-width: var(--h-sm); height: var(--h-sm); padding: 0; color: var(--text-3); }
 /* One fixed height for every tool, so the page never grows with a run: long lists scroll inside the drawer. */
-.drawer-body { --drawer-min-height: 218px; height: var(--drawer-height, clamp(220px, 34vh, 340px)); overflow-y: auto; }
+.drawer-body { --drawer-min-height: 232px; height: var(--drawer-height, clamp(220px, 34vh, 340px)); overflow-y: auto; }
 /* Opening and closing slide the drawer's height, like the side docks; in the fitted lab the canvas grows and shrinks with it. */
 /* Closing keeps the panel displayed while it shrinks (Firefox cannot animate display: none); it is hidden once the slide ends. */
 .drawer-body { transition: height 260ms var(--ease-out), opacity 200ms var(--ease-out); }
@@ -510,47 +510,21 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .readouts-head .ghost-line { width: 64px; }
 .ghost-hint { color: var(--text-3); font-size: 13px; }
 
-/* Readouts: the object and the clock, then three instrument columns divided by hairlines. */
-.readouts { display: grid; grid-template-rows: auto minmax(0, 1fr); height: 100%; }
+.readouts { display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr); height: 100%; }
 .readouts-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; min-height: 44px; padding: 0 20px; border-bottom: 0; }
 .readouts-head > div { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; min-width: 0; }
 .readouts-head strong { color: var(--text); font-size: 17px; font-weight: 700; letter-spacing: -.015em; }
 .readouts-head span { color: var(--text-3); font-size: 12px; }
 .readouts-head > .readouts-clock { display: flex; gap: 18px; }
-.readouts-clock b { margin: 0 2px 0 4px; color: var(--text); font-weight: 600; font-size: 15px; }
+.readouts-head b { margin: 0 2px 0 4px; color: var(--text); font-weight: 600; font-size: 15px; }
+/* Where the object is, wide enough for the longest number, so that nothing moves in a run. */
+.readouts-name { display: flex; align-items: center; gap: 12px; margin-right: 16px; }
+.readouts-name :is(strong, .name-button) { max-width: 300px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.readouts > .readouts-head { padding: 0 32px; }
+.readouts-head .readouts-place { min-width: 112px; font-size: 13px; }
+.readouts-head .readouts-place b { font-size: 17px; letter-spacing: -.015em; }
+.readouts-place > span { font-size: 14px; font-weight: 600; }
 .readouts-swatch { border-radius: 50%; width: 12px; height: 12px; box-shadow: inset 0 0 0 1px rgb(0 0 0 / .14); }
-.readout-cards { display: flex; min-height: 0; align-items: stretch; gap: 10px; padding: 2px 14px 14px; }
-/* Each module: a heading in the colour the canvas uses for the same idea, then its diagram beside an aligned table. */
-/* Padding, gaps and the dial come first, then the columns share what is left evenly. */
-.readout-card { --card: var(--text-2); --side: 18px; display: grid; flex-basis: calc(2 * var(--side) + 12px * (var(--columns) - 1) + var(--dial, 0px) + var(--roomier, 0px)); grid-template-columns: 88px minmax(min-content, 1fr); align-content: start; column-gap: 16px; min-width: min-content; overflow: auto; padding: 14px var(--side); border-left: 0; border-radius: 16px; background: var(--block); }
-.readout-card:has(> svg) { --dial: 104px; }
-/* One column alone would make a sliver beside the others. */
-.readout-card.is-forces[style*="--columns: 1"] { --roomier: 40px; }
-.readout-card:not(:has(> svg)) { grid-template-columns: minmax(min-content, 1fr); }
-.readout-card:first-child { border-left: 0; }
-.readout-card:only-child { max-width: calc(50% - 4px); }
-.readout-card.is-position { --card: #7751b5; }
-.readout-card.is-velocity { --card: #2466da; }
-.readout-card.is-momentum { --card: #c26a12; }
-.readout-card.is-size { --card: #965d06; }
-.readout-card.is-field { --card: #2466da; }
-.readout-card.is-forces { --card: #1f8f80; }
-.readout-card h4 { grid-column: 1 / -1; display: flex; align-items: center; gap: 8px; margin-bottom: 10px; }
-.readout-card h4::before { content: ""; background: var(--card); width: 9px; height: 9px; border-radius: 50%; }
-/* The table: name left; the number right-aligned before a fixed unit column, so decimals line up. */
-.readout-rows { display: grid; align-content: start; margin: 0; grid-template-columns: repeat(var(--columns), minmax(max-content, 1fr)); gap: 14px 12px; max-width: none; }
-.readout-rows > div { grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px; display: flex; flex-direction: column; align-items: flex-start; gap: 1px; min-height: 0; }
-.readout-rows dt { min-width: 0; color: var(--text-3); line-height: 1.3; overflow-wrap: anywhere; font-size: 12.5px; }
-.is-velocity .readout-rows dt { white-space: nowrap; }
-.readout-rows dt span { color: var(--text-3); font-size: 12px; white-space: nowrap; margin-left: 5px; }
-.readout-rows dd { display: flex; align-items: baseline; justify-content: flex-end; margin: 0; color: var(--text); white-space: nowrap; font-size: 20px; font-weight: 600; letter-spacing: -.02em; line-height: 1.25; }
-.readout-rows sub { font-size: .75em; line-height: 0; }
-.readout-rows small { color: var(--text-3); font-weight: 400; text-align: left; width: auto; padding-left: 4px; font-size: 12.5px; letter-spacing: 0; }
-.direction-dial { align-self: start; width: 88px; height: 88px; }
-.direction-dial circle { fill: var(--bg-0); stroke: var(--line-2); stroke-width: 1.5; }
-.direction-dial .dial-cross { stroke-width: 1; stroke: var(--line); }
-.direction-dial .dial-arrow { fill: none; stroke: var(--card); stroke-linecap: round; stroke-linejoin: round; stroke-width: 4; }
-.direction-dial .dial-centre { fill: var(--text-2); stroke: none; }
 
 .measurement-drawer { --kinetic: #2466da; --potential: #c26a12; }
 .measurement-drawer { --spring: #b3387f; --electric: #0b7f91; --bg-2: var(--results); background: var(--results); border-top-color: var(--line); }
@@ -564,6 +538,34 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .swing-axis { fill: var(--text-2); font-size: 12px; font-weight: 500; }
 
 /* Energy: KE and PE on one scale, then end to end as the total. The track is the most the run has had. */
+
+/* Readouts: a card for each section, as wide as its longest numbers, and what is left over shared evenly. One with a drawing
+   has its name as a link, a green edge under the pointer, and keeps that while it is chosen. */
+.readout-sections { --side: 16px; --between: 14px; --size: .84; display: flex; gap: 10px; padding: 2px 14px 14px; overflow-x: auto; }
+.readout-section { --wide: 134px; --column: calc(var(--wide) * var(--size)); position: relative; isolation: isolate; flex: 1 1 auto; min-width: min-content; padding: 13px var(--side) 13px; border-radius: 14px; background: var(--block); white-space: nowrap; }
+.readout-section.is-rotation { --wide: 138px; }
+.readout-section.is-momentum { --wide: 150px; }
+.readout-section.is-forces { --wide: 96px; }
+.readout-section:not(:has(button)) { flex-grow: 0; min-width: 200px; }
+.readout-section:has(button) { background: var(--card); cursor: pointer; }
+.readout-section h4 { margin-bottom: 7px; line-height: 22px; }
+.readout-section:has(button) h4 { width: fit-content; color: var(--accent-2); text-decoration: underline 1.5px var(--accent-line); text-underline-offset: 4px; }
+.readout-section:is(:hover, :has([aria-pressed="true"])):has(button) h4 { text-decoration-color: var(--accent); }
+.readout-section button { position: absolute; z-index: -1; inset: 0; border: 0; border-radius: inherit; background: none; box-shadow: inset 0 0 0 1px var(--line-2); cursor: pointer; transition: box-shadow 140ms; }
+.readout-section:hover button { box-shadow: inset 0 0 0 1px var(--accent); }
+.readout-section [aria-pressed="true"] { box-shadow: inset 0 0 0 2px var(--accent) !important; }
+.readouts { --card: #fff; }
+.readout-section dl { display: grid; grid: repeat(2, auto) / auto-flow minmax(var(--column), max-content); gap: 10px var(--between); margin: 0; }
+.readout-section dt { color: var(--text-3); font-size: 12.5px; line-height: 20px; }
+/* Numbers of both sizes stand on one line. */
+.readout-section dd { height: var(--number, 25px); margin: 0; color: var(--text); font-size: 17px; font-weight: 600; letter-spacing: -.015em; line-height: 1; user-select: text; }
+.readout-section dd::before { content: ""; display: inline-block; height: calc(var(--number, 25px) - 5px); }
+.readout-section .is-lead dd { font-size: 21px; letter-spacing: -.02em; }
+.reading-symbol { margin-left: 5px; font-weight: 700; }
+.readouts sub { font-size: .75em; line-height: 0; }
+.reading small { padding-left: 4px; color: var(--text-3); font-size: 12.5px; font-weight: 400; letter-spacing: 0; }
+.reading .is-degree { padding-left: 1px; font-size: 1em; }
+.reading.is-quiet { color: var(--text-3); font-weight: 400; }
 
 /* Energy: one graph over the run, with the energy now as vertical bars beside it. */
 .energy-tab { --thermal: var(--red); --work: var(--accent); display: grid; grid-template: auto minmax(0, 1fr) / minmax(0, 1fr) minmax(280px, 36%); height: 100%; }
@@ -631,6 +633,8 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .impact-list strong > span { overflow: hidden; color: inherit; font-size: inherit; text-overflow: ellipsis; white-space: nowrap; }
 .impact-list i { display: inline-block; width: 8px; height: 8px; margin: 0 6px 1px 0; border-radius: 50%; background: var(--series, var(--line-3)); vertical-align: middle; }
 .impact-list span { color: var(--text-3); font-size: 12px; }
+[data-theme="dark"] .readouts { --card: #46544d; }
+[data-theme="dark"] .readout-section:has(button) h4 { color: var(--accent); }
 [data-theme="dark"] :is(.impact-list i, .collision-swatch) { box-shadow: 0 0 0 1px var(--text-3); }
 .collision-inspector { min-width: 0; overflow-y: auto; padding: 0 16px 14px; }
 /* The chosen impact is already named and timed, highlighted, in the list beside it; the heading stays for screen readers. */
@@ -689,19 +693,7 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
 .notes-page textarea::placeholder { color: var(--text-3); }
 
 @container (max-width: 760px) {
-  .readout-cards { flex-direction: column; }
-  .readout-card { border-left: 0; border-top: 1px solid var(--line); }
-  .readout-card:first-child { border-top: 0; }
   .readouts { overflow-y: auto; }
-}
-@container (min-width: 761px) {
-  /* A joint has few values, so its boxes are as wide as one of a ball's four. */
-  .is-joint .readout-card { max-width: calc(25% - 8px); }
-}
-/* Three narrow columns: the tables keep the room and the diagrams step aside. */
-@container (min-width: 761px) and (max-width: 1000px) {
-  .readout-card { grid-template-columns: minmax(min-content, 1fr); }
-  .readout-card > svg { display: none; }
 }
 @container (max-width: 640px) {
   .collisions-panel { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); }
@@ -709,10 +701,6 @@ svg { flex-shrink: 0; stroke-width: 1.7; }
   .impact-list button { width: max-content; }
   .collision-detail { grid-template-columns: minmax(0, 1fr); }
   .collision-figure { max-width: 240px; }
-}
-@container (max-width: 360px) {
-  .readout-card { grid-template-columns: minmax(min-content, 1fr); }
-  .direction-dial { justify-self: center; margin-bottom: 10px; }
 }
 @container (max-width: 600px) {
   .canvas-toolbar { max-width: 100%; padding: 3px; }
@@ -1077,10 +1065,6 @@ input[type="checkbox"]:disabled { opacity: .5; cursor: not-allowed; }
 [data-theme="dark"] .preview-rope, [data-theme="dark"] .preview-pin { stroke: var(--text-2); }
 [data-theme="dark"] .collision-facts dd.is-loss { color: var(--red); }
 [data-theme="dark"] .event-log { --hit: var(--amber); }
-[data-theme="dark"] .readout-card.is-position { --card: var(--violet); }
-[data-theme="dark"] .readout-card.is-forces { --card: #9cc4b8; }
-[data-theme="dark"] .readout-card:is(.is-velocity, .is-field) { --card: var(--blue); }
-[data-theme="dark"] .readout-card:is(.is-momentum, .is-size) { --card: var(--amber); }
 [data-theme="dark"] :is(.overlay-key-velocity, .overlay-key-components) { color: var(--blue); }
 [data-theme="dark"] .overlay-key-momentum { color: var(--amber); }
 [data-theme="dark"] :is(.overlay-key-forces, .overlay-key-fieldArrows) { color: var(--text-2); }
@@ -1217,7 +1201,6 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .tools:not(:has(.placement-submenu)) .object-tool-button:is([aria-pressed="true"], [aria-checked="true"]) .object-icon { background: var(--accent-wash); }
 .playback-bar button:not(.run-button, .select, .timescale-suggestion) { width: 32px; min-width: 32px; height: 32px; padding: 0; border-radius: 50%; }
 .playback-bar .run-button, .playback-bar button.select { height: 34px; }
-.direction-dial circle:first-of-type { stroke: transparent; fill: var(--results); }
 .event-table tbody tr:nth-child(odd) td { background: var(--block); }
 .event-table tbody td:first-child { border-radius: 12px 0 0 12px; }
 .event-table tbody td:last-child { border-radius: 0 12px 12px 0; }
@@ -1227,59 +1210,43 @@ input[type="checkbox"], input[type="checkbox"]:checked { width: 36px; height: 21
 .placement-submenu button.select { height: 34px; padding-left: 12px; }
 .object-menu, .select-list { padding: 6px; border-color: transparent; border-radius: 14px; }
 .object-menu button, .select-list li { border-radius: 9px; }
-@container (max-width: 1500px) {
-  .readout-cards[data-crowded] .direction-dial { display: none; }
-  .readout-cards[data-crowded] .readout-card { --dial: 0px; grid-template-columns: minmax(min-content, 1fr); }
-}
 @container (min-width: 641px) and (max-width: 1180px) {
   .collisions-panel { grid-template-columns: 200px minmax(0, 1fr); }
 }
-@container (min-width: 1350px) {
-  .readout-card.is-forces[style*="--columns: 1"] { --roomier: 120px; }
-}
-/* A wide window shows larger readings rather than emptier boxes. */
 @container (min-width: 1500px) {
-  .drawer-body { --drawer-min-height: 234px; }
-  .readout-card { grid-template-columns: 104px minmax(min-content, 1fr); }
-  .readout-card:has(> svg) { --dial: 120px; }
-  .readout-card.is-forces[style*="--columns: 1"] { --roomier: 150px; }
-  .direction-dial { width: 104px; height: 104px; }
-  .readout-rows dt { font-size: 14px; }
-  .readout-rows dd { font-size: 25px; }
-  .readout-rows small { font-size: 14px; }
+  .drawer-body { --drawer-min-height: 244px; }
 }
 @container (max-width: 1180px) {
   .energy-name > span { display: none; }
-  .drawer-body { --drawer-min-height: 204px; }
+  .drawer-body { --drawer-min-height: 208px; }
   .collision-table :is(th, td) { padding: 0 4px; }
-  .readout-cards { gap: 8px; }
-  .readout-card { --side: 14px; grid-template-columns: 64px minmax(min-content, 1fr); column-gap: 14px; padding-block: 12px; }
-  .readout-card:has(> svg) { --dial: 78px; }
-  .readout-card:not(:has(> svg)) { grid-template-columns: minmax(min-content, 1fr); }
-  .direction-dial { width: 64px; height: 64px; }
-  .readout-rows { gap: 12px; }
-  .readout-rows dd { font-size: 16px; letter-spacing: -.015em; }
-  .readout-rows small { padding-left: 3px; font-size: 11.5px; }
-}
-@container (max-width: 1000px) {
-  .readout-card { grid-template-columns: minmax(min-content, 1fr); }
-  /* Four cards stand two by two, and the tab scrolls. */
-  .readouts:has(.readout-card:nth-child(4)) { height: auto; }
-  .readout-cards:has(> :nth-child(4)) { flex-wrap: wrap; }
-  .readout-cards:has(> :nth-child(4)) .readout-card { flex-basis: 34%; }
 }
 @container (max-width: 760px) {
-  .readout-cards { flex-direction: column; }
-  .readout-card:first-child, .readout-card { border-top: 0; }
   .impact-list { border-bottom-color: transparent; }
+}
+@container (max-width: 1180px) {
+  .readouts > .readouts-head { padding: 0 28px; }
+  .readout-sections { --side: 13px; --between: 8px; --size: .74; gap: 8px; padding-bottom: 12px; }
+  .readout-section { padding-block: 9px 9px; }
+  .readout-section h4 { margin-bottom: 3px; font-size: 13px; }
+  .readout-section dl { row-gap: 7px; }
+  .readout-section dt { font-size: 12px; line-height: 17px; }
+  .readout-section dd { --number: 23px; font-size: 15.5px; }
+  .readout-section .is-lead dd { font-size: 19px; }
+  .reading small { padding-left: 3px; font-size: 11.5px; }
+}
+@container (min-width: 1500px) {
+  .readout-sections { --size: 1; --side: 20px; --between: 14px; }
+  .readout-section dt, .reading small { font-size: 14px; }
+  .readout-section dd { --number: 30px; font-size: 20px; }
+  .readout-section .is-lead dd { font-size: 25px; }
+}
+/* The sections wrap, and the tab scrolls. */
+@container (max-width: 1000px) {
   .readouts { height: auto; }
-  .readout-card, .readout-card:only-child { flex-shrink: 0; flex-basis: auto; max-width: none; }
-  .readout-card { overflow: visible; }
+  .readout-sections { flex-wrap: wrap; }
 }
 @container inspector (max-width: 276px) {
   .inspector-heading { padding: 0 6px; }
   .inspector-tabs > button:not(.dock-close) { padding: 0 6px; font-size: 12.5px; }
-}
-@container (max-width: 420px) {
-  .readout-rows { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }

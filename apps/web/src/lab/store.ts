@@ -80,6 +80,9 @@ export interface LabReadouts {
   readonly collisions: readonly RecordedCollision[];
 }
 
+// The sections of Readouts that can be opened on the canvas.
+export type SectionId = "velocity" | "rotation" | "momentum" | "energy" | "forces";
+
 export interface LabEditorState {
   readonly cameraCenterWorldMeters: Vector2;
   readonly pixelsPerMeter: number;
@@ -127,6 +130,12 @@ export interface LabEditorState {
   // The energies switched off in the Energy graph.
   readonly hiddenEnergies: readonly EnergyChannelId[];
   toggleEnergy(id: EnergyChannelId): void;
+
+  // The section of Readouts that is shown on the canvas; without one, the arrows chosen under Display are.
+  readonly openSection: SectionId | null;
+  showSection(id: SectionId | null): void;
+  // The moment whose numbers Readouts and the canvas both show: in a run each stands long enough to be read.
+  readonly heldSnapshot: Snapshot | null;
 
   readonly activeTool: LabTool;
   setActiveTool(tool: LabTool): void;
@@ -223,6 +232,12 @@ export const labStore = createStore<LabEditorState>()((set) => ({
       hiddenEnergies: state.hiddenEnergies.includes(id) ? state.hiddenEnergies.filter((hidden) => hidden !== id) : [...state.hiddenEnergies, id],
     }));
   },
+
+  openSection: null,
+  showSection: (openSection) => {
+    set({ openSection });
+  },
+  heldSnapshot: null,
 
   setCamera: (cameraCenterWorldMeters, pixelsPerMeter) => {
     if (

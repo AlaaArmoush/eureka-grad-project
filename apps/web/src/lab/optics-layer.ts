@@ -63,6 +63,22 @@ const PARALLEL = 1e7;
 // Angles closer than this are written alike.
 const SAME_ANGLE = .05 * Math.PI / 180;
 
+// How large light is drawn: finer where a room is small on screen.
+const lightSize = (pixelsPerMeter: number): number => clamp(pixelsPerMeter / 150, clamp(pixelsPerMeter / 70, .3, .6), 1);
+// How large the marks beside an element are that reaches this far on screen; under the second number there are none.
+const markSize = (reachPixels: number): number => Math.min(1, reachPixels / 24);
+const LEAST_MARKS = .35;
+
+const reachMetersOf = (object: OpticalElement | Body): number => {
+  switch (object.kind) {
+    case "light": return Infinity;
+    case "mirror": case "sensor": return object.lengthMeters / 2;
+    case "lens": return object.heightMeters / 2;
+    case "glass": return (object.shape.kind === "block" ? Math.max(object.shape.widthMeters, object.shape.heightMeters) : object.shape.sideMeters) / 2;
+    default: return object.shape.kind === "track" ? Infinity : reachOf(object.shape);
+  }
+};
+
 export interface OpticsSwitches {
   readonly normals: boolean;
   readonly virtualRays: boolean;
@@ -739,7 +755,7 @@ export function createOpticsLayer() {
     patches.positions.length = 0;
     patches.uvs.length = 0;
     patches.rows = 0;
-    colors.forEach((light, id) => { layColors(light, viewport, shootReach(id, viewport), clamp(viewport.pixelsPerMeter / 150, .6, 1), patches); });
+    colors.forEach((light, id) => { layColors(light, viewport, shootReach(id, viewport), lightSize(viewport.pixelsPerMeter), patches); });
 
     if (patches.rows > 0) {
       patchSource.update();
@@ -766,7 +782,7 @@ export function createOpticsLayer() {
       strips.set(wavelengthMeters, own);
       const reach = reaches.get(lightId) ?? Infinity;
       // Rays side by side are drawn finer, so they stay apart, and all of them where a room is small on screen.
-      const size = (count > 1 ? .62 : 1) * clamp(scale / 150, .6, 1);
+      const size = (count > 1 ? .62 : 1) * lightSize(scale);
       // How strong a ray is for the room it has so far along its way, and from where on it has enough.
       const needed = (count - 1) * RAY_ROOM_PIXELS;
       const shareAt = (along: number) => count === 1 ? 1 : clamp((beamWidthMeters * scale + spreadRadians * along) / needed, .15, 1);
@@ -889,15 +905,17 @@ export function createOpticsLayer() {
       const power = light.get(element.id);
       const half = element.kind === "sensor" ? element.lengthMeters * viewport.pixelsPerMeter / 2 : 0;
 
-      if (power === undefined || half < 5) {
+      const size = markSize(half);
+
+      if (power === undefined || size < LEAST_MARKS) {
         continue;
       }
 
       const { x, y } = worldToScreen(element.centerMeters, viewport);
       const side = Math.cos(element.angleRadians) < -1e-9 ? -1 : 1;
       const [dx, dy] = [side * Math.sin(element.angleRadians), side * Math.cos(element.angleRadians)];
-      const label = write(`${Math.round(100 * power)} %`, 0, 0, viewport, 17);
-      const away = half + SENSOR_GAP_PIXELS + Math.abs(dx) * label.width / 2 + Math.abs(dy) * label.height / 2;
+      const label = write(`${Math.round(100 * power)} %`, 0, 0, viewport, Math.round(clamp(17 * size, 11, 17)));
+      const away = half + SENSOR_GAP_PIXELS * size + Math.abs(dx) * label.width / 2 + Math.abs(dy) * label.height / 2;
       label.position.set(x + dx * away, y + dy * away);
       boxes.push(boxOf(label));
     }
@@ -911,23 +929,24 @@ export function createOpticsLayer() {
     }
 
     const inks = inksAt(viewport.pixelsPerMeter);
+    const size = markSize(reachMetersOf(element) * viewport.pixelsPerMeter);
     const { x, y } = worldToScreen(element.centerMeters, viewport);
     const [dx, dy] = [Math.cos(element.angleRadians), -Math.sin(element.angleRadians)];
 
     for (const distance of distances) {
       const [away, side] = [Math.abs(distance) * viewport.pixelsPerMeter, Math.sign(distance)];
-      dash(x, y, side * dx, side * dy, away + 26, viewport, 3, 6);
+      dash(x, y, side * dx, side * dy, away + 26 * size, viewport, 3, 6);
       lines.stroke({ color: inks.muted, width: 1.4, alpha: .8 });
       const [fx, fy] = [x + side * away * dx, y + side * away * dy];
 
-      if (away < 8 || visiblePart(fx, fy, 1, 0, 1, viewport) === undefined) {
+      if (size < LEAST_MARKS || away < 8 || visiblePart(fx, fy, 1, 0, 1, viewport) === undefined) {
         continue;
       }
 
-      lines.circle(fx, fy, 6.4).fill(inks.halo).circle(fx, fy, 4.6).fill(inks.ink);
+      lines.circle(fx, fy, 6.4 * size).fill(inks.halo).circle(fx, fy, 4.6 * size).fill(inks.ink);
       // Beside the axis, on its lower side.
       const [sideX, sideY] = dx >= 0 ? [-dy, dx] : [dy, -dx];
-      boxes.push(boxOf(write("F", fx + 20 * sideX, fy + 20 * sideY, viewport, 17)));
+      boxes.push(boxOf(write("F", fx + (8 + 12 * size) * sideX, fy + (8 + 12 * size) * sideY, viewport, Math.round(clamp(17 * size, 11, 17)))));
     }
   }
 
@@ -1027,7 +1046,7 @@ export function createOpticsLayer() {
     }
   }
 
-  function drawAngles(all: readonly TracedRay[], parting: ReadonlyMap<string, number>, counts: ReadonlyMap<string, number>, selectedId: string | null, viewport: ViewportTransform): void {
+  function drawAngles(all: readonly TracedRay[], objects: ReadonlyMap<string, OpticalElement | Body>, parting: ReadonlyMap<string, number>, counts: ReadonlyMap<string, number>, selectedId: string | null, viewport: ViewportTransform): void {
     const inks = inksAt(viewport.pixelsPerMeter);
     const marked: Vector2[] = [];
     // The middle rays of a fan first, so what is left out is at its edges.
@@ -1049,15 +1068,17 @@ export function createOpticsLayer() {
 
         const { x, y } = worldToScreen(hit.pointMeters, viewport);
         const room = count > 1 ? FAN_ROOM_PIXELS : MARK_ROOM_PIXELS;
+        const object = objects.get(hit.objectId);
+        const size = object === undefined ? 1 : markSize(reachMetersOf(object) * viewport.pixelsPerMeter);
 
-        if (visiblePart(x, y, 1, 0, 1, viewport) === undefined || marked.some((other) => Math.hypot(other.x - x, other.y - y) < room)) {
+        if (size < LEAST_MARKS || visiblePart(x, y, 1, 0, 1, viewport) === undefined || marked.some((other) => Math.hypot(other.x - x, other.y - y) < room)) {
           continue;
         }
 
         marked.push({ x, y });
         const normal = normalAt(before.direction, after.direction, hit);
         const up = Math.atan2(-normal.y, normal.x);
-        dash(x + NORMAL_PIXELS * Math.cos(up), y + NORMAL_PIXELS * Math.sin(up), -Math.cos(up), -Math.sin(up), 2 * NORMAL_PIXELS, viewport, 6, 4.6);
+        dash(x + size * NORMAL_PIXELS * Math.cos(up), y + size * NORMAL_PIXELS * Math.sin(up), -Math.cos(up), -Math.sin(up), 2 * size * NORMAL_PIXELS, viewport, 6, 4.6);
         lines.stroke({ color: inks.ink, width: 1.6 });
         const passes = hit.kind === "refracted";
         const angles = [
@@ -1065,31 +1086,32 @@ export function createOpticsLayer() {
           { from: passes ? up + Math.PI : up, to: Math.atan2(-after.direction.y, after.direction.x), size: hit.outgoingAngleRadians },
         ];
 
-        for (const [place, { from, to, size }] of angles.entries()) {
+        for (const [place, { from, to, size: turn }] of angles.entries()) {
           // Each colour leaves at an angle of its own.
           if (place === 1 && parting.get(ray.lightId) === index) {
             continue;
           }
 
           // Straight back along the normal both angles are the same nothing.
-          if (place === 1 && !passes && size <= .001) {
+          if (place === 1 && !passes && turn <= .001) {
             continue;
           }
 
           const way = Math.sin(to - from) < 0 ? -1 : 1;
 
-          if (size > .01) {
-            lines.moveTo(x + ARC_PIXELS * Math.cos(from), y + ARC_PIXELS * Math.sin(from)).arc(x, y, ARC_PIXELS, from, from + way * size, way < 0);
+          if (turn > .01) {
+            const radius = size * ARC_PIXELS;
+            lines.moveTo(x + radius * Math.cos(from), y + radius * Math.sin(from)).arc(x, y, radius, from, from + way * turn, way < 0);
             lines.stroke({ color: inks.ink, width: 2 });
           }
 
-          const label = write(`${(size * 180 / Math.PI).toFixed(1)}°`, 0, 0, viewport);
+          const label = write(`${(turn * 180 / Math.PI).toFixed(1)}°`, 0, 0, viewport, Math.round(clamp(15 * size, 11, 15)));
           // Inside the angle where it fits, else further out, else past the ray.
-          const spots = [[size / 2, 54], [size / 2, 72], [size + .5, 50], [size + .9, 54], [size / 2, 94]] as const;
-          const fits = spots.some(([turn, away]) => {
-            label.position.set(x + away * Math.cos(from + way * turn), y + away * Math.sin(from + way * turn));
+          const spots = ([[turn / 2, 54], [turn / 2, 72], [turn + .5, 50], [turn + .9, 54], [turn / 2, 94]] as const).map(([at, away]) => [at, 16 + size * (away - 16)] as const);
+          const fits = spots.some(([at, away]) => {
+            label.position.set(x + away * Math.cos(from + way * at), y + away * Math.sin(from + way * at));
             // A narrow angle's number would lie on the ray and the normal.
-            return (turn > size || away * Math.sin(size / 2) > 13 || away > 90) && isFree(boxOf(label));
+            return (at > turn || away * Math.sin(turn / 2) > 13 || away > 16 + 74 * size) && isFree(boxOf(label));
           });
 
           if (fits) {
@@ -1152,7 +1174,7 @@ export function createOpticsLayer() {
       const objects = new Map<string, OpticalElement | Body>([...optics, ...scene.bodies].map((object) => [object.id, object]));
       const { rays: marked, parting } = markedRays(trace, shining);
       if (virtualRays) drawVirtualRays(marked, counts, objects, viewport);
-      if (normals) drawAngles(marked, parting, counts, selectedId, viewport);
+      if (normals) drawAngles(marked, objects, parting, counts, selectedId, viewport);
     }
 
     for (const label of labels.slice(usedLabels)) {

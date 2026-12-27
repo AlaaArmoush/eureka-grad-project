@@ -1,5 +1,6 @@
 // What makes and shows fields: particles, charged balls, field regions and the marks of a field. Pixels around the object's centre, y down.
 import type { ParticleKind } from "../field-objects.js";
+import { chargeMarkReach } from "../field-art.js";
 import { clamp, DEGREE, rect, type Point } from "./geometry.js";
 import { dot, fill, line, ring, type Piece } from "./pieces.js";
 import { mix, shadeOf, TONES, type Tone } from "./palette.js";
@@ -30,26 +31,27 @@ export function chargedBall(radius: number, chargeCoulombs: number, tone: Tone, 
   }
 
   const positive = chargeCoulombs > 0;
-  const away = radius + 9;
+  const reach = chargeMarkReach(radius);
+  const [away, size] = [radius + reach, reach / 9];
   const wanted = Math.round(8 + 4 * Math.log10(Math.abs(chargeCoulombs) / 5e-6));
-  const count = Math.max(4, Math.min(wanted, 24, Math.floor(2 * Math.PI * away / 16)));
+  const count = Math.max(4, Math.min(wanted, 24, Math.floor(2 * Math.PI * away / (16 * size))));
   const around = Array.from({ length: count }, (_, index) => held ? PIN_ANGLE + 40 + index * 280 / (count - 1) : index * 360 / count - 90)
-    .flatMap((degrees) => sign(away * Math.cos(degrees * DEGREE), away * Math.sin(degrees * DEGREE), 3, positive, dark ? tone.lit : tone.side, 1.9));
-  return [...body, ...sign(0, 0, radius * .34, positive, 0xffffff, Math.max(2.4, radius * .16)), ...around];
+    .flatMap((degrees) => sign(away * Math.cos(degrees * DEGREE), away * Math.sin(degrees * DEGREE), 3 * size, positive, dark ? tone.lit : tone.side, 1.9 * size)).map((piece) => ({ ...piece, alpha: Math.min(1, (radius - 6) / 4) }));
+  return [...body, ...sign(0, 0, radius * .34, positive, 0xffffff, Math.max(Math.min(2.4, radius * .2), radius * .16)), ...around];
 }
 
 // The amber push pin of a ball held in place, its point on the ball's upper right.
 export function holdingPin(radius: number, dark: boolean, halo: number): Piece[] {
   const [x, y] = [radius * .62, -radius * .62];
-  const k = clamp(radius * .2, 4.2, 9) / 7 * 1.15;
+  const k = Math.min(radius * .2, 9) / 7 * 1.15;
   const { rim, side, lit } = TONES.amber;
   const [cosine, sine] = [Math.cos(.5), Math.sin(.5)];
   const at = ([u, v]: Point): Point => [x + (u * cosine - v * sine) * k, y + (u * sine + v * cosine) * k];
   const oval = (cy: number, rx: number, ry: number) => Array.from({ length: 28 }, (_, i): Point => at([rx * Math.cos(i * Math.PI / 14), cy + ry * Math.sin(i * Math.PI / 14)]));
   const neck = ([[-4.4, -15], [4.4, -15], [5.6, -27], [-5.6, -27]] as const).map(at);
   return [
-    ...[oval(-14, 9.5, 3.6), oval(-28.6, 8.6, 3.4), neck].map((shape) => line(shape, halo, 3.2, { closed: true })),
-    line([at([0, 0]), at([0, -13])], halo, 2.6 * k + 3),
+    ...[oval(-14, 9.5, 3.6), oval(-28.6, 8.6, 3.4), neck].map((shape) => line(shape, halo, 3.2 * Math.min(1, k), { closed: true })),
+    line([at([0, 0]), at([0, -13])], halo, 2.6 * k + 3 * Math.min(1, k)),
     line([at([0, 0]), at([0, -13])], dark ? 0xaab4ce : 0x6d768b, 2.6 * k),
     line([at([-.5, -2]), at([-.5, -13])], 0xe9edf5, k),
     fill(oval(-14, 9.5, 3.6), side), fill(oval(-15.4, 9.5, 3.6), rim), fill(neck, rim),
@@ -180,7 +182,7 @@ export function magneticRegion(edges: Sides, part: Sides, way: number, dark: boo
   const spacing = Math.max(clamp(Math.sqrt(width * height) / 9, 24, 46), roomyEnough(width, height));
   const { xs, ys } = lattice(edges, part, spacing);
   // Bigger with the room between them, smaller in a small region.
-  const scale = small < 28 ? Math.max(.5, small / 28) : clamp(spacing / 28, 1, 1.45);
+  const scale = small < 28 ? small / 28 : clamp(spacing / 28, 1, 1.45);
 
   for (const x of xs) {
     for (const y of ys) {
@@ -242,8 +244,8 @@ const headShape = ({ at }: FieldLine, t: number, size: number): Point[] => [at(t
 // Whole lines from plate to plate, each with two or three arrowheads evenly along it.
 function linedField(edges: Sides, part: Sides, along: Point, color: number): Piece[] {
   const small = Math.min(edges.right - edges.left, edges.bottom - edges.top);
-  const width = clamp(small * .03, 1.8, 2.6);
-  const size = clamp(small * .08, 4.5, 8);
+  const width = clamp(small * .03, Math.min(1.8, small * .06), 2.6);
+  const size = Math.min(small * .1, clamp(small * .08, 4.5, 8));
   const inside = ([x, y]: Point) => x >= edges.left - 1 && x <= edges.right + 1 && y >= edges.top - 1 && y <= edges.bottom + 1;
   return fieldLines(edges, part, along, clamp(small / 4, 18, 40)).flatMap((field) => {
     const { start, end, from, to } = field;
@@ -257,7 +259,7 @@ function linedField(edges: Sides, part: Sides, along: Point, color: number): Pie
 // The sides the field crosses squarely enough to carry a plate: plus where it comes in, minus where it goes out.
 const plated = ([u, v]: Point) => ([[-1, 0], [1, 0], [0, -1], [0, 1]] as const).map(([outX, outY]) => ({ outX, outY, across: outX * u + outY * v })).filter(({ across }) => Math.abs(across) >= .25);
 
-const plateThickness = (edges: Sides) => clamp(Math.min(edges.right - edges.left, edges.bottom - edges.top) * .12, 6.5, 11);
+const plateThickness = (edges: Sides) => Math.min(11, Math.min(edges.right - edges.left, edges.bottom - edges.top) * .12);
 
 // The region with its plates, for the selection outline and the pointer.
 export function rimOf(edges: Sides, drawn: Sides, along: Point, gap = 0): Sides {
@@ -286,7 +288,7 @@ function plates(edges: Sides, part: Sides, along: Point, dark: boolean): Piece[]
     const count = Math.max(1, Math.round((to - from) * Math.abs(across) / 24));
     const step = (to - from) / count;
     return [fill([at(start, 0), at(end, 0), at(end, thick), at(start, thick)], color),
-      ...shownPlaces(from + step / 2, step, count, low, high).flatMap((a) => sign(...at(a, thick / 2), thick * .34, positive, 0xffffff, clamp(thick * .19, 1.5, 2.2)))];
+      ...shownPlaces(from + step / 2, step, count, low, high).flatMap((a) => sign(...at(a, thick / 2), thick * .34, positive, 0xffffff, Math.min(2.2, thick * .22)))];
   });
 }
 

@@ -211,6 +211,12 @@ export interface MotionEdit {
   readonly turn?: boolean;
 }
 
+// What a drag on the canvas changes of a moving body.
+export interface MotionChange {
+  readonly massKilograms?: number;
+  readonly velocityMetersPerSecond?: Vector2;
+}
+
 export interface LabController {
   // Pull a ball toward the pointer with a spring while the run plays.
   startPull(bodyId: string, localAnchorMeters: Vector2, targetPositionMeters: Vector2): EngineStatus;
@@ -252,6 +258,10 @@ export interface LabController {
     options?: MotionEdit,
   ): EngineResult<SceneDraftChange>;
   updateMovingBoxProperties(boxId: string, properties: MovingBoxPlacementProperties, options?: MotionEdit): EngineResult<SceneDraftChange>;
+  // A new mass reaches a playing run; a new velocity pauses it and launches the body from where it is.
+  editMotion(bodyId: string, change: MotionChange): EngineStatus;
+  // The setup edits made while they are gathered are one Undo step.
+  gatherEdits(gathering: boolean): void;
   updateStaticBodyProperties(
     bodyId: string,
     properties: RampPlacementProperties,
@@ -615,6 +625,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   let shownStructureKey = "";
   // Starting scenes before each tick-0 edit (newest last), and the ones Undo stepped back from.
   const undoScenes: SceneDefinition[] = [];
+  let gathered: "no" | "none yet" | "some" = "no";
   const redoScenes: SceneDefinition[] = [];
   // Balls as they were before "Held in place", so letting go gives back their mass.
   const heldBalls = new Map<string, DynamicCircleBody>();
@@ -2085,7 +2096,13 @@ export function createLabController(options: LabControllerOptions): EngineResult
           return;
         }
 
-        rememberForUndo(start);
+        if (gathered !== "some") {
+          rememberForUndo(start);
+        }
+
+        if (gathered === "none yet") {
+          gathered = "some";
+        }
       });
       followView(addedSize(base, nextScene));
       return result.ok ? { ok: true, value: { ...structuredClone(built.value), scene: structuredClone(nextScene) } } : result;
@@ -2632,6 +2649,28 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return { ...change, scene: { ...change.scene, bodies } };
   }
 
+  function editMotion(bodyId: string, { massKilograms, velocityMetersPerSecond }: MotionChange): EngineStatus {
+    const result = applySceneEdit<{ readonly scene: SceneDefinition }>((base) => {
+      const body = base.bodies.find(({ id }) => id === bodyId);
+
+      if (body?.kind !== "dynamic") {
+        return missingEntity("bodyId", bodyId);
+      }
+
+      const mass = massKilograms ?? body.massKilograms;
+      const inertia = body.momentOfInertiaKilogramMetersSquared;
+      const edited = {
+        ...body,
+        massKilograms: mass,
+        // The same shape, so its inertia goes with its mass.
+        ...(inertia === undefined ? {} : { momentOfInertiaKilogramMetersSquared: inertia * mass / body.massKilograms }),
+        velocity: { ...body.velocity, linearMetersPerSecond: velocityMetersPerSecond ?? body.velocity.linearMetersPerSecond },
+      };
+      return { ok: true, value: { scene: { ...base, revision: base.revision + 1, bodies: base.bodies.map((other) => other.id === bodyId ? edited : other) } } };
+    }, velocityMetersPerSecond === undefined ? undefined : bodyId, velocityMetersPerSecond === undefined);
+    return result.ok ? { ok: true } : result;
+  }
+
   const goesOn = ({ relaunch = false, turn = false }: MotionEdit): boolean => !relaunch && !turn;
 
   function updateProjectileProperties(
@@ -2878,6 +2917,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
       placeEntity,
       updateProjectileProperties,
       updateMovingBoxProperties,
+      editMotion,
+      gatherEdits: (gathering) => { gathered = gathering ? "none yet" : "no"; },
       updateStaticBodyProperties,
       updateTrackProperties,
       reshapeTrack,

@@ -2,6 +2,7 @@
 // zoom asks for, so they are as sharp as the browser's text. They are painted again only when the zoom, the angle or the text changes;
 // panning only moves them. Of a text far larger than the view only the part near the view is painted.
 import { CanvasSource, Container, Graphics, Polygon, Sprite, Texture } from "pixi.js";
+import { ringSize } from "./art/notes.js";
 import { inksAt } from "./art/palette.js";
 import type { Vector2 } from "@eureka/contracts";
 import { HUGE_PIXELS, textColor } from "./materials.js";
@@ -105,8 +106,9 @@ export function createTextVisual({ line }: TextObject) {
 
     if (selected) {
       const inks = inksAt(scale);
-      selection.poly(corners(SELECTION_GAP_PIXELS)).stroke({ color: inks.halo, width: 6.5, join: "round" });
-      selection.poly(corners(SELECTION_GAP_PIXELS)).stroke({ color: inks.ink, width: 2.8, join: "round" });
+      const ring = ringSize(size);
+      selection.poly(corners(SELECTION_GAP_PIXELS * ring)).stroke({ color: inks.halo, width: 6.5 * ring, join: "round" });
+      selection.poly(corners(SELECTION_GAP_PIXELS * ring)).stroke({ color: inks.ink, width: 2.8 * ring, join: "round" });
     }
   }
 

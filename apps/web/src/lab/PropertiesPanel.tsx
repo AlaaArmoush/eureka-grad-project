@@ -14,6 +14,7 @@ import { NumberField } from "./NumberField.js";
 import { MirrorToggle, OpticProperties } from "./OpticProperties.js";
 import { TextProperties } from "./TextProperties.js";
 import { STILL_SPEED_METERS_PER_SECOND } from "./ObservationNotebook.js";
+import { wrapAngle } from "./optic-objects.js";
 import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
 import { Select } from "./Select.js";
@@ -137,7 +138,7 @@ export function PropertiesPanel(props: {
   const selectedStaticAngleDegrees =
     selectedStaticBody === undefined
       ? 0
-      : (selectedStaticBody.pose.angleRadians * 180) / Math.PI;
+      : (wrapAngle(selectedStaticBody.pose.angleRadians) * 180) / Math.PI;
 
   const selectedTrackGeometry = selectedStaticBody?.shape.kind === "track" ? trackPoints(selectedStaticBody.shape) : undefined;
   const selectedTrackPoint = useStore(labStore, (state) => state.selectedTrackPoint);
@@ -169,7 +170,7 @@ export function PropertiesPanel(props: {
   let launchSpeedInput = isAtRest ? "0" : inputText(selectedMovingSpeed);
   let launchAngleInput = launchSpeedInput === "0" ? "0" : inputText(selectedMovingAngleDegrees);
   const shownPose = playing || queuedForTick !== null ? selectedMoving?.pose : selectedBody?.pose ?? selectedMoving?.pose;
-  const bodyAngleInput = inputText(((shownPose?.angleRadians ?? 0) * 180) / Math.PI);
+  const bodyAngleInput = inputText((wrapAngle(shownPose?.angleRadians ?? 0) * 180) / Math.PI);
   const spinInput = isAtRest ? inputText(present.angularRadiansPerSecond) : inputText(selectedMoving?.velocity.angularRadiansPerSecond ?? 0);
 
   // Reuse the text only while it still describes this scene's accepted velocity.

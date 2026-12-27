@@ -475,6 +475,8 @@ export function App() {
       selectedEntityIds: [],
       inspectorTab: "environment",
       selectionNotice: null,
+      openSection: null,
+      heldSnapshot: null,
       activeTool: { kind: "select" },
       // The canvas fits the new scene itself once it has drawn it, the same way the Fit button does.
       pendingCameraView: null,
@@ -1228,6 +1230,7 @@ export function App() {
                       onMoveRequested={handleMoveRequested} onDeleteRequested={handleDeleteRequested} onTrackReshape={handleTrackReshape}
                       onContextMenuRequested={setObjectMenu}
                       onReshape={handleReshape}
+                      canEditMotion={!challengeActive}
                       onTextEditRequested={handleTextEditRequested}
                     />
                     {editedText !== undefined && <TextEditor key={editedText.id} line={editedText} onDone={(text, byKey) => finishTextEdit(editedText.id, text, byKey)} />}

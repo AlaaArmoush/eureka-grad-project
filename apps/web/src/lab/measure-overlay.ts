@@ -75,7 +75,7 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
   const state = () => labStore.getState();
   const toolKind = () => state().activeTool.kind;
 
-  function label(text: string, position: Vector2, color: number, halo: number): Text {
+  function label(text: string, position: Vector2, color: number, halo: number, pixels: number): Text {
     let item = labels[usedLabels];
 
     if (item === undefined) {
@@ -85,6 +85,10 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
       graphic.addChild(item);
     }
     usedLabels += 1;
+
+    if (item.style.fontSize !== pixels) {
+      item.style.fontSize = pixels;
+    }
     item.text = text;
     tintLabel(item, color, halo);
     item.position.set(position.x, position.y);
@@ -137,23 +141,28 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     const lineA = worldToScreen({ x: a.x + normal.x * offsetMeters, y: a.y + normal.y * offsetMeters }, viewport);
     const lineB = worldToScreen({ x: b.x + normal.x * offsetMeters, y: b.y + normal.y * offsetMeters }, viewport);
 
+    const span = Math.hypot(lineB.x - lineA.x, lineB.y - lineA.y);
+    // A short line has smaller marks, and in the end no number.
+    const size = Math.min(1, span / 60);
+
     for (const [from, to] of [[pointA, lineA], [pointB, lineB]] as const) {
       const length = Math.hypot(to.x - from.x, to.y - from.y);
 
       if (length > 1) {
         const ux = (to.x - from.x) / length;
         const uy = (to.y - from.y) / length;
-        const gap = Math.min(4, length);
-        paintPieces(lines, [line([[from.x + ux * gap, from.y + uy * gap], [to.x + ux * 6, to.y + uy * 6]], color, 1.3)]);
+        const gap = Math.min(4 * size, length);
+        paintPieces(lines, [line([[from.x + ux * gap, from.y + uy * gap], [to.x + ux * 6 * size, to.y + uy * 6 * size]], color, 1.3)]);
       }
     }
 
-    const span = Math.hypot(lineB.x - lineA.x, lineB.y - lineA.y);
     const along = span === 0 ? { x: 1, y: 0 } : { x: (lineB.x - lineA.x) / span, y: (lineB.y - lineA.y) / span };
     const across = { x: -along.y, y: along.x };
     const middle = { x: (lineA.x + lineB.x) / 2, y: (lineA.y + lineB.y) / 2 };
-    const text = label(`${formatLength(distance / unit.meters, decimals)} ${unit.symbol}`, middle, color, inks.halo);
-    const room = Math.min(span * 0.32, Math.abs(along.x) > 0.26 ? (text.width / 2 + 6) / Math.abs(along.x) : 17);
+    // While it is being drawn its number stays.
+    const text = label(`${formatLength(distance / unit.meters, decimals)} ${unit.symbol}`, middle, color, inks.halo, Math.round(Math.max(12, 17 * size)));
+    text.alpha = id === null ? 1 : Math.max(0, Math.min(1, (span - 24) / 12));
+    const room = text.alpha === 0 ? 0 : Math.min(span * 0.32, Math.abs(along.x) > 0.26 ? (text.width / 2 + 6) / Math.abs(along.x) : 17);
     const at = (away: number, off = 0): Point => [lineA.x + along.x * away + across.x * off, lineA.y + along.y * away + across.y * off];
     const halves = [[at(0), at(span / 2 - room)], [at(span / 2 + room), at(span)]];
     paintPieces(lines, [...halves.map((half) => line(half, inks.halo, 5)), ...halves.map((half) => line(half, color, 2))]);
@@ -168,14 +177,14 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     }
 
     if (span > 4) {
-      const size = Math.min(9, span / 3);
-      paintPieces(lines, [fill([at(0), at(size, 3.6), at(size, -3.6)], color), fill([at(span), at(span - size, 3.6), at(span - size, -3.6)], color)]);
+      const [long, wide] = [9 * size, 3.6 * size];
+      paintPieces(lines, [fill([at(0), at(long, wide), at(long, -wide)], color), fill([at(span), at(span - long, wide), at(span - long, -wide)], color)]);
     }
 
     // The grip that slides the line stands beyond the distance, on the side away from what is measured.
     const out = offsetMeters < 0 ? -1 : 1;
     const outward = { x: normal.x * out, y: -normal.y * out };
-    const clear = Math.abs(outward.x) * (text.width / 2 + 8) + Math.abs(outward.y) * 18;
+    const clear = text.alpha === 0 ? 10 : Math.abs(outward.x) * (text.width / 2 + 8) + Math.abs(outward.y) * 18;
     const gripAt = { x: middle.x + outward.x * clear, y: middle.y + outward.y * clear };
 
     if (id !== null) {
@@ -192,6 +201,8 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
       for (const [leg, value] of [[acrossLeg, dx], [upLeg, dy]] as const) {
         leg.colour(inks.muted, { text: inks.ink, halo: inks.halo });
         leg.text = `${formatLength(value / unit.meters, decimals)} ${unit.symbol}`;
+        leg.alpha = text.alpha;
+        leg.setTextPixels(Math.round(Math.max(12, 16 * size)));
         leg.visible = true;
       }
       acrossLeg.position.set((pointA.x + corner.x) / 2, corner.y + (corner.y >= mid.y ? 16 : -16));
@@ -199,7 +210,8 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
     }
 
     if (grip) {
-      paintPieces(lines, [fill(rect(gripAt.x, gripAt.y, 13, 13, 3), inks.ink), fill(rect(gripAt.x, gripAt.y, 7.5, 7.5, 1.5), inks.halo)]);
+      const held = Math.max(0.5, size);
+      paintPieces(lines, [fill(rect(gripAt.x, gripAt.y, 13 * held, 13 * held, 3 * held), inks.ink), fill(rect(gripAt.x, gripAt.y, 7.5 * held, 7.5 * held, 1.5 * held), inks.halo)]);
     }
   }
 
@@ -275,7 +287,8 @@ export function createMeasureOverlay(host: MeasureHost): MeasureOverlay {
         for (const [end, point] of [[dimension.start, a], [dimension.end, b]] as const) {
           if (end.attached !== undefined) {
             const at = worldToScreen(point, viewport);
-            paintPieces(lines, [dot(at.x, at.y, lit ? 4.5 : 4, lit ? inks.ink : inks.muted)]);
+            const size = Math.min(1, Math.hypot(b.x - a.x, b.y - a.y) * viewport.pixelsPerMeter / 60);
+            paintPieces(lines, [dot(at.x, at.y, size * (lit ? 4.5 : 4), lit ? inks.ink : inks.muted)]);
           }
         }
       }

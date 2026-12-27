@@ -33,6 +33,8 @@ export interface Trail {
   readonly color: number;
   readonly halo: number;
   readonly alpha: number;
+  // How large its dots are: 1 beside a body drawn large.
+  readonly dots: number;
 }
 
 // The coordinates a trail is built in, whose size suits the view: the line builder and the GPU's numbers have fixed tolerances.
@@ -432,16 +434,17 @@ function createTrailDots(texture: Texture): TrailDots {
 
   function draw(trail: Trail, pen: TrailPen): boolean {
     scan(trail, pen);
-    const { from, to, color, halo, alpha } = trail;
+    const { from, to, color, halo, alpha, dots: dotSize } = trail;
     const first = trail.points[from];
     const last = trail.points[to - 1];
 
-    if (first === undefined || last === undefined || topSpeed === 0) {
+    // A dot no wider than the line is none.
+    if (first === undefined || last === undefined || topSpeed === 0 || dotSize * DOT_RADIUS_PIXELS <= 1) {
       return clear();
     }
 
     const interval = 2 ** Math.max(0, Math.ceil(Math.log2(DOT_SPACING_PIXELS / (topSpeed * pen.pixelsPerUnit))));
-    const key = `${interval} ${pen.pixelsPerUnit} ${pen.zeroMeters.x} ${pen.zeroMeters.y} ${color} ${halo} ${alpha} ${anchorTick}`;
+    const key = `${interval} ${pen.pixelsPerUnit} ${pen.zeroMeters.x} ${pen.zeroMeters.y} ${color} ${halo} ${alpha} ${dotSize} ${anchorTick}`;
     let changed = false;
 
     // A seek backwards, or a tail that has to come back, starts again.
@@ -481,7 +484,7 @@ function createTrailDots(texture: Texture): TrailDots {
       }
 
       const part = (radius: number, tint: number) => {
-        const size = 2 * radius / DOT_TEXTURE_PIXELS / pen.pixelsPerUnit;
+        const size = 2 * dotSize * radius / DOT_TEXTURE_PIXELS / pen.pixelsPerUnit;
         return new Particle({ texture, x, y, tint, alpha, scaleX: size, scaleY: size, anchorX: 0.5, anchorY: 0.5 });
       };
       dots.push({ tick: nextTick, x, y, parts: [part(DOT_HALO_PIXELS, halo), part(DOT_RADIUS_PIXELS, color)] });

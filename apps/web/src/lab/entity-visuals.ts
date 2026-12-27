@@ -3,6 +3,7 @@ import type { FieldRegion, Vector2 } from "@eureka/contracts";
 import { Circle, Container, Graphics, Polygon } from "pixi.js";
 import { cratePieces, diskPieces, ironRingPieces, mirrorBallPieces, mirrorBoxPieces, pulleyPieces, spherePieces, TARGET_TONES, wheelPieces, type TargetState } from "./art/objects.js";
 import { DEGREE, type Shape } from "./art/geometry.js";
+import { ringSize } from "./art/notes.js";
 import { opticOutline, opticPieces } from "./art/optics.js";
 import { paintPieces } from "./art/pieces.js";
 import { OPTIC_NAMES, opticKind, type OpticObject } from "./optic-objects.js";
@@ -25,6 +26,8 @@ type HitShape = { contains(x: number, y: number): boolean };
 const NOTHING: HitShape = { contains: () => false };
 // A particle's dot is clicked this near to it, where nothing else is.
 const DOT_CLICK_PIXELS = 11;
+// Anything else round can be clicked this near to its centre, however small it is drawn.
+const LEAST_CLICK_PIXELS = 6;
 // Between a round object and the ring around it when selected.
 const SELECTION_GAP_PIXELS = 8;
 const DOT_SELECTION_GAP_PIXELS = 4;
@@ -39,10 +42,14 @@ function trackBand(line: readonly Vector2[], reach: number): number[] {
   return [...offsetLine(line, reach), ...offsetLine(line, -reach).reverse()].flatMap((point) => [point.x, point.y]);
 }
 
+// A name is written smaller at something drawn small, and is gone before it would cover it.
+const nameShare = (reachPixels: number): number => Math.max(0, Math.min(1, (reachPixels - 4) / 4));
+const namePixels = (reachPixels: number, compact: boolean): number => Math.round(Math.max(11, Math.min(compact ? 15 : 17, reachPixels + 5)));
+
 // The clickable shape, as large as the drawing, turned by the body's angle.
 function hitAreaOf(paint: EntityPaint, angle: number, region?: FieldRegion): HitShape {
   if (paint.kind === "circle") {
-    return new Circle(0, 0, paint.radius + (paint.ring ?? 0));
+    return new Circle(0, 0, Math.max(LEAST_CLICK_PIXELS, paint.radius + (paint.ring ?? 0)));
   }
 
   if (paint.kind === "hugeCircle") {
@@ -110,7 +117,8 @@ function createOpticVisual(entity: OpticObject) {
     const look = [scale, selected];
     // One far larger than the canvas is left out, as other huge things are; its light is still drawn.
     const { widthMeters, heightMeters } = entity.shape;
-    geometry.visible = selection.visible = Math.max(widthMeters, heightMeters) * scale <= HUGE_PIXELS;
+    const reach = Math.max(widthMeters, heightMeters) * scale / 2;
+    geometry.visible = selection.visible = 2 * reach <= HUGE_PIXELS;
 
     if (!sameValues(look, paintedFor)) {
       paintedFor = look;
@@ -119,9 +127,10 @@ function createOpticVisual(entity: OpticObject) {
       selection.clear();
 
       if (selected) {
-        const path = outline.flatMap(([x, y]) => [x, y]);
-        selection.poly(path).stroke({ color: inks.halo, width: 6.5, join: "round" });
-        selection.poly(path).stroke({ color: inks.ink, width: 2.8, join: "round" });
+        const size = ringSize(reach);
+        const path = opticOutline(element, scale, size).flatMap(([x, y]) => [x, y]);
+        selection.poly(path).stroke({ color: inks.halo, width: 6.5 * size, join: "round" });
+        selection.poly(path).stroke({ color: inks.ink, width: 2.8 * size, join: "round" });
       }
     }
 
@@ -132,8 +141,9 @@ function createOpticVisual(entity: OpticObject) {
     const sine = Math.sin(angle);
     const turned = outline.map(([x, y]) => ({ x: x * cosine + y * sine, y: y * cosine - x * sine }));
     graphic.hitArea = geometry.visible ? new Polygon(turned) : NOTHING;
-    caption.visible = labels && geometry.visible;
-    caption.style.fontSize = viewportWidth < 520 ? 15 : 17;
+    caption.alpha = nameShare(reach);
+    caption.visible = labels && geometry.visible && caption.alpha > 0;
+    caption.style.fontSize = namePixels(reach, viewportWidth < 520);
     tintLabel(caption, inks.ink, inks.halo);
     caption.position.set(-caption.width / 2, Math.max(0, ...turned.map(({ y }) => y)) + 6);
   }
@@ -173,32 +183,40 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   let paintedFor: readonly unknown[] = [];
   let hitFor: readonly unknown[] = [];
 
+  // How far a drawing reaches, by the half of its longer side.
+  function reachOf(paint: EntityPaint, scale: number): number {
+    const { shape } = entity;
+    return paint.kind === "circle" ? paint.radius + (paint.ring ?? 0) : shape.kind === "box" ? Math.max(shape.widthMeters, shape.heightMeters) * scale / 2 : shape.kind === "track" ? trackLengthMeters(shape) * scale / 2 : Infinity;
+  }
+
   // An ink line on a pale one, so it shows on anything.
   function paintSelection(paint: EntityPaint, color: number, halo: number, scale: number): void {
+    // Round something small the ring is closer and finer, so that it does not outgrow the scene as it is zoomed out.
+    const size = ringSize(reachOf(paint, scale));
     const ink = (path: () => Graphics) => {
-      path().stroke({ color: halo, width: 6.5, join: "round" });
-      path().stroke({ color, width: 2.8, join: "round" });
+      path().stroke({ color: halo, width: 6.5 * size, join: "round" });
+      path().stroke({ color, width: 2.8 * size, join: "round" });
     };
 
-    if (paint.kind === "circle" && isSatellite(entity)) {
-      ink(() => selection.poly(satelliteOutline(paint.radius, 7)));
+    if (paint.kind === "circle" && isSatellite(entity) && paint.radius >= 3) {
+      ink(() => selection.poly(satelliteOutline(paint.radius, 7 * size)));
     } else if (paint.kind === "circle") {
       const { detail = 1 } = paint;
-      ink(() => selection.circle(0, 0, paint.radius + (paint.ring ?? 0) + DOT_SELECTION_GAP_PIXELS + detail * (SELECTION_GAP_PIXELS - DOT_SELECTION_GAP_PIXELS)));
+      ink(() => selection.circle(0, 0, paint.radius + (paint.ring ?? 0) + size * (DOT_SELECTION_GAP_PIXELS + detail * (SELECTION_GAP_PIXELS - DOT_SELECTION_GAP_PIXELS))));
     } else if (paint.kind === "hugeCircle") {
       if (paint.part.edge.length > 0) ink(() => selection.poly([...paint.part.edge], false));
     } else if (paint.kind === "box") {
       // A region's ring runs on its own edge, or round its plates; a body's just outside it.
-      const { left, right, top, bottom } = entity.kind === "region" ? regionRim(paint.box, entity.region, 2) : paint.box.drawn;
-      const gap = entity.kind === "region" ? 0 : 5;
+      const { left, right, top, bottom } = entity.kind === "region" ? regionRim(paint.box, entity.region, 2 * size) : paint.box.drawn;
+      const gap = entity.kind === "region" ? 0 : 5 * size;
       ink(() => selection.rect(left - gap, top - gap, right - left + 2 * gap, bottom - top + 2 * gap));
     } else {
       // The selection hugs the rail above and the spine under it.
-      const size = entity.shape.kind === "track" ? railSize(trackLengthMeters(entity.shape) * scale) : 1;
+      const rail = entity.shape.kind === "track" ? railSize(trackLengthMeters(entity.shape) * scale) : 1;
 
       for (const line of paint.lines) {
         const below = spineSide(line.map(({ x, y }) => [x, y] as const));
-        ink(() => selection.poly([...offsetLine(line, below * 8), ...offsetLine(line, -below * (4 + 19 * size)).reverse()].flatMap(({ x, y }) => [x, y])));
+        ink(() => selection.poly([...offsetLine(line, below * 8 * size), ...offsetLine(line, -below * (4 * size + 19 * rail)).reverse()].flatMap(({ x, y }) => [x, y])));
       }
     }
   }
@@ -237,10 +255,10 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
   }
 
   // For a target used as a challenge zone, `entry` is the zone and its state; otherwise it says whether a ball has entered it this run.
-  // `share` is how large a particle is drawn, 0 where it is not.
-  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, share = 1): void {
+  // `share` is how large a particle is drawn, 0 where it is not, and `detail` how much of its picture a particle or satellite shows.
+  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, share = 1, detail = particleDetail(scale)): void {
     const weightless = !gravity();
-    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, share, weightless];
+    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, share, detail, weightless];
 
     if (sameValues(inputs, drawnFor)) {
       return;
@@ -264,7 +282,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
         origin = middle;
         place = [position.x, position.y, viewportWidth, viewportHeight];
       } else {
-        paint = share === 0 ? undefined : circlePaint(entity, shape.radiusMeters, scale, particleDetail(scale), share);
+        paint = share === 0 ? undefined : circlePaint(entity, shape.radiusMeters, scale, detail, share);
       }
     } else if (shape.kind === "box") {
       // Rotate the padded viewport back into the body's local drawing coordinates.
@@ -309,7 +327,7 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     const target: TargetState = zone !== undefined ? zone.state : entered ? "reached" : "waiting";
     const inks = inksAt(scale);
     // A fixed wall's courses follow which of its faces is up.
-    const look = [scale, share, selected, target, shape.kind === "box" && entity.kind === "static" && Math.cos(angle) < 0, ...place];
+    const look = [scale, share, detail, selected, target, shape.kind === "box" && entity.kind === "static" && Math.cos(angle) < 0, ...place];
     geometry.visible = selection.visible = paint !== undefined;
     showArt(paint, -turn, weightless, inks.dark, inks.dark ? inks.halo : inks.ink);
     if (paint !== undefined && !sameValues(look, paintedFor)) {
@@ -322,27 +340,31 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     geometry.rotation = shape.kind === "circle" ? 0 : -turn;
     selection.rotation = paint?.kind === "hugeCircle" ? 0 : -turn;
     graphic.position.set(origin.x, origin.y);
-    const area = [scale, share, angle, paint === undefined, ...(paint?.kind === "box" && paint.box.drawn === paint.box.edges ? [] : place)];
+    const area = [scale, share, detail, angle, paint === undefined, ...(paint?.kind === "box" && paint.box.drawn === paint.box.edges ? [] : place)];
     if (!sameValues(area, hitFor)) {
       hitFor = area;
       const reach = paint?.kind === "circle" && isParticle(entity) ? paint.radius + (paint.ring ?? 0) : Infinity;
       graphic.hitArea = paint === undefined ? NOTHING : reach < DOT_CLICK_PIXELS ? {
         contains: (x, y) => Math.hypot(x, y) <= reach || (Math.hypot(x, y) <= DOT_CLICK_PIXELS && !isTaken(graphic.x + x, graphic.y + y, graphic)),
-      } : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn, entity.kind === "region" ? entity.region : undefined));
+      } : madeWhenAsked(() => paint.kind === "circle" && isSatellite(entity) ? paint.radius < 6 ? new Circle(0, 0, DOT_CLICK_PIXELS) : new Polygon(satelliteOutline(paint.radius, 4)) : hitAreaOf(paint, turn, entity.kind === "region" ? entity.region : undefined));
     }
     caption.text = zone !== undefined ? zone.zone.label + (entered ? " ✓" : "") : name;
     const onColor = nameTones(entity.kind === "region" ? entity.region : undefined, inks);
     if (onColor !== undefined) tintLabel(caption, ...onColor);
     else tintLabel(caption, entity.kind === "target" ? lineTone(TARGET_TONES[target], inks) : pulley ? inks.ink : objectColor(entity, ballIndex, scale), inks.halo);
     const compact = viewportWidth < 520;
-    caption.style.fontSize = compact ? 15 : 17;
-    caption.visible = labels && paint !== undefined && paint.kind !== "hugeCircle" && (!compact || selected || entity.kind === "target");
+    const reach = paint === undefined ? 0 : reachOf(paint, scale);
+    caption.alpha = nameShare(reach);
+    caption.style.fontSize = namePixels(reach, compact);
+    // A region's name stands in it, so it goes once it no longer fits.
+    if (entity.kind === "region") caption.alpha = Math.max(0, Math.min(1, 4 * (2 * reach / caption.width - .8)));
+    caption.visible = labels && caption.alpha > 0 && paint !== undefined && paint.kind !== "hugeCircle" && (!compact || selected || entity.kind === "target");
 
     if (!caption.visible) {
       return;
     }
 
-    let x = entity.kind === "target" ? 22 : -48;
+    let x = entity.kind === "target" ? 22 : -Math.min(48, reach + 20);
     let y = paint?.kind === "circle" ? -paint.radius - (paint.ring ?? 0) - 30 : -38;
     if (shape.kind === "box") {
       const halfHeight = scale * (Math.abs(Math.sin(angle)) * shape.widthMeters + Math.abs(Math.cos(angle)) * shape.heightMeters) / 2;

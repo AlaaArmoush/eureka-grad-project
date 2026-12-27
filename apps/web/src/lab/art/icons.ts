@@ -66,7 +66,7 @@ const span = (width: number, height: number) => ({ left: -width / 2, right: widt
 function opticIconPieces(kind: OpticIconKind): Piece[] {
   const base = { id: kind, centerMeters: { x: 0, y: 0 }, angleRadians: 0 };
   // As on the canvas, but on a pale panel light and the edges of glass need deeper colours.
-  const drawn = (element: OpticalElement) => opticPieces(element, 90).map((piece): Piece => piece.color === GLASS.edge ? { ...piece, color: 0x3a86d8, alpha: .9 } : piece);
+  const drawn = (element: OpticalElement) => opticPieces(element, 90, .12).map((piece): Piece => piece.color === GLASS.edge ? { ...piece, color: 0x3a86d8, alpha: .9 } : piece);
   const placed = (pieces: readonly Piece[], x: number, y: number, angle = 0) => movePieces(pieces, x, y, angle);
   const ray = (...way: readonly Point[]) => line(way, 0xf2a900, 2.6);
 

@@ -220,7 +220,7 @@ dot(...at(0, -.7), radius * .075, side),
     );
   }
 
-  return axle === undefined || radius < 9 ? pieces : [...pieces, ...axlePieces(clamp(radius * .2, 3.5, 10), true, axle)];
+  return axle === undefined || radius < 9 ? pieces : [...pieces, ...axlePieces(axleRadius(radius), true, axle)];
 }
 
 // A polished plate in a frame of its own colour, with bands of light slanting across it that stay put while it tumbles.
@@ -251,6 +251,9 @@ export function mirrorBoxPieces(width: number, height: number, tone: Tone, turn:
   return [...pieces, line(plate, side, clamp(least * .014, .8, 1.8), { closed: true })];
 }
 
+// The axle of a wheel or pulley this large.
+export const axleRadius = (radius: number): number => Math.max(1, Math.min(10, Math.max(radius * .2, Math.min(3.5, radius * .3))));
+
 // The brass bolt a wheel or pulley turns on.
 function axlePieces(radius: number, gravity: boolean, ink: number): Piece[] {
   const foot = round(radius);
@@ -279,7 +282,7 @@ export function pulleyPieces(radius: number, turn: number, gravity: boolean, dar
     pieces.push(ring(0, 0, radius * .6, spoke, clamp(radius * .045, 1.3, 4)));
   }
 
-  return radius < 5 ? pieces : [...pieces, ...axlePieces(clamp(radius * .2, 3.5, 10), gravity, ink)];
+  return radius < 5 ? pieces : [...pieces, ...axlePieces(axleRadius(radius), gravity, ink)];
 }
 
 // A wheel pinned at its centre with no rope over it.
@@ -297,7 +300,7 @@ export function wheelPieces(radius: number, turn: number, gravity: boolean, ink:
     }
   }
 
-  return radius < 5 ? pieces : [...pieces, ...axlePieces(clamp(radius * .2, 3.5, 10), gravity, ink)];
+  return radius < 5 ? pieces : [...pieces, ...axlePieces(axleRadius(radius), gravity, ink)];
 }
 
 export type TargetState = "waiting" | "reached" | "missed" | "borderline";

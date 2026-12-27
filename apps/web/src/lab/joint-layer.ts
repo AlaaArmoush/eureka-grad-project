@@ -14,7 +14,8 @@ export interface Eye {
   readonly radius: number;
 }
 
-export type JointShape = { readonly selected: boolean } & (
+// `ring` is how bold the line round a selected one is, 0 for none.
+export type JointShape = { readonly ring: number } & (
   | { readonly kind: "rope"; readonly path: readonly Vector2[]; readonly width: number; readonly eyes: readonly Eye[] }
   | { readonly kind: "spring"; readonly path: readonly Vector2[]; readonly half: number; readonly turns: number; readonly eyes: readonly Eye[] }
   | { readonly kind: "rod"; readonly path: readonly Vector2[]; readonly width: number; readonly eyes: readonly Eye[] }
@@ -168,7 +169,7 @@ export function createJointLayer(renderer: () => Renderer) {
     }
 
     function showRope(path: readonly Vector2[], width: number, inks: Inks): void {
-      const thick = Math.max(2.6, width * 1.25);
+      const thick = width * 1.25;
       const size = Math.round(thick * 2.24);
       const key = `${thick} ${inks.dark}`;
       const tile = baked(`rope ${key}`, new Rectangle(0, 0, size, size), () => ropeTilePieces(thick, size, inks));
@@ -276,7 +277,7 @@ export function createJointLayer(renderer: () => Renderer) {
       body.visible = true;
 
       if (shape.kind === "pin") {
-        const { pivot, centre, axleRadius, size } = shape;
+        const { pivot, centre, axleRadius, size, ring } = shape;
 
         if (centre !== null) {
           paintPieces(plain, clipLine([pivot, centre], viewport).map((way) => line(places(way), inks.ink, 1.5, { alpha: .6 })));
@@ -284,8 +285,8 @@ export function createJointLayer(renderer: () => Renderer) {
 
         const head: Place = axleRadius === null ? [pivot.x + HEAD[0] * size, pivot.y + HEAD[1] * size] : [pivot.x + .1, pivot.y];
 
-        if (shape.selected) {
-          paintPieces(selection, selectionPieces([[pivot.x, pivot.y], head], axleRadius === null ? 15 * size : axleRadius + 8, inks));
+        if (ring > 0) {
+          paintPieces(selection, selectionPieces([[pivot.x, pivot.y], head], axleRadius === null ? 15 * size : axleRadius + 8 * ring, ring, inks));
         }
 
         if (axleRadius === null) {
@@ -299,9 +300,10 @@ export function createJointLayer(renderer: () => Renderer) {
 
       const ways = clipLine(shape.path, viewport);
 
-      if (shape.selected) {
-        const radius = shape.kind === "spring" ? shape.half + 12 : shape.kind === "rod" ? shape.width / 2 + 12 : 13;
-        ways.forEach((way) => paintPieces(selection, selectionPieces(places(way), radius, inks)));
+      if (shape.ring > 0) {
+        const { ring } = shape;
+        const radius = (shape.kind === "spring" ? shape.half : shape.width / 2) + (shape.kind === "rope" ? 10 : 12) * ring;
+        ways.forEach((way) => paintPieces(selection, selectionPieces(places(way), radius, ring, inks)));
       }
 
       shape.eyes.forEach(({ at, radius }, index) => mark(index, `eye ${radius} ${inks.ink}`, () => eyePieces(0, 0, radius, inks), at));

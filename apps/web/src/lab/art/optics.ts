@@ -16,9 +16,9 @@ const BRASS = TONES.amber;
 
 export const LIGHT_SIZE_METERS = 1;
 // How long a laser or lamp is.
-const deviceLength = ({ sizeMeters = LIGHT_SIZE_METERS }: LightElement, pixelsPerMeter: number) => Math.max(6, sizeMeters * pixelsPerMeter);
-// Half the thickness of a mirror or sensor `length` pixels long, never so thin that it cannot be told from a line.
-const halfThickness = (length: number) => Math.max(length * .025, Math.min(3.5, Math.max(1, length * .12)));
+const deviceLength = ({ sizeMeters = LIGHT_SIZE_METERS }: LightElement, pixelsPerMeter: number) => Math.max(4, sizeMeters * pixelsPerMeter);
+// Half the thickness of a mirror or sensor `length` pixels long; one drawn small is at most this `share` of its length thick.
+const halfThickness = (length: number, share = .06) => Math.max(.5, length * .025, Math.min(3.5, length * share));
 
 const flipped = (shape: Shape): Point[] => shape.map(([x, y]): Point => [x, -y]).reverse();
 // A shape alike on both sides of the axis, from its upper half listed left to right.
@@ -166,9 +166,9 @@ function holders(way: Shape, half: number, color: { readonly lit: number; readon
 }
 
 // Polished on both sides, because both reflect: a bright silver strip held in brass.
-function mirrorPieces(element: MirrorElement, pixelsPerMeter: number): Piece[] {
+function mirrorPieces(element: MirrorElement, pixelsPerMeter: number, share?: number): Piece[] {
   const way = mirrorLine(element, pixelsPerMeter);
-  const half = halfThickness(element.lengthMeters * pixelsPerMeter);
+  const half = halfThickness(element.lengthMeters * pixelsPerMeter, share);
   return [
     line(way, 0x5a7cc4, 2 * half, { flatEnds: true }),
     line(way, 0xa9c8f5, 1.35 * half, { flatEnds: true }),
@@ -202,9 +202,10 @@ function lensPieces(element: LensElement, pixelsPerMeter: number): Piece[] {
     const share = -.78 + index * .05;
     return [-(middle + (edge - middle) * share * share) * .62, share * half];
   });
+  const brass = Math.min(weight, half * .08);
   const hold = (side: 1 | -1) => [
-    fill(rect(0, side * half, 2 * edge + 4 * weight, 4.2 * weight, weight), BRASS.side),
-    fill(rect(0, side * half, 2 * edge + 2.6 * weight, 2.4 * weight, weight), BRASS.rim),
+    fill(rect(0, side * half, 2 * edge + 4 * brass, 4.2 * brass, brass), BRASS.side),
+    fill(rect(0, side * half, 2 * edge + 2.6 * brass, 2.4 * brass, brass), BRASS.rim),
   ];
   return [
     fill(shape, GLASS.fill, { alpha: .42 }),
@@ -278,8 +279,8 @@ function glassPieces(element: GlassElement, pixelsPerMeter: number): Piece[] {
 }
 
 // Dark cells in a steel frame, like a solar panel seen from its edge.
-function sensorPieces(length: number): Piece[] {
-  const half = halfThickness(length) * 1.35;
+function sensorPieces(length: number, share?: number): Piece[] {
+  const half = halfThickness(length, share) * 1.35;
   const count = Math.round(clamp(length / (half * 3.2), 1, 40));
   const step = length / count;
   const gap = Math.min(half * .4, step * .15);
@@ -292,7 +293,8 @@ function sensorPieces(length: number): Piece[] {
   ];
 }
 
-export function opticPieces(element: OpticalElement, pixelsPerMeter: number): Piece[] {
+// `share` makes a mirror or sensor thicker, for an icon.
+export function opticPieces(element: OpticalElement, pixelsPerMeter: number, share?: number): Piece[] {
   switch (element.kind) {
     case "light": {
       const length = deviceLength(element, pixelsPerMeter);
@@ -302,16 +304,17 @@ export function opticPieces(element: OpticalElement, pixelsPerMeter: number): Pi
       const openings = spacing < 7 ? [] : Array.from({ length: element.rayCount }, (_, index) => (index - (element.rayCount - 1) / 2) * spacing);
       return look === "laser" ? laserPieces(length, on, element.wavelengthMeters) : look === "lamp" ? lampPieces(length, on) : beamPieces(beamHalf(element, length, pixelsPerMeter), length, on, openings);
     }
-    case "mirror": return mirrorPieces(element, pixelsPerMeter);
+    case "mirror": return mirrorPieces(element, pixelsPerMeter, share);
     case "lens": return lensPieces(element, pixelsPerMeter);
     case "glass": return glassPieces(element, pixelsPerMeter);
-    case "sensor": return sensorPieces(element.lengthMeters * pixelsPerMeter);
+    case "sensor": return sensorPieces(element.lengthMeters * pixelsPerMeter, share);
   }
 }
 
-// What is clicked and what the selection goes round: a little outside the drawing, and never thinner than a finger can hit.
-export function opticOutline(element: OpticalElement, pixelsPerMeter: number): Shape {
-  const gap = 5;
+// What is clicked: a little outside the drawing, and never thinner than a finger can hit. The selection goes round a smaller one where the
+// element is drawn small.
+export function opticOutline(element: OpticalElement, pixelsPerMeter: number, size = 1): Shape {
+  const [gap, least] = [5 * size, 9 * size];
 
   switch (element.kind) {
     case "light": {
@@ -324,12 +327,12 @@ export function opticOutline(element: OpticalElement, pixelsPerMeter: number): S
       }
 
       const [long, half] = look === "laser" ? [length, length * .165 + gap] : [length * .61, beamHalf(element, length, pixelsPerMeter) + gap];
-      return rect(-long / 2, 0, long + 2 * gap, 2 * Math.max(half, 9), 5);
+      return rect(-long / 2, 0, long + 2 * gap, 2 * Math.max(half, least), gap);
     }
     case "mirror":
     case "sensor": {
       const way: Point[] = element.kind === "mirror" ? mirrorLine(element, pixelsPerMeter) : [[0, -element.lengthMeters * pixelsPerMeter / 2], [0, element.lengthMeters * pixelsPerMeter / 2]];
-      const half = Math.max(9, 1.8 * halfThickness(element.lengthMeters * pixelsPerMeter) + gap);
+      const half = Math.max(least, 1.8 * halfThickness(element.lengthMeters * pixelsPerMeter) + gap);
       const longer = (last: boolean): Point => {
         const [x, y] = (last ? way.at(-1) : way[0]) ?? [0, 0];
         const angle = endAngle(way, last);

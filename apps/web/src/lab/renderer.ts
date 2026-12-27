@@ -23,9 +23,9 @@ import { CAMERA_ZOOM, labStore, type CameraRequest, type LabEditorState } from "
 import { ballGrowth, entitiesInRect, findBodyAt, isAxle, isPulley, jointBodyIds, oncePerScene, placeEntityInScene, reshapeObjectInScene, reshapeTrackBody, ropeLengthMeters, ropeOverPulley, type MoveEntityRequest, type PlacementRequest, type TrackReshape } from "./authoring.js";
 import { createCameraMotion, type CameraPose } from "./camera-motion.js";
 import { liftRiders } from "./lifting.js";
-import { hasGravity, isEveryday, isHeldBy, isParticle, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
-import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, readoutText, sceneHasFields, sizeText, speedMeasure } from "./length-units.js";
-import { bodyTone, circleReachPixels, particleDetail } from "./materials.js";
+import { hasGravity, isByRegion, isEveryday, isHeldBy, isParticle, isPlanet, isPoint, isSatellite, regionObject, sceneObjects, ROOM_REACH_METERS, type EditorObject } from "./field-objects.js";
+import { FAMILIAR_SIZES, familiarStepMeters, gridStepMeters, gridUnit, measureText, readoutText, sceneHasFields, sizeText, speedMeasure } from "./length-units.js";
+import { bodyTone, circleReachPixels, particleDetail, satelliteDetail } from "./materials.js";
 import { freeBodyFor, type FreeBodyForce } from "./free-body.js";
 import { placementStep } from "./lab-messages.js";
 import { displacementOf, findOscillators } from "./oscillation-readings.js";
@@ -33,18 +33,20 @@ import { BACKDROP_COLORS, createBackdrop } from "./backdrop.js";
 import { cursorCss, type CursorName } from "./cursors.js";
 import { clearDrawing, createNotebookGrid, notebookLabel, tintLabel, sameValues, type LabelBox } from "./sketchbook.js";
 import { createArrowLabels, Quantity } from "./arrow-labels.js";
-import { arrowPieces, dashPieces, guidePieces, handlePieces, protractorPieces, rightAngle, spinPieces, type ArrowKind } from "./art/notes.js";
+import { createEquationOverlay, type DrawnForce, type MotionHandlers } from "./equation-overlay.js";
+import { equationTexts, forceText, type EquationTexts } from "./equations.js";
+import { arrowPieces, dashPieces, guidePieces, handlePieces, noteShare, noteSize, noteText, noteWeight, protractorPieces, ringSize, rightAngle, spinPieces, type ArrowKind } from "./art/notes.js";
 import { circle, rect, type Point } from "./art/geometry.js";
 import { inksAt, lineTone, lookAt, type Inks } from "./art/palette.js";
 import { measuredFont, textObject } from "./text-objects.js";
 import { line, paintPieces } from "./art/pieces.js";
 import { createJointLayer, type Eye, type JointShape, type JointView } from "./joint-layer.js";
 import { axlePieces, placingPieces, pullPieces } from "./art/joints.js";
+import { axleRadius } from "./art/objects.js";
 import { createEntityVisual, type Pinned } from "./entity-visuals.js";
 import { createShadowLayer, planetUnderfoot } from "./shadow-layer.js";
 import { nearestSegment, trackLinePixels, trackWorldPoints, type TrackPoints } from "./tracks.js";
 import { createFieldOverlay } from "./field-overlay.js";
-import { readingText } from "./field-readings.js";
 import { createMeasureOverlay } from "./measure-overlay.js";
 import { canTurn, CORNERS, gripAngle, gripPlace, gripsOf, placeInWorld, resized, sizesOf, turnedBy, turnedTo, type Grip } from "./resizing.js";
 import { createSnapping, holdObject, settleSize, type HeldObject } from "./snapping.js";
@@ -54,31 +56,20 @@ import { arrivalOf, arrivalView, clampScale, gridZeroMeters, objectView, spanVie
 
 // A level static box this wide is a ground plane: it gives the scene its height, never its width.
 
-// Keep velocity arrows readable without changing physical values.
-export const VELOCITY_ARROW_SCALE = {
-  pixelsPerMeterPerSecond: 6,
-  maximumLengthPixels: 144,
-  pixelsPerNewtonSecond: 6,
-} as const;
-
-// Each free-body diagram is scaled so its largest force is this long on screen, and longer on a body drawn large; the other arrows are in proportion,
-// so lengths compare within one body at any mass or zoom until one would be too short to read, and the labels give the sizes.
-export const FORCE_ARROW_SCALE = { largestArrowPixels: 80 } as const;
-// No arrow is drawn shorter than this, however weak what it shows or small its body: a stub shows no direction.
-const READABLE_ARROW_PIXELS = 40;
+// The lengths of the arrows beside a body for notes of size 1: only times noteSize are they pixels. Per m/s and per N·s, and the shortest,
+// since a stub shows no direction. In a free-body diagram the largest force has its own length and the others are in proportion.
+const ARROW_LENGTHS = { perMeterPerSecond: 8, perNewtonSecond: 8, shortest: 50, longest: 140, largestForce: 80, largestOpenedForce: 105 } as const;
 // How far beside the velocity arrow the momentum arrow runs.
-const MOMENTUM_SHIFT_PIXELS = 11;
+const MOMENTUM_SHIFT = 14;
+// A point's notes shrink with its orbit or its field region once that is drawn narrower than this.
+const SURROUNDINGS_PIXELS = 400;
+// A particle's own picture shrinks with it from this width on. About as wide as an atom is.
+const PARTICLE_ROOM_PIXELS = 500;
+const ATOM_METERS = 1e-10;
 const SMALL_BODY_PIXELS = 40;
-// Beside a body drawn smaller than this its arrows shrink with it, as if they were part of the scene.
-const FULL_ARROWS_BODY_PIXELS = 20;
-// On a body drawn larger than this its arrows grow with it, until the longest takes this share of the canvas.
-const GROWING_ARROWS_BODY_PIXELS = 45;
-const LONGEST_ARROW_SHARE = 0.35;
-// Around a body drawn smaller than this only its velocity and forces are drawn, with their numbers in a list beside it.
-const CROWDED_BODY_PIXELS = 15;
-// Beside one this small a number would cover the scene around it.
-const NUMBERS_BODY_PIXELS = 6;
-// Beside a mere dot there are no arrows at all.
+// The numbers of a body drawn smaller than this stand in a list beside it.
+const LISTED_BODY_PIXELS = 15;
+// An object drawn smaller than this is a mere dot.
 const DOT_BODY_PIXELS = 3;
 // A component shorter than this is all arrowhead.
 const SHORTEST_COMPONENT_PIXELS = 10;
@@ -89,6 +80,7 @@ const FIT_SIDE_PIXELS = 28;
 const FIT_GROUND_PIXELS = 66;
 const TOOLS_WIDTH_PIXELS = 350;
 const TOOLS_HEIGHT_PIXELS = 64;
+const SCALE_BAR_PIXELS = 170;
 
 // A drag shorter than this is a click; the selection rectangle's dashes (right-to-left drags, which select what they touch).
 const MARQUEE_MINIMUM_PIXELS = 4;
@@ -106,7 +98,7 @@ const EVEN_TURN_DEGREES = 3;
 const HELD_ALPHA = 0.8;
 
 // The symbol and subscript written at the tip of each free-body arrow.
-const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], readonly [string, string?]> = { gravity: ["mg"], normal: ["N"], friction: ["f"], tension: ["T"], spring: ["F", "s"], drive: ["F"], electric: ["F", "e"], magnetic: ["F", "b"], planet: ["F", "g"], drag: ["F", "d"], pull: ["F", "p"] };
+const FORCE_SYMBOLS: Record<FreeBodyForce["kind"], readonly [string, string?]> = { gravity: ["W"], normal: ["N"], friction: ["f"], tension: ["T"], spring: ["F", "s"], drive: ["F"], electric: ["F", "e"], magnetic: ["F", "b"], planet: ["F", "g"], drag: ["F", "d"], pull: ["F", "p"] };
 
 // Used only when there is no ground below the ball to land on.
 export const IDEAL_PREDICTION_DURATION_SECONDS = 2;
@@ -118,10 +110,12 @@ const RESTING_SPIN_RADIANS_PER_SECOND = 0.1;
 const SETTLING_SPEED_METERS_PER_SECOND = 0.5;
 
 // A flight's trail stays whole this long after it has ended, then fades out over the second number.
-const TRAIL_AFTER_FLIGHT_TICKS = 180;
-const TRAIL_FADE_TICKS = 90;
+const TRAIL_AFTER_FLIGHT_TICKS = 45;
+const TRAIL_FADE_TICKS = 45;
 // After a flight the trail follows a touch this long, so a bounce or a short ride joins it to the next flight.
 const TRAIL_TOUCH_TICKS = 90;
+// The dots on a trail are smaller behind a body drawn smaller than this.
+const TRAIL_DOTS_BODY_PIXELS = 10;
 // One notch of the wheel zooms by 15%.
 const ZOOM_PER_NOTCH = 1.15;
 // A trackpad pinch sends ctrl with small pixel steps; these many make the view grow as the fingers spread.
@@ -141,8 +135,8 @@ const RETAINED_TRAIL_TICKS = 4 * MAXIMUM_TRAIL_SAMPLES;
 // A body adds a trail point once it has moved this far, or a thousandth of its radius when that is less.
 const TRAIL_MINIMUM_STEP_METERS = 1e-4;
 // A body on a joint keeps only a tail, a short one on a pulley's rope: its swinging paths soon tangle into loops.
-const SWINGING_TRAIL_TICKS = 300;
-const PULLEY_TRAIL_TICKS = 90;
+const SWINGING_TRAIL_TICKS = 150;
+const PULLEY_TRAIL_TICKS = 60;
 // During a run the numbers beside the arrows change as often as those in the panels: each new text is a new picture to make.
 const READING_MILLISECONDS = 100;
 // Those that move along with a body change less often, or they cannot be read.
@@ -356,8 +350,8 @@ function distanceToSegment(point: Vector2, a: Vector2, b: Vector2): number {
   return Math.hypot(point.x - (a.x + along * abX), point.y - (a.y + along * abY));
 }
 
-function drawArrow(graphic: Graphics, start: Vector2, tip: Vector2, color: number, halo: number, kind: ArrowKind, size = 1): void {
-  paintPieces(graphic, arrowPieces([start.x, start.y], [tip.x, tip.y], color, halo, kind, size));
+function drawArrow(graphic: Graphics, start: Vector2, tip: Vector2, color: number, halo: number, kind: ArrowKind, size: number, alpha = 1): void {
+  paintPieces(graphic, arrowPieces([start.x, start.y], [tip.x, tip.y], color, halo, kind, size, alpha));
 }
 
 export function mountLabRenderer(
@@ -372,6 +366,7 @@ export function mountLabRenderer(
   onContextMenuRequested: (request: ContextMenuRequest) => void,
   onReshape: (object: EditorObject) => void,
   onTextEditRequested: (entityId: string) => void,
+  motionHandlers: MotionHandlers,
 ): LabRenderer {
   // Keep an owned snapshot for later camera and selection redraws.
   // Keep the accepted scene available to drawing and selection.
@@ -380,6 +375,18 @@ export function mountLabRenderer(
   let previewScene: SceneDefinition | null = null;
   const bodiesOf = oncePerScene((scene) => new Map(scene.bodies.map((body) => [body.id, body])));
   const oscillatorsOf = oncePerScene(findOscillators);
+  // How wide what each point and particle moves in is: its field region, or its way round the nearest planet or particle; for a particle
+  // on its own as much as an atom, or a metre of the room it is in. With it the radius of that planet, 0 where there is none.
+  const surroundingsOf = oncePerScene((scene) => new Map(scene.bodies.filter((body) => isPoint(body) || isParticle(body)).map((point) => {
+    const awayFrom = ({ pose: { positionMeters: { x, y } } }: Body) => Math.hypot(x - point.pose.positionMeters.x, y - point.pose.positionMeters.y);
+    const regions = (scene.regions ?? []).filter((region) => isByRegion(point, region)).map(({ widthMeters }) => widthMeters);
+    const [centre] = scene.bodies.filter((other) => other !== point && (isSatellite(point) ? isPlanet(other) : isParticle(other))).sort((a, b) => awayFrom(a) - awayFrom(b));
+    const own = isSatellite(point) ? Infinity : scene.bodies.some((body) => isEveryday(body) && awayFrom(body) <= ROOM_REACH_METERS) ? 1 : ATOM_METERS;
+    return [point.id, {
+      widthMeters: regions.length > 0 ? Math.max(...regions) : centre === undefined ? own : Math.max(ATOM_METERS, 2 * awayFrom(centre)),
+      planetRadiusMeters: centre !== undefined && isPlanet(centre) ? centre.shape.radiusMeters : 0,
+    }];
+  })));
   const widestViewsOf = oncePerScene((scene) => new Map(scene.bodies.filter(isParticle).map((particle) => [particle.id, widestViewMeters(particle, scene)])));
   let currentSnapshot = structuredClone(snapshot);
   // A ball keeps its colour for the whole source, even when other balls are removed.
@@ -438,6 +445,8 @@ export function mountLabRenderer(
   const arrowLabels = createArrowLabels([velocityLabel, ...Object.values(forceLabels), momentumLabel, spinLabel, normalLabel]);
   // The selected body's velocity as its arrows show it this frame.
   let shownVelocity: ReturnType<typeof arrowLabels.steady>;
+  // Its forces as they are drawn this frame.
+  let drawnForces: DrawnForce[] = [];
   // On which side of the velocity arrow the momentum runs.
   let momentumSide = 1;
   const shadowLayer = createShadowLayer();
@@ -445,6 +454,7 @@ export function mountLabRenderer(
   const isLit = () => hasGravity(shownScene()) || planetUnderfoot(shownScene(), getViewport()) !== undefined;
   // Scene objects sit between the paths below them and the arrows above them.
   const bodyLayer = new Container({ label: "bodies", isRenderGroup: true });
+  const equationOverlay = createEquationOverlay(host, requestRender, motionHandlers);
   // Field regions lie under the paths and everything in them.
   const regionLayer = new Container();
   // Texts are written on the backdrop, behind the paths and everything that moves.
@@ -969,7 +979,7 @@ export function mountLabRenderer(
       // Start at the body's position at oldestTick: its last point at or before that tick.
       const oldestTick = Math.max(firstKeptTick(), tick - (tailTicks.get(body.id) ?? Infinity));
       const from = Math.max(0, firstPointAfter(points, Math.min(oldestTick, tick)) - 1);
-      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: lineTone(bodyTone(body, colourIndex(body.id)), inks), halo: inks.halo, alpha }];
+      return [{ id: `${body.id} ${startTick}`, points, from, to: firstPointAfter(points, tick), color: lineTone(bodyTone(body, colourIndex(body.id)), inks), halo: inks.halo, alpha, dots: Math.min(1, bodyReachPixels(body.id, viewport) / TRAIL_DOTS_BODY_PIXELS) }];
     })), { unitMeters: unit.meters, zeroMeters, width: 2 / scale, haloWidth: 4 / scale, pixelsPerUnit: scale });
   }
 
@@ -1043,31 +1053,35 @@ export function mountLabRenderer(
     return viewsLeft < 1 ? 0 : Math.min(1, 0.4 + 0.6 * Math.log10(viewsLeft));
   }
 
-  // The size a body's arrows go by. A point's are whole however small its dot is.
-  function arrowBodyPixels(entityId: string, viewport: ViewportTransform): number {
-    const body = shownBody(entityId);
-    return body !== undefined && isPoint(body) ? drawnShare(entityId, viewport) * FULL_ARROWS_BODY_PIXELS : bodyReachPixels(entityId, viewport);
+  // How much of its picture a particle or satellite shows: it shrinks to a dot with what it moves in.
+  function drawnDetail(body: EditorObject, { pixelsPerMeter }: Pick<ViewportTransform, "pixelsPerMeter">): number {
+    const surroundings = surroundingsOf(shownScene()).get(body.id);
+    return isSatellite(body) ? satelliteDetail((surroundings?.planetRadiusMeters ?? 0) * pixelsPerMeter)
+      : particleDetail(pixelsPerMeter) * Math.min(1, (surroundings?.widthMeters ?? Infinity) * pixelsPerMeter / PARTICLE_ROOM_PIXELS);
   }
 
-  // How long a body's arrows are: less than 1 beside one drawn small, so they do not outgrow a scene as it is zoomed out, and more
-  // on one drawn large, so they are not lost on it.
-  function arrowSize(entityId: string | null, viewport: ViewportTransform): number {
-    if (entityId === null) {
+  function detailOfItem({ entityId }: RenderItem, viewport: ViewportTransform): number {
+    const body = shownBody(entityId);
+    return body === undefined ? 1 : drawnDetail(body, viewport);
+  }
+
+  const reachMetersOf = ({ shape }: Body): number => shape.kind === "circle" ? shape.radiusMeters : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 : 0;
+
+  // How large a body's arrows, marks and numbers are: art/notes.ts has the rule. A point's do not follow its picture, which can be a dot.
+  function notesSize(entityId: string | null, viewport: ViewportTransform): number {
+    const body = shownBody(entityId);
+    const { widthPixels, heightPixels, pixelsPerMeter } = viewport;
+    const canvasPixels = Math.min(widthPixels, heightPixels);
+
+    if (body === undefined) {
       return 0;
     }
-    const reach = arrowBodyPixels(entityId, viewport);
-    const largest = Math.min(viewport.widthPixels, viewport.heightPixels) * LONGEST_ARROW_SHARE / FORCE_ARROW_SCALE.largestArrowPixels;
-    return reach < FULL_ARROWS_BODY_PIXELS ? reach / FULL_ARROWS_BODY_PIXELS : Math.max(1, Math.min(largest, reach / GROWING_ARROWS_BODY_PIXELS));
-  }
 
-  // No arrow of a body is shorter than this.
-  function shortestArrowPixels(size: number): number {
-    return READABLE_ARROW_PIXELS * Math.max(1, size);
-  }
+    if (isPoint(body)) {
+      return drawnShare(body.id, viewport) * Math.min(1, (surroundingsOf(shownScene()).get(body.id)?.widthMeters ?? Infinity) * pixelsPerMeter / SURROUNDINGS_PIXELS);
+    }
 
-  // Whether a body is drawn too small for all of its arrows, or for any.
-  function isDrawnBelow(entityId: string | null, pixels: number, viewport: ViewportTransform): boolean {
-    return entityId !== null && shownBody(entityId) !== undefined && arrowBodyPixels(entityId, viewport) < pixels;
+    return noteSize(reachMetersOf(body) * pixelsPerMeter, pixelsPerMeter, canvasPixels);
   }
 
   // Whether a click here belongs to another object than a particle near it: one drawn here, or a nearer particle.
@@ -1085,15 +1099,14 @@ export function mountLabRenderer(
     return sizes.length > 1 && sizeOf.get(entityId) !== size;
   }
 
-  // The length of a velocity arrow, or of one like it, bound independently of zoom and with room left on small canvases.
-  function motionArrowPixels(naturalPixels: number, size: number, viewport: ViewportTransform): number {
-    const maximumLengthPixels = Math.min(Math.max(READABLE_ARROW_PIXELS, VELOCITY_ARROW_SCALE.maximumLengthPixels * size), Math.min(viewport.widthPixels, viewport.heightPixels) * LONGEST_ARROW_SHARE);
-    return Math.min(maximumLengthPixels, Math.max(shortestArrowPixels(size), naturalPixels * size));
+  // The length of a velocity arrow, or of one like it, from its natural length.
+  function motionArrowPixels(natural: number, size: number, { widthPixels, heightPixels }: ViewportTransform): number {
+    return Math.min(0.35 * Math.min(widthPixels, heightPixels), size * Math.max(ARROW_LENGTHS.shortest, Math.min(ARROW_LENGTHS.longest, natural)));
   }
 
   // Settles what the arrows and labels of the selected body start from in this frame.
   function beginArrows(viewport: ViewportTransform, { selectedEntityId }: LabEditorState): void {
-    arrowLabels.begin({ playing: pullHandlers.isPlaying(), bodyId: selectedEntityId, tick: currentSnapshot.tick, size: Math.min(1, arrowSize(selectedEntityId, viewport)) });
+    arrowLabels.begin({ playing: pullHandlers.isPlaying(), bodyId: selectedEntityId, tick: currentSnapshot.tick, textPixels: noteText(notesSize(selectedEntityId, viewport)) });
     const selected = selectedDynamic(selectedEntityId);
     const velocity = (selected !== undefined && previewScene !== null ? selected : currentSnapshot.bodies.find((body) => body.id === selected?.id))?.velocity.linearMetersPerSecond;
     const speed = velocity === undefined ? 0 : Math.hypot(velocity.x, velocity.y);
@@ -1105,13 +1118,13 @@ export function mountLabRenderer(
     const selectedBody = selectedDynamic(state.selectedEntityId);
     const snapshotBody = selectedBody === undefined ? undefined : previewScene !== null ? selectedBody : currentSnapshot.bodies.find((body) => body.id === selectedBody.id);
 
-    if (selectedBody === undefined || snapshotBody === undefined || waits(selectedBody.id) || shownVelocity === undefined || isDrawnBelow(selectedBody.id, DOT_BODY_PIXELS, viewport)) {
+    if (selectedBody === undefined || snapshotBody === undefined || waits(selectedBody.id) || shownVelocity === undefined) {
       return undefined;
     }
 
     const velocity = shownVelocity.shown;
     const speed = Math.hypot(velocity.x, velocity.y);
-    const lengthPixels = motionArrowPixels(speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond, arrowSize(selectedBody.id, viewport), viewport);
+    const lengthPixels = motionArrowPixels(speed * ARROW_LENGTHS.perMeterPerSecond, notesSize(selectedBody.id, viewport), viewport);
     // Screen y points down, so the velocity's y is flipped.
     const start = arrowStart(selectedBody, renderItems.get(selectedBody.id)?.positionMeters ?? snapshotBody.pose.positionMeters, velocity, viewport);
     const tip = { x: start.x + (velocity.x / speed) * lengthPixels, y: start.y - (velocity.y / speed) * lengthPixels };
@@ -1131,13 +1144,19 @@ export function mountLabRenderer(
     return gap === 0 || speed === 0 ? centre : { x: centre.x + velocity.x / speed * gap, y: centre.y - velocity.y / speed * gap };
   }
 
+  // How much of the arrows of the Display settings shows on the selected body: an opened section takes their place, except beside a contact.
+  function usualShare(): number {
+    const { openSection, inspectedContact } = labStore.getState();
+    return openSection !== null && inspectedContact === null ? 0 : 1 - Math.max(...Object.values(equationOverlay.shares));
+  }
+
   function redrawSelectedVelocity(viewport: ViewportTransform, state: LabEditorState): void {
     clearDrawing(velocityGraphic);
-    const arrow = state.overlayVisibility.velocity ? selectedVelocityArrow(viewport, state) : undefined;
+    const arrow = state.overlayVisibility.velocity && usualShare() > 0 ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       const inks = inksAt(viewport.pixelsPerMeter);
-      drawArrow(velocityGraphic, arrow.start, arrow.tip, inks.velocity, inks.halo, "velocity", arrowSize(state.selectedEntityId, viewport));
+      drawArrow(velocityGraphic, arrow.start, arrow.tip, inks.velocity, inks.halo, "velocity", notesSize(state.selectedEntityId, viewport), usualShare());
       velocityLabel.colour(inks.velocity, { text: inks.ink, halo: inks.halo });
       velocityLabel.setSubscript(currentSnapshot.tick === 0 ? "0" : "");
       labelArrow(velocityLabel, arrow.label, arrow.start, arrow.tip, bodyReachPixels(state.selectedEntityId, viewport));
@@ -1147,7 +1166,9 @@ export function mountLabRenderer(
   // The horizontal and vertical parts of the displayed velocity arrow.
   function redrawVelocityComponents(viewport: ViewportTransform, state: LabEditorState): void {
     clearDrawing(componentsGraphic);
-    const arrow = state.overlayVisibility.components && !isDrawnBelow(state.selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? selectedVelocityArrow(viewport, state) : undefined;
+    const size = notesSize(state.selectedEntityId, viewport);
+    const alpha = noteShare(size, "extras") * usualShare();
+    const arrow = state.overlayVisibility.components && alpha > 0 ? selectedVelocityArrow(viewport, state) : undefined;
 
     if (arrow !== undefined) {
       // Tip to tail, so the vertical one stands clear of the forces that start at the body. A velocity along an axis is its own component.
@@ -1155,10 +1176,9 @@ export function mountLabRenderer(
 
       if (hasComponents(arrow.start, arrow.tip)) {
         const inks = inksAt(viewport.pixelsPerMeter);
-        const size = arrowSize(state.selectedEntityId, viewport);
-        paintPieces(componentsGraphic, rightAngle([corner.x, corner.y], Math.sign(corner.x - arrow.start.x), Math.sign(arrow.tip.y - corner.y), inks.velocity, inks.halo));
-        drawArrow(componentsGraphic, arrow.start, corner, inks.velocity, inks.halo, "component", size);
-        drawArrow(componentsGraphic, corner, arrow.tip, inks.velocity, inks.halo, "component", size);
+        paintPieces(componentsGraphic, rightAngle([corner.x, corner.y], Math.sign(corner.x - arrow.start.x), Math.sign(arrow.tip.y - corner.y), inks.velocity, inks.halo, size, alpha));
+        drawArrow(componentsGraphic, arrow.start, corner, inks.velocity, inks.halo, "component", size, alpha);
+        drawArrow(componentsGraphic, corner, arrow.tip, inks.velocity, inks.halo, "component", size, alpha);
       }
     }
   }
@@ -1205,16 +1225,17 @@ export function mountLabRenderer(
       const speed = Math.hypot(velocity.x, velocity.y);
 
       // An atom's arrows would stand in a room that has its own clock.
-      if (ball.id === selectedEntityId || speed === 0 || isDrawnBelow(ball.id, DOT_BODY_PIXELS, viewport) || (isParticle(ball) && waits(ball.id))) {
+      if (ball.id === selectedEntityId || speed === 0 || (isParticle(ball) && waits(ball.id))) {
         continue;
       }
 
-      const lengthPixels = motionArrowPixels(speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond, arrowSize(ball.id, viewport), viewport);
+      const size = notesSize(ball.id, viewport);
+      const lengthPixels = motionArrowPixels(speed * ARROW_LENGTHS.perMeterPerSecond, size, viewport);
       const start = arrowStart(ball, ball.pose.positionMeters, velocity, viewport);
       // Screen y points down, so the velocity's y is flipped.
       const tip = { x: start.x + velocity.x / speed * lengthPixels, y: start.y - velocity.y / speed * lengthPixels };
       const inks = inksAt(viewport.pixelsPerMeter);
-      drawArrow(launchGraphic, start, tip, lineTone(bodyTone(ball, colourIndex(ball.id)), inks), inks.halo, "velocity", arrowSize(ball.id, viewport));
+      drawArrow(launchGraphic, start, tip, lineTone(bodyTone(ball, colourIndex(ball.id)), inks), inks.halo, "velocity", size);
     }
   }
 
@@ -1294,16 +1315,17 @@ export function mountLabRenderer(
 
   function jointShape(joint: Joint, viewport: ViewportTransform, selected: boolean): JointShape | null {
     if (joint.kind === "pin") {
+      const reach = bodyReachPixels(joint.bodyId, viewport);
       const body = renderItems.get(joint.bodyId);
       const pivot = worldToScreen(pinAnchor(joint), viewport);
       const centre = body === undefined ? null : worldToScreen(body.positionMeters, viewport);
       const axle = isAxle(shownScene(), joint);
       return {
-        kind: "pin", selected, pivot,
+        kind: "pin", ring: selected ? ringSize(reach) : 0, pivot,
         centre: axle || centre === null || Math.hypot(centre.x - pivot.x, centre.y - pivot.y) <= 1 ? null : centre,
         axleRadius: axle ? axleRadiusPixels(shownBody(joint.bodyId), viewport) : null,
         // A smaller pin in a body drawn small or thin.
-        size: Math.max(0.35, Math.min(1, thicknessPixels(shownBody(joint.bodyId), viewport) / 24)),
+        size: Math.min(1, Math.max(thicknessPixels(shownBody(joint.bodyId), viewport) / 24, Math.min(0.35, reach / 40))),
       };
     }
 
@@ -1317,21 +1339,25 @@ export function mountLabRenderer(
     return tiedShape(joint.kind, path, selected, reaches, [0, 1], joint.kind === "spring" ? joint.restLengthMeters * viewport.pixelsPerMeter : undefined);
   }
 
-  // How thick a rope, spring or rod is beside bodies that reach this far, with rings at the ends tied to one (`tied`).
+  // How thick a rope, spring or rod is beside bodies that reach this far, with rings at the ends tied to one (`tied`). In half pixels, so
+  // that one drawing serves many zooms.
   function tiedShape(kind: "rope" | "spring" | "rod", path: readonly Vector2[], selected: boolean, reaches: readonly number[], tied: readonly number[], restPixels = Infinity): JointShape {
-    const smallest = Math.min(...reaches);
+    // A track has no size of its own here.
+    const smallest = Math.min(...reaches.map((reach) => reach || Infinity));
+    const ring = selected ? ringSize(smallest) : 0;
+    const share = (of: number, least: number, most: number): number => Math.max(least, Math.min(most, Math.round(2 * of * smallest) / 2));
     const ends = [path[0], path.at(-1)];
     const eyes = tied.flatMap((end): Eye[] => {
       const [at, reach] = [ends[end], reaches[end] ?? 0];
-      return at === undefined || reach < 6 ? [] : [{ at, radius: reach < 16 ? 3 : reach < 30 ? 4.5 : 6 }];
+      return at === undefined || reach < 6 ? [] : [{ at, radius: Math.min(6, Math.round(0.4 * reach) / 2) }];
     });
 
     if (kind === "spring") {
       // A spring drawn short has fewer turns, the same however it is pressed.
-      return { kind, path, selected, eyes, turns: Math.max(3, Math.min(9, Math.round(restPixels / 6))), half: smallest < 6 ? 5 : smallest < 16 ? 9 : 13 };
+      return { kind, path, ring, eyes, turns: Math.max(3, Math.min(9, Math.round(restPixels / 6))), half: share(0.75, 1.5, 13) };
     }
 
-    return { kind, path, selected, eyes, width: kind === "rod" ? smallest < 6 ? 4 : smallest < 16 ? 7 : 11 : smallest < 8 ? 2.2 : smallest < 16 ? 3.2 : smallest < 30 ? 4.5 : 6 };
+    return { kind, path, ring, eyes, width: kind === "rod" ? share(0.55, 1.5, 11) : share(0.2, 1, 6) };
   }
 
   function thicknessPixels(body: Body | undefined, { pixelsPerMeter }: ViewportTransform): number {
@@ -1341,7 +1367,7 @@ export function mountLabRenderer(
 
   function axleRadiusPixels(pulley: Body | undefined, viewport: ViewportTransform): number {
     const radius = pulley?.shape.kind === "circle" ? pulley.shape.radiusMeters * viewport.pixelsPerMeter : 0;
-    return Math.max(3.5, Math.min(10, radius * .2));
+    return axleRadius(radius);
   }
 
   // Where a rope, spring or rod runs on screen; undefined while something it holds is gone.
@@ -1425,7 +1451,7 @@ export function mountLabRenderer(
     const angle = displacementOf({ ...oscillator, anchorMeters: anchor.positionMeters }, body.positionMeters);
     const pivot = worldToScreen(anchor.positionMeters, viewport);
     const bob = worldToScreen(body.positionMeters, viewport);
-    const radius = Math.min(80, Math.max(28, 0.45 * Math.hypot(bob.x - pivot.x, bob.y - pivot.y)));
+    const radius = Math.min(80, 0.45 * Math.hypot(bob.x - pivot.x, bob.y - pivot.y));
     const { down } = oscillator;
 
     // The screen point at an angle from rest, positive to the right; screen y points down.
@@ -1449,48 +1475,96 @@ export function mountLabRenderer(
     const holder = shownBody(oscillator.anchorBodyId);
     const halfHeightMeters = holder?.shape.kind === "box" ? (Math.abs(holder.shape.widthMeters * Math.sin(anchor.angleRadians)) + Math.abs(holder.shape.heightMeters * Math.cos(anchor.angleRadians))) / 2 : 0;
     // On the side the rod is not: above the fixed body, or below the scale once the ball is higher than the pivot.
+    protractorReading.alpha = Math.max(0, Math.min(1, (radius - 14) / 8));
     const below = at(0, radius + 30);
     const place = Math.abs(degrees) > 90 ? below : { x: pivot.x, y: pivot.y - halfHeightMeters * viewport.pixelsPerMeter - 16 };
     protractorReading.position.set(place.x, place.y);
     protractorLayer.visible = true;
   }
 
-  // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size.
-  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, sizeOf, grid: { hasFields } }: LabEditorState): void {
+  // Free-body arrows from the centre of the selected moving body, one per force, labelled with symbol and size. Opened they are longer, and
+  // whatever is open has its numbers written by the overlay.
+  function redrawForces(viewport: ViewportTransform, { selectedEntityId, overlayVisibility, openSection, sizeOf, grid: { hasFields } }: LabEditorState): void {
     clearDrawing(forceGraphic);
+    drawnForces = [];
     const item = selectedEntityId === null ? undefined : renderItems.get(selectedEntityId);
     const body = selectedDynamic(selectedEntityId);
+    const opened = equationOverlay.shares.forces;
+    const alpha = overlayVisibility.forces ? Math.max(opened, usualShare()) : opened;
 
-    if (!overlayVisibility.forces || item === undefined || body === undefined || waits(body.id) || isDrawnBelow(body.id, DOT_BODY_PIXELS, viewport)) {
+    if ((alpha === 0 && openSection !== "forces") || item === undefined || body === undefined || waits(body.id)) {
       return;
     }
 
     const centre = worldToScreen(item.positionMeters, viewport);
     const { forces } = freeBodyFor(ownScene(shownScene(), sizeOf, body.id), currentSnapshot, body, previewScene === null);
+    // An opened number stands as long as those in Readouts.
+    const held = opened === 0 || heldSnapshot() === currentSnapshot ? forces : heldReading(body).freeBody().forces;
+    const newtonsOf = ({ forceNewtons: { x, y } }: FreeBodyForce): number => Math.hypot(x, y);
+    const largestHeld = Math.max(...held.map(newtonsOf));
     const bodyReach = bodyReachPixels(body.id, viewport);
     const gap = startsOutside(body) ? bodyReach + 2 : 0;
+    const notes = notesSize(body.id, viewport);
 
-    const exactLargest = Math.max(...forces.map(({ forceNewtons }) => Math.hypot(forceNewtons.x, forceNewtons.y)));
+    const exactLargest = Math.max(...forces.map(newtonsOf));
     // A force that would read 0.00 N, such as tension with no rope, has no arrow.
     const leastNewtons = hasFields ? exactLargest * 1e-3 : 0.005;
-    const arrows = forces.flatMap(({ kind, forceNewtons }) => {
-      const size = Math.hypot(forceNewtons.x, forceNewtons.y);
+    const arrows = forces.flatMap((force) => {
+      const { kind, forceNewtons } = force;
+      const size = newtonsOf(force);
       const arrow = arrowLabels.steady(kind, size === 0 || size < leastNewtons ? undefined : forceNewtons, true);
       return arrow === undefined ? [] : [{ kind, shown: arrow.shown, shownNewtons: Math.hypot(arrow.shown.x, arrow.shown.y), size: Math.hypot(arrow.exact.x, arrow.exact.y) }];
     });
-    const pixelsPerNewton = FORCE_ARROW_SCALE.largestArrowPixels * arrowSize(body.id, viewport) / Math.max(...arrows.map(({ shownNewtons }) => shownNewtons));
+    const { largestForce, largestOpenedForce, shortest } = ARROW_LENGTHS;
+    const longest = notes * largestForce;
+    const largestPixels = longest + opened * Math.max(0, Math.min(notes * largestOpenedForce, 0.35 * Math.min(viewport.widthPixels, viewport.heightPixels)) - longest);
+    const pixelsPerNewton = largestPixels / Math.max(...arrows.map(({ shownNewtons }) => shownNewtons));
 
-    for (const { kind, shown, shownNewtons, size } of arrows) {
+    // The shorter of two in one direction lies on the longer.
+    for (const { kind, shown, shownNewtons, size } of arrows.sort((a, b) => b.shownNewtons - a.shownNewtons)) {
       // Screen y points down, so the force's y is flipped.
-      const start = { x: centre.x + shown.x / shownNewtons * gap, y: centre.y - shown.y / shownNewtons * gap };
-      const lengthPixels = Math.max(shortestArrowPixels(arrowSize(body.id, viewport)), shownNewtons * pixelsPerNewton);
-      const tip = { x: start.x + shown.x / shownNewtons * lengthPixels, y: start.y - shown.y / shownNewtons * lengthPixels };
+      const along = { x: shown.x / shownNewtons, y: -shown.y / shownNewtons };
+      const start = { x: centre.x + along.x * gap, y: centre.y + along.y * gap };
+      // Opened they are true to scale, however short.
+      const lengthPixels = Math.max((1 - opened) * shortest * notes, shownNewtons * pixelsPerNewton);
+      const tip = { x: start.x + along.x * lengthPixels, y: start.y + along.y * lengthPixels };
       const inks = inksAt(viewport.pixelsPerMeter);
       const color = inks[kind === "planet" ? "gravity" : kind];
-      drawArrow(forceGraphic, start, tip, color, inks.halo, "force", arrowSize(body.id, viewport));
+      drawArrow(forceGraphic, start, tip, color, inks.halo, "force", notes, alpha);
       forceLabels[kind].colour(color, { text: inks.ink, halo: inks.halo });
-      labelArrow(forceLabels[kind], `${hasFields && size < 0.1 ? readingText(size) : readoutText(size, 2, hasFields)} N`, start, tip, bodyReach - gap);
+      labelArrow(forceLabels[kind], `${forceText(size, exactLargest, hasFields)} N`, start, tip, bodyReach - gap);
+      const heldForce = held.find((other) => other.kind === kind);
+      drawnForces.push({ kind, symbol: FORCE_SYMBOLS[kind], color, start, tip, text: forceText(heldForce === undefined ? size : newtonsOf(heldForce), largestHeld, hasFields) });
     }
+  }
+
+  // The moment whose numbers Readouts shows.
+  function heldSnapshot(): Snapshot {
+    return pullHandlers.isPlaying() ? labStore.getState().heldSnapshot ?? currentSnapshot : currentSnapshot;
+  }
+
+  let reading: { readonly of: readonly unknown[]; readonly hasWeight: boolean; readonly texts: EquationTexts; freeBody(): ReturnType<typeof freeBodyFor> } | undefined;
+
+  // The numbers of the selected body at that moment. Beside a planet a weight is not one g.
+  function heldReading(body: DynamicBody): NonNullable<typeof reading> {
+    const snapshot = heldSnapshot();
+    const of = [snapshot, shownScene(), body];
+
+    if (reading === undefined || of.some((part, index) => part !== reading?.of[index])) {
+      const { sizeOf, grid: { hasFields } } = labStore.getState();
+      const scene = ownScene(shownScene(), sizeOf, body.id);
+      const gravity = scene.environment.gravityMetersPerSecondSquared;
+      const { velocity } = (previewScene !== null ? undefined : snapshot.bodies.find(({ id }) => id === body.id)) ?? body;
+      const { x, y } = velocity.linearMetersPerSecond;
+      const kilometers = (value: number) => speedMeasure(value, true, 4, hasFields).text.replace("-", "−");
+      let freeBody: ReturnType<typeof freeBodyFor> | undefined;
+      reading = {
+        of, hasWeight: (gravity.x !== 0 || gravity.y !== 0) && !scene.bodies.some(isPlanet),
+        texts: { ...equationTexts(body, velocity, gravity), ...(isSatellite(body) && { v: kilometers(Math.hypot(x, y)), vx: kilometers(x), vy: kilometers(y) }) },
+        freeBody: () => freeBody ??= freeBodyFor(scene, snapshot, body, previewScene === null),
+      };
+    }
+    return reading;
   }
 
   // The pin ring, rope, spring or rod under a screen point, checked in pixels so it is easy to hit at any zoom.
@@ -1548,10 +1622,6 @@ export function mountLabRenderer(
   }
 
   function labelArrow(label: Quantity, text: string, start: Vector2, tip: Vector2, reach: number): void {
-    if (isDrawnBelow(labStore.getState().selectedEntityId, NUMBERS_BODY_PIXELS, getViewport())) {
-      return;
-    }
-
     setReading(label, text, ARROW_READING_MILLISECONDS);
     arrowLabels.add(label, { start, tip, reach });
   }
@@ -1565,21 +1635,70 @@ export function mountLabRenderer(
     }
 
     const { shape } = body;
-    return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter, particleDetail(viewport.pixelsPerMeter), drawnShare(body.id, viewport)) : shape.kind === "box" ? Math.hypot(shape.widthMeters, shape.heightMeters) / 2 * viewport.pixelsPerMeter : 0;
+    return shape.kind === "circle" ? circleReachPixels(body, shape.radiusMeters, viewport.pixelsPerMeter, drawnDetail(body, viewport), drawnShare(body.id, viewport)) : reachMetersOf(body) * viewport.pixelsPerMeter;
   }
 
   function placeArrowLabels(viewport: ViewportTransform, { selectedEntityId, inspectedContact }: LabEditorState): void {
-    const item = selectedEntityId !== null && inspectedContact === null && isDrawnBelow(selectedEntityId, CROWDED_BODY_PIXELS, viewport) ? renderItems.get(selectedEntityId) : undefined;
-    const listBeside = item && { ...worldToScreen(item.positionMeters, viewport), reach: bodyReachPixels(selectedEntityId, viewport) };
-    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findSmallBodies(viewport), numbers: [...notebook.labelBoxes(), { x: viewport.widthPixels - TOOLS_WIDTH_PIXELS, y: 0, width: TOOLS_WIDTH_PIXELS, height: TOOLS_HEIGHT_PIXELS }], readings: protractorLayer.visible ? [protractorReading] : [] });
+    const { layer } = arrowLabels;
+    layer.alpha = usualShare() * noteShare(notesSize(selectedEntityId, viewport), "numbers");
+    layer.visible = layer.alpha > 0;
+
+    if (!layer.visible) {
+      return;
+    }
+
+    const reach = bodyReachPixels(selectedEntityId, viewport);
+    const item = selectedEntityId !== null && inspectedContact === null && selectedDynamic(selectedEntityId) !== undefined && reach < LISTED_BODY_PIXELS ? renderItems.get(selectedEntityId) : undefined;
+    const listBeside = item && { ...worldToScreen(item.positionMeters, viewport), reach };
+    arrowLabels.draw({ listBeside, width: viewport.widthPixels, height: viewport.heightPixels, bodies: findBodyBoxes(viewport), numbers: [...notebook.labelBoxes(), toolbarBox(viewport)], readings: protractorLayer.visible ? [protractorReading] : [] });
+  }
+
+  const toolbarBox = ({ widthPixels }: ViewportTransform): LabelBox => ({ x: widthPixels - TOOLS_WIDTH_PIXELS, y: 0, width: TOOLS_WIDTH_PIXELS, height: TOOLS_HEIGHT_PIXELS });
+
+  // As Readouts rounds it.
+  function spinUpText(body: DynamicBody): string | undefined {
+    const spinUp = heldReading(body).freeBody().angularAccelerationRadiansPerSecondSquared;
+    return spinUp === undefined ? undefined : measureText(Math.abs(spinUp) < 0.005 ? 0 : Number(spinUp.toPrecision(3)), 2, labStore.getState().grid.hasFields).replace("-", "−");
+  }
+
+  // The section shown in Readouts, and whether it is still on its way.
+  function drawEquations(viewport: ViewportTransform, state: LabEditorState): boolean {
+    const body = selectedDynamic(state.selectedEntityId);
+
+    if (body === undefined && !equationOverlay.layer.visible) {
+      return false;
+    }
+
+    const { widthPixels: width, heightPixels: height } = viewport;
+    const item = body && renderItems.get(body.id);
+    const { x, y, boxWidth, boxHeight } = protractorReading;
+    const protractor = protractorGraphic.getLocalBounds();
+    const toolbar = toolbarBox(viewport);
+    const taken = [...notebook.labelBoxes(), toolbar, { x: width - SCALE_BAR_PIXELS, y: height - 36, width: SCALE_BAR_PIXELS, height: 36 }, ...(protractorLayer.visible ? [{ x: x - boxWidth / 2, y: y - boxHeight / 2, width: boxWidth, height: boxHeight }, protractor] : [])];
+    const frame = { inks: inksAt(viewport.pixelsPerMeter), width, height, draggable: motionHandlers.isAllowed(), taken, toolbar, findBodies: () => findBodyBoxes(viewport, Infinity) };
+    const centre = worldToScreen(item?.positionMeters ?? viewport.centerWorldMeters, viewport);
+
+    if (state.openSection === null || body === undefined || (state.openSection === "rotation" && isPoint(body)) || item === undefined || state.inspectedContact !== null || waits(body.id) || centre.x < 0 || centre.x > width || centre.y < 0 || centre.y > height) {
+      return equationOverlay.draw({ ...frame, opened: undefined });
+    }
+
+    const reach = bodyReachPixels(body.id, viewport);
+    const { hasWeight, texts } = heldReading(body);
+    return equationOverlay.draw({
+      ...frame,
+      opened: {
+        section: state.openSection, body, centre, reach, reachMeters: isPoint(body) ? 0 : reachMetersOf(body), gap: startsOutside(body) ? reach + 2 : 0, size: notesSize(body.id, viewport),
+        velocity: shownVelocity?.shown, forces: drawnForces, hasWeight, texts, spinUp: state.openSection === "rotation" ? spinUpText(body) : undefined, speedUnit: isSatellite(body) ? "km/s" : "m/s", isRunning: pullHandlers.isPlaying(), isStart: currentSnapshot.tick === 0,
+      },
+    });
   }
 
   // The dots and small bodies a label would hide; a large body may carry one.
-  function findSmallBodies(viewport: ViewportTransform): LabelBox[] {
+  function findBodyBoxes(viewport: ViewportTransform, largest = SMALL_BODY_PIXELS): LabelBox[] {
     return [...renderItems.values()].flatMap((item) => {
       const reach = item.kind === "body" ? bodyReachPixels(item.entityId, viewport) : 0;
 
-      if (reach === 0 || reach >= SMALL_BODY_PIXELS) {
+      if (reach === 0 || reach >= largest) {
         return [];
       }
 
@@ -1601,15 +1720,17 @@ export function mountLabRenderer(
     if (selected !== undefined && motion !== undefined && !waits(selected.id)) {
       const start = worldToScreen(renderItems.get(selected.id)?.positionMeters ?? motion.pose.positionMeters, viewport);
       const reach = bodyReachPixels(selected.id, viewport);
-      const size = arrowSize(selected.id, viewport);
-      const isCrowded = isDrawnBelow(selected.id, overlayVisibility.velocity ? CROWDED_BODY_PIXELS : DOT_BODY_PIXELS, viewport);
+      const size = notesSize(selected.id, viewport);
+      // Beside a small body they would crowd its velocity.
+      const extras = overlayVisibility.velocity ? noteShare(size, "extras") : 1;
+      const momentumAlpha = extras * usualShare();
 
-      if (overlayVisibility.momentum && shownVelocity !== undefined && !isCrowded) {
+      if (overlayVisibility.momentum && shownVelocity !== undefined && momentumAlpha > 0) {
         const velocity = shownVelocity.shown;
         const speed = Math.hypot(velocity.x, velocity.y);
         const newtonSeconds = selected.massKilograms * Math.hypot(shownVelocity.exact.x, shownVelocity.exact.y);
         // Among fields a momentum can be 10⁻²⁴ or 10⁶ kg·m/s, so there it is as long as the velocity beside it.
-        const length = motionArrowPixels(grid.hasFields ? speed * VELOCITY_ARROW_SCALE.pixelsPerMeterPerSecond : newtonSeconds * VELOCITY_ARROW_SCALE.pixelsPerNewtonSecond, size, viewport);
+        const length = motionArrowPixels(grid.hasFields ? speed * ARROW_LENGTHS.perMeterPerSecond : newtonSeconds * ARROW_LENGTHS.perNewtonSecond, size, viewport);
         const along = { x: velocity.x / speed, y: -velocity.y / speed };
 
         // It points where the velocity does, so it runs beside it, on the side away from the components.
@@ -1617,26 +1738,27 @@ export function mountLabRenderer(
           momentumSide = along.x * along.y <= 0 ? 1 : -1;
         }
 
-        const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT_PIXELS * Math.max(1, Math.min(2, size)), y: 0 }, true)?.shown.x ?? 0;
+        const shift = arrowLabels.steady("momentum", { x: momentumSide * MOMENTUM_SHIFT * Math.min(1.6, size), y: 0 }, true)?.shown.x ?? 0;
         const from = arrowStart(selected, renderItems.get(selected.id)?.positionMeters ?? motion.pose.positionMeters, velocity, viewport);
         const beside = { x: from.x + along.y * shift, y: from.y - along.x * shift };
         const tip = { x: beside.x + along.x * length, y: beside.y + along.y * length };
         const inks = inksAt(viewport.pixelsPerMeter);
-        drawArrow(vectorGraphic, beside, tip, inks.momentum, inks.halo, "momentum", size);
+        drawArrow(vectorGraphic, beside, tip, inks.momentum, inks.halo, "momentum", size, momentumAlpha);
         momentumLabel.colour(inks.momentum, { text: inks.ink, halo: inks.halo });
 
         labelArrow(momentumLabel, `${readoutText(newtonSeconds, 2, grid.hasFields)} kg·m/s`, beside, tip, reach);
       }
 
       const spin = motion.velocity.angularRadiansPerSecond;
-      const shownSpin = overlayVisibility.velocity && !isCrowded ? arrowLabels.steady("spin", Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND ? { x: spin, y: 0 } : undefined, false)?.exact.x : undefined;
+      const spinAlpha = extras * usualShare();
+      const shownSpin = overlayVisibility.velocity && spinAlpha > 0 ? arrowLabels.steady("spin", Math.abs(spin) >= RESTING_SPIN_RADIANS_PER_SECOND ? { x: spin, y: 0 } : undefined, false)?.exact.x : undefined;
 
       if (shownSpin !== undefined) {
         // Off the canvas once the body is larger than it.
-        const radius = Math.min(reach, viewport.widthPixels + viewport.heightPixels) + 8;
+        const radius = Math.min(reach, viewport.widthPixels + viewport.heightPixels) + 9 * noteWeight(size);
         // Screen y points down, so anticlockwise (positive) spin decreases the screen angle.
         const inks = inksAt(viewport.pixelsPerMeter);
-        const { pieces, end: [endX, endY] } = spinPieces(start.x, start.y, radius, shownSpin > 0 ? -1 : 1, inks.velocity, inks.halo, size);
+        const { pieces, end: [endX, endY] } = spinPieces(start.x, start.y, radius, shownSpin > 0 ? -1 : 1, inks.velocity, inks.halo, size, spinAlpha);
         paintPieces(vectorGraphic, pieces);
         const end = { x: endX, y: endY };
         spinLabel.colour(inks.velocity, { text: inks.ink, halo: inks.halo });
@@ -1650,11 +1772,13 @@ export function mountLabRenderer(
       // The engine's normal runs from A to B; when B is fixed it is flipped, so it points out of the surface toward the body it pushes.
       const bFixed = currentScene.bodies.some((body) => body.id === inspectedContact.bodyBId && body.kind === "static");
       const sign = bFixed ? -1 : 1;
-      const tip = { x: point.x + sign * inspectedContact.normal.x * 40, y: point.y - sign * inspectedContact.normal.y * 40 };
+      const size = Math.min(...[inspectedContact.bodyAId, inspectedContact.bodyBId].filter((id) => selectedDynamic(id) !== undefined).map((id) => notesSize(id, viewport)));
+      const [length, weight] = [ARROW_LENGTHS.shortest * Math.min(1, size), noteWeight(size)];
+      const tip = { x: point.x + sign * inspectedContact.normal.x * length, y: point.y - sign * inspectedContact.normal.y * length };
       const inks = inksAt(viewport.pixelsPerMeter);
-      vectorGraphic.circle(point.x, point.y, 8).stroke({ color: inks.halo, width: 6 });
-      vectorGraphic.circle(point.x, point.y, 8).stroke({ color: inks.normal, width: 3.2 });
-      drawArrow(vectorGraphic, point, tip, inks.normal, inks.halo, "normal");
+      vectorGraphic.circle(point.x, point.y, 8 * weight).stroke({ color: inks.halo, width: 6 * weight });
+      vectorGraphic.circle(point.x, point.y, 8 * weight).stroke({ color: inks.normal, width: 3.2 * weight });
+      drawArrow(vectorGraphic, point, tip, inks.normal, inks.halo, "normal", size);
       normalLabel.colour(inks.normal, { text: inks.ink, halo: inks.halo });
       labelArrow(normalLabel, "", point, tip, 0);
     }
@@ -1916,6 +2040,7 @@ export function mountLabRenderer(
   function redrawTrackHandles(viewport: ViewportTransform, state: LabEditorState): void {
     const editable = editableTrack(reshapableId(state));
     const points = editable === undefined ? [] : editable.geometry.points;
+    const size = handleSize(Math.max(0, ...points.map(({ x, y }) => Math.hypot(x - (points[0]?.x ?? x), y - (points[0]?.y ?? y)))) * viewport.pixelsPerMeter / 2);
 
     while (trackHandles.length < points.length) {
       const index = trackHandles.length;
@@ -1937,7 +2062,7 @@ export function mountLabRenderer(
       const screen = worldToScreen(point, viewport);
       handle.position.set(screen.x, screen.y);
       handle.cursor = canvasCursor("bend");
-      paintHandle(handle, index === 0 || index === points.length - 1, state.selectedTrackPoint === index, inksAt(viewport.pixelsPerMeter));
+      paintHandle(handle, index === 0 || index === points.length - 1, state.selectedTrackPoint === index, inksAt(viewport.pixelsPerMeter), size);
     });
   }
 
@@ -2131,6 +2256,8 @@ export function mountLabRenderer(
     return { x, y: -y };
   };
 
+  const handleSize = (half: number): number => Math.max(0.5, ringSize(half));
+
   // How far a grip stands out from its place, so that a small object stays free to be pressed.
   function gripOut({ x, y }: Grip, half: Vector2, object: EditorObject, viewport: ViewportTransform): Vector2 {
     // A planet or ball too small to see is drawn larger than it is.
@@ -2195,7 +2322,7 @@ export function mountLabRenderer(
       start = { x: place.x * viewport.pixelsPerMeter + 5 * side.x, y: place.y * viewport.pixelsPerMeter + 5 * side.y };
     }
 
-    const length = TURN_STEM_PIXELS / Math.hypot(side.x, side.y);
+    const length = TURN_STEM_PIXELS * Math.max(0.6, ringSize(Math.max(half.x, half.y))) / Math.hypot(side.x, side.y);
     const [from, grip] = [start, { x: foot.x + side.x * length, y: foot.y + side.y * length }].map((own) => {
       const { x, y } = onScreen(own, angle);
       return { x: centre.x + x, y: centre.y + y };
@@ -2277,7 +2404,7 @@ export function mountLabRenderer(
         // Turned with the side it stands on.
         graphic.rotation = -gripAngle(object);
         graphic.cursor = gripCursor(object, grip);
-        paintHandle(graphic, true, gripDrag !== null, inks);
+        paintHandle(graphic, true, gripDrag !== null, inks, handleSize(Math.max(half.x, half.y)));
       }
     });
 
@@ -2295,7 +2422,7 @@ export function mountLabRenderer(
 
       rotateGrip.position.set(grip.x, grip.y);
       rotateGrip.cursor = canvasCursor("bend");
-      paintHandle(rotateGrip, false, gripDrag !== null, inks);
+      paintHandle(rotateGrip, false, gripDrag !== null, inks, handleSize(Math.max(half.x, half.y)));
     }
 
     rotateReading.visible = gripDrag !== null;
@@ -2333,12 +2460,13 @@ export function mountLabRenderer(
     return texts.length > 1 && texts.every((text) => text.endsWith(unit)) ? texts.map((text) => text.slice(0, -unit.length)).join(" × ") + unit : texts.join(" × ");
   }
 
-  function paintHandle(graphic: Graphics, square: boolean, picked: boolean, inks: Inks): void {
-    const look = `${square} ${picked} ${inks.ink} ${inks.halo}`;
+  // Drawn smaller on something drawn small; where it is pressed stays as large.
+  function paintHandle(graphic: Graphics, square: boolean, picked: boolean, inks: Inks, size: number): void {
+    const look = `${square} ${picked} ${inks.ink} ${inks.halo} ${size.toFixed(2)}`;
 
     if (handleLooks.get(graphic) !== look) {
       handleLooks.set(graphic, look);
-      paintPieces(graphic.clear(), handlePieces(square, picked, inks));
+      paintPieces(graphic.clear(), handlePieces(square, picked, inks, size));
     }
   }
 
@@ -2467,7 +2595,7 @@ export function mountLabRenderer(
   }
   rotateGrip.on("pointerdown", (event: FederatedPointerEvent) => startGripDrag(null, event));
 
-  const fieldOverlay = createFieldOverlay({ shown: shownScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, gridLabels: notebook.labelBoxes });
+  const fieldOverlay = createFieldOverlay({ shown: shownScene, positionOf: (body) => renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, detailOf: (body) => drawnDetail(body, getViewport()), surroundingsMeters: (body) => surroundingsOf(shownScene()).get(body.id)?.widthMeters ?? Infinity, gridLabels: notebook.labelBoxes });
   const measureOverlay = createMeasureOverlay({
     bodies: () => shownScene().bodies.map((body) => ({ id: body.id, kind: body.kind, shape: body.shape, position: renderItems.get(body.id)?.positionMeters ?? body.pose.positionMeters, angleRadians: renderItems.get(body.id)?.angleRadians ?? body.pose.angleRadians })),
     requestRender,
@@ -2606,6 +2734,8 @@ export function mountLabRenderer(
       overlay.draw(viewport, editorState);
     }
 
+    const unfolding = drawEquations(viewport, editorState);
+
     for (const item of renderItems.values()) {
       item.graphic.cursor = itemCursor;
       // Once a ball enters a target, the target changes colour until Reset.
@@ -2622,6 +2752,7 @@ export function mountLabRenderer(
         width,
         height,
         drawnShare(item.entityId, viewport),
+        detailOfItem(item, viewport),
       );
     }
 
@@ -2637,7 +2768,7 @@ export function mountLabRenderer(
       refreshCursor();
     }
 
-    if (cameraStillMoving || readingDue || fading || shining) {
+    if (cameraStillMoving || readingDue || fading || shining || unfolding) {
       readingDue = false;
       requestRender();
     }
@@ -3731,7 +3862,7 @@ export function mountLabRenderer(
     backdrop = createBackdrop(application.renderer, requestRender);
     // Pixi lists a group's drawings again whenever one of them changes shape, so what rarely changes is kept apart from what always does.
     const paths = new Container({ label: "paths", isRenderGroup: true, eventMode: "none", children: pathOverlays.map((overlay) => overlay.graphic) });
-    const arrows = new Container({ label: "arrows", isRenderGroup: true, children: arrowOverlays.map((overlay) => overlay.graphic) });
+    const arrows = new Container({ label: "arrows", isRenderGroup: true, children: [...arrowOverlays.map((overlay) => overlay.graphic), equationOverlay.layer] });
     // The field drawing lies under the regions, so a region's tint weakens the lines of equal potential that reach into it.
     view.addChild(shadowLayer.earth, notebook.root, fieldOverlay.graphic, regionLayer, textLayer, paths, bodyLayer, shadowLayer.shadows, opticLayer, opticsLayer.rays, notebook.front, opticsLayer.marks, arrows);
     application.stage.addChild(backdrop.graphic, view);
@@ -3954,6 +4085,8 @@ export function mountLabRenderer(
         state.challengeOverlay !== previousState.challengeOverlay ||
         state.grid !== previousState.grid ||
         state.measure !== previousState.measure ||
+        state.openSection !== previousState.openSection ||
+        state.heldSnapshot !== previousState.heldSnapshot ||
         state.inspectedContact !== previousState.inspectedContact
       ) {
         // The new tool's cursor must show immediately.

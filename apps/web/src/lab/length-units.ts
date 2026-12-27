@@ -132,6 +132,11 @@ function digitsText(value: number, digits: number, mostDecimals: number): string
   return (Number(text) === 0 ? "0" : isRound ? String(Number(text)) : text).replace("-", "−");
 }
 
+// A number inside an equation: this many digits, as a power of ten when it is tiny or huge.
+export function equationText(value: number, digits: number): string {
+  return needsPower(value) ? powerText(value, digits) : digitsText(value, digits, 6);
+}
+
 // A measured value in the panels: this many decimals, or in a scene with fields four digits, as a power of ten when it is tiny or huge.
 export function measureText(value: number, decimals: number, hasFields: boolean): string {
   return !hasFields ? value.toFixed(decimals) : needsPower(value) ? powerText(value) : digitsText(value, 4, 6);

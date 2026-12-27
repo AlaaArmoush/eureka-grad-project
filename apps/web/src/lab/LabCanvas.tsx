@@ -46,6 +46,9 @@ function createPlaybackBrowser(
 // The camera rests once it has stood still this long.
 const VIEW_SETTLE_MILLISECONDS = 250;
 
+// Seconds of watching between two readings during a run.
+const READING_SECONDS = 0.25;
+
 const WARM_UP_TICKS = 240;
 let warmedUp = false;
 
@@ -97,6 +100,8 @@ interface LabCanvasProps {
   onContextMenuRequested(request: ContextMenuRequest): void;
   // A grip let go: the object with its new size or angle.
   onReshape(object: EditorObject): void;
+  // Whether the mass and speed can be dragged on the canvas.
+  canEditMotion: boolean;
   // A double-click on a text.
   onTextEditRequested(entityId: string): void;
   onTick?(snapshot: Snapshot): void;
@@ -203,6 +208,23 @@ export function LabCanvas(props: LabCanvasProps) {
       (request) => latest.current.onContextMenuRequested(request),
       (object) => latest.current.onReshape(object),
       (entityId) => latest.current.onTextEditRequested(entityId),
+      {
+        isAllowed: () => latest.current.canEditMotion,
+        begin(pauses) {
+          if (pauses) {
+            controllerRef.current?.pause();
+          }
+          controllerRef.current?.gatherEdits(true);
+        },
+        edit(bodyId, change) {
+          const result = controllerRef.current?.editMotion(bodyId, change);
+
+          if (result?.ok === false) {
+            latest.current.onOperationResult("That change couldn't be made", result);
+          }
+        },
+        end: () => controllerRef.current?.gatherEdits(false),
+      },
     );
 
     rendererRef.current = renderer;
@@ -217,7 +239,15 @@ export function LabCanvas(props: LabCanvasProps) {
       // Draw every tick directly while sending React only bounded readouts.
       consumeSnapshot: renderer.updateSnapshot,
       consumeBetween: renderer.updateBetween,
-      consumeReadout: (snapshot) => latest.current.setDisplayedSnapshot(snapshot),
+      consumeReadout: (snapshot) => {
+        const { heldSnapshot, timescaleSeconds } = labStore.getState();
+        const waited = heldSnapshot === null ? -1 : (snapshot.simulationTimeSeconds - heldSnapshot.simulationTimeSeconds) / timescaleSeconds;
+        latest.current.setDisplayedSnapshot(snapshot);
+
+        if (!pullHandlers.isPlaying() || waited < 0 || waited >= READING_SECONDS) {
+          labStore.setState({ heldSnapshot: snapshot });
+        }
+      },
       consumeTick: (snapshot) => latest.current.onTick?.(snapshot),
       consumeScene: (view, snapshot) => {
         labStore.getState().showSize(view.size, view.sizes, view.sizeOf);

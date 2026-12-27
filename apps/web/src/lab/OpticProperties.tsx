@@ -50,7 +50,7 @@ function asked(element: OpticalElement, read: (name: string, present: number) =>
     const value = read(name, present);
     return value > 0 && value !== shortened(present) ? value : present;
   };
-  const degrees = withoutNoise(element.angleRadians * DEGREES);
+  const degrees = withoutNoise(wrapAngle(element.angleRadians) * DEGREES);
   const typed = read("edit-angle", degrees);
   const turned = { ...element, angleRadians: typed === degrees ? element.angleRadians : wrapAngle(typed / DEGREES) };
 
@@ -145,7 +145,7 @@ export function OpticProperties({ element, targets, controllerRef, commitOnBlur 
       }}
     >
       <fieldset className="property-group" aria-label="Optics">
-        <NumberField label="Angle" unit="°" name="edit-angle" defaultValue={withoutNoise(element.angleRadians * DEGREES)} />
+        <NumberField label="Angle" unit="°" name="edit-angle" defaultValue={withoutNoise(wrapAngle(element.angleRadians) * DEGREES)} />
         {element.kind === "light" && <NumberField label="Size" quantity="size" name="edit-size" defaultValue={shortened(element.sizeMeters ?? LIGHT_SIZE_METERS)} rule="positive" />}
         {element.kind === "light" && opticKind(element) === "laser" && (
           <label>
