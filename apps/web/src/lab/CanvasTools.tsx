@@ -18,12 +18,12 @@ const ZOOM_REPEAT_MILLISECONDS = 30;
 // Half of one percent, so a scale that glided to the limit counts as there.
 const atLimit = (direction: 1 | -1, pixelsPerMeter: number) => direction === 1 ? pixelsPerMeter >= squareScale(SMALLEST_SQUARE_METERS) * 0.995 : pixelsPerMeter <= squareScale(LARGEST_SQUARE_METERS) * 1.005;
 
-// A click is one notch of the wheel; a held button goes on in small shares of a notch that grow to whole ones.
+// A click is one notch of the wheel; a held button goes on in small shares of a notch that grow to two whole ones.
 function ZoomButton({ direction }: { readonly direction: 1 | -1 }) {
   const disabled = useStore(labStore, (state) => atLimit(direction, state.pixelsPerMeter));
   const zoom = (notches: number) => labStore.getState().requestCamera({ kind: "zoom", notches: direction * notches });
   const hold = useHoldRepeat((repeat) => {
-    zoom(repeat === 0 ? 1 : Math.min(1, 0.15 + repeat / 150));
+    zoom(repeat === 0 ? 1 : Math.min(2, 0.15 + repeat / 100));
     return !atLimit(direction, labStore.getState().pixelsPerMeter);
   }, undefined, ZOOM_REPEAT_MILLISECONDS);
   const [label, Icon] = direction === 1 ? ["Zoom in", Plus] as const : ["Zoom out", Minus] as const;

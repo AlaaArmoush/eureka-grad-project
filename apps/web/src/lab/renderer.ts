@@ -119,8 +119,8 @@ const TRAIL_AFTER_FLIGHT_TICKS = 180;
 const TRAIL_FADE_TICKS = 90;
 // After a flight the trail follows a touch this long, so a bounce or a short ride joins it to the next flight.
 const TRAIL_TOUCH_TICKS = 90;
-// One notch of the wheel zooms by 30%.
-const ZOOM_PER_NOTCH = 1.3;
+// One notch of the wheel zooms by 15%.
+const ZOOM_PER_NOTCH = 1.15;
 // A trackpad pinch sends ctrl with small pixel steps; these many make the view grow as the fingers spread.
 const PINCH_NOTCH_PIXELS = 100 * Math.log(ZOOM_PER_NOTCH);
 const NOTCH_PIXELS = 100;
