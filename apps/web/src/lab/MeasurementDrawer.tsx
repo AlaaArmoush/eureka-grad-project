@@ -81,9 +81,9 @@ export function MeasurementDrawer({ readoutStore, scene, editsQueued, running, s
   const swings = useStore(readoutStore, (state) => state.swings);
   const runEvents = useStore(readoutStore, (state) => state.runEvents);
   const collisions = useStore(readoutStore, (state) => state.collisions);
-  const { bodies, joints = [], regions = [], optics = [] } = scene;
-  // A region or joint has readouts but no events, impacts or energy of its own; those tabs then show the whole scene.
-  const selectedEntityId = [...regions, ...joints, ...optics].some(({ id }) => id === selectedId) ? null : selectedId;
+  const { bodies, joints = [], regions = [], optics = [], texts = [] } = scene;
+  // A region, joint or text has readouts but no events, impacts or energy of its own; those tabs then show the whole scene.
+  const selectedEntityId = [...regions, ...joints, ...optics, ...texts].some(({ id }) => id === selectedId) ? null : selectedId;
   const [preferences, setPreferences] = useState(loadPreferences);
   // The impact an Events row opened, chosen when the Collisions tab shows.
   const [openedImpactId, setOpenedImpactId] = useState<string | null>(null);

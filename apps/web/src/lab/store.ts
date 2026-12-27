@@ -57,6 +57,8 @@ export interface ChallengeOverlay {
   readonly ghosts: readonly (readonly Vector2[])[];
   // A Curriculum question's setup A paths, shown dashed beside setup B; missing outside a question.
   readonly references?: readonly (readonly Vector2[])[];
+  // A challenge is open: nothing on the canvas can be edited.
+  readonly locked?: true;
 }
 
 // The inspector's three panels; the store owns which one is showing so selection can bring the Properties panel forward.
@@ -99,6 +101,8 @@ export interface LabEditorState {
   // Every selected object, the primary last.
   readonly selectedEntityIds: readonly string[];
   readonly selectionNotice: string | null;
+  // The text being typed on the canvas.
+  readonly editedTextId: string | null;
   readonly inspectedContact: ContactObservation | null;
   selectEntity(entityId: string | null, notice?: string): void;
   selectEntities(entityIds: readonly string[]): void;
@@ -158,7 +162,6 @@ export interface LabEditorState {
 
 export type LabTool =
   | { readonly kind: "select" }
-  | { readonly kind: "move" }
   | { readonly kind: "pan" }
   | { readonly kind: "delete" }
   | { readonly kind: "ruler" }
@@ -186,6 +189,7 @@ export const labStore = createStore<LabEditorState>()((set) => ({
   selectedEntityId: null,
   selectedEntityIds: [],
   selectionNotice: null,
+  editedTextId: null,
   selectedTrackPoint: null,
   selectTrackPoint: (selectedTrackPoint) => {
     set({ selectedTrackPoint });

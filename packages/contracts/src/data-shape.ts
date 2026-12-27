@@ -147,6 +147,7 @@ export const SCENE = record({
     }),
     sensor: record({ kind: exactly("sensor"), id: TEXT, name: optional(TEXT), centerMeters: VECTOR, angleRadians: NUMBER, lengthMeters: NUMBER }),
   }))),
+  texts: optional(listOf(record({ id: TEXT, text: TEXT, positionMeters: VECTOR, heightMeters: NUMBER, angleRadians: NUMBER, color: TEXT }))),
 });
 
 export function isRecord(value: unknown): value is Record<string, unknown> {

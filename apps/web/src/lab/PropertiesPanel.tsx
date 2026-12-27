@@ -12,6 +12,7 @@ import { JointProperties } from "./JointProperties.js";
 import { fieldText, positionText, positionUnit } from "./length-units.js";
 import { NumberField } from "./NumberField.js";
 import { MirrorToggle, OpticProperties } from "./OpticProperties.js";
+import { TextProperties } from "./TextProperties.js";
 import { STILL_SPEED_METERS_PER_SECOND } from "./ObservationNotebook.js";
 import { Tooltip } from "./Tooltip.js";
 import { BALL_SHAPE_OPTIONS, ballShapeOf, isBallShape, isPulley, type BallShape, type FrictionProperties } from "./authoring.js";
@@ -275,7 +276,7 @@ export function PropertiesPanel(props: {
       {selectedJoint !== undefined && <JointFigure joint={selectedJoint} scene={editableScene} bodies={queuedForTick !== null ? editableScene.bodies : editableScene.bodies.map((body) => ({ ...body, pose: displayedSnapshot.bodies.find(({ id }) => id === body.id)?.pose ?? body.pose }))} />}
       {selectedPosition !== undefined && (
         <div className="property-group">
-          {(["x", "y"] as const).map((axis) => playing && selectedDefinition?.kind !== "optic" ? (
+          {(["x", "y"] as const).map((axis) => playing && selectedDefinition?.kind !== "optic" && selectedDefinition?.kind !== "text" ? (
             // The same box as the editable field, disabled, so a run neither moves the rows nor remounts them each tick.
             <div key={axis} className="property-editor-inline coordinate-editor">
               <label>
@@ -303,14 +304,14 @@ export function PropertiesPanel(props: {
                 }
               }}
             >
-              {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. Light stands still in a run. */}
-              <NumberField key={`${selectedEntityId}:${selectedDefinition?.kind === "optic" ? "" : displayedSnapshot.tick}:${selectedPosition[axis]}`} label={axis.toUpperCase()} name={`edit-position-${axis}`} defaultValue={selectedPosition[axis]} quantity={axis} />
+              {/* The input only reads defaultValue when created, so a new tick or a paused move re-creates it. Light and text stand still in a run. */}
+              <NumberField key={`${selectedEntityId}:${selectedDefinition?.kind === "optic" || selectedDefinition?.kind === "text" ? "" : displayedSnapshot.tick}:${selectedPosition[axis]}`} label={axis.toUpperCase()} name={`edit-position-${axis}`} defaultValue={selectedPosition[axis]} quantity={axis} />
             </form>
           ))}
         </div>
       )}
       {positionEditError !== null && <p className="coordinate-error" role="alert">{positionEditError}</p>}
-      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && selectedDefinition.kind !== "optic" && !isPulley(editableScene, selectedDefinition) && (
+      {selectedDefinition !== undefined && selectedDefinition.kind !== "target" && selectedDefinition.kind !== "region" && selectedDefinition.kind !== "optic" && selectedDefinition.kind !== "text" && !isPulley(editableScene, selectedDefinition) && (
         <ColorField
           key={selectedDefinition.id}
           color={selectedDefinition.color}
@@ -332,6 +333,7 @@ export function PropertiesPanel(props: {
       {selectedDefinition?.kind === "optic" && (
         <OpticProperties key={`${selectedDefinition.id}-${editableScene.revision}`} element={selectedDefinition.element} targets={editableScene.triggers} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}
+      {selectedDefinition?.kind === "text" && <TextProperties key={selectedDefinition.id} line={selectedDefinition.line} revision={editableScene.revision} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />}
       {selectedDefinition?.kind === "region" && (
         <RegionProperties key={`${selectedDefinition.id}-${editableScene.revision}`} objectId={selectedDefinition.id} region={selectedDefinition.region} controllerRef={controllerRef} commitOnBlur={commitOnBlur} />
       )}

@@ -12,7 +12,6 @@ import type {
   SinusoidalForceDefinition,
   SpringJoint,
   StaticBody,
-  StaticBoxBody,
   TargetTrigger,
   TrackShape,
   Vector2,
@@ -21,6 +20,7 @@ import type {
 import { placeFieldObject, sceneObjects, type EditorObject, type FieldObjectKind, type ViewSize } from "./field-objects.js";
 import { copiedName, withName } from "./names.js";
 import { addOptic, editOpticInScene, isOpticKind, OPTIC_NAMES, wrapAngle, type OpticKind } from "./optic-objects.js";
+import { addText, editTextInScene } from "./text-objects.js";
 import { buildTrack, DEFAULT_CORNER_RADIUS_METERS, fitRadii, MIN_TRACK_RADIUS_METERS, maxCornerRadius, nearestSegment, trackBlueprint, trackLine, trackWorldPoints, type TrackPreset } from "./tracks.js";
 
 // Supplies the engine's own surface geometry, so editing uses the same contact definition as validation.
@@ -84,7 +84,8 @@ export type PlacementDefinition =
   | { readonly entityKind: "spring" | "rod"; readonly firstBodyId: string | null }
   | { readonly entityKind: "pulley" }
   | { readonly entityKind: FieldObjectKind }
-  | { readonly entityKind: OpticKind };
+  | { readonly entityKind: OpticKind }
+  | { readonly entityKind: "text" };
 
 export type PlaceableEntityKind = PlacementDefinition["entityKind"];
 
@@ -500,6 +501,23 @@ function createProjectile(
   };
 }
 
+// A ball resting on a surface grows or shrinks away from that surface, so it stays supported: how its centre moves per metre of radius.
+export function ballGrowth(scene: SceneDefinition, ball: Body): Vector2 {
+  let growth: Vector2 = { x: 0, y: 0 };
+
+  for (const surface of ball.kind === "dynamic" && ball.shape.kind === "circle" ? scene.bodies : []) {
+    if (surface.kind === "static" && ball.shape.kind === "circle") {
+      const { clearanceMeters, normal } = surfaceContactGeometry({ id: ball.id, radiusMeters: ball.shape.radiusMeters, positionMeters: ball.pose.positionMeters }, surface);
+
+      if (Math.abs(clearanceMeters) <= SUPPORT_CONTACT_TOLERANCE_METERS) {
+        growth = { x: growth.x + normal.x, y: growth.y + normal.y };
+      }
+    }
+  }
+
+  return growth;
+}
+
 export function updateProjectileInScene(
   scene: SceneDefinition,
   projectileId: string,
@@ -509,9 +527,6 @@ export function updateProjectileInScene(
     properties.launchSpeedMetersPerSecond,
     properties.launchAngleDegrees,
     properties.spinRadiansPerSecond,
-  );
-  const staticSurfaces = scene.bodies.filter(
-    (body): body is StaticBoxBody => body.kind === "static" && body.shape.kind === "box",
   );
 
   const updatedBodies = scene.bodies.map<Body>((body) => {
@@ -523,29 +538,9 @@ export function updateProjectileInScene(
       return body;
     }
 
-    // A ball resting on a surface grows or shrinks away from that surface, so it stays supported.
     const radiusChange = properties.radiusMeters - body.shape.radiusMeters;
-    let positionMeters = body.pose.positionMeters;
-
-    for (const surface of staticSurfaces) {
-      const contact = surfaceContactGeometry(
-        {
-          id: body.id,
-          radiusMeters: body.shape.radiusMeters,
-          positionMeters: body.pose.positionMeters,
-        },
-        surface,
-      );
-
-      if (
-        Math.abs(contact.clearanceMeters) <= SUPPORT_CONTACT_TOLERANCE_METERS
-      ) {
-        positionMeters = {
-          x: positionMeters.x + contact.normal.x * radiusChange,
-          y: positionMeters.y + contact.normal.y * radiusChange,
-        };
-      }
-    }
+    const growth = ballGrowth(scene, body);
+    const positionMeters = { x: body.pose.positionMeters.x + growth.x * radiusChange, y: body.pose.positionMeters.y + growth.y * radiusChange };
 
     return {
       ...body,
@@ -668,10 +663,11 @@ export function updateMovingBoxInScene(
 }
 // During a run a body rests a hair inside what holds it, which the engine refuses for one that is edited, and may lie on any side.
 // So it is moved out of the surfaces by that hair and no more than it grew, and otherwise refused as at the start.
-export function liftedOut(surfaces: readonly StaticBody[], before: DynamicBody, body: DynamicBody): DynamicBody {
+// One that is turned comes out as far as its corners went in.
+export function liftedOut(surfaces: readonly StaticBody[], before: DynamicBody, body: DynamicBody, isTurned = false): DynamicBody {
   const sizes = ({ shape }: DynamicBody) => shape.kind === "circle" ? [2 * shape.radiusMeters] : [shape.widthMeters, shape.heightMeters];
   const [old, now] = [sizes(before), sizes(body)];
-  const most = Math.max(0, ...now.map((size, index) => size - (old[index] ?? size))) + 1e-3 * Math.min(...now);
+  const most = isTurned ? Math.max(...now) : Math.max(0, ...now.map((size, index) => size - (old[index] ?? size))) + 1e-3 * Math.min(...now);
   let { x, y } = body.pose.positionMeters;
 
   for (const surface of surfaces) {
@@ -897,6 +893,8 @@ export function placeEntityInScene(
       joints = [...(scene.joints ?? []), { kind: "pin", id: pinId, bodyId: id, anchorMeters: { ...request.positionMeters } }];
       break;
     }
+    case "text":
+      return { scene: { ...addText(scene, id, request.positionMeters), revision: scene.revision + 1 }, entityId: id };
     default: {
       if (isOpticKind(request.entityKind)) {
         return { scene: { ...addOptic(scene, request.entityKind, id, request.positionMeters), revision: scene.revision + 1 }, entityId: id };
@@ -938,6 +936,10 @@ function pasteEntityInScene(scene: SceneDefinition, copied: EditorObject, positi
   if (copied.kind === "optic") {
     const element = withName(structuredClone(copied.element), copiedName(scene, copied.element.name));
     return { scene: { ...scene, optics: [...(scene.optics ?? []), { ...element, id, centerMeters: { ...positionMeters } }] }, entityId: id };
+  }
+
+  if (copied.kind === "text") {
+    return { scene: { ...scene, texts: [...(scene.texts ?? []), { ...copied.line, id, positionMeters: { ...positionMeters } }] }, entityId: id };
   }
 
   const name = copiedName(scene, copied.name);
@@ -995,6 +997,14 @@ export function transformEntityInScene(scene: SceneDefinition, entityId: string,
     const flipped = element.kind === "glass" && element.shape.kind === "prism" ? -angleRadians : Math.PI - angleRadians;
     const next = transform === "rotateClockwise" ? angleRadians - Math.PI / 2 : transform === "rotateCounterclockwise" ? angleRadians + Math.PI / 2 : transform === "resetAngle" ? 0 : flipped;
     return { scene: editOpticInScene(scene, { ...element, angleRadians: wrapAngle(next) }), entityId };
+  }
+
+  const line = scene.texts?.find((candidate) => candidate.id === entityId);
+
+  // A text is never mirrored.
+  if (line !== undefined && transform !== "flipHorizontal") {
+    const angleRadians = transform === "resetAngle" ? 0 : wrapAngle(line.angleRadians + (transform === "rotateClockwise" ? -1 : 1) * Math.PI / 2);
+    return { scene: editTextInScene(scene, { ...line, angleRadians }), entityId };
   }
 
   const body = scene.bodies.find((candidate) => candidate.id === entityId);
@@ -1391,11 +1401,65 @@ export function moveEntityInScene(
       triggers: movedTriggers,
       ...(scene.regions === undefined ? {} : { regions: scene.regions.map((region) => region.id === entityId ? { ...region, centerMeters: { ...positionMeters } } : region) }),
       ...(scene.optics === undefined ? {} : { optics: scene.optics.map((element) => element.id === entityId ? { ...element, centerMeters: { ...positionMeters }, angleRadians: angleRadians ?? element.angleRadians } : element) }),
+      ...(scene.texts === undefined ? {} : { texts: scene.texts.map((line) => line.id === entityId ? { ...line, positionMeters: { ...positionMeters } } : line) }),
       ...(movedJoints === undefined ? {} : { joints: movedJoints }),
     },
     entityId,
   };
 }
+// The scene with one object as its grips have made it: its size, place and angle in one change. The mass stays and the inertia
+// follows, as when a size is typed; joints follow a new place as in a move, and pins a turn.
+export function reshapeObjectInScene(scene: SceneDefinition, object: EditorObject): SceneDraftChange {
+  const change = { entityId: object.id, scene: { ...scene, revision: scene.revision + 1 } };
+
+  if (object.kind === "optic") {
+    return { ...change, scene: editOpticInScene(scene, object.element) };
+  }
+
+  if (object.kind === "text") {
+    return { ...change, scene: editTextInScene(scene, object.line) };
+  }
+
+  if (object.kind === "region") {
+    return { ...change, scene: { ...change.scene, regions: (scene.regions ?? []).map((region) => region.id === object.id ? object.region : region) } };
+  }
+
+  if (object.kind === "target") {
+    return { ...change, scene: { ...change.scene, triggers: scene.triggers.map((trigger) => trigger.id === object.id ? object : trigger) } };
+  }
+
+  const before = scene.bodies.find((body) => body.id === object.id);
+
+  if (before === undefined) {
+    return { scene, entityId: object.id };
+  }
+
+  const turn = object.pose.angleRadians - before.pose.angleRadians;
+  let body = { ...before, shape: object.shape, pose: object.pose } as Body;
+
+  if (before.kind === "dynamic" && body.kind === "dynamic") {
+    if (before.shape.kind === "circle" && body.shape.kind === "circle" && before.shape.radiusMeters !== body.shape.radiusMeters) {
+      const { massKilograms, momentOfInertiaKilogramMetersSquared: inertia } = before;
+      body = { ...body, momentOfInertiaKilogramMetersSquared: ballInertia(ballShapeOf(inertia, massKilograms, before.shape.radiusMeters), massKilograms, body.shape.radiusMeters) } as DynamicBody;
+    }
+
+    body = liftedOut(scene.bodies.filter((surface) => surface.kind === "static"), before, body, turn !== 0);
+  }
+
+  const { x, y } = body.pose.positionMeters;
+  const isMoved = x !== before.pose.positionMeters.x || y !== before.pose.positionMeters.y;
+  const placed = isMoved ? moveEntityInScene(scene, body.id, { x, y }).scene : scene;
+  const pinned = placed.joints?.map((joint) => {
+    if (turn === 0 || joint.kind !== "pin" || joint.bodyId !== body.id) {
+      return joint;
+    }
+
+    const [dx, dy] = [joint.anchorMeters.x - x, joint.anchorMeters.y - y];
+    return { ...joint, anchorMeters: { x: x + dx * Math.cos(turn) - dy * Math.sin(turn), y: y + dx * Math.sin(turn) + dy * Math.cos(turn) } };
+  });
+  return { ...change, scene: { ...change.scene, bodies: scene.bodies.map((other) => other.id === body.id ? body : other), ...(pinned === undefined ? {} : { joints: pinned }) } };
+}
+
 // Several objects moved in one change, each joined object following as it does when moved alone.
 export function moveEntitiesInScene(scene: SceneDefinition, moves: readonly MoveEntityRequest[]): SceneGroupChange {
   const moved = moves.reduce((current, move) => moveEntityInScene(current, move.entityId, move.positionMeters, move.angleRadians).scene, scene);
@@ -1450,7 +1514,7 @@ export function updateDriveInScene(scene: SceneDefinition, bodyId: string, prope
   return { scene: { ...scene, revision: scene.revision + 1, sinusoidalForces }, entityId: bodyId };
 }
 
-// Removes a body, target, region or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
+// Removes any object or joint. A removed body takes its joints and drive with it, so nothing refers to a missing body.
 export function deleteEntityFromScene(
   scene: SceneDefinition,
   entityId: string,
@@ -1466,6 +1530,7 @@ export function deleteEntityFromScene(
       triggers: scene.triggers.filter((trigger) => trigger.id !== entityId),
       ...(scene.regions === undefined ? {} : { regions: scene.regions.filter((region) => region.id !== entityId) }),
       ...(scene.optics === undefined ? {} : { optics: scene.optics.filter((element) => element.id !== entityId) }),
+      ...(scene.texts === undefined ? {} : { texts: scene.texts.filter((line) => line.id !== entityId) }),
       ...(joints === undefined ? {} : { joints }),
       ...(sinusoidalForces === undefined ? {} : { sinusoidalForces }),
     },

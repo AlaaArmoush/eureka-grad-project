@@ -1,4 +1,5 @@
-// The names of the things in a scene: the one a learner gave, or else one made from the ID, which stays the stable reference.
+// The names of the things in a scene: the one a learner gave, or else one made from the ID, which stays the stable reference. A text
+// goes by its own words.
 import { OBJECT_NAME_LIMIT, type SceneDefinition } from "@eureka/contracts";
 
 interface Named {
@@ -15,7 +16,7 @@ export function defaultName(id: string): string {
 export const nameOf = ({ id, name }: Named): string => name ?? defaultName(id);
 
 export function namedThings(scene: SceneDefinition): readonly Named[] {
-  return [...scene.bodies, ...scene.triggers, ...(scene.regions ?? []), ...(scene.joints ?? []), ...(scene.optics ?? [])];
+  return [...scene.bodies, ...scene.triggers, ...(scene.regions ?? []), ...(scene.joints ?? []), ...(scene.optics ?? []), ...(scene.texts ?? []).map(({ id, text }) => ({ id, name: text }))];
 }
 
 // What a typed text sets; undefined is the default name again.

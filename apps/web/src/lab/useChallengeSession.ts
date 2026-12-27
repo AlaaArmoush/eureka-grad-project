@@ -38,7 +38,7 @@ export function useChallengeSession(applyScene: (scene: SceneDefinition) => void
   // Draw the zones in their current states, the ghosts and the live path.
   const showOverlay = useCallback((definition: ChallengeDefinition, live: readonly Vector2[], states: readonly ZoneState[]): void => {
     const zones = definition.objective.zones.map((zone, index) => ({ zone, state: states[index] ?? "waiting" }));
-    labStore.getState().setChallengeOverlay({ zones, live, ghosts: ghostsRef.current });
+    labStore.getState().setChallengeOverlay({ zones, live, ghosts: ghostsRef.current, locked: true });
   }, []);
 
   // A new attempt begins: drop the observer, turn the last finished path into the ghost the definition asks for, turn every zone red and clear the result.

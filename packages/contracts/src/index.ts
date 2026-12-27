@@ -299,6 +299,23 @@ export interface SensorElement extends OpticalElementProperties {
 
 export type OpticalElement = LightElement | MirrorElement | LensElement | GlassElement | SensorElement;
 
+// The longest text on the canvas, in characters.
+export const TEXT_LIMIT = 120;
+
+// One line of writing on the canvas. Display only: nothing collides with it and light passes through it.
+export interface SceneText {
+  readonly id: string;
+  readonly text: string;
+  // The middle of the line.
+  readonly positionMeters: Vector2;
+  // The font size.
+  readonly heightMeters: number;
+  // Counterclockwise from level.
+  readonly angleRadians: number;
+  // Like "#f4ecdc".
+  readonly color: string;
+}
+
 export interface SceneDefinition {
   readonly schemaVersion: 1;
   readonly id: string;
@@ -317,6 +334,7 @@ export interface SceneDefinition {
   readonly joints?: readonly Joint[];
   readonly regions?: readonly FieldRegion[];
   readonly optics?: readonly OpticalElement[];
+  readonly texts?: readonly SceneText[];
 }
 
 // The fields at one point, or the body the point lies inside, where no value is given.
@@ -643,6 +661,12 @@ export interface SetOpticsCommand {
   readonly optics: readonly OpticalElement[];
 }
 
+// Replaces the whole list of texts from the command's tick.
+export interface SetTextsCommand {
+  readonly kind: "setTexts";
+  readonly texts: readonly SceneText[];
+}
+
 export type CommandPayload =
   | EditBodyCommand
   | LaunchBodyCommand
@@ -655,7 +679,8 @@ export type CommandPayload =
   | SetEnvironmentCommand
   | SetRegionsCommand
   | SetDrivesCommand
-  | SetOpticsCommand;
+  | SetOpticsCommand
+  | SetTextsCommand;
 
 export interface Command {
   readonly commandVersion: 1;

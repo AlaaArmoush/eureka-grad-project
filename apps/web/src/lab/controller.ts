@@ -1,5 +1,5 @@
 // Supplies commands and portable renderer snapshots.
-import type { OpticalElement,
+import type { OpticalElement, SceneText,
   Body,
   BoxShape,
   CircleShape,
@@ -62,6 +62,7 @@ import {
   updateMovingBoxInScene,
   liftedOut,
   updateStaticBodyInScene,
+  reshapeObjectInScene,
   reshapeTrackInScene,
   updateTrackInScene,
   updateTargetInScene,
@@ -73,6 +74,7 @@ import {
 import { editOpticInScene, fitOptics, isOpticKind, lightStep, setMirroredInScene, stepLight, withoutLostTargets, type LightStep } from "./optic-objects.js";
 import { editFieldObject, holds, isFreeBall, isPlanet, sceneObjects, type EditorObject, type FieldEdit } from "./field-objects.js";
 import { liftRiders } from "./lifting.js";
+import { editTextInScene, typedText } from "./text-objects.js";
 import { namedThings, renameInScene, typedName, withName } from "./names.js";
 import { PULL_NEEDS_RUN } from "./lab-messages.js";
 import { isSeen, runSceneOf, sizeInView, sizeOfFixed, sizesIn, sortBySize, type LabSize, type SizeOf, type ViewFrame } from "./sizes.js";
@@ -257,6 +259,8 @@ export interface LabController {
 
   updateTrackProperties(trackId: string, properties: TrackProperties): EngineResult<SceneDraftChange>;
   reshapeTrack(trackId: string, change: TrackReshape): EngineResult<SceneDraftChange>;
+  // An object as its grips on the canvas left it: its size, place and angle as one edit. Only an optical element's reaches a playing run.
+  reshapeObject(object: EditorObject): EngineResult<SceneDraftChange>;
   updateTargetProperties(
     targetId: string,
     properties: TargetPlacementProperties,
@@ -272,6 +276,8 @@ export interface LabController {
   // An optical element's new values, and a ball's or box's mirror surface. Both also reach a playing run.
   editOptic(element: OpticalElement): EngineResult<SceneDraftChange>;
   setMirrored(bodyId: string, mirrored: boolean): EngineResult<SceneDraftChange>;
+  // A text's new words and looks, which also change in a playing run.
+  editText(line: SceneText): EngineResult<SceneDraftChange>;
   setBodyColor(bodyId: string, color: string | undefined): EngineResult<SceneDraftChange>;
   // Any object's name, at any time and as one Undo step; an empty text brings back the default one. The run is not touched.
   rename(entityId: string, text: string): EngineStatus;
@@ -360,7 +366,7 @@ function snapshotBetween(from: Snapshot, to: Snapshot, share: number): Snapshot 
 // The scene with an object put in, in place of the one with its ID if there is one.
 function withObject(scene: SceneDefinition, object: EditorObject): SceneDefinition {
   const put = <T extends { readonly id: string }>(list: readonly T[], item: T): T[] => list.some(({ id }) => id === item.id) ? list.map((old) => old.id === item.id ? item : old) : [...list, item];
-  return object.kind === "optic" ? { ...scene, optics: put(scene.optics ?? [], object.element) } : object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
+  return object.kind === "text" ? { ...scene, texts: put(scene.texts ?? [], object.line) } : object.kind === "optic" ? { ...scene, optics: put(scene.optics ?? [], object.element) } : object.kind === "region" ? { ...scene, regions: put(scene.regions ?? [], object.region) } : object.kind === "target" ? { ...scene, triggers: put(scene.triggers, object) } : { ...scene, bodies: put(scene.bodies, object) };
 }
 
 const jointsOf = (scene: SceneDefinition): readonly Joint[] => scene.joints ?? [];
@@ -521,6 +527,10 @@ function runCommandsFor(before: SceneDefinition, after: SceneDefinition, relaunc
     payloads.push({ kind: "setOptics", optics: structuredClone(after.optics ?? []) });
   }
 
+  if (!same(before.texts ?? [], after.texts ?? [])) {
+    payloads.push({ kind: "setTexts", texts: structuredClone(after.texts ?? []) });
+  }
+
   return payloads;
 }
 
@@ -593,7 +603,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
   // Whether the shown run still has the other sizes' things where they stood when it was recorded.
   let isBehind = false;
   let hasRestarted = false;
-  // What was added or renamed while a run was under way, and every edit of light: each step for Undo, and every added object where it was put, for Undo after Reset.
+  // What was added or renamed while a run was under way, and every edit of light or text: each step for Undo, and every added object where it was put, for Undo after Reset.
   const runAdditions: (Addition | Rename | LightStep)[] = [];
   const addedObjects = new Map<string, EditorObject>();
   const addedJoints = new Map<string, HeldJoint>();
@@ -2206,8 +2216,8 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const added = sceneObjects(after).find(({ id }) => !old.has(id));
     // A region put around a particle is part of its experiment.
     const holdsParticle = added?.kind === "region" && after.bodies.some((body) => sizeOf.get(body.id) === "atom" && holds(added.region, body.pose.positionMeters));
-    // An optical element is at home in every size.
-    return added === undefined || added.kind === "optic" ? undefined : holdsParticle ? "atom" : sizeOf.get(added.id) ?? sizeOfFixed(added);
+    // Light and text are at home in every size.
+    return added === undefined || added.kind === "optic" || added.kind === "text" ? undefined : holdsParticle ? "atom" : sizeOf.get(added.id) ?? sizeOfFixed(added);
   }
 
   // Whether an edit put a planet over the middle of another moving object, which no engine sees when they run apart.
@@ -2217,7 +2227,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return planets.some(({ pose, shape }) => after.bodies.some((body) => body.kind === "dynamic" && Math.hypot(body.pose.positionMeters.x - pose.positionMeters.x, body.pose.positionMeters.y - pose.positionMeters.y) < shape.radiusMeters));
   }
 
-  // What an edit adds while a run is under way can be undone, also after Reset has removed it. So can any edit of light alone.
+  // What an edit adds while a run is under way can be undone, also after Reset has removed it. So can any edit of light or text alone.
   function noteRunEdit(before: SceneDefinition, after: SceneDefinition): void {
     const old = new Map(sceneObjects(before).map((object) => [object.id, object]));
     const oldJoints = new Map(jointsOf(before).map((joint) => [joint.id, joint]));
@@ -2247,7 +2257,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     startEdited ||= added.length > 0;
   }
 
-  // Take back the last addition, or edit of light, made while a run was under way; the time stays.
+  // Take back the last addition, or edit of light or text, made while a run was under way; the time stays.
   function undoAddition(): EngineResult<SceneDefinition> {
     for (let last = runAdditions.pop(); last !== undefined; last = runAdditions.pop()) {
       if ("renamedId" in last) {
@@ -2384,7 +2394,7 @@ export function createLabController(options: LabControllerOptions): EngineResult
     const added = addedObjects.get(id);
 
     if (added !== undefined) {
-      addedObjects.set(id, added.kind === "region" ? { ...added, region: withName(added.region, name) } : added.kind === "optic" ? { ...added, element: withName(added.element, name) } : withName(added, name));
+      addedObjects.set(id, added.kind === "text" ? added : added.kind === "region" ? { ...added, region: withName(added.region, name) } : added.kind === "optic" ? { ...added, element: withName(added.element, name) } : withName(added, name));
     }
 
     const snapshot = shownSnapshot();
@@ -2423,6 +2433,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
 
     if (thing === undefined) {
       return missingEntity("entityId", entityId);
+    }
+
+    const line = (preview ?? world).texts?.find(({ id }) => id === entityId);
+
+    if (line !== undefined) {
+      const typed = typedText(text, line.text);
+      const result = typed === line.text ? status : editText({ ...line, text: typed });
+      return result.ok ? { ok: true } : result;
     }
 
     const name = typedName(entityId, text);
@@ -2548,16 +2566,23 @@ export function createLabController(options: LabControllerOptions): EngineResult
     return result.ok ? { ok: true, value: result.value.scene } : result;
   }
 
-  // Edits of light alone leave a playing run playing.
+  // Edits of light and text alone leave a playing run playing.
   function lightOnly(ids: readonly string[]): boolean {
-    const optics = new Set((preview ?? world).optics?.map(({ id }) => id));
-    return ids.length > 0 && ids.every((id) => optics.has(id));
+    const { optics = [], texts = [] } = preview ?? world;
+    const unfelt = new Set([...optics, ...texts].map(({ id }) => id));
+    return ids.length > 0 && ids.every((id) => unfelt.has(id));
   }
 
   function editOptic(element: OpticalElement): EngineResult<SceneDraftChange> {
     return applySceneEdit<SceneDraftChange>((base) => base.optics?.some(({ id }) => id === element.id) === true
       ? { ok: true, value: { scene: editOpticInScene(base, element), entityId: element.id } }
       : missingEntity("entityId", element.id), undefined, true);
+  }
+
+  function editText(line: SceneText): EngineResult<SceneDraftChange> {
+    return applySceneEdit<SceneDraftChange>((base) => base.texts?.some(({ id }) => id === line.id) === true
+      ? { ok: true, value: { scene: editTextInScene(base, line), entityId: line.id } }
+      : missingEntity("entityId", line.id), undefined, true);
   }
 
   function setMirrored(bodyId: string, mirrored: boolean): EngineResult<SceneDraftChange> {
@@ -2575,11 +2600,11 @@ export function createLabController(options: LabControllerOptions): EngineResult
       }
 
       return { ok: true, value: placeEntityInScene(base, request, usedIds) };
-    }, undefined, isOpticKind(request.entityKind));
+    }, undefined, request.entityKind === "text" || isOpticKind(request.entityKind));
   }
 
   function pasteEntities(copies: CopiedGroup, positionMeters: Vector2): EngineResult<SceneGroupChange> {
-    return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }), undefined, copies.joints.length === 0 && copies.objects.every(({ kind }) => kind === "optic"));
+    return applySceneEdit((base) => ({ ok: true, value: pasteEntitiesInScene(base, copies, positionMeters, usedIds) }), undefined, copies.joints.length === 0 && copies.objects.every(({ kind }) => kind === "optic" || kind === "text"));
   }
 
   // Mid-run, a flip's mirrored velocity reaches the engine only as a relaunch from where the body is.
@@ -2683,6 +2708,12 @@ export function createLabController(options: LabControllerOptions): EngineResult
       const reshaped = reshapeTrackInScene(base, trackId, change);
       return reshaped === undefined ? { ok: false, diagnostics: [{ code: "OUT_OF_RANGE", path: "track", message: "That shape doesn't fit.", entityId: trackId }] } : { ok: true, value: reshaped };
     }, undefined, true);
+  }
+
+  function reshapeObject(object: EditorObject): EngineResult<SceneDraftChange> {
+    return object.kind === "optic" ? editOptic(object.element) : object.kind === "text" ? editText(object.line) : applyGrowth((base) => hasEntity(base, object.id)
+      ? { ok: true, value: reshapeObjectInScene(base, object) }
+      : missingEntity("entityId", object.id));
   }
 
   function updateTargetProperties(targetId: string, properties: TargetPlacementProperties): EngineResult<SceneDraftChange> {
@@ -2850,12 +2881,14 @@ export function createLabController(options: LabControllerOptions): EngineResult
       updateStaticBodyProperties,
       updateTrackProperties,
       reshapeTrack,
+      reshapeObject,
       updateTargetProperties,
       updateDrive,
       updateSpringProperties,
       updateJointLength,
       editField,
       editOptic,
+      editText,
       setMirrored,
       setBodyColor,
       rename,

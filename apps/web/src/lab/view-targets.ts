@@ -77,7 +77,7 @@ export function arrivalOf(tool: LabTool): { readonly kind: ArrivalKind; readonly
     case "ion": return { kind: "particle", sizeMeters: 1 };
     case "planet": return { kind: "planet", sizeMeters: 1 };
     case "satellite": return { kind: "satellite", sizeMeters: 1 };
-    default: return isOpticKind(tool.entityKind) ? { kind: "body", sizeMeters: 2 } : null;
+    default: return tool.entityKind === "text" || isOpticKind(tool.entityKind) ? { kind: "body", sizeMeters: 2 } : null;
   }
 }
 

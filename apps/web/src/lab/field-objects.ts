@@ -3,6 +3,7 @@
 import type { Body, DynamicBody, DynamicCircleBody, FieldRegion, Material, SceneDefinition, StaticCircleBody, TargetTrigger, Vector2 } from "@eureka/contracts";
 import { electricStrength, gravityStrength } from "@eureka/engine";
 import { opticObject, type OpticObject } from "./optic-objects.js";
+import { textObject, type TextObject } from "./text-objects.js";
 import { SHOWCASE_SCENE } from "./showcase-scene.js";
 
 export const ELEMENTARY_CHARGE_COULOMBS = 1.602176634e-19;
@@ -34,7 +35,7 @@ export interface RegionObject {
   readonly region: FieldRegion;
 }
 
-export type EditorObject = Body | TargetTrigger | RegionObject | OpticObject;
+export type EditorObject = Body | TargetTrigger | RegionObject | OpticObject | TextObject;
 
 export function regionObject(region: FieldRegion): RegionObject {
   return { kind: "region", id: region.id, shape: { kind: "box", widthMeters: region.widthMeters, heightMeters: region.heightMeters }, pose: { positionMeters: region.centerMeters, angleRadians: 0 }, region };
@@ -42,7 +43,7 @@ export function regionObject(region: FieldRegion): RegionObject {
 
 // Everything that can be selected and moved by itself, from the bottom of the drawing to the top.
 export function sceneObjects(scene: SceneDefinition): EditorObject[] {
-  return [...(scene.regions ?? []).map(regionObject), ...scene.triggers, ...scene.bodies, ...(scene.optics ?? []).map(opticObject)];
+  return [...(scene.regions ?? []).map(regionObject), ...(scene.texts ?? []).map(textObject), ...scene.triggers, ...scene.bodies, ...(scene.optics ?? []).map(opticObject)];
 }
 
 export function isPoint(object: EditorObject): object is DynamicCircleBody {

@@ -5,7 +5,7 @@ import type { FieldObjectKind } from "./field-objects.js";
 import { PieceArt } from "./PieceArt.js";
 
 export type OpticIconKind = "laser" | "light-beam" | "point-lamp" | "flat-mirror" | "curved-mirror" | "lens" | "glass-block" | "prism" | "sensor";
-export type ObjectIconKind = OpticIconKind | BallShape | "box" | "platform" | "ground" | "ramp" | "trackSlope" | "trackValley" | "trackHill" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel" | FieldObjectKind | "positron" | "negative-ball";
+export type ObjectIconKind = OpticIconKind | BallShape | "box" | "platform" | "ground" | "ramp" | "trackSlope" | "trackValley" | "trackHill" | "target" | "pin" | "rope" | "spring" | "rod" | "pulley" | "wheel" | "text" | FieldObjectKind | "positron" | "negative-ball";
 
 // Each picture is made once; a long list shows the same ones many times.
 const drawings = new Map<string, ReactNode>();

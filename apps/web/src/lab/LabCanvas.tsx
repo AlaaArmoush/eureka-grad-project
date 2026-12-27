@@ -1,10 +1,11 @@
 import { useEffect, useLayoutEffect, useRef } from "react";
 // Supplies the portable scene and snapshot records.
-import type { OpticalElement, SceneDefinition, Snapshot, TargetEnteredEvent } from "@eureka/contracts";
+import type { SceneDefinition, Snapshot, TargetEnteredEvent } from "@eureka/contracts";
 // Creates the headless physical-state owner for this mounted lab.
 import { createEngine, type EngineStatus } from "@eureka/engine";
 // Supplies typed placement and movement requests from Pixi to React.
 import type { MoveEntityRequest, PlacementRequest, TrackReshape } from "./authoring.js";
+import type { EditorObject } from "./field-objects.js";
 import type { RecordedCollision } from "./collision-readings.js";
 import type { SwingRecord } from "./oscillation-readings.js";
 // Creates and types the lab lifetime coordinator.
@@ -94,8 +95,10 @@ interface LabCanvasProps {
   onDeleteRequested(entityIds: readonly string[]): boolean;
   onTrackReshape(entityId: string, change: TrackReshape): boolean;
   onContextMenuRequested(request: ContextMenuRequest): void;
-  // The rotate handle let go: the element with its new angle.
-  onOpticTurn(element: OpticalElement): void;
+  // A grip let go: the object with its new size or angle.
+  onReshape(object: EditorObject): void;
+  // A double-click on a text.
+  onTextEditRequested(entityId: string): void;
   onTick?(snapshot: Snapshot): void;
 }
 
@@ -127,7 +130,6 @@ export function LabCanvas(props: LabCanvasProps) {
       start(bodyId, localAnchorMeters, targetMeters) {
         const controller = controllerRef.current;
 
-        // Before Run or while paused, the Move tool moves the object instead.
         if (controller === null || !controller.getPlaybackState().playing) {
           return "notRunning";
         }
@@ -153,6 +155,9 @@ export function LabCanvas(props: LabCanvasProps) {
       },
       release() {
         controllerRef.current?.endPull();
+      },
+      pause() {
+        controllerRef.current?.pause();
       },
       isPlaying() {
         return controllerRef.current?.getPlaybackState().playing === true;
@@ -196,7 +201,8 @@ export function LabCanvas(props: LabCanvasProps) {
       (entityId, change) => latest.current.onTrackReshape(entityId, change),
       pullHandlers,
       (request) => latest.current.onContextMenuRequested(request),
-      (element) => latest.current.onOpticTurn(element),
+      (object) => latest.current.onReshape(object),
+      (entityId) => latest.current.onTextEditRequested(entityId),
     );
 
     rendererRef.current = renderer;
@@ -253,8 +259,8 @@ export function LabCanvas(props: LabCanvasProps) {
     const stopWarmUp = warmUpEngine(source, () => controller.getPlaybackState().playing);
     let settling = 0;
     const stopFollowing = labStore.subscribe((state, previous) => {
-      // Picking an object to add stops the run, so it lands in the moment shown. Light does not care when it is added.
-      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place" && !isOpticKind(state.activeTool.entityKind)) {
+      // Picking an object to add stops the run, so it lands in the moment shown. Light and text do not care when they are added.
+      if (state.activeTool !== previous.activeTool && state.activeTool.kind === "place" && state.activeTool.entityKind !== "text" && !isOpticKind(state.activeTool.entityKind)) {
         controller.pause();
       }
 
@@ -293,7 +299,7 @@ export function LabCanvas(props: LabCanvasProps) {
     <>
       {/* Keep this host dedicated to Pixi. */}
       <div
-        aria-label="Physics canvas. Enter places an object, Escape exits placement to Move, Delete removes selection, arrow keys pan, Alt places or moves freely past surfaces."
+        aria-label="Physics canvas. Enter places an object, Escape ends placement, Delete removes selection, arrow keys pan, Alt places or moves freely past surfaces."
         aria-keyshortcuts="Enter Escape Delete Backspace ArrowLeft ArrowRight ArrowUp ArrowDown"
         tabIndex={0}
         data-pixi-host

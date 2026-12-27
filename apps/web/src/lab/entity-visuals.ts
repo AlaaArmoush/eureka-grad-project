@@ -17,6 +17,7 @@ import { nameTones, regionRim } from "./field-paint.js";
 import { isFixedBall, isPlanet, isPoint, isSatellite, isParticle, particleOf, type EditorObject } from "./field-objects.js";
 import { ballPigment, bodyPigment, bodyTone, circlePaint, drawnRadiusPixels, HUGE_PIXELS, hugeCirclePart, objectColor, paintEntity, particleDetail, SATELLITE_HUGE_PIXELS, type EntityPaint } from "./materials.js";
 import type { ChallengeZoneView } from "./store.js";
+import { createTextVisual } from "./text-visual.js";
 import { offsetLine, trackLengthMeters, trackLinePixels } from "./tracks.js";
 
 type HitShape = { contains(x: number, y: number): boolean };
@@ -97,8 +98,8 @@ function createOpticVisual(entity: OpticObject) {
   let drawnFor: readonly unknown[] = [];
   let outline: Shape = [];
 
-  function update(scale: number, angle: number, selected: boolean, _entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, _viewportHeight: number, moveMode: boolean): void {
-    const inputs = [scale, angle, selected, labels, position.x, position.y, viewportWidth, moveMode];
+  function update(scale: number, angle: number, selected: boolean, _entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number): void {
+    const inputs = [scale, angle, selected, labels, position.x, position.y, viewportWidth];
 
     if (sameValues(inputs, drawnFor)) {
       return;
@@ -106,7 +107,7 @@ function createOpticVisual(entity: OpticObject) {
 
     drawnFor = inputs;
     const inks = inksAt(scale);
-    const look = [scale, selected, moveMode];
+    const look = [scale, selected];
     // One far larger than the canvas is left out, as other huge things are; its light is still drawn.
     const { widthMeters, heightMeters } = entity.shape;
     geometry.visible = selection.visible = Math.max(widthMeters, heightMeters) * scale <= HUGE_PIXELS;
@@ -120,7 +121,7 @@ function createOpticVisual(entity: OpticObject) {
       if (selected) {
         const path = outline.flatMap(([x, y]) => [x, y]);
         selection.poly(path).stroke({ color: inks.halo, width: 6.5, join: "round" });
-        selection.poly(path).stroke({ color: moveMode ? inks.velocity : inks.ink, width: 2.8, join: "round" });
+        selection.poly(path).stroke({ color: inks.ink, width: 2.8, join: "round" });
       }
     }
 
@@ -145,6 +146,10 @@ function createOpticVisual(entity: OpticObject) {
 export function createEntityVisual(entity: EditorObject, gravity: () => boolean, ballIndex = 0, pinned: Pinned = false, isTaken: (x: number, y: number, particle: Container) => boolean = () => false) {
   if (entity.kind === "optic") {
     return createOpticVisual(entity);
+  }
+
+  if (entity.kind === "text") {
+    return createTextVisual(entity);
   }
 
   const pigment = entity.kind === "target" || entity.kind === "region" ? ballPigment(ballIndex) : bodyPigment(entity, ballIndex);
@@ -233,9 +238,9 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
 
   // For a target used as a challenge zone, `entry` is the zone and its state; otherwise it says whether a ball has entered it this run.
   // `share` is how large a particle is drawn, 0 where it is not.
-  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, moveMode: boolean, share = 1): void {
+  function update(scale: number, angle: number, selected: boolean, entry: boolean | ChallengeZoneView, labels: boolean, position: Vector2, viewportWidth: number, viewportHeight: number, share = 1): void {
     const weightless = !gravity();
-    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, moveMode, share, weightless];
+    const inputs = [scale, angle, selected, entry, labels, position.x, position.y, viewportWidth, viewportHeight, share, weightless];
 
     if (sameValues(inputs, drawnFor)) {
       return;
@@ -304,13 +309,13 @@ export function createEntityVisual(entity: EditorObject, gravity: () => boolean,
     const target: TargetState = zone !== undefined ? zone.state : entered ? "reached" : "waiting";
     const inks = inksAt(scale);
     // A fixed wall's courses follow which of its faces is up.
-    const look = [scale, share, selected, target, moveMode, shape.kind === "box" && entity.kind === "static" && Math.cos(angle) < 0, ...place];
+    const look = [scale, share, selected, target, shape.kind === "box" && entity.kind === "static" && Math.cos(angle) < 0, ...place];
     geometry.visible = selection.visible = paint !== undefined;
     showArt(paint, -turn, weightless, inks.dark, inks.dark ? inks.halo : inks.ink);
     if (paint !== undefined && !sameValues(look, paintedFor)) {
       paintEntity(geometry, entity, paint, target, pigment, ownTone ?? TARGET_TONES[target], pulley, scale, angle);
       selection.clear();
-      if (selected) paintSelection(paint, moveMode ? inks.velocity : inks.ink, inks.halo, scale);
+      if (selected) paintSelection(paint, inks.ink, inks.halo, scale);
     }
     paintedFor = look;
     // Only the geometry rotates. Labels and their pixel offsets remain upright.

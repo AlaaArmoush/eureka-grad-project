@@ -1,6 +1,6 @@
 // Optical elements as the editor sees them: what a new one starts with, how large it counts as, and the edits only they have.
 // Everything here turns one scene into another; the controller sends the difference to the engine.
-import type { GlassElement, LightElement, OpticalElement, SceneDefinition, SnapshotBody, Vector2 } from "@eureka/contracts";
+import type { GlassElement, LightElement, OpticalElement, SceneDefinition, SceneText, SnapshotBody, Vector2 } from "@eureka/contracts";
 import { traceOptics, validateScene } from "@eureka/engine";
 import { LIGHT_SIZE_METERS } from "./art/optics.js";
 
@@ -110,51 +110,66 @@ export function setMirroredInScene(scene: SceneDefinition, bodyId: string, mirro
   };
 }
 
-// What an edit of light alone changed, for Undo during a run: each element and mirror surface before and after it.
+interface Change<T> {
+  readonly id: string;
+  readonly from?: T | undefined;
+  readonly to?: T | undefined;
+}
+
+// What an edit of light or text alone changed, for Undo during a run: each element, text and mirror surface before and after it.
 export interface LightStep {
-  readonly optics: readonly { readonly id: string; readonly from?: OpticalElement | undefined; readonly to?: OpticalElement | undefined }[];
+  readonly optics: readonly Change<OpticalElement>[];
+  readonly texts: readonly Change<SceneText>[];
   readonly mirrors: readonly { readonly id: string; readonly from: boolean; readonly to: boolean }[];
 }
 
 const isMirrored = (body: SceneDefinition["bodies"][number] | undefined): boolean => body !== undefined && "mirrored" in body && body.mirrored === true;
 
-// Null when the edit changed no light, or changed something else as well.
+function changesOf<T extends { readonly id: string }>(before: readonly T[] = [], after: readonly T[] = []): Change<T>[] {
+  const old = new Map(before.map((item) => [item.id, item]));
+  const next = new Map(after.map((item) => [item.id, item]));
+  return [...new Set([...old.keys(), ...next.keys()])].flatMap((id) => JSON.stringify(old.get(id)) === JSON.stringify(next.get(id)) ? [] : [{ id, from: old.get(id), to: next.get(id) }]);
+}
+
+// The list with the changes taken back or made again; the same list when none of them is left to change.
+function stepList<T extends { readonly id: string }>(list: readonly T[], changes: readonly Change<T>[], to: "from" | "to"): readonly T[] {
+  return changes.reduce((items, change) => {
+    const present = items.find(({ id }) => id === change.id);
+    const wanted = change[to];
+
+    // Something else has removed it, or brought it back, since.
+    if ((present === undefined) !== (change[to === "from" ? "to" : "from"] === undefined) || JSON.stringify(present) === JSON.stringify(wanted)) {
+      return items;
+    }
+
+    return wanted === undefined ? items.filter(({ id }) => id !== change.id) : present === undefined ? [...items, wanted] : items.map((item) => item.id === change.id ? wanted : item);
+  }, list);
+}
+
+// Null when the edit changed neither, or changed something else as well.
 export function lightStep(before: SceneDefinition, after: SceneDefinition): LightStep | null {
-  const rest = (scene: SceneDefinition) => JSON.stringify(scene, (key, value: unknown) => key === "optics" || key === "mirrored" || key === "revision" ? undefined : value);
+  const rest = (scene: SceneDefinition) => JSON.stringify(scene, (key, value: unknown) => key === "optics" || key === "texts" || key === "mirrored" || key === "revision" ? undefined : value);
 
   if (rest(before) !== rest(after)) {
     return null;
   }
 
-  const old = new Map((before.optics ?? []).map((element) => [element.id, element]));
-  const next = new Map((after.optics ?? []).map((element) => [element.id, element]));
-  const optics = [...new Set([...old.keys(), ...next.keys()])].flatMap((id) => JSON.stringify(old.get(id)) === JSON.stringify(next.get(id)) ? [] : [{ id, from: old.get(id), to: next.get(id) }]);
+  const optics = changesOf(before.optics, after.optics);
+  const texts = changesOf(before.texts, after.texts);
   const mirrors = after.bodies.flatMap((body) => {
     const from = isMirrored(before.bodies.find(({ id }) => id === body.id));
     return from === isMirrored(body) ? [] : [{ id: body.id, from, to: !from }];
   });
 
-  return optics.length + mirrors.length === 0 ? null : { optics, mirrors };
+  return optics.length + texts.length + mirrors.length === 0 ? null : { optics, texts, mirrors };
 }
 
 // The scene with a step taken back ("from") or made again ("to"), or null when nothing it changed is left to change.
 export function stepLight(scene: SceneDefinition, step: LightStep, to: "from" | "to"): SceneDefinition | null {
-  const other = to === "from" ? "to" : "from";
-  let optics = scene.optics ?? [];
-  let next = scene;
-
-  for (const change of step.optics) {
-    const present = optics.find(({ id }) => id === change.id);
-    const wanted = change[to];
-
-    // Something else has removed it, or brought it back, since.
-    if ((present === undefined) !== (change[other] === undefined) || JSON.stringify(present) === JSON.stringify(wanted)) {
-      continue;
-    }
-
-    optics = wanted === undefined ? optics.filter(({ id }) => id !== change.id) : present === undefined ? [...optics, wanted] : optics.map((element) => element.id === change.id ? wanted : element);
-    next = { ...next, revision: scene.revision + 1, optics };
-  }
+  const { optics = [], texts = [] } = scene;
+  const nextOptics = stepList(optics, step.optics, to);
+  const nextTexts = stepList(texts, step.texts, to);
+  let next = nextOptics === optics && nextTexts === texts ? scene : { ...scene, revision: scene.revision + 1, ...(nextOptics === optics ? {} : { optics: nextOptics }), ...(nextTexts === texts ? {} : { texts: nextTexts }) };
 
   for (const change of step.mirrors) {
     const body = next.bodies.find(({ id }) => id === change.id);

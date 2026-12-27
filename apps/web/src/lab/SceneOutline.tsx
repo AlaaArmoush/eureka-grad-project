@@ -1,5 +1,5 @@
 import { memo, useEffect, useLayoutEffect, useRef, useState } from "react";
-import type { Joint, SceneDefinition } from "@eureka/contracts";
+import { TEXT_LIMIT, type Joint, type SceneDefinition } from "@eureka/contracts";
 import { isPlanet, isPoint, particleOf, sceneObjects, type EditorObject } from "./field-objects.js";
 import { ChevronDown, ChevronRight, Crosshair, Layers, Pencil, Search } from "../icons.js";
 import { useStore } from "zustand";
@@ -23,6 +23,10 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
   if (entity.kind === "optic") {
     return <ObjectIcon kind={opticKind(entity.element)} size={size} />;
+  }
+
+  if (entity.kind === "text") {
+    return <ObjectIcon kind="text" size={size} />;
   }
 
   if (entity.kind === "region") {
@@ -55,8 +59,6 @@ export function OutlineIcon({ entity, scene, ballColours, size = 24 }: { entity:
 
 // A list this short, or of one kind, has no headings.
 const UNGROUPED_OBJECTS = 7;
-// A scene with more objects than this starts with its groups folded.
-const OPEN_OBJECTS = 20;
 
 // The object library's group for what the object is now.
 function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
@@ -65,7 +67,7 @@ function groupOf(entity: EditorObject | Joint, scene: SceneDefinition): Group {
   }
 
   if (entity.kind !== "dynamic" && entity.kind !== "static") {
-    return entity.kind === "region" ? "fields" : entity.kind === "optic" ? "light" : "connectors";
+    return entity.kind === "region" ? "fields" : entity.kind === "optic" ? "light" : entity.kind === "text" ? "writing" : "connectors";
   }
 
   if ((entity.shape.kind === "circle" && (entity.chargeCoulombs ?? 0) !== 0) || particleOf(entity) !== undefined || isPoint(entity) || isPlanet(entity)) {
@@ -105,6 +107,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
     ...props.scene.triggers,
     ...sceneObjects(props.scene).filter((object) => object.kind === "region"),
     ...sceneObjects(props.scene).filter((object) => object.kind === "optic"),
+    ...sceneObjects(props.scene).filter((object) => object.kind === "text"),
     ...(props.scene.joints ?? []).filter((joint) => !isAxle(props.scene, joint)),
   ];
   const [search, setSearch] = useState("");
@@ -114,15 +117,10 @@ export const SceneOutline = memo(function SceneOutline(props: {
   const primaryId = props.selectedEntityIds.at(-1);
   const groups = new Map(entities.map((entity) => [entity.id, groupOf(entity, props.scene)]));
   const grouped = entities.length > UNGROUPED_OBJECTS && new Set(groups.values()).size > 1;
-  // Null while the scene is empty: what comes next starts afresh.
-  const [folded, setFolded] = useState<ReadonlySet<Group> | null>(null);
+  const [folded, setFolded] = useState<ReadonlySet<Group>>(new Set());
   // A search opens every group and leaves the folding above as it was.
   const [searchFolded, setSearchFolded] = useState<ReadonlySet<Group>>(new Set());
   const closed = searching ? searchFolded : folded;
-
-  if ((folded === null) !== (entities.length === 0)) {
-    setFolded(entities.length === 0 ? null : new Set(grouped && entities.length > OPEN_OBJECTS ? GROUPS : []));
-  }
 
   // Something picked elsewhere opens its group, once the scene has it.
   const [revealedId, setRevealedId] = useState(primaryId);
@@ -131,14 +129,14 @@ export const SceneOutline = memo(function SceneOutline(props: {
   if (primaryId !== revealedId && (primaryId === undefined || primaryGroup !== undefined)) {
     setRevealedId(primaryId);
 
-    if (primaryGroup !== undefined && folded?.has(primaryGroup) && !(searching && visibleEntities.some(({ id }) => id === primaryId))) {
+    if (primaryGroup !== undefined && folded.has(primaryGroup) && !(searching && visibleEntities.some(({ id }) => id === primaryId))) {
       setFolded(toggled(folded, primaryGroup));
     }
   }
 
   const rows = !grouped ? visibleEntities : GROUPS.flatMap((group) => {
     const members = visibleEntities.filter(({ id }) => groups.get(id) === group);
-    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed?.has(group) ? members.filter(({ id }) => id === props.renamingId) : members)];
+    return members.length === 0 ? [] : [{ group, count: members.length }, ...(closed.has(group) ? members.filter(({ id }) => id === props.renamingId) : members)];
   });
   const outlineRef = useRef<HTMLElement>(null);
   const listRef = useRef<HTMLUListElement>(null);
@@ -197,14 +195,14 @@ export const SceneOutline = memo(function SceneOutline(props: {
         {rows.map((entity) => {
           if ("group" in entity) {
             const { group, count } = entity;
-            const open = !closed?.has(group);
+            const open = !closed.has(group);
             return (
               <li key={group} className="outline-group">
                 <button
                   type="button"
                   aria-expanded={open}
                   data-holds-selection={!open && props.selectedEntityIds.some((id) => groups.get(id) === group) || undefined}
-                  onClick={() => (searching ? setSearchFolded : setFolded)(toggled(closed ?? new Set(), group))}
+                  onClick={() => (searching ? setSearchFolded : setFolded)(toggled(closed, group))}
                 >
                   {open ? <ChevronDown size={12} /> : <ChevronRight size={12} />}
                   {GROUP_NAMES[group]} <small>{count}</small>
@@ -218,7 +216,7 @@ export const SceneOutline = memo(function SceneOutline(props: {
               <div className="is-renaming">
                 <OutlineIcon entity={entity} scene={props.scene} ballColours={ballColours} />
                 <span>
-                  <NameInput name={objectName(entity.id)} onDone={(text, byKey) => {
+                  <NameInput name={objectName(entity.id)} limit={entity.kind === "text" ? TEXT_LIMIT : undefined} onDone={(text, byKey) => {
                     props.onRename(entity.id, text);
 
                     if (byKey) {
